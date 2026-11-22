@@ -616,6 +616,160 @@ pub fn emit_text(text: str, x: float, y: float, px: float,
     return 1;
 }
 
+// _svtx writes one 48-byte vertex (12 f32) at vp and returns vp+48.
+// Layout matches std.gg.native vtx(): pos.xy, uv, rgba, srange, 0, 0, 1.
+fn _svtx(vp: int, x: float, y: float, u: float, v: float,
+          r: float, g: float, b: float, a: float,
+          sr: float, fw: float, fh: float, isvk: int): int {
+    unsafe {
+        var nx = (x / fw) * 2.0 - 1.0;
+        var ny = 0.0;
+        if (isvk != 0) {
+            ny = (y / fh) * 2.0 - 1.0;
+        } else {
+            ny = 1.0 - (y / fh) * 2.0;
+        }
+        ffi.store_f32(vp, nx);
+        ffi.store_f32(ffi.ptr_add(vp, 4), ny);
+        ffi.store_f32(ffi.ptr_add(vp, 8), u);
+        ffi.store_f32(ffi.ptr_add(vp, 12), v);
+        ffi.store_f32(ffi.ptr_add(vp, 16), r);
+        ffi.store_f32(ffi.ptr_add(vp, 20), g);
+        ffi.store_f32(ffi.ptr_add(vp, 24), b);
+        ffi.store_f32(ffi.ptr_add(vp, 28), a);
+        ffi.store_f32(ffi.ptr_add(vp, 32), sr);
+        ffi.store_f32(ffi.ptr_add(vp, 36), 0.0);
+        ffi.store_f32(ffi.ptr_add(vp, 40), 0.0);
+        ffi.store_f32(ffi.ptr_add(vp, 44), 1.0);
+        return ffi.ptr_add(vp, 48);
+    }
+}
+
+// emit_text_verts is emit_text with the per-glyph callback replaced by
+// direct vertex emission into a raw vertex buffer — the whole layout +
+// vertex write stays inside this module so no VM dispatch happens per
+// glyph. dst points at the first free vertex slot; vend is one-past-the-
+// end (dst + capacity*48). Returns the number of vertices written.
+// Callers must guarantee capacity >= 6 * len(text) vertices (or pass the
+// true remaining capacity; emission stops early if vend is reached).
+pub fn emit_text_verts(text: str, x: float, y: float, px: float,
+                       dst: int, vend: int,
+                       w: float, h: float, isvk: int,
+                       r: float, g: float, b: float, a: float,
+                       srange: float): int {
+    if (_ready == 0 or len(text) == 0) { return 0; }
+    var fw = w;
+    var fh = h;
+    var vp = dst;
+    var written = 0;
+    var sx = px / BAKE_PX;
+    var cur_x = x;
+    var cur_y = y + ascent_px(px);
+    var lh = line_height_px(px);
+    var prev = -1;
+    var i = 0;
+    var n = len(text);
+    while (i < n) {
+        var cp = 0;
+        var ni = i + 1;
+        var b0 = _builtin_string_byte_at(text, i);
+        if (b0 < 128) {
+            cp = b0;
+        } elif (b0 < 224) {
+            var b1 = _builtin_string_byte_at(text, i + 1);
+            cp = ((b0 & 31) << 6) | (b1 & 63);
+            ni = i + 2;
+        } elif (b0 < 240) {
+            var b1 = _builtin_string_byte_at(text, i + 1);
+            var b2 = _builtin_string_byte_at(text, i + 2);
+            cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
+            ni = i + 3;
+        } else {
+            var b1 = _builtin_string_byte_at(text, i + 1);
+            var b2 = _builtin_string_byte_at(text, i + 2);
+            var b3 = _builtin_string_byte_at(text, i + 3);
+            cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
+            ni = i + 4;
+        }
+        i = ni;
+        if (cp == 10) {
+            cur_y = cur_y + lh;
+            cur_x = x;
+            prev = -1;
+        } else {
+            if (prev >= 0 and _has_kern_v != 0) {
+                unsafe {
+                    var key = prev * 1114112 + cp;
+                    var slot = (key & (KERN_N - 1)) * 16;
+                    var kptr = ffi.ptr_add(_kern_mem, slot);
+                    var kv = 0.0;
+                    if (ffi.load_i64(kptr) == key) {
+                        kv = ffi.load_f64(ffi.ptr_add(kptr, 8));
+                    } else {
+                        kv = _info.get_kern_advance(_gid(prev), _gid(cp)) as float;
+                        ffi.store_i64(kptr, key);
+                        ffi.store_f64(ffi.ptr_add(kptr, 8), kv);
+                    }
+                    cur_x = cur_x + kv * (px / _upem_v);
+                }
+            }
+            var baked = 0.0;
+            if (cp >= 0 and cp < CP_MAX) {
+                unsafe {
+                    baked = ffi.load_f64(ffi.ptr_add(_glyph_mem + cp * G_F * 8, 72));
+                }
+                if (baked == 0.0) {
+                    if (_bake(cp) != 0) { baked = 1.0; }
+                }
+            }
+            if (baked != 0.0) {
+                unsafe {
+                    var gp = _glyph_mem + cp * G_F * 8;
+                    var rw = ffi.load_f64(ffi.ptr_add(gp, 48));
+                    if (rw > 0.0) {
+                        if (vp + 288 > vend) { return written; }
+                        var gx0 = cur_x + ffi.load_f64(ffi.ptr_add(gp, 32)) * sx;
+                        var gy0 = cur_y + ffi.load_f64(ffi.ptr_add(gp, 40)) * sx;
+                        var gx1 = gx0 + rw * sx;
+                        var gy1 = gy0 + ffi.load_f64(ffi.ptr_add(gp, 56)) * sx;
+                        var u0 = ffi.load_f64(gp);
+                        var v0 = ffi.load_f64(ffi.ptr_add(gp, 8));
+                        var u1 = ffi.load_f64(ffi.ptr_add(gp, 16));
+                        var v1 = ffi.load_f64(ffi.ptr_add(gp, 24));
+                        vp = _svtx(vp, gx0, gy0, u0, v0, r, g, b, a, srange, fw, fh, isvk);
+                        vp = _svtx(vp, gx1, gy0, u1, v0, r, g, b, a, srange, fw, fh, isvk);
+                        vp = _svtx(vp, gx1, gy1, u1, v1, r, g, b, a, srange, fw, fh, isvk);
+                        vp = _svtx(vp, gx0, gy0, u0, v0, r, g, b, a, srange, fw, fh, isvk);
+                        vp = _svtx(vp, gx1, gy1, u1, v1, r, g, b, a, srange, fw, fh, isvk);
+                        vp = _svtx(vp, gx0, gy1, u0, v1, r, g, b, a, srange, fw, fh, isvk);
+                        written = written + 6;
+                    }
+                    cur_x = cur_x + ffi.load_f64(ffi.ptr_add(gp, 64)) * sx;
+                }
+            } else {
+                if (cp >= 0 and cp < CP_MAX) {
+                    unsafe {
+                        var ahit = ffi.load_f64(ffi.ptr_add(_adv_mem, cp * 8));
+                        var adv = 0.0;
+                        if (ahit >= 0.0) {
+                            adv = ahit;
+                        } else {
+                            var hmet = _info.get_glyph_hmetrics(_rdr, _gid(cp));
+                            adv = (hmet[0] as float) * (BAKE_PX / _upem_v);
+                            ffi.store_f64(ffi.ptr_add(_adv_mem, cp * 8), adv);
+                        }
+                        cur_x = cur_x + adv * sx;
+                    }
+                } else {
+                    cur_x = cur_x + px * 0.5;
+                }
+            }
+            prev = cp;
+        }
+    }
+    return written;
+}
+
 // measure_text_px returns the advance width of `text` in screen px,
 // honouring newlines (returns the widest line). Scalar-only hot path.
 pub fn measure_text_px(text: str, px: float): float {

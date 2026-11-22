@@ -852,9 +852,24 @@ fn draw_text_sdf_px(text_str: str, x: float, y: float,
 
         _se_r = r; _se_g = g; _se_b = b; _se_a = a;
         _se_srange = sdfatlas.sdf_range(px);
-        // Layout + glyph lookup happen inside sdf_atlas; emit receives
-        // scalar quad args — no frames or closures cross the boundary.
-        sdfatlas.emit_text(text_str, x, y, px, _sdf_emit);
+        // Bulk path: layout + vertex writes happen inside sdf_atlas with no
+        // per-glyph VM dispatch. 6 verts per glyph worst case; flush first
+        // if the string can't fit in the remaining vertex buffer.
+        var vcap = _vdata_cap / 48;
+        var need = len(text_str) * 6;
+        if (_vcount + need > vcap) { flush_verts(); }
+        if (_vcount + need <= vcap) {
+            var dst = ffi.ptr_add(_vdata, _vcount * 48);
+            var vend = ffi.ptr_add(_vdata, _vdata_cap);
+            var nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
+                                              _w as float, _h as float, _is_vk,
+                                              r, g, b, a, _se_srange);
+            _vcount = _vcount + nv;
+        } else {
+            // Pathological string (> whole vertex buffer): per-glyph path
+            // flushes inside vtx() as needed.
+            sdfatlas.emit_text(text_str, x, y, px, _sdf_emit);
+        }
         var was_dirty = sdfatlas.take_dirty();
         if (was_dirty != 0) {
             d3d.gfx_update_texture_rgba(_sdf_tex_raw, sdfatlas.ATLAS_W, sdfatlas.ATLAS_H, sdfatlas.atlas_ptr());

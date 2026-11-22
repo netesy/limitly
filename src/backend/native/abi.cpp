@@ -113,6 +113,19 @@ LmValue direct_string_byte_length(LmValue value) {
   auto* str = object<LmStringHeader>(value, TYPE_STRING);
   return make_i64(str ? str->len : 0);
 }
+// Mirrors RegisterVM::value_to_ptr (ops/memory.cpp): foreign-ptr boxes
+// unwrap, other pointers pass through, integers are raw addresses.
+void* ffi_value_to_ptr(LmValue v) {
+  if (IS_PTR(v)) {
+    auto* h = static_cast<ObjHeader *>(UNBOX_PTR(v));
+    if (h->type_id == TYPE_FOREIGN_PTR)
+      return reinterpret_cast<ObjForeignPtr *>(h)->ptr;
+    return UNBOX_PTR(v);
+  }
+  if (is_integer(v))
+    return reinterpret_cast<void *>(static_cast<uintptr_t>(as_i64(v)));
+  return nullptr;
+}
 LmValue direct_string_byte_at(LmValue value, int64_t index) {
   return make_i64(lm_str_byte_at(object<LmStringHeader>(value, TYPE_STRING), index));
 }
@@ -560,6 +573,96 @@ LmValue helper(void *context, uint32_t operation, LmValue a, LmValue b,
       }
       if (!vm.native_gpu_dispatch(task_name, as_i64(arg(1)), as_i64(arg(2)), as_i64(arg(3)), dispatch_args))
         throw std::runtime_error("gpu_dispatch: unknown gpu task '" + task_name + "'");
+      return VAL_NIL;
+    }
+    // Fast paths for the pure-memory ffi intrinsics. Text-heavy UI issues
+    // hundreds of thousands of these per frame through shared modules;
+    // skipping the native_ffi_call round trip (scratch register span +
+    // synthetic LIR_Inst + execute_* dispatch) is the difference between
+    // ~90ms and ~10ms of text submission. Semantics mirror the execute_*
+    // implementations in ops/memory.cpp exactly.
+    if (name == "_ffi_ptr_add" || name == "_ffi_ptr_sub" || name == "_ffi_ptr_diff" ||
+        name == "_ffi_ptr_align" || name == "_ffi_ptr_is_aligned") {
+      void* p1 = ffi_value_to_ptr(arg(0));
+      if (name == "_ffi_ptr_is_aligned" && !p1) return VAL_FALSE;
+      if (name == "_ffi_ptr_diff") {
+        void* p2 = ffi_value_to_ptr(arg(1));
+        if (!p1 || !p2) return BOX_INT(0);
+        return make_i64(static_cast<int64_t>(static_cast<uint8_t*>(p1) - static_cast<uint8_t*>(p2)));
+      }
+      if (!p1) return VAL_NIL;
+      int64_t offset = as_i64(arg(1));
+      if (name == "_ffi_ptr_add")
+        return make_i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(static_cast<uint8_t*>(p1) + offset)));
+      if (name == "_ffi_ptr_sub")
+        return make_i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(static_cast<uint8_t*>(p1) - offset)));
+      uintptr_t addr = reinterpret_cast<uintptr_t>(p1);
+      if (offset <= 0 || (offset & (offset - 1)) != 0)
+        return name == "_ffi_ptr_is_aligned" ? VAL_FALSE : VAL_NIL;
+      if (name == "_ffi_ptr_is_aligned")
+        return (addr % static_cast<uintptr_t>(offset)) == 0 ? VAL_TRUE : VAL_FALSE;
+      uintptr_t aligned = (addr + (offset - 1)) & ~(offset - 1);
+      return make_i64(static_cast<int64_t>(aligned));
+    }
+    if ((name == "_ffi_store" || name == "_ffi_load") && count >= 2) {
+      const bool is_store = name == "_ffi_store";
+      void* ptr = ffi_value_to_ptr(arg(0));
+      const int tc = static_cast<int>(as_i64(arg(is_store ? 2 : 1)));
+      // Type codes match execute_memory_load/store: 0=I8 1=U8 2=I16 3=U16
+      // 4=I32 5=U32 6=I64 7=U64 8=F32 9=F64 10=Ptr. Ptr loads allocate a
+      // foreign-ptr box through the VM — those keep the slow path below.
+      if (tc != 10) {
+      if (!ptr) return VAL_NIL;
+      if (is_store) {
+        LmValue v = arg(1);
+        switch (tc) {
+          case 0: *static_cast<int8_t*>(ptr) = static_cast<int8_t>(as_i64(v)); break;
+          case 1: *static_cast<uint8_t*>(ptr) = static_cast<uint8_t>(as_i64(v)); break;
+          case 2: *static_cast<int16_t*>(ptr) = static_cast<int16_t>(as_i64(v)); break;
+          case 3: *static_cast<uint16_t*>(ptr) = static_cast<uint16_t>(as_i64(v)); break;
+          case 4: *static_cast<int32_t*>(ptr) = static_cast<int32_t>(as_i64(v)); break;
+          case 5: *static_cast<uint32_t*>(ptr) = static_cast<uint32_t>(as_i64(v)); break;
+          case 6: *static_cast<int64_t*>(ptr) = as_i64(v); break;
+          case 7: *static_cast<uint64_t*>(ptr) = static_cast<uint64_t>(as_i64(v)); break;
+          case 8: *static_cast<float*>(ptr) = static_cast<float>(as_float(v)); break;
+          case 9: *static_cast<double*>(ptr) = as_float(v); break;
+          default: break;
+        }
+        return VAL_NIL;
+      }
+      switch (tc) {
+        case 0: return BOX_INT(static_cast<int64_t>(*static_cast<int8_t*>(ptr)));
+        case 1: return BOX_INT(static_cast<int64_t>(*static_cast<uint8_t*>(ptr)));
+        case 2: return BOX_INT(static_cast<int64_t>(*static_cast<int16_t*>(ptr)));
+        case 3: return BOX_INT(static_cast<int64_t>(*static_cast<uint16_t*>(ptr)));
+        case 4: return BOX_INT(static_cast<int64_t>(*static_cast<int32_t*>(ptr)));
+        case 5: return BOX_INT(static_cast<int64_t>(*static_cast<uint32_t*>(ptr)));
+        case 6: return make_i64(*static_cast<int64_t*>(ptr));
+        case 7: return make_u64(*static_cast<uint64_t*>(ptr));
+        case 8: return make_float(static_cast<double>(*static_cast<float*>(ptr)));
+        case 9: return make_float(*static_cast<double*>(ptr));
+        default: return VAL_NIL;
+      }
+      }
+    }
+    if (name == "_ffi_copy" || name == "_ffi_fill" || name == "_ffi_compare") {
+      void* d = ffi_value_to_ptr(arg(0));
+      int64_t n = as_i64(arg(2));
+      if (n <= 0) {
+        if (name == "_ffi_compare") return BOX_INT(0);
+        return VAL_NIL;
+      }
+      size_t sz = static_cast<size_t>(n);
+      if (name == "_ffi_copy") {
+        void* s = ffi_value_to_ptr(arg(1));
+        if (d && s) std::memcpy(d, s, sz);
+      } else if (name == "_ffi_fill") {
+        if (d) std::memset(d, static_cast<int>(as_i64(arg(1))), sz);
+      } else {
+        void* s = ffi_value_to_ptr(arg(1));
+        if (d && s) return BOX_INT(static_cast<int64_t>(std::memcmp(d, s, sz)));
+        return BOX_INT(0);
+      }
       return VAL_NIL;
     }
     // ffi intrinsics lowered by emit_shared_module: forwarded to the VM's

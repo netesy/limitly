@@ -341,9 +341,11 @@ void RegisterVM::execute_ptr_add(const LIR::LIR_Inst* pc) {
     if (!ptr) { registers[pc->dst] = VAL_NIL; return; }
     uint8_t* p = static_cast<uint8_t*>(ptr);
     int64_t offset = to_int(registers[pc->b]);
-    RegisterValue val = lm_alloc_foreign_ptr(p + offset);
-    registers[pc->dst] = val;
-    register_native_allocation(val);
+    // Return the address unboxed: every consumer (load/store/copy/foreign
+    // call args) resolves pointers through value_to_ptr, which accepts raw
+    // integers. Boxing here cost a malloc + region-tracking insert per call
+    // — ~500k calls/frame in text-heavy UI made this the dominant frame cost.
+    registers[pc->dst] = make_i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(p + offset)));
 }
 
 void RegisterVM::execute_ptr_sub(const LIR::LIR_Inst* pc) {
@@ -351,9 +353,7 @@ void RegisterVM::execute_ptr_sub(const LIR::LIR_Inst* pc) {
     if (!ptr) { registers[pc->dst] = VAL_NIL; return; }
     uint8_t* p = static_cast<uint8_t*>(ptr);
     int64_t offset = to_int(registers[pc->b]);
-    RegisterValue val = lm_alloc_foreign_ptr(p - offset);
-    registers[pc->dst] = val;
-    register_native_allocation(val);
+    registers[pc->dst] = make_i64(static_cast<int64_t>(reinterpret_cast<uintptr_t>(p - offset)));
 }
 
 void RegisterVM::execute_ptr_diff(const LIR::LIR_Inst* pc) {
@@ -373,9 +373,7 @@ void RegisterVM::execute_ptr_align(const LIR::LIR_Inst* pc) {
         return;
     }
     uintptr_t aligned = (addr + (alignment - 1)) & ~(alignment - 1);
-    RegisterValue val = lm_alloc_foreign_ptr(reinterpret_cast<void*>(aligned));
-    registers[pc->dst] = val;
-    register_native_allocation(val);
+    registers[pc->dst] = make_i64(static_cast<int64_t>(aligned));
 }
 
 void RegisterVM::execute_ptr_is_aligned(const LIR::LIR_Inst* pc) {

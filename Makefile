@@ -369,13 +369,18 @@ $(FONT_OBJ_DIR)/%.o: std/font/%.lm $(LYMAR_BOOT) $(FONT_MODULE_SRCS) | $(FONT_OB
 	    -e 's/lymar_module_abi_version/lymar_module_abi_version_'"$$mod"'/g' \
 	    $$cpp > $(FONT_OBJ_DIR)/$*.cpp; \
 	$(CXX) -std=c++20 -Os -c $(FONT_OBJ_DIR)/$*.cpp -o $(FONT_OBJ_DIR)/$*.o; \
-	rm -f $$cpp $(FONT_OBJ_DIR)/$*.cpp $(BIN_DIR)/lib$*.dll
+	rm -f $$cpp $(FONT_OBJ_DIR)/$*.cpp
 	$(PYTHON) scripts/font_obj_privatize.py $(FONT_OBJ_DIR)/$*.o -- $(NM) $(OBJCOPY)
 	$(AR) rcs $(BIN_DIR)/lib$*.a $(FONT_OBJ_DIR)/$*.o
 	@sed -e 's/^artifact_kind=shared/artifact_kind=vmstatic/' \
 	  -e 's|^artifact_path=.*|artifact_path=bin/lib$*.a|' \
 	  $(BIN_DIR)/lib$*.dll.meta > $(BIN_DIR)/lib$*.a.meta
-	@rm -f $(BIN_DIR)/lib$*.dll.meta
+	@# Keep bin/lib$*.dll + .dll.meta (artifact_kind=shared): where the host
+	@# process cannot resolve statically linked vmstatic symbols (Windows PE
+	@# exports), the VM falls back to LoadLibraryA on the shared artifact.
+	@# Native dispatch cuts lazy glyph bake ~2.3x (22s -> 10s on the gallery);
+	@# ffi-dense emit loops are somewhat slower than the interpreter, so this
+	@# trades a little steady-state text time for a much faster first frame.
 
 $(FONT_OBJ_DIR):
 	@mkdir -p $@
