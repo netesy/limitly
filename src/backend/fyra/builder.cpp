@@ -397,7 +397,6 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
     auto& tagged_word_regs = out.tagged_word;
     auto lang_type_is_erased = [&](uint32_t reg) -> bool { return s_lang_type_is_erased(lir_func, reg); };
     auto lang_type_holds_tagged_word = [&](uint32_t reg) -> bool { return s_lang_type_holds_tagged_word(lir_func, reg); };
-    auto is_typed_primitive_list = [&](uint32_t r) -> bool { return s_is_typed_primitive_list(lir_func, r); };
     auto bitwise_operand_erased = [&](uint32_t reg, LIR::Type type) { return s_bitwise_operand_erased(lir_func, reg, type); };
     auto declared_scalar = [&](uint32_t reg) -> bool { return s_declared_scalar(lir_func, reg); };
     for (const auto& inst : lir_func.instructions) {
@@ -463,9 +462,13 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
             }
             case LIR::LIR_Op::LoadConst:
                 if (IS_PTR(inst.const_val)) pointer_assigned_regs.insert(inst.dst);
+                // Erased destinations receive the tagged encoding (SMI/bool/
+                // boxed) — see the LoadConst lowering's erased_const path.
+                if (lang_type_holds_tagged_word(inst.dst)) tagged_word_regs.insert(inst.dst);
                 break;
             case LIR::LIR_Op::Cast:
                 if (inst.result_type == LIR::Type::Ptr) pointer_assigned_regs.insert(inst.dst);
+                if (lang_type_holds_tagged_word(inst.dst)) tagged_word_regs.insert(inst.dst);
                 break;
             case LIR::LIR_Op::DictGet:
             case LIR::LIR_Op::TupleGet:
@@ -476,7 +479,11 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
                 }
                 break;
             case LIR::LIR_Op::ListIndex:
-                if (!is_typed_primitive_list(inst.a) && lang_type_holds_tagged_word(inst.dst)) {
+                // A non-proven index on a scalar-element list still erases its
+                // result (expressions.cpp: nil is not representable in raw
+                // scalar domains), so the destination holds a tagged LmValue
+                // word even when the list itself is a typed-primitive list.
+                if (lang_type_holds_tagged_word(inst.dst)) {
                     pointer_assigned_regs.insert(inst.dst);
                     tagged_word_regs.insert(inst.dst);
                 }
@@ -565,6 +572,12 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
             default:
                 if (inst.result_type == LIR::Type::Ptr || lang_type_is_erased(inst.dst))
                     pointer_assigned_regs.insert(inst.dst);
+                // Erased destinations hold tagged LmValue words regardless of
+                // which op produced them (LoadConst into `any`, call results,
+                // etc.) — without this, Mov/call boundaries treat the tagged
+                // word as a raw scalar.
+                if (lang_type_holds_tagged_word(inst.dst))
+                    tagged_word_regs.insert(inst.dst);
                 break;
         }
         if (inst.op == LIR::LIR_Op::Unwrap || inst.op == LIR::LIR_Op::UnwrapOr) {
@@ -577,11 +590,15 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
         moved = false;
         for (const auto& inst : lir_func.instructions) {
             if (inst.op == LIR::LIR_Op::Mov && inst.dst != UINT32_MAX) {
-                bool dst_erased = false;
+                // A Mov destination holds a tagged word exactly when its
+                // language type is erased: erased destinations tag/pass
+                // through, scalar destinations untag tagged sources back to
+                // the raw domain. Propagating from a tagged source alone
+                // would mislabel scalar destinations that were just decoded.
                 auto dlt = lir_func.register_language_types.find(inst.dst);
-                if (dlt != lir_func.register_language_types.end() && dlt->second &&
-                    lang_type_is_erased(inst.dst)) dst_erased = true;
-                if ((inst.a != UINT32_MAX && tagged_word_regs.count(inst.a)) || dst_erased) {
+                bool dst_erased = dlt != lir_func.register_language_types.end() && dlt->second &&
+                    lang_type_is_erased(inst.dst);
+                if (dst_erased) {
                     if (tagged_word_regs.insert(inst.dst).second) moved = true;
                 }
             }
@@ -4518,6 +4535,22 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                     case ::TypeTag::Any: case ::TypeTag::Union: case ::TypeTag::ErrorUnion:
                                         av = tag_word(av, argreg, at);
                                         break;
+                                    case ::TypeTag::Int: case ::TypeTag::Int8: case ::TypeTag::Int16:
+                                    case ::TypeTag::Int32: case ::TypeTag::Int64:
+                                    case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
+                                    case ::TypeTag::UInt32: case ::TypeTag::UInt64:
+                                        if (argreg != UINT32_MAX && tagged_word_regs.count(argreg))
+                                            av = untag_word(av, UINT32_MAX, LIR::Type::I64);
+                                        break;
+                                    case ::TypeTag::Bool:
+                                        if (argreg != UINT32_MAX && tagged_word_regs.count(argreg))
+                                            av = untag_word(av, UINT32_MAX, LIR::Type::Bool);
+                                        break;
+                                    case ::TypeTag::Float32: case ::TypeTag::Float64:
+                                    case ::TypeTag::Decimal2: case ::TypeTag::Decimal4: case ::TypeTag::Decimal6:
+                                        if (argreg != UINT32_MAX && tagged_word_regs.count(argreg))
+                                            av = untag_word(av, UINT32_MAX, LIR::Type::F64);
+                                        break;
                                     default: break;
                                 }
                             }
@@ -4701,6 +4734,27 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         default: return false;
                     }
                 };
+                // Scalar params take raw domain values; a tagged-word argument
+                // (any/union/erased ListIndex/DictGet result) must be decoded at
+                // the boundary or the callee reads Smi/tag bits as the value.
+                auto param_scalar_untag_type = [&](size_t idx) -> LIR::Type {
+                    if (!callee_lir || idx >= callee_lir->param_count) return LIR::Type::Void;
+                    auto it = callee_lir->register_language_types.find(static_cast<uint32_t>(idx));
+                    if (it == callee_lir->register_language_types.end() || !it->second) return LIR::Type::Void;
+                    switch (it->second->tag) {
+                        case ::TypeTag::Int: case ::TypeTag::Int8: case ::TypeTag::Int16:
+                        case ::TypeTag::Int32: case ::TypeTag::Int64:
+                        case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
+                        case ::TypeTag::UInt32: case ::TypeTag::UInt64:
+                            return LIR::Type::I64;
+                        case ::TypeTag::Bool:
+                            return LIR::Type::Bool;
+                        case ::TypeTag::Float32: case ::TypeTag::Float64:
+                        case ::TypeTag::Decimal2: case ::TypeTag::Decimal4: case ::TypeTag::Decimal6:
+                            return LIR::Type::F64;
+                        default: return LIR::Type::Void;
+                    }
+                };
                 for (size_t ai = 0; ai < inst.call_args.size(); ++ai) {
                     LIR::Type at = (ai < inst.call_arg_types.size()) ? inst.call_arg_types[ai] : LIR::Type::I64;
                     if (ai < inst.call_args.size() && reg_types.count(inst.call_args[ai])) {
@@ -4715,6 +4769,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     }
                     if (param_takes_erased_word(ai) && arg_val)
                         arg_val = tag_word(arg_val, inst.call_args[ai], at);
+                    else if (arg_val && inst.call_args[ai] != UINT32_MAX &&
+                             tagged_word_regs.count(inst.call_args[ai])) {
+                        LIR::Type put = param_scalar_untag_type(ai);
+                        if (put != LIR::Type::Void)
+                            arg_val = untag_word(arg_val, UINT32_MAX, put);
+                    }
                     args.push_back(arg_val);
                 }
 

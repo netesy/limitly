@@ -473,7 +473,7 @@ struct Emitter {
             const bool numeric_parameter = param_type != callee.register_types.end() && numeric_type(param_type->second);
             auto arg = inst.call_args[index];
             if ((!numeric_parameter || reference_functions.count(target->second)) && materialized.insert(arg).second)
-              out << raw(arg) << "=N(" << reg(arg) << ");";
+              out << raw(arg) << "=" << raw(arg) << ".arg_value(api,ctx);";
           }
         }
         out << (internal ? "N" : "V") << " argv[] = {";
@@ -491,7 +491,7 @@ struct Emitter {
       case Op::CallIndirect: {
         std::unordered_set<uint32_t> materialized;
         for (auto arg : inst.call_args) if (materialized.insert(arg).second)
-          out << raw(arg) << "=N(" << reg(arg) << ");";
+          out << raw(arg) << "=" << raw(arg) << ".arg_value(api,ctx);";
         out << "N argv[] = {";
         // Unknown callable effects form an erased boundary.
         for (auto arg : inst.call_args) out << "N(" << reg(arg) << "),";

@@ -316,12 +316,12 @@ $(OBJ_DIR)/liblymar.a: $(LIB_LYMAR_OBJS) $(FYRA_LIB) $(LYRA_LIB)
 
 windows: $(BIN_DIR) $(MAIN_RSP) liblymar ssl-lib $(LYRA_BIN) $(BIN_DIR)/liblymar_aot.a $(FONT_BUNDLE) $(FONT_MODULE_OUTPUTS)
 	@echo "[BUILD] Linking lymar.exe ..."
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) -Wl,--whole-archive $(FONT_BUNDLE) -Wl,--no-whole-archive $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -o $(BIN_DIR)/lymar$(EXE_EXT) $(LIBS) -lssl -lcrypto -lz
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(LIBS) -lssl -lcrypto -lz
 	@echo "[OK] lymar.exe built."
 
 linux: $(BIN_DIR) $(MAIN_RSP) liblymar ssl-lib $(LYRA_BIN) $(BIN_DIR)/liblymar_aot.a $(FONT_BUNDLE) $(FONT_MODULE_OUTPUTS)
 	@echo "[BUILD] Linking lymar ..."
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) -Wl,--whole-archive $(FONT_BUNDLE) -Wl,--no-whole-archive $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -o $(BIN_DIR)/lymar$(EXE_EXT) $(FONT_EXPORT_LDFLAGS) $(LIBS) -lssl -lcrypto -lz -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(FONT_EXPORT_LDFLAGS) $(LIBS) -lssl -lcrypto -lz -lpthread
 	@echo "[OK] lymar built."
 
 # The toolchain's static libffi archive is absorbed into liblymar_aot.a so the
@@ -350,7 +350,7 @@ endif
 # these rules produce.
 $(LYMAR_BOOT): $(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(LYMAR_SSL_LIB) $(LYRA_LIB) | $(BIN_DIR)
 	@echo "[BUILD] Linking bootstrap lymar$(EXE_EXT) ..."
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -o $@ $(LIBS) -lssl -lcrypto -lz $(if $(filter linux,$(PLATFORM)),-lpthread,)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $@ $(LIBS) -lssl -lcrypto -lz $(if $(filter linux,$(PLATFORM)),-lpthread,)
 	@echo "[OK] lymar_boot$(EXE_EXT) built."
 
 # One VM-dispatch object per module: the shared-module emitter produces
@@ -368,7 +368,7 @@ $(FONT_OBJ_DIR)/%.o: std/font/%.lm $(LYMAR_BOOT) $(FONT_MODULE_SRCS) | $(FONT_OB
 	    -e 's/\bNativeScope\b/NativeScope_'"$$mod"'/g' \
 	    -e 's/lymar_module_abi_version/lymar_module_abi_version_'"$$mod"'/g' \
 	    $$cpp > $(FONT_OBJ_DIR)/$*.cpp; \
-	$(CXX) -std=c++20 -O2 -c $(FONT_OBJ_DIR)/$*.cpp -o $(FONT_OBJ_DIR)/$*.o; \
+	$(CXX) -std=c++20 -Os -c $(FONT_OBJ_DIR)/$*.cpp -o $(FONT_OBJ_DIR)/$*.o; \
 	rm -f $$cpp $(FONT_OBJ_DIR)/$*.cpp $(BIN_DIR)/lib$*.dll
 	$(PYTHON) scripts/font_obj_privatize.py $(FONT_OBJ_DIR)/$*.o -- $(NM) $(OBJCOPY)
 	$(AR) rcs $(BIN_DIR)/lib$*.a $(FONT_OBJ_DIR)/$*.o

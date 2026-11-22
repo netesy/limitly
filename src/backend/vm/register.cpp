@@ -974,8 +974,6 @@ void RegisterVM::execute_regions(const LIR::LIR_Inst* pc) {
         uint64_t id = next_region_id++;
         size_t depth = active_region_id ? region_instances.at(active_region_id).depth + 1 : 1;
         region_instances.emplace(id, RegionInstance{static_cast<uint32_t>(pc->imm), active_region_id, depth});
-        if (id >= region_depth_table.size()) region_depth_table.resize(id + 1024, 0);
-        region_depth_table[id] = depth;
         active_region_id = id;
         vm_region_stack.push_back({id, static_cast<uint32_t>(pc->imm)});
     } else if (pc->op == LIR::LIR_Op::RegionExit) {

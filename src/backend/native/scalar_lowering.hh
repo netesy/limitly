@@ -28,14 +28,22 @@ struct N {
     if(!unboxed && float_box()) {scalar=api->read_float(value);unboxed=true;}
   }
   V boxed(const Api* api,void* ctx) const {
-    if(unboxed && !value) {
+    if(unboxed) {
       // A use may occur in a nested lexical region. Do not retain its
       // temporary box in the numeric register after that region exits.
+      // value may hold a stale cached box, so always rematerialize scalar.
       V box=api->floating(scalar); V args[]={box};
       api->helper(ctx,HBuiltin,2ULL,2ULL,2ULL,"_builtin_track",args,1);
       return box;
     }
     return value;
+  }
+  // Call-argument materialization must not destroy the unboxed scalar: the
+  // register is reused across loop iterations and a boxed value would be a
+  // region-scoped temporary that dangles after the region exits.
+  N arg_value(const Api*,void*) const {
+    if(unboxed) { N n; n.value=0; n.scalar=scalar; n.unboxed=true; return n; }
+    return N(value);
   }
 };
 static inline N native_pair() {N n; n.value=0; n.pair=true; n.fields[0]=2ULL; n.fields[1]=2ULL; return n;}

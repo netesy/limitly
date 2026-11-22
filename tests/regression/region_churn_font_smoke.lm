@@ -1,0 +1,41 @@
+// Regression: GUI font smoke + sustained region churn.
+//
+// GUI text rendering runs the std.font atlas modules through
+// precompiled module dispatch; a dense id-indexed region-depth table
+// used to grow without bound under call churn and corrupt the region
+// stack ("Non-stack region retirement" / crashes in list append).
+// This test exercises the SDF atlas path headlessly (cov_atlas.bake is
+// covered by the manual gg_native probes — it rasterizes ~400 glyphs
+// and is too slow for the suite) and then hammers region enter/exit
+// with allocating calls.
+
+import std.font.sdf_atlas as sdfatlas;
+
+fn mk(v: int): [int] {
+    // Allocating call: forces region enter/exit + ownership tracking
+    // on every invocation.
+    return [v, v + 1];
+}
+
+fn main() {
+    // ── 1. SDF atlas ensure + measure (font path used by GUI text) ──
+    assert(sdfatlas.ensure() == 1, "sdf_atlas ensure should succeed");
+    var sw = sdfatlas.measure_text_px("Lymar", 16.0);
+    assert(sw > 0.0, "sdf measure_text_px should return a positive width");
+    var sws = sdfatlas.measure_texts_px(["aa", "bbb"], 16.0);
+    assert(len(sws) == 2, "measure_texts_px should return one width per string");
+    assert(sws[1] > sws[0], "wider string should measure wider");
+
+    // ── 2. Region churn: many allocating calls enter/exit regions ──
+    var acc = 0;
+    var i = 0;
+    while (i < 500000) {
+        var r = mk(i);
+        acc = acc + r[0] - r[1];
+        i = i + 1;
+    }
+    // r[0]-r[1] is always -1, so acc must equal -500000.
+    assert(acc == -500000, "region churn accumulation mismatch");
+
+    print("region_churn_font_smoke: PASSED");
+}

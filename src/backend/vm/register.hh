@@ -334,9 +334,10 @@ private:
     // RegionMove) never touch region_instances.
     struct RegionStackEntry { uint64_t id; uint32_t lexical; };
     std::vector<RegionStackEntry> vm_region_stack;
-    std::vector<size_t> region_depth_table;
+    // Depth lives in RegionInstance; a dense id-indexed table would grow
+    // without bound because region identities are never reused.
     inline size_t get_region_depth(uint64_t id) const {
-        return (id < region_depth_table.size()) ? region_depth_table[id] : 0;
+        return id ? region_instances.at(id).depth : size_t(0);
     }
     Memory::RegionInstances<RegionInstance> region_instances;
     std::unordered_map<uint64_t, PtrSet> region_allocations;

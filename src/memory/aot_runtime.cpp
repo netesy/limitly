@@ -3249,7 +3249,11 @@ uint64_t lymar_aot_resource_call(uint64_t id, uint64_t operation, uint64_t count
             header[0] = 1; header[1] = data; header[2] = bytes.size(); header[3] = std::max(size_t(1), bytes.size());
             lymar_aot_edge(result + 8, data);
             auto* elements = reinterpret_cast<Word*>(data);
-            for (size_t i = 0; i < bytes.size(); ++i) elements[i] = bytes[i];
+            // Kind-0 storage holds tagged LmValue words — same BOX_INT layout
+            // the RegisterVM READ_BYTES handler produces. Raw bytes here would
+            // decode as nil/SMI garbage through lymar_aot_list_elem_decode.
+            for (size_t i = 0; i < bytes.size(); ++i)
+                elements[i] = lymar_aot_tag_int(static_cast<int64_t>(bytes[i]));
         }
         return result;
     }

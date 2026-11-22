@@ -35,11 +35,12 @@ RUNTIME_API void lm_list_append(LmList* list, LmValue element) {
     if (!list) return;
     
     if (list->size >= list->capacity) {
-        list->capacity *= 2;
+        uint64_t new_capacity = list->capacity * 2;
         LmValue* new_data = (LmValue*)realloc(list->data,
-                                          sizeof(LmValue) * list->capacity);
+                                          sizeof(LmValue) * new_capacity);
         if (!new_data) return;
         list->data = new_data;
+        list->capacity = new_capacity;
     }
     
     list->data[list->size++] = element;
