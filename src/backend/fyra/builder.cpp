@@ -478,16 +478,22 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
                     if (lang_type_holds_tagged_word(inst.dst)) tagged_word_regs.insert(inst.dst);
                 }
                 break;
-            case LIR::LIR_Op::ListIndex:
-                // A non-proven index on a scalar-element list still erases its
-                // result (expressions.cpp: nil is not representable in raw
-                // scalar domains), so the destination holds a tagged LmValue
-                // word even when the list itself is a typed-primitive list.
-                if (lang_type_holds_tagged_word(inst.dst)) {
+            case LIR::LIR_Op::ListIndex: {
+                const bool bound_proven = (inst.imm & 0x1u) != 0u;
+                if (bound_proven && s_is_typed_primitive_list(lir_func, inst.a)) {
+                    // Bound-proven load on a typed-primitive list produces a raw
+                    // scalar (except kind-3 [float] when dst is erased/boxed).
+                    if (s_typed_list_element_kind(lir_func, inst.a) == 3 && lang_type_holds_tagged_word(inst.dst)) {
+                        pointer_assigned_regs.insert(inst.dst);
+                        tagged_word_regs.insert(inst.dst);
+                    }
+                } else {
+                    // Non-proven or generic ListIndex returns a tagged LmValue word.
                     pointer_assigned_regs.insert(inst.dst);
                     tagged_word_regs.insert(inst.dst);
                 }
                 break;
+            }
             case LIR::LIR_Op::IAdd_Unchecked:
             case LIR::LIR_Op::Add:
             case LIR::LIR_Op::Sub:
@@ -5613,6 +5619,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ListIndex: {
                 ir::Value* list_val = load_reg(inst.a, inst.type_a);
                 ir::Value* idx_val = load_reg(inst.b, inst.type_b);
+                if (tagged_word_regs.count(inst.b)) {
+                    idx_val = untag_word(idx_val, UINT32_MAX, LIR::Type::I64);
+                }
                 if (std::getenv("LYMAR_DEBUG_LIDX")) {
                     builder_->createExternCall("lymar_aot_dbg_lidx", {list_val, idx_val}, context_->getVoidType());
                 }
@@ -5832,6 +5841,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ListSet: {
                 ir::Value* list_val = load_reg(inst.dst, inst.result_type);
                 ir::Value* idx_val = load_reg(inst.a, inst.type_a);
+                if (tagged_word_regs.count(inst.a)) {
+                    idx_val = untag_word(idx_val, UINT32_MAX, LIR::Type::I64);
+                }
                 ir::Value* elem_val = load_reg(inst.b, inst.type_b);
                 std::string lset_id = std::to_string(label_counter_++);
 
@@ -6590,6 +6602,19 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             else ev = (e.domain == VDOM_FLOAT)
                                 ? static_cast<ir::Value*>(context_->getConstantFP(context_->getDoubleType(), 0.0))
                                 : static_cast<ir::Value*>(context_->getConstantInt(i64ty, 0));
+                            if (e.domain != dom) {
+                                if (e.domain == VDOM_TAGGED) {
+                                    if (dom == VDOM_INT) ev = untag_word(ev, UINT32_MAX, LIR::Type::I64);
+                                    else if (dom == VDOM_BOOL) ev = untag_word(ev, UINT32_MAX, LIR::Type::Bool);
+                                    else if (dom == VDOM_PTR) ev = untag_word(ev, UINT32_MAX, LIR::Type::Ptr);
+                                    else if (dom == VDOM_FLOAT) ev = untag_word(ev, UINT32_MAX, LIR::Type::F64);
+                                } else if (dom == VDOM_TAGGED) {
+                                    if (e.domain == VDOM_INT) ev = builder_->createExternCall("lymar_aot_tag_int", {ev}, i64ty);
+                                    else if (e.domain == VDOM_BOOL) ev = builder_->createExternCall("lymar_aot_tag_bool", {ev}, i64ty);
+                                    else if (e.domain == VDOM_FLOAT) ev = builder_->createExternCall("lymar_aot_box_float", {ev}, i64ty);
+                                    else if (e.domain == VDOM_PTR) ev = builder_->createExternCall("lymar_aot_tag_pointer", {ev}, i64ty);
+                                }
+                            }
                         } else if (tup) {
                             ir::Value* raw;
                             if (dctx->ret_frame) {
