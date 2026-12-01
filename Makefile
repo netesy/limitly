@@ -316,12 +316,12 @@ $(OBJ_DIR)/liblymar.a: $(LIB_LYMAR_OBJS) $(FYRA_LIB) $(LYRA_LIB)
 
 windows: $(BIN_DIR) $(MAIN_RSP) liblymar ssl-lib $(LYRA_BIN) $(BIN_DIR)/liblymar_aot.a $(FONT_BUNDLE) $(FONT_MODULE_OUTPUTS)
 	@echo "[BUILD] Linking lymar.exe ..."
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(LIBS) -lssl -lcrypto -lz
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) -Wl,--whole-archive $(FONT_BUNDLE) -Wl,--no-whole-archive $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(LIBS) -lssl -lcrypto -lz
 	@echo "[OK] lymar.exe built."
 
 linux: $(BIN_DIR) $(MAIN_RSP) liblymar ssl-lib $(LYRA_BIN) $(BIN_DIR)/liblymar_aot.a $(FONT_BUNDLE) $(FONT_MODULE_OUTPUTS)
 	@echo "[BUILD] Linking lymar ..."
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(FONT_EXPORT_LDFLAGS) $(LIBS) -lssl -lcrypto -lz -lpthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) @$(MAIN_RSP) -Wl,--whole-archive $(FONT_BUNDLE) -Wl,--no-whole-archive $(OBJ_DIR)/liblymar.a $(FYRA_LIB) $(LYRA_LIB) -Wl,--strip-all -o $(BIN_DIR)/lymar$(EXE_EXT) $(FONT_EXPORT_LDFLAGS) $(LIBS) -lssl -lcrypto -lz -lpthread
 	@echo "[OK] lymar built."
 
 # The toolchain's static libffi archive is absorbed into liblymar_aot.a so the

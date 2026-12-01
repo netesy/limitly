@@ -336,19 +336,23 @@ fn _bake(cp: int): int {
     }
 }
 
-// _emit_sdf writes the JFA distance field for coverage bitmap `cov`
-// (cw×ch) into the padded w×h canvas at the last-packed atlas origin.
+// _emit_sdf writes the 2-pass Dead-Reckoning Euclidean distance field for
+// coverage bitmap `cov` (cw×ch) into the padded w×h canvas at (_last_bx, _last_by).
 fn _emit_sdf(cov: rast.GlyphBitmap, w: int, h: int, cw: int, ch: int, total: int): nil {
     unsafe {
         var inside: [int] = [];
+        var seeds: [int] = [];
         var i = 0;
-        while (i < total) { inside.append(0); i = i + 1; }
+        while (i < total) {
+            inside.append(0);
+            seeds.append(-1);
+            i = i + 1;
+        }
         var cy = 0;
         while (cy < ch) {
             var cx = 0;
             while (cx < cw) {
-                var vv = cov.pixels[cy * cw + cx];
-                if (vv > 127) {
+                if (cov.pixels[cy * cw + cx] > 127) {
                     inside[(cy + SDF_PAD) * w + (cx + SDF_PAD)] = 1;
                 }
                 cx = cx + 1;
@@ -356,9 +360,7 @@ fn _emit_sdf(cov: rast.GlyphBitmap, w: int, h: int, cw: int, ch: int, total: int
             cy = cy + 1;
         }
 
-        var seeds: [int] = [];
-        i = 0;
-        while (i < total) { seeds.append(-1); i = i + 1; }
+        // Mark 4-connected boundary pixels as exact seeds (distance = 0).
         var py = 0;
         while (py < h) {
             var px_i = 0;
@@ -366,75 +368,133 @@ fn _emit_sdf(cov: rast.GlyphBitmap, w: int, h: int, cw: int, ch: int, total: int
                 var idx = py * w + px_i;
                 var ins = inside[idx];
                 var boundary = 0;
-                var dy = -1;
-                while (dy <= 1 and boundary == 0) {
-                    var dx = -1;
-                    while (dx <= 1 and boundary == 0) {
-                        if (dx != 0 or dy != 0) {
-                            var nx = px_i + dx;
-                            var ny = py + dy;
-                            if (nx >= 0 and nx < w and ny >= 0 and ny < h) {
-                                if (ins != inside[ny * w + nx]) { boundary = 1; }
-                            } elif (ins == 1) {
-                                boundary = 1;
-                            }
-                        }
-                        dx = dx + 1;
-                    }
-                    dy = dy + 1;
-                }
+                if (px_i > 0 and ins != inside[idx - 1]) { boundary = 1; }
+                elif (px_i + 1 < w and ins != inside[idx + 1]) { boundary = 1; }
+                elif (py > 0 and ins != inside[idx - w]) { boundary = 1; }
+                elif (py + 1 < h and ins != inside[idx + w]) { boundary = 1; }
+                elif (ins == 1 and (px_i == 0 or px_i + 1 == w or py == 0 or py + 1 == h)) { boundary = 1; }
                 if (boundary == 1) { seeds[idx] = idx; }
                 px_i = px_i + 1;
             }
             py = py + 1;
         }
 
-        var step = 1;
-        var maxdim = w;
-        if (h > maxdim) { maxdim = h; }
-        while (step * 2 <= maxdim) { step = step * 2; }
-        while (step >= 1) {
-            py = 0;
-            while (py < h) {
-                var qx = 0;
-                while (qx < w) {
-                    var idx = py * w + qx;
-                    var cur = seeds[idx];
+        // Forward pass: (-1,-1), (0,-1), (1,-1), (-1,0)
+        py = 0;
+        while (py < h) {
+            var qx = 0;
+            while (qx < w) {
+                var idx = py * w + qx;
+                var cur = seeds[idx];
+                if (cur != idx) {
                     var best_d2 = 999999999;
+                    var best_seed = cur;
                     if (cur >= 0) {
                         var cdx = cur % w - qx;
-                        var cdy = cur / w - py;
+                        var cdy = ((cur / w) as int) - py;
                         best_d2 = cdx * cdx + cdy * cdy;
                     }
-                    var oy = -1;
-                    while (oy <= 1) {
-                        var ox = -1;
-                        while (ox <= 1) {
-                            if (ox != 0 or oy != 0) {
-                                var nx = qx + ox * step;
-                                var ny = py + oy * step;
-                                if (nx >= 0 and nx < w and ny >= 0 and ny < h) {
-                                    var nseed = seeds[ny * w + nx];
-                                    if (nseed >= 0) {
-                                        var ndx = nseed % w - qx;
-                                        var ndy = nseed / w - py;
-                                        var nd2 = ndx * ndx + ndy * ndy;
-                                        if (nd2 < best_d2) {
-                                            best_d2 = nd2;
-                                            seeds[idx] = nseed;
-                                        }
-                                    }
-                                }
+                    if (py > 0) {
+                        var row_up = idx - w;
+                        if (qx > 0) {
+                            var s0 = seeds[row_up - 1];
+                            if (s0 >= 0) {
+                                var dx0 = s0 % w - qx;
+                                var dy0 = ((s0 / w) as int) - py;
+                                var d0 = dx0 * dx0 + dy0 * dy0;
+                                if (d0 < best_d2) { best_d2 = d0; best_seed = s0; }
                             }
-                            ox = ox + 1;
                         }
-                        oy = oy + 1;
+                        var s1 = seeds[row_up];
+                        if (s1 >= 0) {
+                            var dx1 = s1 % w - qx;
+                            var dy1 = ((s1 / w) as int) - py;
+                            var d1 = dx1 * dx1 + dy1 * dy1;
+                            if (d1 < best_d2) { best_d2 = d1; best_seed = s1; }
+                        }
+                        if (qx + 1 < w) {
+                            var s2 = seeds[row_up + 1];
+                            if (s2 >= 0) {
+                                var dx2 = s2 % w - qx;
+                                var dy2 = ((s2 / w) as int) - py;
+                                var dist2 = dx2 * dx2 + dy2 * dy2;
+                                if (dist2 < best_d2) { best_d2 = dist2; best_seed = s2; }
+                            }
+                        }
                     }
-                    qx = qx + 1;
+                    if (qx > 0) {
+                        var s3 = seeds[idx - 1];
+                        if (s3 >= 0) {
+                            var dx3 = s3 % w - qx;
+                            var dy3 = ((s3 / w) as int) - py;
+                            var d3 = dx3 * dx3 + dy3 * dy3;
+                            if (d3 < best_d2) { best_d2 = d3; best_seed = s3; }
+                        }
+                    }
+                    if (best_seed != cur) { seeds[idx] = best_seed; }
                 }
-                py = py + 1;
+                qx = qx + 1;
             }
-            step = step / 2;
+            py = py + 1;
+        }
+
+        // Backward pass: (1,0), (-1,1), (0,1), (1,1)
+        py = h - 1;
+        while (py >= 0) {
+            var qx = w - 1;
+            while (qx >= 0) {
+                var idx = py * w + qx;
+                var cur = seeds[idx];
+                if (cur != idx) {
+                    var best_d2 = 999999999;
+                    var best_seed = cur;
+                    if (cur >= 0) {
+                        var cdx = cur % w - qx;
+                        var cdy = ((cur / w) as int) - py;
+                        best_d2 = cdx * cdx + cdy * cdy;
+                    }
+                    if (qx + 1 < w) {
+                        var s0 = seeds[idx + 1];
+                        if (s0 >= 0) {
+                            var dx0 = s0 % w - qx;
+                            var dy0 = ((s0 / w) as int) - py;
+                            var d0 = dx0 * dx0 + dy0 * dy0;
+                            if (d0 < best_d2) { best_d2 = d0; best_seed = s0; }
+                        }
+                    }
+                    if (py + 1 < h) {
+                        var row_dn = idx + w;
+                        if (qx > 0) {
+                            var s1 = seeds[row_dn - 1];
+                            if (s1 >= 0) {
+                                var dx1 = s1 % w - qx;
+                                var dy1 = ((s1 / w) as int) - py;
+                                var d1 = dx1 * dx1 + dy1 * dy1;
+                                if (d1 < best_d2) { best_d2 = d1; best_seed = s1; }
+                            }
+                        }
+                        var s2 = seeds[row_dn];
+                        if (s2 >= 0) {
+                            var dx2 = s2 % w - qx;
+                            var dy2 = ((s2 / w) as int) - py;
+                            var dist2 = dx2 * dx2 + dy2 * dy2;
+                            if (dist2 < best_d2) { best_d2 = dist2; best_seed = s2; }
+                        }
+                        if (qx + 1 < w) {
+                            var s3 = seeds[row_dn + 1];
+                            if (s3 >= 0) {
+                                var dx3 = s3 % w - qx;
+                                var dy3 = ((s3 / w) as int) - py;
+                                var d3 = dx3 * dx3 + dy3 * dy3;
+                                if (d3 < best_d2) { best_d2 = d3; best_seed = s3; }
+                            }
+                        }
+                    }
+                    if (best_seed != cur) { seeds[idx] = best_seed; }
+                }
+                qx = qx - 1;
+            }
+            py = py - 1;
         }
 
         py = 0;
@@ -446,7 +506,7 @@ fn _emit_sdf(cov: rast.GlyphBitmap, w: int, h: int, cw: int, ch: int, total: int
                 var dist = 0.0;
                 if (seed >= 0) {
                     var sdx = seed % w - ex;
-                    var sdy = seed / w - py;
+                    var sdy = ((seed / w) as int) - py;
                     dist = math.sqrt_approx((sdx * sdx + sdy * sdy) as float);
                 }
                 var sdfv = 0.0;

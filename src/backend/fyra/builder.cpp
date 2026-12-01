@@ -3637,7 +3637,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // heap object in a region that exits before it is consumed.
                 // For those, load_reg materializes first and the move runs
                 // on the real heap word, preserving boxed-ABI semantics.
-                if (vt_safe.count(inst.a) && vt_safe.at(inst.a)) break;
+                if (vt_safe.count(inst.a) && vt_safe.at(inst.a)) {
+                    auto vit = vtuples.find(inst.a);
+                    if (vit != vtuples.end()) {
+                        for (const auto& e : vit->second) {
+                            if (e.has && (e.domain == VDOM_PTR || e.domain == VDOM_TAGGED)) {
+                                ir::Value* ev = velem_value(e);
+                                if (ev->getType() != context_->getIntegerType(64)) {
+                                    ev = builder_->createCast(ev, context_->getIntegerType(64));
+                                }
+                                if (e.domain == VDOM_PTR) {
+                                    ev = builder_->createExternCall("lymar_aot_tag_pointer", {ev}, context_->getIntegerType(64));
+                                }
+                                builder_->createExternCall("lymar_aot_region_move", {ev,
+                                    context_->getConstantInt(context_->getIntegerType(64), inst.imm), get_caller_region()}, nullptr);
+                            }
+                        }
+                    }
+                    break;
+                }
                 // Escape analysis: region_move only promotes heap words
                 // (is_heap_word gate in the runtime). A register whose slot
                 // holds a raw scalar — unboxed int/float/bool — can never be
@@ -3745,7 +3763,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // copying it verbatim would leak the SMI/tag bits into
                     // int/float consumers (and double-tag on re-entry).
                     mov_value = untag_word(mov_value, inst.dst, inst.type_a);
-                    if (inst.result_type != LIR::Type::Void) destination_type = inst.result_type;
+                    if (mov_value && mov_value->getType()->isFloatingPoint()) {
+                        destination_type = LIR::Type::F64;
+                    } else if (inst.result_type != LIR::Type::Void && inst.result_type != LIR::Type::Ptr) {
+                        destination_type = inst.result_type;
+                    } else if (dst_lang_it != lir_func.register_language_types.end() && dst_lang_it->second) {
+                        auto dtag = dst_lang_it->second->tag;
+                        if (dtag == ::TypeTag::Bool) destination_type = LIR::Type::Bool;
+                        else if (dtag == ::TypeTag::Float32 || dtag == ::TypeTag::Float64) destination_type = LIR::Type::F64;
+                        else if (s_declared_scalar(lir_func, inst.dst)) destination_type = LIR::Type::I64;
+                    }
                 }
                 // A move copies the value and its dynamic kind. In particular,
                 // a missing typed-container lookup remains nil through aliases.
@@ -6596,7 +6623,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             if (scalar_dom) st->setName("scalar_store_sret");
                         }
                     }
-                    if (have_vt) { vtuples.erase(inst.a); vframes.erase(inst.a); }
+                    // Do not erase vtuples[inst.a]/vframes[inst.a] here: a
+                    // function with multiple Ret sites returning the same
+                    // virtual record/tuple visits subsequent Rets linearly.
                     builder_->createRet(context_->getConstantInt(i64ty, 0));
                     terminated = true;
                     break;

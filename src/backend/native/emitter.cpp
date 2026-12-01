@@ -540,7 +540,7 @@ struct Emitter {
         // A virtual scalar has no allocation graph to promote. Boxing it
         // solely for promotion would allocate an unused object in the parent
         // region. Keep target validation, passing nil for the absent graph.
-        out << "V argv[]={" << raw(inst.a) << ".value?" << a << ":2ULL," << integer(inst.imm) << "};";
+        out << "V argv[]={" << raw(inst.a) << ".value?" << raw(inst.a) << ".value:2ULL," << integer(inst.imm) << "};";
         out << helper(Helper::Builtin, "2ULL", "2ULL", "2ULL", "\"_builtin_region_move\"", "argv", 2) << ";";
         break;
       case Op::FrameCallDeinit:
