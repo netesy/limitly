@@ -13,6 +13,7 @@ import std.events as events;
 import std.color as color;
 import std.ui.theme as uitheme;
 import std.text.controller as text_ctrl;
+import std.text.cursor as text_cursor;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
 
@@ -30,18 +31,26 @@ frame TextInput {
     pub var placeholder: str;
     pub var bg: color.Color;
     pub var fg: color.Color;
+    pub var text2: color.Color;
+    pub var border: color.Color;
+    pub var accent: color.Color;
     pub var font_scale: float;
     pub var pad_x: float;
     pub var pad_y: float;
     pub var focused: int;
+    pub var _display_hint: str;
 
     pub init(initial: str = "", hint: str = "") {
         val pal = uitheme.palette();
         self.ctrl = text_ctrl.EditorController(initial);
         self.text_sig = state.signal_str(initial);
         self.placeholder = hint;
+        self._display_hint = textshape.prepare_display(hint);
         self.bg = pal.surface;
-        self.fg = pal.on_accent;
+        self.fg = pal.text_primary;
+        self.text2 = pal.text_muted;
+        self.border = pal.border;
+        self.accent = pal.accent;
         self.font_scale = 1.0;
         self.pad_x = 6.0;
         self.pad_y = 4.0;
@@ -53,7 +62,10 @@ frame TextInput {
     pub fn on_theme_changed(): nil {
         val p = uitheme.palette();
         self.bg = p.surface;
-        self.fg = p.on_accent;
+        self.fg = p.text_primary;
+        self.text2 = p.text_muted;
+        self.border = p.border;
+        self.accent = p.accent;
         tree.request_repaint();
     }
     pub fn on_overlay_dismiss(): nil { }
@@ -141,20 +153,38 @@ frame TextInput {
 
     pub fn paint(): nil {
         self.reconcile();
-        dl.dl_emit_rect(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-            self.bg.r, self.bg.g, self.bg.b, self.bg.a);
+        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+            4.0, self.bg.r, self.bg.g, self.bg.b, self.bg.a);
         var txt = self.ctrl.get_text();
-        if (self.focused == 0 and len(txt) == 0 and len(self.placeholder) > 0) {
-            dl.dl_emit_text(dl.paint_ctx.dl, self.placeholder, self.rect.x + self.pad_x, self.rect.y + self.pad_y,
-                0.5, 0.55, 0.6, 0.6, self.font_scale);
+        if (len(txt) == 0 and len(self._display_hint) > 0) {
+            dl.dl_emit_text(dl.paint_ctx.dl, self._display_hint,
+                self.rect.x + self.pad_x, self.rect.y + self.pad_y,
+                self.text2.r, self.text2.g, self.text2.b, self.text2.a, self.font_scale);
         } else {
-            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(txt), self.rect.x + self.pad_x, self.rect.y + self.pad_y,
+            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(txt),
+                self.rect.x + self.pad_x, self.rect.y + self.pad_y,
                 self.fg.r, self.fg.g, self.fg.b, self.fg.a, self.font_scale);
         }
         if (self.focused != 0) {
-            // Focus ring: 1px border in accent color.
+            // Focus ring: 1.5px border in accent color + caret indicator.
             dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-                2.0, 1.0, 1.0, 0.4, 0.6, 1.0, 0.9);
+                4.0, 1.5, self.accent.r, self.accent.g, self.accent.b, 0.95);
+            var caret_x: float = self.rect.x + self.pad_x;
+            if (len(txt) > 0) {
+                var col = self.ctrl.cursor.col;
+                if (col >= len(txt)) {
+                    caret_x = caret_x + tm.text_width(textshape.prepare_display(txt), self.font_scale);
+                } elif (col > 0) {
+                    var prefix = _builtin_substring(txt, 0, col);
+                    caret_x = caret_x + tm.text_width(textshape.prepare_display(prefix), self.font_scale);
+                }
+            }
+            var lh: float = tm.line_height(self.font_scale);
+            dl.dl_emit_rect(dl.paint_ctx.dl, caret_x, self.rect.y + self.pad_y, 1.5, lh,
+                self.fg.r, self.fg.g, self.fg.b, self.fg.a);
+        } else {
+            dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+                4.0, 1.0, self.border.r, self.border.g, self.border.b, 0.8);
         }
     }
 }

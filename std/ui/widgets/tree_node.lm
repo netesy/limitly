@@ -141,17 +141,26 @@ frame TreeNode {
     }
 
     pub fn paint(): nil {
-        // Disclosure marker + label on the header row.
-        var marker = ">";
-        if (self.open_now() != 0) { marker = "v"; }
-        if (len(self.children) == 0) { marker = " "; }
-        dl.dl_emit_text(dl.paint_ctx.dl, marker,
-            self.rect.x, self.rect.y + (self.row_h - tm.line_height(self.font_scale)) / 2.0,
-            self.text2.r, self.text2.g, self.text2.b, 1.0, self.font_scale);
+        // Disclosure chevron (or subtle leaf dot) + label on the header row.
+        var cy: float = self.rect.y + self.row_h * 0.5;
+        if (len(self.children) > 0) {
+            var dir: int = 2;
+            if (self.open_now() != 0) { dir = 0; }
+            dl.dl_emit_chevron(dl.paint_ctx.dl, self.rect.x + 8.0, cy, 8.0, dir,
+                self.text2.r, self.text2.g, self.text2.b, 1.0);
+        } else {
+            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x + 6.0, cy - 2.0, 4.0, 4.0,
+                2.0, self.text2.r, self.text2.g, self.text2.b, 0.45);
+        }
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.label),
-            self.rect.x + 16.0, self.rect.y + (self.row_h - tm.line_height(self.font_scale)) / 2.0,
+            self.rect.x + 18.0, self.rect.y + (self.row_h - tm.line_height(self.font_scale)) / 2.0,
             self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
-        if (self.open_now() != 0) {
+        if (self.open_now() != 0 and len(self.children) > 0) {
+            if (self._cur > self.row_h + 4.0) {
+                dl.dl_emit_rect(dl.paint_ctx.dl, self.rect.x + 8.0, self.rect.y + self.row_h,
+                    1.0, self._cur - self.row_h - 4.0,
+                    self.text2.r, self.text2.g, self.text2.b, 0.25);
+            }
             var i = 0;
             while (i < len(self.children)) {
                 self.children[i].paint();

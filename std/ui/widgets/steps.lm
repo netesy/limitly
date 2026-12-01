@@ -26,6 +26,7 @@ frame Steps {
     pub var active_sig: state.IntSignal?;
     pub var is_vertical: bool;
     pub var surface: color.Color;
+    pub var border: color.Color;
     pub var accent: color.Color;
     pub var text: color.Color;
     pub var font_scale: float;
@@ -38,6 +39,7 @@ frame Steps {
         self.active_sig = nil;
         self.is_vertical = vertical;
         self.surface = pal.surface;
+        self.border = pal.border;
         self.accent = pal.accent;
         self.text = pal.text_primary;
         self.font_scale = 0.9;
@@ -49,6 +51,7 @@ frame Steps {
     pub fn on_theme_changed(): nil {
         val p = uitheme.palette();
         self.surface = p.surface;
+        self.border = p.border;
         self.accent = p.accent;
         self.text = p.text_primary;
         tree.request_repaint();
@@ -81,6 +84,8 @@ frame Steps {
     pub fn paint(): nil {
         var cur = self.current_step();
         var sx = self.rect.x + 0.0;
+        var lh: float = tm.line_height(self.font_scale);
+        var ty: float = self.rect.y + (22.0 - lh) * 0.5;
         var i = 0;
         while (i < len(self.step_titles)) {
             var active: bool = (i <= cur);
@@ -94,11 +99,31 @@ frame Steps {
             }
             dl.dl_emit_rect_rounded(dl.paint_ctx.dl, sx, self.rect.y, 22.0, 22.0,
                 11.0, cr, cg, cb, 1.0);
-            dl.dl_emit_text(dl.paint_ctx.dl, "{i + 1}",
-                sx + 7.0, self.rect.y + 5.0, 1.0, 1.0, 1.0, 1.0, self.font_scale);
-            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.step_titles[i]),
-                sx + 28.0, self.rect.y + 5.0,
+            val num_str = "{i + 1}";
+            var nw: float = tm.text_width(num_str, self.font_scale);
+            dl.dl_emit_text(dl.paint_ctx.dl, num_str,
+                sx + (22.0 - nw) * 0.5, ty, 1.0, 1.0, 1.0, 1.0, self.font_scale);
+            val title_disp = textshape.prepare_display(self.step_titles[i]);
+            dl.dl_emit_text(dl.paint_ctx.dl, title_disp,
+                sx + 28.0, ty,
                 self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
+            if (i + 1 < len(self.step_titles)) {
+                var tw: float = tm.text_width(title_disp, self.font_scale);
+                var lx0: float = sx + 28.0 + tw + 8.0;
+                var lx1: float = sx + self.step_w - 6.0;
+                if (lx1 > lx0 + 2.0) {
+                    var lr: float = self.border.r;
+                    var lg: float = self.border.g;
+                    var lb: float = self.border.b;
+                    if (i < cur) {
+                        lr = self.accent.r;
+                        lg = self.accent.g;
+                        lb = self.accent.b;
+                    }
+                    dl.dl_emit_rect(dl.paint_ctx.dl, lx0, self.rect.y + 10.0,
+                        lx1 - lx0, 2.0, lr, lg, lb, 1.0);
+                }
+            }
             sx = sx + self.step_w;
             i = i + 1;
         }

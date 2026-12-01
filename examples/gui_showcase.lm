@@ -347,14 +347,24 @@ fn build_gallery_page(): ui.Flow {
     ]);
     g.add(tbl);
     g.add(ui.diff("old line\nshared\nremoved", "old line\nshared\nadded"));
-    g.add(ui.image(""));
+    g.add(ui.image("tests/ffi/direct_out.png"));
 
     // Structural widgets
     g.add(gallery_section("Structure: card / form_field / accordion / tree_node / timeline / tabs"));
     var fcard = ui.card("Form Field Card", nil);
     var fbody = ui.column(6.0);
     fbody.add(ui.form_field("Display Name", ui.text_input("", "Enter name"), "Shown publicly", ""));
-    fbody.add(ui.form_field("Email", ui.text_input("", "you@example.com"), "", "Invalid email"));
+    val email_inp = ui.text_input("", "you@example.com");
+    val email_field = ui.form_field("Email", email_inp, "Enter a valid email address", "");
+    email_field.set_validator(fn(v: str): str {
+        if (len(v) == 0) { return ""; }
+        if (not contains(v, "@") or not contains(v, ".")) { return "Invalid email"; }
+        return "";
+    });
+    email_inp.text_sig.subscribe(fn(v: str): nil {
+        email_field.validate(v);
+    });
+    fbody.add(email_field);
     fcard.set_child(fbody);
     g.add(fcard);
 

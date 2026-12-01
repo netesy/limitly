@@ -52,6 +52,9 @@ pub fn replay(draw_list: dl.DrawList): nil {
             dl.DrawCmdKind.ClipPop => {
                 gg.pop_clip();
             },
+            dl.DrawCmdKind.Image => {
+                gg.draw_texture_rect(cmd.tex_id, cmd.x, cmd.y, cmd.w, cmd.h, cmd.a);
+            },
             _ => { }
         }
     }

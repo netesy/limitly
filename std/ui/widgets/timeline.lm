@@ -23,6 +23,7 @@ frame Timeline {
     pub var children: [comp.Component];
     pub var spacing: float;
     pub var accent: color.Color;
+    pub var border: color.Color;
     // Scratch fields — AOT clobbers float locals across trait calls.
     pub var _cur: float = 0.0;
     pub var _cw: float = 0.0;
@@ -33,6 +34,7 @@ frame Timeline {
         self.children = [];
         self.spacing = 8.0;
         self.accent = pal.accent;
+        self.border = pal.border;
         self.id = comp.next_widget_id();
     }
 
@@ -44,6 +46,7 @@ frame Timeline {
     pub fn on_theme_changed(): nil {
         val p = uitheme.palette();
         self.accent = p.accent;
+        self.border = p.border;
         tree.request_repaint();
     }
     pub fn on_overlay_dismiss(): nil { }
@@ -99,12 +102,32 @@ frame Timeline {
         }
     }
 
+    fn dot_y(r: comp.Rect): float {
+        var row_h: float = r.h;
+        if (row_h > 28.0) { row_h = 28.0; }
+        var off: float = (row_h - 10.0) * 0.5;
+        if (off < 2.0) { off = 2.0; }
+        return r.y + off;
+    }
+
     pub fn paint(): nil {
         var i = 0;
-        while (i < len(self.children)) {
+        var n = len(self.children);
+        while (i < n) {
             val c = self.children[i];
             val r = c.bounds();
-            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, r.x - 18.0, r.y + 4.0, 10.0, 10.0,
+            var dy: float = self.dot_y(r);
+            if (i + 1 < n) {
+                val nr = self.children[i + 1].bounds();
+                var ndy: float = self.dot_y(nr);
+                var ly0: float = dy + 10.0;
+                var ly1: float = ndy;
+                if (ly1 > ly0) {
+                    dl.dl_emit_rect(dl.paint_ctx.dl, r.x - 14.0, ly0, 2.0, ly1 - ly0,
+                        self.border.r, self.border.g, self.border.b, 1.0);
+                }
+            }
+            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, r.x - 18.0, dy, 10.0, 10.0,
                 5.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
             c.paint();
             i = i + 1;

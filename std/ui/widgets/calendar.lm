@@ -67,6 +67,8 @@ fn day_of_week(y: int, m: int, d: int): int {
 frame Calendar {
     embed Placed;
     pub var selected_date: str;
+    pub var selected_year: int;
+    pub var selected_month: int;
     pub var selected_day: int;
     pub var year: int;
     pub var month: int;
@@ -83,6 +85,11 @@ frame Calendar {
     pub var _grid_x: float = 0.0;
     pub var _grid_y: float = 0.0;
     pub var _head_h: float = 0.0;
+    pub var _card_h: float = 0.0;
+    // Hover state: day 1..31 (-1 none), nav 1..6 (0 none), popup row (0..11, -1 none).
+    pub var _hover_day: int = -1;
+    pub var _hover_nav: int = 0;
+    pub var _hover_pop_row: int = -1;
     // Header dropdowns: 0 = closed, 1 = month list, 2 = year list.
     pub var _popup: int = 0;
     pub var _pop_x: float = 0.0;
@@ -100,6 +107,8 @@ frame Calendar {
     pub init(date_str: str = "2025-01-01", on_pick: (fn(str): nil)? = nil) {
         val pal = uitheme.palette();
         self.selected_date = date_str;
+        self.selected_year = 2025;
+        self.selected_month = 1;
         self.selected_day = 1;
         self.year = 2025;
         self.month = 1;
@@ -115,6 +124,10 @@ frame Calendar {
         self._grid_x = 0.0;
         self._grid_y = 0.0;
         self._head_h = 0.0;
+        self._card_h = 0.0;
+        self._hover_day = -1;
+        self._hover_nav = 0;
+        self._hover_pop_row = -1;
         self._popup = 0;
         self._pop_x = 0.0;
         self._pop_y = 0.0;
@@ -141,6 +154,8 @@ frame Calendar {
         var dim = days_in_month(self.year, self.month);
         if (self.selected_day < 1) { self.selected_day = 1; }
         if (self.selected_day > dim) { self.selected_day = dim; }
+        self.selected_year = self.year;
+        self.selected_month = self.month;
     }
 
     pub fn set_date(ds: str): nil {
@@ -210,10 +225,10 @@ frame Calendar {
         var cell: float = (w - 24.0) / 7.0;
         if (cell > 38.0) { cell = 38.0; }
         if (cell < 18.0) { cell = 18.0; }
-        var rows = self.grid_rows();
         var head_h: float = tm.line_height(self.font_scale) + 14.0;
+        // Reserve 6 rows so switching to a 6-row month never clips the bottom.
         var h: float = head_h + tm.line_height(self.font_scale) + 10.0
-            + (rows as float) * cell + 12.0;
+            + 6.0 * cell + 16.0;
         if (h < min_h) { h = min_h; }
         if (h > max_h) { h = max_h; }
         return comp.Size(w=w, h=h);
@@ -224,6 +239,7 @@ frame Calendar {
         self.rect.y = y;
         self.rect.w = w;
         self.rect.h = h;
+        self._card_h = h;
         // While a dropdown is open the bounds must cover the popup so the
         // parent forwards its events to us (same trick as Select).
         if (self._popup != 0) {
@@ -252,19 +268,20 @@ frame Calendar {
         tree.request_repaint();
     }
 
-    // Title word geometry: "June 2025" centered; month and year get
+    // Title word geometry: "[June v]  [2025 v]" centered; month and year get
     // separate hit zones for their dropdowns.
     fn title_metrics(): nil {
         val mname = MONTH_NAMES[self.month - 1];
         val ystr = "{self.year}";
         self._month_w = tm.text_width(textshape.prepare_display(mname), self.font_scale);
         self._year_w = tm.text_width(textshape.prepare_display(ystr), self.font_scale);
-        var tw = self._month_w + 6.0 + self._year_w;
+        var tw = self._month_w + 18.0 + 10.0 + self._year_w + 18.0;
         self._title_x = self.rect.x + (self.rect.w - tw) / 2.0;
     }
 
     fn set_popup(v: int): nil {
         if (v == self._popup) { return; }
+        self._hover_pop_row = -1;
         if (v != 0 and self._popup == 0) {
             tree.push_overlay(self);
             if (v == 2) {
@@ -278,26 +295,26 @@ frame Calendar {
         tree.request_repaint();
     }
 
-    // Popup geometry: month list (12 rows) or year list (page arrows +
-    // 10 rows). Positioned under the header, clamped inside the widget.
+    // Popup geometry: 3x4 month grid or 2x5 year grid with page arrows.
+    // Positioned under the header, clamped inside the widget.
     fn popup_layout(): nil {
-        self._item_h = tm.line_height(self.font_scale) + 6.0;
+        self._item_h = tm.line_height(self.font_scale) + 10.0;
         if (self._popup == 1) {
-            self._pop_w = 96.0;
-            self._pop_h = 12.0 * self._item_h + 8.0;
+            self._pop_w = 198.0;
+            self._pop_h = 4.0 * self._item_h + 12.0;
         } else {
-            self._pop_w = 84.0;
-            self._pop_h = 8.0 + 18.0 + 10.0 * self._item_h + 4.0;
+            self._pop_w = 148.0;
+            self._pop_h = 8.0 + 20.0 + 5.0 * self._item_h + 8.0;
         }
         // Anchor under the title word that opened it.
-        var anchor: float = self._title_x + self._month_w / 2.0;
-        if (self._popup == 2) { anchor = self._title_x + self._month_w + 6.0 + self._year_w / 2.0; }
+        var anchor: float = self._title_x + self._month_w / 2.0 + 6.0;
+        if (self._popup == 2) { anchor = self._title_x + self._month_w + 28.0 + self._year_w / 2.0 + 6.0; }
         self._pop_x = anchor - self._pop_w / 2.0;
-        if (self._pop_x < self.rect.x + 4.0) { self._pop_x = self.rect.x + 4.0; }
-        if (self._pop_x + self._pop_w > self.rect.x + self.rect.w - 4.0) {
-            self._pop_x = self.rect.x + self.rect.w - 4.0 - self._pop_w;
+        if (self._pop_x < self.rect.x + 6.0) { self._pop_x = self.rect.x + 6.0; }
+        if (self._pop_x + self._pop_w > self.rect.x + self.rect.w - 6.0) {
+            self._pop_x = self.rect.x + self.rect.w - 6.0 - self._pop_w;
         }
-        self._pop_y = self.rect.y + self._head_h + tm.line_height(self.font_scale) + 12.0;
+        self._pop_y = self.rect.y + self._head_h + 4.0;
     }
 
     fn in_popup(fx: float, fy: float): bool {
@@ -306,6 +323,8 @@ frame Calendar {
     }
 
     fn pick_day(d: int): nil {
+        self.selected_year = self.year;
+        self.selected_month = self.month;
         self.selected_day = d;
         self.selected_date = "{self.year}-{pad2(self.month)}-{pad2(d)}";
         if (self.on_select != nil) {
@@ -315,52 +334,67 @@ frame Calendar {
     }
 
     pub fn paint(): nil {
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+        var card_h: float = self._card_h;
+        if (card_h <= 0.0) { card_h = self.rect.h; }
+        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, card_h,
             6.0, self.surface.r, self.surface.g, self.surface.b, self.surface.a);
-        dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+        dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, card_h,
             6.0, 1.0, self.border.r, self.border.g, self.border.b, 1.0);
         self.layout_grid();
 
-        // Header: "<< <  Month Year  > >>" — << / >> step the year,
-        // < / > step the month. Month/year words open dropdowns.
+        // Header: "[Month v]  [Year v]" dropdown triggers centered.
+        var lh = tm.line_height(self.font_scale);
         var hy = self.rect.y + 8.0;
+        var cy_head = hy + lh * 0.5 + 1.0;
         self.title_metrics();
-        dl.dl_emit_text(dl.paint_ctx.dl, "<<",
-            self.rect.x + 6.0, hy,
-            self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale * 0.85);
-        dl.dl_emit_text(dl.paint_ctx.dl, "<",
-            self.rect.x + 26.0, hy,
-            self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale);
-        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(MONTH_NAMES[self.month - 1]),
-            self._title_x, hy,
-            self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
-        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display("{self.year}"),
-            self._title_x + self._month_w + 6.0, hy,
-            self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
-        dl.dl_emit_text(dl.paint_ctx.dl, ">",
-            self.rect.x + self.rect.w - 38.0, hy,
-            self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale);
-        dl.dl_emit_text(dl.paint_ctx.dl, ">>",
-            self.rect.x + self.rect.w - 20.0, hy,
-            self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale * 0.85);
 
-        // Weekday header.
+        var m_fg = self.text;
+        if (self._hover_nav == 5 or self._popup == 1) {
+            m_fg = self.accent;
+            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self._title_x - 6.0, hy - 3.0, self._month_w + 22.0, lh + 6.0,
+                4.0, self.border.r, self.border.g, self.border.b, 0.35);
+        }
+        dl.dl_emit_text(dl.paint_ctx.dl, MONTH_NAMES[self.month - 1],
+            self._title_x, hy,
+            m_fg.r, m_fg.g, m_fg.b, 1.0, self.font_scale);
+        dl.dl_emit_chevron(dl.paint_ctx.dl, self._title_x + self._month_w + 8.0, cy_head, 5.0, 0,
+            m_fg.r, m_fg.g, m_fg.b, 0.9);
+
+        var y_x = self._title_x + self._month_w + 28.0;
+        var y_fg = self.text;
+        if (self._hover_nav == 6 or self._popup == 2) {
+            y_fg = self.accent;
+            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, y_x - 6.0, hy - 3.0, self._year_w + 22.0, lh + 6.0,
+                4.0, self.border.r, self.border.g, self.border.b, 0.35);
+        }
+        dl.dl_emit_text(dl.paint_ctx.dl, "{self.year}",
+            y_x, hy,
+            y_fg.r, y_fg.g, y_fg.b, 1.0, self.font_scale);
+        dl.dl_emit_chevron(dl.paint_ctx.dl, y_x + self._year_w + 8.0, cy_head, 5.0, 0,
+            y_fg.r, y_fg.g, y_fg.b, 0.9);
+
+        // Weekday header (centered in each column).
         var wy = self.rect.y + self._head_h;
         var wi = 0;
+        var wk_scale = self.font_scale * 0.85;
         while (wi < 7) {
-            dl.dl_emit_text(dl.paint_ctx.dl, WEEKDAY_NAMES[wi],
-                self._grid_x + (wi as float) * self._cell + 4.0, wy,
-                self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale * 0.85);
+            var wk = WEEKDAY_NAMES[wi];
+            var ww = tm.text_width(wk, wk_scale);
+            dl.dl_emit_text(dl.paint_ctx.dl, wk,
+                self._grid_x + (wi as float) * self._cell + (self._cell - ww) * 0.5, wy,
+                self.muted.r, self.muted.g, self.muted.b, 1.0, wk_scale);
             wi = wi + 1;
         }
 
         // Day grid: cell k maps to day_num = k - first_weekday + 1.
-        // Only grid_rows() rows are drawn; the rest is clipped anyway.
         var dim = days_in_month(self.year, self.month);
         var first = day_of_week(self.year, self.month, 1);
         var cell = self._cell;
         var nrows = self.grid_rows();
-        dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h);
+        var day_scale = self.font_scale * 0.9;
+        var day_lh = tm.line_height(day_scale);
+        var sel_this_month = (self.year == self.selected_year and self.month == self.selected_month);
+        dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, card_h);
         var row = 0;
         while (row < nrows) {
             var col = 0;
@@ -370,18 +404,21 @@ frame Calendar {
                 if (day_num >= 1 and day_num <= dim) {
                     var cx = self._grid_x + (col as float) * cell;
                     var cy = self._grid_y + (row as float) * cell;
-                    var is_sel = (day_num == self.selected_day);
+                    var is_sel = (sel_this_month and day_num == self.selected_day);
                     if (is_sel) {
                         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cx + 2.0, cy + 2.0, cell - 4.0, cell - 4.0,
-                            4.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
+                            5.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
+                    } elif (day_num == self._hover_day) {
+                        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cx + 2.0, cy + 2.0, cell - 4.0, cell - 4.0,
+                            5.0, self.border.r, self.border.g, self.border.b, 0.45);
                     }
                     var ds = day_num as str;
-                    var dw = tm.text_width(ds, self.font_scale * 0.9);
+                    var dw = tm.text_width(ds, day_scale);
                     var fg = self.text;
                     if (is_sel) { fg = self.on_accent; }
                     dl.dl_emit_text(dl.paint_ctx.dl, ds,
-                        cx + (cell - dw) / 2.0, cy + (cell - tm.line_height(self.font_scale * 0.9)) / 2.0,
-                        fg.r, fg.g, fg.b, 1.0, self.font_scale * 0.9);
+                        cx + (cell - dw) * 0.5, cy + (cell - day_lh) * 0.5,
+                        fg.r, fg.g, fg.b, 1.0, day_scale);
                 }
                 col = col + 1;
             }
@@ -406,52 +443,69 @@ frame Calendar {
             dl.dl_emit_rect_border(dl.paint_ctx.dl, px, py, pw, ph,
                 5.0, 1.0, self.border.r, self.border.g, self.border.b, 1.0);
 
-            var iy = 0.0;
-            var ixc: float = px + 12.0;
+            var txt_off: float = (self._item_h - lh) * 0.5;
             if (self._popup == 1) {
-                // 12 month rows.
-                var row_y = py + 4.0;
-                while (iy < 12.0) {
-                    var mi = iy as int;
-                    if (mi + 1 == self.month) {
-                        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, px + 3.0, row_y, pw - 6.0, self._item_h - 2.0,
-                            3.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
-                        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(SHORT_MONTHS[mi]),
-                            ixc, row_y + 2.0,
+                // 3x4 month grid.
+                var col_w: float = (pw - 12.0) / 3.0;
+                var iy = 0;
+                while (iy < 12) {
+                    var mr = iy / 3;
+                    var mc = iy % 3;
+                    var cell_x = px + 6.0 + (mc as float) * col_w;
+                    var cell_y = py + 6.0 + (mr as float) * self._item_h;
+                    val m_lbl = SHORT_MONTHS[iy];
+                    val m_tw = tm.text_width(m_lbl, self.font_scale);
+                    var tx = cell_x + (col_w - m_tw) * 0.5;
+                    if (iy + 1 == self.month) {
+                        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cell_x + 2.0, cell_y + 2.0, col_w - 4.0, self._item_h - 4.0,
+                            4.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
+                        dl.dl_emit_text(dl.paint_ctx.dl, m_lbl,
+                            tx, cell_y + txt_off,
                             self.on_accent.r, self.on_accent.g, self.on_accent.b, 1.0, self.font_scale);
                     } else {
-                        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(SHORT_MONTHS[mi]),
-                            ixc, row_y + 2.0,
+                        if (iy == self._hover_pop_row) {
+                            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cell_x + 2.0, cell_y + 2.0, col_w - 4.0, self._item_h - 4.0,
+                                4.0, self.border.r, self.border.g, self.border.b, 0.45);
+                        }
+                        dl.dl_emit_text(dl.paint_ctx.dl, m_lbl,
+                            tx, cell_y + txt_off,
                             self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
                     }
-                    row_y = row_y + self._item_h;
-                    iy = iy + 1.0;
+                    iy = iy + 1;
                 }
             } else {
-                // Year list: "<"/">" page arrows over a 10-year window.
+                // Year list: vector "<"/">" page chevrons over a 2x5 year grid.
                 var ay = py + 4.0;
-                dl.dl_emit_text(dl.paint_ctx.dl, "<",
-                    px + 10.0, ay,
-                    self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale);
-                dl.dl_emit_text(dl.paint_ctx.dl, ">",
-                    px + pw - 22.0, ay,
-                    self.muted.r, self.muted.g, self.muted.b, 1.0, self.font_scale);
-                var row_y = ay + 18.0;
+                dl.dl_emit_chevron(dl.paint_ctx.dl, px + 18.0, ay + 10.0, 6.5, 3,
+                    self.muted.r, self.muted.g, self.muted.b, 1.0);
+                dl.dl_emit_chevron(dl.paint_ctx.dl, px + pw - 18.0, ay + 10.0, 6.5, 2,
+                    self.muted.r, self.muted.g, self.muted.b, 1.0);
+                var col_w: float = (pw - 12.0) / 2.0;
                 var yi = 0;
                 while (yi < 10) {
+                    var yr = yi / 2;
+                    var yc = yi % 2;
+                    var cell_x = px + 6.0 + (yc as float) * col_w;
+                    var cell_y = ay + 20.0 + (yr as float) * self._item_h;
                     var yy = self._year_base + yi;
+                    val y_lbl = "{yy}";
+                    val y_tw = tm.text_width(y_lbl, self.font_scale);
+                    var tx = cell_x + (col_w - y_tw) * 0.5;
                     if (yy == self.year) {
-                        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, px + 3.0, row_y, pw - 6.0, self._item_h - 2.0,
-                            3.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
-                        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display("{yy}"),
-                            ixc, row_y + 2.0,
+                        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cell_x + 2.0, cell_y + 2.0, col_w - 4.0, self._item_h - 4.0,
+                            4.0, self.accent.r, self.accent.g, self.accent.b, 1.0);
+                        dl.dl_emit_text(dl.paint_ctx.dl, y_lbl,
+                            tx, cell_y + txt_off,
                             self.on_accent.r, self.on_accent.g, self.on_accent.b, 1.0, self.font_scale);
                     } else {
-                        dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display("{yy}"),
-                            ixc, row_y + 2.0,
+                        if (yi == self._hover_pop_row) {
+                            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, cell_x + 2.0, cell_y + 2.0, col_w - 4.0, self._item_h - 4.0,
+                                4.0, self.border.r, self.border.g, self.border.b, 0.45);
+                        }
+                        dl.dl_emit_text(dl.paint_ctx.dl, y_lbl,
+                            tx, cell_y + txt_off,
                             self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
                     }
-                    row_y = row_y + self._item_h;
                     yi = yi + 1;
                 }
             }
@@ -466,6 +520,59 @@ frame Calendar {
         var head_y = self.rect.y + 4.0;
         var head_h = tm.line_height(self.font_scale) + 8.0;
 
+        if (t == events.EventType.MouseMove) {
+            var new_nav: int = 0;
+            var new_day: int = -1;
+            var new_pop: int = -1;
+            if (self._popup != 0) {
+                self.popup_layout();
+                if (self.in_popup(fx, fy)) {
+                    if (self._popup == 1) {
+                        var col_w = (self._pop_w - 12.0) / 3.0;
+                        var mc = ((fx - (self._pop_x + 6.0)) / col_w) as int;
+                        var mr = ((fy - (self._pop_y + 6.0)) / self._item_h) as int;
+                        if (mc >= 0 and mc < 3 and mr >= 0 and mr < 4) { new_pop = mr * 3 + mc; }
+                    } else {
+                        var ay_bot = self._pop_y + 4.0 + 20.0;
+                        if (fy >= ay_bot) {
+                            var col_w = (self._pop_w - 12.0) / 2.0;
+                            var yc = ((fx - (self._pop_x + 6.0)) / col_w) as int;
+                            var yr = ((fy - ay_bot) / self._item_h) as int;
+                            if (yc >= 0 and yc < 2 and yr >= 0 and yr < 5) { new_pop = yr * 2 + yc; }
+                        }
+                    }
+                }
+            } else {
+                if (fy >= head_y and fy < head_y + head_h) {
+                    self.title_metrics();
+                    var y_x = self._title_x + self._month_w + 28.0;
+                    if (fx >= self._title_x - 6.0 and fx < self._title_x + self._month_w + 16.0) { new_nav = 5; }
+                    elif (fx >= y_x - 6.0 and fx < y_x + self._year_w + 16.0) { new_nav = 6; }
+                } else {
+                    var cell = self._cell;
+                    var nrows = self.grid_rows();
+                    if (fy >= self._grid_y and fy < self._grid_y + (nrows as float) * cell
+                        and fx >= self._grid_x and fx < self._grid_x + 7.0 * cell) {
+                        var col = ((fx - self._grid_x) / cell) as int;
+                        var row = ((fy - self._grid_y) / cell) as int;
+                        if (row >= 0 and row < nrows) {
+                            var dim = days_in_month(self.year, self.month);
+                            var first = day_of_week(self.year, self.month, 1);
+                            var day_num = row * 7 + col - first + 1;
+                            if (day_num >= 1 and day_num <= dim) { new_day = day_num; }
+                        }
+                    }
+                }
+            }
+            if (new_nav != self._hover_nav or new_day != self._hover_day or new_pop != self._hover_pop_row) {
+                self._hover_nav = new_nav;
+                self._hover_day = new_day;
+                self._hover_pop_row = new_pop;
+                tree.request_repaint();
+            }
+            return uievent.EventResult.Ignored;
+        }
+
         if (t == events.EventType.MouseUp and key == 0) {
             var header_hit: bool = (fy >= head_y and fy < head_y + head_h);
 
@@ -474,16 +581,19 @@ frame Calendar {
                 self.popup_layout();
                 if (self.in_popup(fx, fy)) {
                     if (self._popup == 1) {
-                        var row = ((fy - (self._pop_y + 4.0)) / self._item_h) as int;
-                        if (row >= 0 and row < 12) {
-                            self.month = row + 1;
+                        var col_w = (self._pop_w - 12.0) / 3.0;
+                        var mc = ((fx - (self._pop_x + 6.0)) / col_w) as int;
+                        var mr = ((fy - (self._pop_y + 6.0)) / self._item_h) as int;
+                        if (mc >= 0 and mc < 3 and mr >= 0 and mr < 4) {
+                            var idx = mr * 3 + mc;
+                            self.month = idx + 1;
                             var dim = days_in_month(self.year, self.month);
                             if (self.selected_day > dim) { self.selected_day = dim; }
                             self.set_popup(0);
                             tree.request_repaint();
                         }
                     } else {
-                        var ay_bot = self._pop_y + 4.0 + 18.0;
+                        var ay_bot = self._pop_y + 4.0 + 20.0;
                         if (fy < ay_bot) {
                             // Page arrows over the 10-year window.
                             if (fx < self._pop_x + self._pop_w / 2.0) {
@@ -493,9 +603,12 @@ frame Calendar {
                             }
                             tree.request_repaint();
                         } else {
-                            var row = ((fy - ay_bot) / self._item_h) as int;
-                            if (row >= 0 and row < 10) {
-                                self.year = self._year_base + row;
+                            var col_w = (self._pop_w - 12.0) / 2.0;
+                            var yc = ((fx - (self._pop_x + 6.0)) / col_w) as int;
+                            var yr = ((fy - ay_bot) / self._item_h) as int;
+                            if (yc >= 0 and yc < 2 and yr >= 0 and yr < 5) {
+                                var idx = yr * 2 + yc;
+                                self.year = self._year_base + idx;
                                 var dim = days_in_month(self.year, self.month);
                                 if (self.selected_day > dim) { self.selected_day = dim; }
                                 self.set_popup(0);
@@ -516,32 +629,14 @@ frame Calendar {
             }
 
             if (header_hit) {
-                // << year-1, < month-1, title words, > month+1, >> year+1.
-                if (fx >= self.rect.x + 2.0 and fx < self.rect.x + 22.0) {
-                    self.shift_year(-1);
-                    return uievent.EventResult.Handled;
-                }
-                if (fx >= self.rect.x + 22.0 and fx < self.rect.x + 46.0) {
-                    self.shift_month(-1);
-                    return uievent.EventResult.Handled;
-                }
-                if (fx >= self.rect.x + self.rect.w - 46.0 and fx < self.rect.x + self.rect.w - 22.0) {
-                    self.shift_month(1);
-                    return uievent.EventResult.Handled;
-                }
-                if (fx >= self.rect.x + self.rect.w - 22.0 and fx < self.rect.x + self.rect.w - 2.0) {
-                    self.shift_year(1);
-                    return uievent.EventResult.Handled;
-                }
-                // Month / year words open their dropdowns.
+                // Month / year dropdown triggers.
                 self.title_metrics();
-                var y0 = self._title_x + self._month_w + 3.0;
-                var y1 = self._title_x + self._month_w + 6.0 + self._year_w + 3.0;
-                if (fx >= self._title_x - 3.0 and fx < self._title_x + self._month_w + 3.0) {
+                var y_x = self._title_x + self._month_w + 28.0;
+                if (fx >= self._title_x - 6.0 and fx < self._title_x + self._month_w + 16.0) {
                     self.set_popup(1);
                     return uievent.EventResult.Handled;
                 }
-                if (fx >= y0 and fx < y1) {
+                if (fx >= y_x - 6.0 and fx < y_x + self._year_w + 16.0) {
                     self.set_popup(2);
                     return uievent.EventResult.Handled;
                 }

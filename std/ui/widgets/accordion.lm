@@ -136,12 +136,11 @@ frame Accordion {
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.title),
             self.rect.x + 12.0, self.rect.y + (self.header_h - tm.line_height(self.font_scale)) / 2.0,
             self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
-        // Chevron indicator: "+"/"−" glyph approximation via text.
-        var marker = "+";
-        if (self.open_now() != 0) { marker = "-"; }
-        dl.dl_emit_text(dl.paint_ctx.dl, marker,
-            self.rect.x + self.rect.w - 20.0, self.rect.y + (self.header_h - tm.line_height(self.font_scale)) / 2.0,
-            self.accent.r, self.accent.g, self.accent.b, 1.0, self.font_scale);
+        // Vector chevron indicator.
+        var dir: int = 2;
+        if (self.open_now() != 0) { dir = 0; }
+        dl.dl_emit_chevron(dl.paint_ctx.dl, self.rect.x + self.rect.w - 16.0, self.rect.y + self.header_h * 0.5,
+            8.0, dir, self.accent.r, self.accent.g, self.accent.b, 1.0);
         if (self.open_now() != 0 and self.child != nil) {
             (self.child as comp.Component).paint();
         }

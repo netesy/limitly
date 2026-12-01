@@ -626,6 +626,19 @@ pub fn set_window_size(width: int, height: int): nil {
     }
 }
 
+pub fn create_texture_rgba_ptr(w: int, h: int, ptr: int): int {
+    if (osid.GG_BACKEND != osid.GG_BACKEND_SOKOL and _native_on != 0) {
+        return ggn.create_texture_rgba_ptr(w, h, ptr);
+    }
+    return 0;
+}
+
+pub fn draw_texture_rect(tex_srv: int, x: float, y: float, w: float, h: float, a: float = 1.0): nil {
+    if (osid.GG_BACKEND != osid.GG_BACKEND_SOKOL and _native_on != 0) {
+        ggn.draw_texture_rect(tex_srv, x, y, w, h, a);
+    }
+}
+
 pub fn draw_rect_primitive(x: float, y: float, w: float, h: float, r: float, g: float, b: float, a: float): nil {
     if (osid.GG_BACKEND != osid.GG_BACKEND_SOKOL and _native_on != 0) {
         ggn.draw_rect(x, y, w, h, r, g, b, a);

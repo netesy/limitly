@@ -17,11 +17,18 @@ import std.ui.theme as uitheme;
 import std.text.controller as text_ctrl;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.image as img;
+import std.gg as gg;
+import std.ffi as ffi;
 
 frame Image {
     embed Placed;
     pub var source: str;
     pub var texture_id: int;
+    pub var img_w: int;
+    pub var img_h: int;
+    pub var _loaded_src: str;
+    pub var _needs_load: int;
     pub var surface: color.Color;
     pub var text2: color.Color;
     pub var font_scale: float;
@@ -30,10 +37,95 @@ frame Image {
         val pal = uitheme.palette();
         self.source = src;
         self.texture_id = 0;
+        self.img_w = 0;
+        self.img_h = 0;
+        self._loaded_src = "";
+        self._needs_load = 0;
+        if (len(src) > 0) { self._needs_load = 1; }
         self.surface = pal.surface;
         self.text2 = pal.text_muted;
         self.font_scale = 0.85;
         self.id = comp.next_widget_id();
+    }
+
+    pub fn set_source(src: str): nil {
+        self.source = src;
+        self._loaded_src = "";
+        self._needs_load = 0;
+        if (len(src) > 0) { self._needs_load = 1; }
+        self.texture_id = 0;
+        self.img_w = 0;
+        self.img_h = 0;
+        tree.request_repaint();
+    }
+
+    fn ensure_loaded(): nil {
+        if (self._needs_load == 0) { return; }
+        self._needs_load = 0;
+        self._loaded_src = self.source;
+        self.texture_id = 0;
+        self.img_w = 0;
+        self.img_h = 0;
+        if (len(self.source) == 0) { return; }
+        val res = img.load(self.source);
+        match (res) {
+            val loaded => {
+                val w = loaded.width;
+                val h = loaded.height;
+                val ch = loaded.channels;
+                val src_p = loaded.pixels;
+                var tid = 0;
+                if (w > 0 and h > 0 and src_p != 0) {
+                    if (ch == 4) {
+                        tid = gg.create_texture_rgba_ptr(w, h, src_p);
+                    } else {
+                        unsafe {
+                            val npix = w * h;
+                            val dst_p = ffi.alloc(npix * 4);
+                            if (dst_p != 0) {
+                                var i = 0;
+                                while (i < npix) {
+                                    var r = 0;
+                                    var g = 0;
+                                    var b = 0;
+                                    var a = 255;
+                                    val sp = ffi.ptr_add(src_p, i * ch);
+                                    if (ch == 3) {
+                                        r = ffi.load_u8(sp);
+                                        g = ffi.load_u8(ffi.ptr_add(sp, 1));
+                                        b = ffi.load_u8(ffi.ptr_add(sp, 2));
+                                    } elif (ch == 1) {
+                                        r = ffi.load_u8(sp);
+                                        g = r;
+                                        b = r;
+                                    } elif (ch == 2) {
+                                        r = ffi.load_u8(sp);
+                                        g = r;
+                                        b = r;
+                                        a = ffi.load_u8(ffi.ptr_add(sp, 1));
+                                    }
+                                    val dp = ffi.ptr_add(dst_p, i * 4);
+                                    ffi.store_u8(dp, r);
+                                    ffi.store_u8(ffi.ptr_add(dp, 1), g);
+                                    ffi.store_u8(ffi.ptr_add(dp, 2), b);
+                                    ffi.store_u8(ffi.ptr_add(dp, 3), a);
+                                    i = i + 1;
+                                }
+                                tid = gg.create_texture_rgba_ptr(w, h, dst_p);
+                                ffi.free(dst_p);
+                            }
+                        }
+                    }
+                }
+                loaded.release();
+                if (tid != 0) {
+                    self.texture_id = tid;
+                    self.img_w = w;
+                    self.img_h = h;
+                }
+            },
+            err e => { }
+        }
     }
 
     pub fn kind(): ui_types.WidgetKind { return ui_types.WidgetKind.Image; }
@@ -58,6 +150,25 @@ frame Image {
     }
 
     pub fn paint(): nil {
+        if (self._needs_load != 0) { self.ensure_loaded(); }
+        if (self.texture_id != 0) {
+            var dx: float = self.rect.x;
+            var dy: float = self.rect.y;
+            var dw: float = self.rect.w;
+            var dh: float = self.rect.h;
+            if (self.img_w > 0 and self.img_h > 0 and dw > 0.0 and dh > 0.0) {
+                var sx: float = dw / (self.img_w as float);
+                var sy: float = dh / (self.img_h as float);
+                var s: float = sx;
+                if (sy < s) { s = sy; }
+                dw = (self.img_w as float) * s;
+                dh = (self.img_h as float) * s;
+                dx = self.rect.x + (self.rect.w - dw) * 0.5;
+                dy = self.rect.y + (self.rect.h - dh) * 0.5;
+            }
+            dl.dl_emit_image(dl.paint_ctx.dl, self.texture_id, dx, dy, dw, dh, 1.0);
+            return;
+        }
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, self.surface.r, self.surface.g, self.surface.b, self.surface.a);
         var label = self.source;

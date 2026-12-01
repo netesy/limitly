@@ -288,7 +288,7 @@ fn brace_src(tmpl: str): str {
 
 // HLSL equivalents for the d3d11 driver (compiled via D3DCompile).
 var _VS_HLSL: str = brace_src("struct VI @ float2 p : POSITION; float2 uv : TEXCOORD0; float4 col : COLOR; float4 params : NORMAL; #; struct VO @ float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 col : COLOR; float4 params : NORMAL; #; VO main(VI i) @ VO o; o.pos = float4(i.p, 0.0, 1.0); o.uv = i.uv; o.col = i.col; o.params = i.params; return o; #");
-var _PS_HLSL: str = brace_src("Texture2D tex : register(t0); SamplerState smp : register(s0); Texture2D sdftex : register(t1); SamplerState sdfsmp : register(s1); struct PI @ float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 col : COLOR; float4 params : NORMAL; #; float round_rect_sdf(float2 p, float2 b, float r) @ float2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; # float4 main(PI i) : SV_Target @ if (i.params.w < -0.5) @ float R = i.params.x; float a0 = i.params.y; float a1 = i.params.z; float2 p = i.uv; float r = length(p); float ang = atan2(p.y, p.x); float rel = ang - a0; rel = rel - 6.2831853 * floor(rel / 6.2831853); float sweep = a1 - a0; float d_ang; if (sweep >= 6.2831853) @ d_ang = -1000.0; # else if (rel <= sweep) @ d_ang = -min(rel, sweep - rel); # else @ d_ang = min(rel - sweep, 6.2831853 - rel); # float d = max(r - R, d_ang * R); return float4(i.col.rgb, i.col.a * saturate(0.5 - d * 0.7)); # if (i.params.z <= 0.0) @ if (i.params.w > 0.5) @ float v = sdftex.Sample(sdfsmp, i.uv).a * 255.0; float rr = i.params.x; float cov = saturate((v - (128.0 - rr)) / (2.0 * rr)); return float4(i.col.rgb, i.col.a * cov); # float a = tex.Sample(smp, i.uv).a; return float4(i.col.rgb, i.col.a * a); # float radius = i.params.x; float border_w = i.params.y; float2 half_size = i.params.zw; float2 p = i.uv; float d = round_rect_sdf(p, half_size, radius); float cov = 0.0; if (border_w < -0.001) @ float blur = -border_w; float t = max(d, 0.0) / blur; cov = (d < 0.0) ? 1.0 : exp(-t * t * 2.5); # else if (border_w > 0.001) @ float d_outer = d; float d_inner = -border_w - d; cov = saturate(0.5 - max(d_outer, d_inner)); # else @ cov = saturate(0.5 - d); # return float4(i.col.rgb, i.col.a * cov); #");
+var _PS_HLSL: str = brace_src("Texture2D tex : register(t0); SamplerState smp : register(s0); Texture2D sdftex : register(t1); SamplerState sdfsmp : register(s1); struct PI @ float4 pos : SV_Position; float2 uv : TEXCOORD0; float4 col : COLOR; float4 params : NORMAL; #; float round_rect_sdf(float2 p, float2 b, float r) @ float2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; # float4 main(PI i) : SV_Target @ if (i.params.w < -0.5) @ float R = i.params.x; float a0 = i.params.y; float a1 = i.params.z; float2 p = i.uv; float r = length(p); float ang = atan2(p.y, p.x); float rel = ang - a0; rel = rel - 6.2831853 * floor(rel / 6.2831853); float sweep = a1 - a0; float d_ang; if (sweep >= 6.2831853) @ d_ang = -1000.0; # else if (rel <= sweep) @ d_ang = -min(rel, sweep - rel); # else @ d_ang = min(rel - sweep, 6.2831853 - rel); # float d = max(r - R, d_ang * R); return float4(i.col.rgb, i.col.a * saturate(0.5 - d * 0.7)); # if (i.params.z <= 0.0) @ if (i.params.w > 0.5) @ float v = sdftex.Sample(sdfsmp, i.uv).a * 255.0; float rr = i.params.x; float cov = saturate((v - (128.0 - rr)) / (2.0 * rr)); return float4(i.col.rgb, i.col.a * cov); # if (i.params.y < -0.5) @ return tex.Sample(smp, i.uv) * i.col; # float a = tex.Sample(smp, i.uv).a; return float4(i.col.rgb, i.col.a * a); # float radius = i.params.x; float border_w = i.params.y; float2 half_size = i.params.zw; float2 p = i.uv; float d = round_rect_sdf(p, half_size, radius); float cov = 0.0; if (border_w < -0.001) @ float blur = -border_w; float t = max(d, 0.0) / blur; cov = (d < 0.0) ? 1.0 : exp(-t * t * 2.5); # else if (border_w > 0.001) @ float d_outer = d; float d_inner = -border_w - d; cov = saturate(0.5 - max(d_outer, d_inner)); # else @ cov = saturate(0.5 - d); # return float4(i.col.rgb, i.col.a * cov); #");
 
 // ── pipeline init ───────────────────────────────────────────────────
 
@@ -603,6 +603,36 @@ pub fn draw_rect_rounded(x: float, y: float, w: float, h: float, rad: float,
 pub fn draw_rect(x: float, y: float, w: float, h: float,
                  r: float, g: float, b: float, a: float): nil {
     draw_rect_rounded(x, y, w, h, 0.0, r, g, b, a);
+}
+
+pub fn create_texture_rgba_ptr(w: int, h: int, ptr: int): int {
+    unsafe {
+        if (w <= 0 or h <= 0 or ptr == 0) { return 0; }
+        if (pipeline_init() == 0) { return 0; }
+        return drv_create_tex_rgba(w, h, ptr);
+    }
+}
+
+pub fn draw_texture_rect(tex_srv: int, x: float, y: float, w: float, h: float, a: float = 1.0): nil {
+    if (tex_srv == 0 or w <= 0.0 or h <= 0.0 or a <= 0.001) { return; }
+    unsafe {
+        if (_pipe_ready == 0) {
+            if (pipeline_init() == 0) { return; }
+        }
+        flush_verts();
+        drv_set_texture(0, tex_srv);
+        var x1 = x + w;
+        var y1 = y + h;
+        vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        vtx(x1, y,  1.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        vtx(x,  y1, 0.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+        flush_verts();
+        if (_atlas_tex != 0) { drv_set_texture(0, _atlas_tex); }
+        elif (_white_tex != 0) { drv_set_texture(0, _white_tex); }
+    }
 }
 
 pub fn draw_rect_border(x: float, y: float, w: float, h: float, rad: float, border_w: float,

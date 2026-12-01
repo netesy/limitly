@@ -103,16 +103,6 @@ pub fn _open_lib(): int {
             }
         }
 
-        // 1b. Check process handle (statically linked into executable)
-        var h_proc: int = ffi.library_load("");
-        if (h_proc != 0 and h_proc != nil) {
-            var sym_check = ffi.library_get_symbol(h_proc, "load_image");
-            if (sym_check != 0 and sym_check != nil) {
-                _lib_path = "";
-                return h_proc;
-            }
-        }
-
         // 2. Candidate paths beside the Lymar executable in bin/ and standard paths
         //    across all OS targets (Windows: .dll, Linux / Android: .so, macOS: .dylib)
         var candidates: [str] = [
@@ -122,6 +112,9 @@ pub fn _open_lib(): int {
         "./bin/libstb_image.dll",
         "./bin/libstb_image.so",
         "./bin/libstb_image.dylib",
+        "../bin/libstb_image.dll",
+        "../bin/libstb_image.so",
+        "../bin/libstb_image.dylib",
         "libstb_image.dll",
         "libstb_image.so",
         "libstb_image.dylib",
@@ -141,9 +134,22 @@ pub fn _open_lib(): int {
 
         iter (c in candidates) {
             var h2: int = ffi.library_load(c);
-            if (h2 != 0 and h2 != nil) {
+            if (h2 != nil and h2 != 0) {
                 _lib_path = c;
                 return h2;
+            }
+        }
+
+        // 3. Fallback: check process handle (statically linked into executable)
+        var h_proc = ffi.library_load("");
+        if (h_proc != nil) {
+            var h_pi: int = h_proc as int;
+            if (h_pi != 0) {
+                var sym_check = ffi.library_get_symbol(h_pi, "load_image");
+                if (sym_check != nil and sym_check != 0) {
+                    _lib_path = "";
+                    return h_pi;
+                }
             }
         }
 
@@ -337,11 +343,9 @@ pub fn load(path: str): Image? {
         }
 
         var cs: ffi.CString = ffi.string_to_cstring(path);
-        var data_ptr: int = ffi.foreign_call(
+        var data_ptr: int = ffi.call_ptr_4(
             fn_load,
-            [ffi.cstring_as_ptr(cs), w_p, h_p, c_p],
-            ffi.TYPE_PTR,
-            [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR]
+            ffi.cstring_as_ptr(cs), w_p, h_p, c_p
         );
         ffi.cstring_free(cs);
 

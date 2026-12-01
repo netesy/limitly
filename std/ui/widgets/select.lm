@@ -182,12 +182,11 @@ frame Select {
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.label_text()),
             self._sx + 10.0, self._sy + (self._sh - tm.line_height(self.font_scale)) / 2.0,
             self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
-        // Chevron.
-        var ch = "v";
-        if (self.is_open != 0) { ch = "^"; }
-        dl.dl_emit_text(dl.paint_ctx.dl, ch,
-            self._sx + self._sw - 18.0, self._sy + (self._sh - tm.line_height(self.font_scale)) / 2.0,
-            self.text2.r, self.text2.g, self.text2.b, 1.0, self.font_scale);
+        // Vector chevron.
+        var dir: int = 0;
+        if (self.is_open != 0) { dir = 1; }
+        dl.dl_emit_chevron(dl.paint_ctx.dl, self._sx + self._sw - 14.0, self._sy + self._sh * 0.5,
+            8.0, dir, self.text2.r, self.text2.g, self.text2.b, 1.0);
 
         if (self.is_open != 0 and len(self.options) > 0) {
             self._mh = (len(self.options) as float) * self.item_h + 8.0;

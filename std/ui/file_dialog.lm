@@ -177,31 +177,30 @@ fn pick_open(owner: int, title: str, save_mode: int): str? {
 
         write_wide(titlebuf, title);
 
-        // OPENFILENAMEW fields (byte offsets). lStructSize=152: Windows
-        // validates against the pre-Vista struct ending at lpTemplateName.
+        // OPENFILENAMEW fields (x64 Win64 byte offsets, sizeof = 152).
         ffi.store_u32(ffi.ptr_add(ofn, 0), 152);          // lStructSize
         ffi.store_ptr(ffi.ptr_add(ofn, 8), own);          // hwndOwner
         ffi.store_ptr(ffi.ptr_add(ofn, 16), 0);           // hInstance
         ffi.store_ptr(ffi.ptr_add(ofn, 24), filterbuf);   // lpstrFilter
         ffi.store_ptr(ffi.ptr_add(ofn, 32), 0);           // lpstrCustomFilter
         ffi.store_u32(ffi.ptr_add(ofn, 40), 0);           // nMaxCustFilter
-        ffi.store_u32(ffi.ptr_add(ofn, 48), 1);           // nFilterIndex
-        ffi.store_ptr(ffi.ptr_add(ofn, 56), filebuf);     // lpstrFile
-        ffi.store_u32(ffi.ptr_add(ofn, 64), 1024);        // nMaxFile
-        ffi.store_ptr(ffi.ptr_add(ofn, 72), 0);           // lpstrFileTitle
-        ffi.store_u32(ffi.ptr_add(ofn, 80), 0);           // nMaxFileTitle
-        ffi.store_ptr(ffi.ptr_add(ofn, 88), 0);           // lpstrInitialDir
-        ffi.store_ptr(ffi.ptr_add(ofn, 96), titlebuf);    // lpstrTitle
+        ffi.store_u32(ffi.ptr_add(ofn, 44), 1);           // nFilterIndex
+        ffi.store_ptr(ffi.ptr_add(ofn, 48), filebuf);     // lpstrFile
+        ffi.store_u32(ffi.ptr_add(ofn, 56), 1024);        // nMaxFile
+        ffi.store_ptr(ffi.ptr_add(ofn, 64), 0);           // lpstrFileTitle
+        ffi.store_u32(ffi.ptr_add(ofn, 72), 0);           // nMaxFileTitle
+        ffi.store_ptr(ffi.ptr_add(ofn, 80), 0);           // lpstrInitialDir
+        ffi.store_ptr(ffi.ptr_add(ofn, 88), titlebuf);    // lpstrTitle
         // Flags: FILEMUSTEXIST|PATHMUSTEXIST|NOCHANGEDIR|HIDEREADONLY (+OVERWRITEPROMPT for save)
         var flags: int = 0x180C;
         if (save_mode != 0) { flags = flags + 0x4000; }
-        ffi.store_u32(ffi.ptr_add(ofn, 104), flags);
-        ffi.store_u16(ffi.ptr_add(ofn, 112), 0);          // nFileOffset
-        ffi.store_u16(ffi.ptr_add(ofn, 114), 0);          // nFileExtension
-        ffi.store_ptr(ffi.ptr_add(ofn, 120), 0);          // lpstrDefExt
-        ffi.store_ptr(ffi.ptr_add(ofn, 128), 0);          // lCustData
-        ffi.store_ptr(ffi.ptr_add(ofn, 136), 0);          // lpfnHook
-        ffi.store_ptr(ffi.ptr_add(ofn, 144), 0);          // lpTemplateName
+        ffi.store_u32(ffi.ptr_add(ofn, 96), flags);       // Flags
+        ffi.store_u16(ffi.ptr_add(ofn, 100), 0);          // nFileOffset
+        ffi.store_u16(ffi.ptr_add(ofn, 102), 0);          // nFileExtension
+        ffi.store_ptr(ffi.ptr_add(ofn, 104), 0);          // lpstrDefExt
+        ffi.store_ptr(ffi.ptr_add(ofn, 112), 0);          // lCustData
+        ffi.store_ptr(ffi.ptr_add(ofn, 120), 0);          // lpfnHook
+        ffi.store_ptr(ffi.ptr_add(ofn, 128), 0);          // lpTemplateName
         // (152-byte struct ends here; tail fields unread)
 
         res = ffi.foreign_call(proc, [ofn], ffi.TYPE_I32, [ffi.TYPE_PTR]);

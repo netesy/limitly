@@ -284,9 +284,10 @@ frame ColorPicker {
             chevron_x = self.rect.x + 32.0
                 + tm.text_width(textshape.prepare_display(self.label), self.font_scale) + 8.0;
         }
-        dl.dl_emit_text(dl.paint_ctx.dl, "v",
-            chevron_x, self.rect.y + 4.0,
-            self.text.r, self.text.g, self.text.b, 0.8, self.font_scale * 0.85);
+        var dir: int = 0;
+        if (self.is_open != 0) { dir = 1; }
+        dl.dl_emit_chevron(dl.paint_ctx.dl, chevron_x + 4.0, self.rect.y + self.rect.h * 0.5,
+            7.0, dir, self.text.r, self.text.g, self.text.b, 0.8);
 
         if (self.is_open == 0) { return; }
         self.layout_panel();
