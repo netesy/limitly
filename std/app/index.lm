@@ -157,11 +157,16 @@ frame App {
         _show_window();
         global_app_state.is_running = 1;
         _timer.reset();
-        // Warm-up present: the window is already visible but nothing has
-        // been committed yet — show the clear instead of a black
-        // framebuffer while pipelines compile.
+        // Render and present the first frame before revealing the native
+        // window so the user never sees an unpainted white Win32 surface
+        // while SDF glyphs and pipelines warm up.
         _begin_pass();
         _end_pass();
+        if (_native_mode != 0 and _native_win != nil) {
+            native.show_window(_native_win as native.Window);
+            _begin_pass();
+            _end_pass();
+        }
     }
 
     // One full frame step: pump events, run update hook, present.
@@ -500,7 +505,7 @@ fn _show_window(): nil {
     var h: int = global_app_state.height;
     var title: str = global_app_state.window_config.title;
     if (native.available()) {
-        var win_r = native.create_window(title, w, h);
+        var win_r = native.create_window_hidden(title, w, h);
         var win: native.Window = win_r ? else {
             gg.spawn_window(w, h, title, global_app_state.window_config.resizable);
             return;

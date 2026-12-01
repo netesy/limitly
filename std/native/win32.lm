@@ -505,7 +505,7 @@ fn add_window_block(hwnd: int, width: int, height: int): int {
     }
 }
 
-pub fn create_window(title: str, width: int, height: int): nt.Window? {
+fn create_window_impl(title: str, width: int, height: int, visible: bool): nt.Window? {
     if (not available()) { return err(); }
     var atom: int = ensure_class();
     if (atom == 0) { return err(); }
@@ -533,11 +533,29 @@ pub fn create_window(title: str, width: int, height: int): nt.Window? {
         // can resolve state for creation-time messages.
         add_window_block(hwnd, width, height);
 
-        call_void(u32sym("ShowWindow"), [hwnd, SW_SHOW]);
-        call_void(u32sym("UpdateWindow"), [hwnd]);
+        if (visible) {
+            call_void(u32sym("ShowWindow"), [hwnd, SW_SHOW]);
+            call_void(u32sym("UpdateWindow"), [hwnd]);
+        }
         return ok(nt.Window(handle=hwnd, id=next_window_id(),
                             width=width, height=height, closed=false,
                             backend="win32"));
+    }
+}
+
+pub fn create_window(title: str, width: int, height: int): nt.Window? {
+    return create_window_impl(title, width, height, true);
+}
+
+pub fn create_window_hidden(title: str, width: int, height: int): nt.Window? {
+    return create_window_impl(title, width, height, false);
+}
+
+pub fn show_window(win: nt.Window): nil {
+    if (win.handle == 0) { return; }
+    unsafe {
+        call_void(u32sym("ShowWindow"), [win.handle, SW_SHOW]);
+        call_void(u32sym("UpdateWindow"), [win.handle]);
     }
 }
 
