@@ -153,10 +153,8 @@ rule:
 
 Small, specific compiler and test-harness defects to resolve alongside active items:
 
-1. **Deterministic compiler segfault on legal staged-frame shape:**
-   A two-parameter template instantiated with a locally-declared `Error` frame
-   (`scratch/sf_result_typed.lm`) triggers an input-shape-sensitive crash in scan/parse/check.
-   Needs a minimal debugged repro and fix.
+1. **Deterministic compiler segfault on legal staged-frame shape (Resolved):**
+   Fixed Pass 2 iterator invalidation in `src/frontend/type_checker/core.cpp` (index-based loop over `program->statements` when staged frame instantiation appends generated frames mid-pass).
 2. **Negative test runner indentation (`tests/negative/run_negative_tests.py`):**
    Leading indentation is flattened to a single space in the script, causing an `IndentationError`.
    Needs a mechanical re-indent pass to restore the dedicated runner alongside
@@ -203,3 +201,16 @@ The fiber/coroutine layer in Item 1 is an **implementation substrate, not a surf
 
 **Build Order:** `1 (Generators & Fiber Substrate) → 2 (SIMD Phase 2) → 3 (GPU & Unified Memory)`.
 Active compiler debt items are addressed concurrently.
+
+---
+
+## TODO: Language, Stdlib & Tooling Cleanup
+
+1. **Unify & Prune `std/`:**
+   Merge or deprecate duplicate directories (`std/algorithms` → `std/algorithm`, `std/strings` → `std/string`, `std/graphics`/`std/gg`, etc.) and break `std/gui/index.lm` into focused submodules matching `std/ui` (`widgets/`, `layout.lm`, `theme.lm`).
+2. **Transition `std/` to `(T: type)` Generics & Traits:**
+   Migrate `std/algorithm`, `std/core`, `std/collections`, and widget/model APIs away from `any` and type-suffixed duplicates using `staged frame(T: type)`, `(T: type)` functions/methods, direct `Frame(T)(...)` construction, and `trait` contracts. See [docs/stdlib-generics-transition.md](stdlib-generics-transition.md).
+3. **Eliminate AOT Hot-Loop Allocations in the Compiler:**
+   Scalar/stack-promote non-escaping tuples, string comparisons, and small closures in the LIR/Fyra backend so idiomatic Lymar doesn't leak memory under the region allocator or require module-global out-params.
+4. **VM/AOT Parity Gate in CI:**
+   Run key showcase/rendering tests (`ui`, `gui`, `d3`, `game`) under both VM and AOT with automated screenshot/buffer regression checks so divergence is caught immediately.

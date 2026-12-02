@@ -20,7 +20,7 @@ fn main(): int {
     if (string.uppercase("a") != "A") { return 3; }
 
     var maybe: Option(int) = Option(true, 2);
-    var some = maybe.map(twice).filter(positive);
+    var some = maybe.map(int, twice).filter(positive);
     if (some.unwrap() != 4) { return 4; }
 
     var none: Option(int) = Option(false, nil);

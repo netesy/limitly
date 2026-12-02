@@ -1,14 +1,14 @@
 // std/algorithm/partition.lm
-// Partition submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe partition submodule for std.algorithm.
 
-pub fn partition(items: [any], p: fn(any): bool): int {
+pub fn partition(T: type, items: [T], p: fn(T): bool): int {
     var left = 0;
     var right = len(items) - 1;
     while (left <= right) {
         while (left <= right and p(items[left])) {
             left = left + 1;
         }
-        while (left <= right and !p(items[right])) {
+        while (left <= right and not p(items[right])) {
             right = right - 1;
         }
         if (left < right) {
@@ -22,33 +22,29 @@ pub fn partition(items: [any], p: fn(any): bool): int {
     return left;
 }
 
-pub fn partition_copy(items: [any], p: fn(any): bool): ([any], [any]) {
-    var true_list: [any] = [];
-    var false_list: [any] = [];
-    var i = 0;
-    while (i < len(items)) {
-        if (p(items[i])) {
-            true_list.append(items[i]);
+pub fn partition_copy(T: type, items: [T], p: fn(T): bool): ([T], [T]) {
+    var true_list: [T] = [];
+    var false_list: [T] = [];
+    iter (item in items) {
+        if (p(item)) {
+            true_list.append(item);
         } else {
-            false_list.append(items[i]);
+            false_list.append(item);
         }
-        i = i + 1;
     }
     return (true_list, false_list);
 }
 
-pub fn is_partitioned(items: [any], p: fn(any): bool): bool {
-    var i = 0;
+pub fn is_partitioned(T: type, items: [T], p: fn(T): bool): bool {
     var seen_false = false;
-    while (i < len(items)) {
-        if (p(items[i])) {
+    iter (item in items) {
+        if (p(item)) {
             if (seen_false) {
                 return false;
             }
         } else {
             seen_false = true;
         }
-        i = i + 1;
     }
     return true;
 }

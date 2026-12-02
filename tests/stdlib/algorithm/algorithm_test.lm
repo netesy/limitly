@@ -6,18 +6,18 @@ fn add(a: int, b: int): int { return a + b; }
 
 fn main(): int {
     var values: [int] = [1, 2, 2, 3];
-    if (algorithm.count(values, 2) != 2) { return 1; }
-    if (algorithm.find(values, 3) != 3) { return 2; }
-    if (algorithm.find_if(values, even) != 1) { return 3; }
-    if (not algorithm.any_match(values, even)) { return 4; }
-    if (algorithm.none(values, even)) { return 5; }
-    var mapped = algorithm.map(values, twice);
-    var _filtered = algorithm.filter(values, even);
-    var _total = algorithm.reduce(values, add, 0);
-    var pairs = algorithm.zip(values, mapped);
-    var _parts = algorithm.unzip(pairs);
-    var _removed = algorithm.remove_if(values, even);
-    algorithm.reverse(values);
-    algorithm.rotate(values, 1);
+    if (algorithm.count(int, values, 2) != 2) { return 1; }
+    if (algorithm.find(int, values, 3) != 3) { return 2; }
+    if (algorithm.find_if(int, values, even) != 1) { return 3; }
+    if (not algorithm.any_match(int, values, even)) { return 4; }
+    if (algorithm.none(int, values, even)) { return 5; }
+    var mapped = algorithm.map(int, int, values, twice);
+    var _filtered = algorithm.filter(int, values, even);
+    var _total = algorithm.reduce(int, int, values, add, 0);
+    var pairs = algorithm.zip(int, int, values, mapped);
+    var _parts = algorithm.unzip(int, int, pairs);
+    var _removed = algorithm.remove_if(int, values, even);
+    algorithm.reverse(int, values);
+    algorithm.rotate(int, values, 1);
     return 0;
 }

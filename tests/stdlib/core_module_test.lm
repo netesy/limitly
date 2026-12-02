@@ -110,13 +110,13 @@ fn test_option(): int {
     assert(opt_none.is_none(), "opt_none should be none");
     assert(opt_none.unwrap_or("fallback") == "fallback", "opt_none unwrap_or fallback failed");
 
-    // Test Option.map -- typed: fn(T): T, so a str Option maps to a str Option.
+    // Test Option.map -- typed: fn(T): U, so a str Option maps to a str Option.
     var opt_for_map: opt.Option(str) = opt.Option(true, "hi");
-    var opt_mapped = opt_for_map.map(shout);
+    var opt_mapped = opt_for_map.map(str, shout);
     assert(opt_mapped.is_some(), "opt_mapped should be some");
     assert(opt_mapped.unwrap() == "hi", "opt_mapped value should be hi");
 
-    var opt_none_mapped = opt_none.map(shout);
+    var opt_none_mapped = opt_none.map(str, shout);
     assert(opt_none_mapped.is_none(), "mapped opt_none should be none");
 
     // Test Option.filter on the int instantiation

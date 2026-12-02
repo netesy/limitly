@@ -1,0 +1,73 @@
+import std.core as core;
+
+const PICK_INT = 1;
+
+staged fn pick(flag: int, a: type, b: type): type {
+    if (flag == 1) { return a; }
+    return b;
+}
+
+frame MyErr {
+    pub code: int;
+    pub init(c: int) { self.code = c; }
+}
+
+staged frame ResultBox(T: type, E: type) {
+    pub ok_flag: bool;
+    pub val_t: T | nil;
+    pub val_e: E | nil;
+    pub init(ok_v: bool, t: T | nil, e: E | nil) {
+        self.ok_flag = ok_v;
+        self.val_t = t;
+        self.val_e = e;
+    }
+}
+
+staged frame Box(T: type) {
+    pub value: T;
+    pub init(v: T) {
+        self.value = v;
+    }
+    pub fn map_to(U: type, f: fn(T): U): Box(U) {
+        return Box(U)(f(self.value));
+    }
+}
+
+fn first_or(T: type, items: [T], fallback: T): T {
+    if (len(items) > 0) { return items[0]; }
+    return fallback;
+}
+
+fn int_to_str(x: int): str {
+    return "{x}";
+}
+
+// Top-level staged frame instantiation in Pass 2 (tests Pass 2 iterator safety)
+var top_res: ResultBox(int, MyErr) = ResultBox(true, 99, nil);
+
+fn main(): int {
+    // 1. const identifier in Stage0Arg
+    val picked: pick(PICK_INT, int, str) = 7;
+    if (picked != 7) { return 1; }
+
+    // 2. Direct staged frame constructor (no outer type annotation)
+    val opt = core.Option(int)(true, 42);
+    if (opt.unwrap() != 42) { return 2; }
+
+    val b_int = Box(int)(21);
+    if (b_int.value != 21) { return 3; }
+
+    // 3. Generic (T: type) free function
+    val f1 = first_or(int, [10, 20, 30], -1);
+    val f2 = first_or(str, [] as [str], "empty");
+    if (f1 != 10 or f2 != "empty") { return 4; }
+
+    // 4. Generic (U: type) method on staged frame
+    val b_str = b_int.map_to(str, int_to_str);
+    if (b_str.value != "21") { return 5; }
+
+    if (not top_res.ok_flag) { return 6; }
+
+    print("generics extensions OK");
+    return 0;
+}

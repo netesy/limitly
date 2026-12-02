@@ -5,6 +5,8 @@
 import std.gg as gg;
 import std.math as math;
 import std.gui.types as types;
+import std.gui.draw as draw;
+import std.gui.charts as charts;
 import std.color as color;
 import std.string as std_string;
 import std.text.controller as text_ctrl;
@@ -79,6 +81,12 @@ frame GUI {
 
     // Scrolling & Popups
     pub var scroll_y: float;
+    pub var scroll_area_bx: float;
+    pub var scroll_area_by: float;
+    pub var scroll_area_w: float;
+    pub var scroll_area_h: float;
+    pub var scroll_saved_start_x: float;
+    pub var scroll_saved_start_y: float;
     pub var active_popup_id: str;
     pub var popup_x: float;
     pub var popup_y: float;
@@ -169,6 +177,12 @@ frame GUI {
         self.columns_width = 400.0;
 
         self.scroll_y = 0.0;
+        self.scroll_area_bx = 0.0;
+        self.scroll_area_by = 0.0;
+        self.scroll_area_w = 0.0;
+        self.scroll_area_h = 0.0;
+        self.scroll_saved_start_x = 0.0;
+        self.scroll_saved_start_y = 0.0;
         self.active_popup_id = "";
         self.popup_x = 0.0;
         self.popup_y = 0.0;
@@ -309,17 +323,9 @@ frame GUI {
 
         var pbg = self.get_style_color(types.COLOR_PANEL_BG);
         var popup_border = self.get_style_color(types.COLOR_ACCENT);
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, popup_y, w, popup_h, rad, pbg.r, pbg.g, pbg.b, pbg.a);
-            gg.draw_rect_border_primitive(bx, popup_y, w, popup_h, rad, 1.0, popup_border.r, popup_border.g, popup_border.b, popup_border.a);
-        } else {
-            gg.draw_rect_primitive(bx, popup_y, w, popup_h, pbg.r, pbg.g, pbg.b, pbg.a);
-            gg.draw_rect_primitive(bx, popup_y, w, 1.0, popup_border.r, popup_border.g, popup_border.b, popup_border.a);
-            gg.draw_rect_primitive(bx, popup_y + popup_h - 1.0, w, 1.0, popup_border.r, popup_border.g, popup_border.b, popup_border.a);
-            gg.draw_rect_primitive(bx, popup_y, 1.0, popup_h, popup_border.r, popup_border.g, popup_border.b, popup_border.a);
-            gg.draw_rect_primitive(bx + w - 1.0, popup_y, 1.0, popup_h, popup_border.r, popup_border.g, popup_border.b, popup_border.a);
-        }
+        self._draw_box(bx, popup_y, w, popup_h, rad, pbg, popup_border, 1.0);
 
+        val lh = self._line_h(self.theme.font_scale);
         var k = 0;
         while (k < item_count) {
             var iy = popup_y + (k as float) * h;
@@ -327,11 +333,7 @@ frame GUI {
             self.mouse_y >= iy and self.mouse_y <= (iy + h));
             if (item_hovered) {
                 var hbg = self.get_style_color(types.COLOR_FRAME_BG_HOVER);
-                if (rad > 0.0) {
-                    gg.draw_rect_rounded_primitive(bx + 2.0, iy + 1.0, w - 4.0, h - 2.0, rad, hbg.r, hbg.g, hbg.b, hbg.a);
-                } else {
-                    gg.draw_rect_primitive(bx, iy, w, h, hbg.r, hbg.g, hbg.b, hbg.a);
-                }
+                gg.draw_rect_rounded_primitive(bx + 2.0, iy + 1.0, w - 4.0, h - 2.0, rad, hbg.r, hbg.g, hbg.b, hbg.a);
                 if (self.mouse_pressed) {
                     self.combo_selected_new = k;
                     self.combo_selected_changed = true;
@@ -342,9 +344,31 @@ frame GUI {
             }
             var itc = self.get_style_color(types.COLOR_TEXT);
             if (k == selected_idx) { itc = self.get_style_color(types.COLOR_ACCENT); }
-            gg.draw_text(items[k], bx + 8.0, iy + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, itc.r, itc.g, itc.b, itc.a, self.theme.font_scale);
+            gg.draw_text(items[k], bx + 8.0, iy + (h - lh) / 2.0, itc.r, itc.g, itc.b, itc.a, self.theme.font_scale);
             k = k + 1;
         }
+    }
+
+    fn _line_h(scale: int): float {
+        return draw.line_height(scale);
+    }
+
+    fn _text_w(txt: str, scale: int): float {
+        return draw.text_width(txt, scale);
+    }
+
+    fn _draw_box(x: float, y: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, bw: float): nil {
+        draw.draw_box(x, y, w, h, rad, bg, border, bw);
+    }
+
+    fn _draw_chevron(cx: float, cy: float, size: float, dir: int, c: color.Color): nil {
+        draw.draw_chevron(cx, cy, size, dir, c);
+    }
+
+    fn _draw_scrollbar(x: float, y: float, h: float, scroll_y: float, content_h: float): nil {
+        val track_c = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val thumb_c = self.get_style_color(types.COLOR_SLIDER_THUMB);
+        draw.draw_scrollbar(x, y, h, scroll_y, content_h, track_c, thumb_c);
     }
 
     pub fn end(): nil {
@@ -663,8 +687,8 @@ frame GUI {
         if (custom_color != nil) {
             c = custom_color as color.Color;
         }
-        var w = (len(text) * 8 * self.theme.font_scale) as float;
-        var h = (8 * self.theme.font_scale + 4) as float;
+        var w = self._text_w(text, self.theme.font_scale);
+        var h = self._line_h(self.theme.font_scale) + 4.0;
 
         gg.draw_text(text, self.cursor_x, self.cursor_y + 2.0, c.r, c.g, c.b, c.a, self.theme.font_scale);
         self.prev_item_hovered = (self.mouse_x >= self.cursor_x and self.mouse_x <= (self.cursor_x + w) and
@@ -676,7 +700,7 @@ frame GUI {
     pub fn button(text: str, width: float = 0.0, height: float = 0.0): bool {
         var w = width;
         if (w <= 0.0) {
-            w = (len(text) * 8 * self.theme.font_scale + 24) as float;
+            w = self._text_w(text, self.theme.font_scale) + 24.0;
         }
         var h = height;
         if (h <= 0.0) {
@@ -799,15 +823,12 @@ frame GUI {
         if (is_focused and not is_disabled) {
             var focus_color = self.get_style_color(types.COLOR_ACCENT);
             var f_alpha = 0.95 * active_opacity;
-            gg.draw_rect_primitive(bx - 1.0, by - 1.0, w + 2.0, 1.0, focus_color.r, focus_color.g, focus_color.b, f_alpha);
-            gg.draw_rect_primitive(bx - 1.0, by + h, w + 2.0, 1.0, focus_color.r, focus_color.g, focus_color.b, f_alpha);
-            gg.draw_rect_primitive(bx - 1.0, by, 1.0, h, focus_color.r, focus_color.g, focus_color.b, f_alpha);
-            gg.draw_rect_primitive(bx + w, by, 1.0, h, focus_color.r, focus_color.g, focus_color.b, f_alpha);
+            gg.draw_rect_border_primitive(bx - 1.0, by - 1.0, w + 2.0, h + 2.0, rad + 1.0, 1.5, focus_color.r, focus_color.g, focus_color.b, f_alpha);
         }
 
-        var text_w = (len(text) * 8 * self.theme.font_scale) as float;
+        var text_w = self._text_w(text, self.theme.font_scale);
         var text_x = bx + (w - text_w) / 2.0;
-        var text_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
         var tc = self.get_style_color(types.COLOR_TEXT);
         if (is_disabled) {
             tc = self.get_style_color(types.COLOR_TEXT_MUTED);
@@ -836,7 +857,7 @@ frame GUI {
         var id = self.make_id(label);
         var bx = self.cursor_x;
         var by = self.cursor_y;
-        var total_w = box_size + 8.0 + (len(label) * 8 * self.theme.font_scale) as float;
+        var total_w = box_size + 8.0 + self._text_w(label, self.theme.font_scale);
 
         var hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + total_w) and
         self.mouse_y >= by and self.mouse_y <= (by + h));
@@ -868,16 +889,7 @@ frame GUI {
             bg = self.get_style_color(types.COLOR_ACCENT);
         }
 
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, box_y, box_size, box_size, rad, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_border_primitive(bx, box_y, box_size, box_size, rad, 1.5, border.r, border.g, border.b, border.a);
-        } else {
-            gg.draw_rect_primitive(bx, box_y, box_size, box_size, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_primitive(bx, box_y, box_size, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, box_y + box_size - 1.0, box_size, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, box_y, 1.0, box_size, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx + box_size - 1.0, box_y, 1.0, box_size, border.r, border.g, border.b, border.a);
-        }
+        self._draw_box(bx, box_y, box_size, box_size, rad, bg, border, 1.5);
 
         if (new_checked) {
             var check_col = self.get_style_color(types.COLOR_CHECKBOX_CHECK);
@@ -886,7 +898,7 @@ frame GUI {
         }
 
         var text_x = bx + box_size + 8.0;
-        var text_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
         var tc = self.get_style_color(types.COLOR_TEXT);
         gg.draw_text(label, text_x, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
@@ -902,7 +914,7 @@ frame GUI {
         var id = self.make_id(label);
         var bx = self.cursor_x;
         var by = self.cursor_y;
-        var total_w = size + 8.0 + (len(label) * 8 * self.theme.font_scale) as float;
+        var total_w = size + 8.0 + self._text_w(label, self.theme.font_scale);
 
         var hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + total_w) and
         self.mouse_y >= by and self.mouse_y <= (by + h));
@@ -930,7 +942,7 @@ frame GUI {
         }
 
         var tc = self.get_style_color(types.COLOR_TEXT);
-        var text_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
         gg.draw_text(label, bx + size + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
@@ -946,7 +958,7 @@ frame GUI {
         var id = self.make_id(label);
         var bx = self.cursor_x;
         var by = self.cursor_y;
-        var total_w = pill_w + 8.0 + (len(label) * 8 * self.theme.font_scale) as float;
+        var total_w = pill_w + 8.0 + self._text_w(label, self.theme.font_scale);
 
         var hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + total_w) and
         self.mouse_y >= by and self.mouse_y <= (by + h));
@@ -981,7 +993,7 @@ frame GUI {
         gg.draw_rect_rounded_primitive(thumb_x, pill_y + 2.0, thumb_size, thumb_size, thumb_rad, 1.0, 1.0, 1.0, 1.0);
 
         var tc = self.get_style_color(types.COLOR_TEXT);
-        var text_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
         gg.draw_text(label, bx + pill_w + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
@@ -1057,7 +1069,7 @@ frame GUI {
         if (label != "") {
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
             var label_x = bx + w + 8.0;
-            var label_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+            var label_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
             gg.draw_text(label, label_x, label_y, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
         }
 
@@ -1103,10 +1115,14 @@ frame GUI {
         var val_str = "{new_val}";
         var tc = self.get_style_color(types.COLOR_TEXT);
         var fbg = self.get_style_color(types.COLOR_FRAME_BG);
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var vx = self.cursor_x;
-        gg.draw_rect_primitive(vx, by, box_w, h, fbg.r, fbg.g, fbg.b, fbg.a);
-        var text_w = (len(val_str) * 8 * self.theme.font_scale) as float;
-        gg.draw_text(val_str, vx + (box_w - text_w) / 2.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        self._draw_box(vx, by, box_w, h, rad, fbg, border, 1.0);
+        val lh = self._line_h(self.theme.font_scale);
+        var text_w = self._text_w(val_str, self.theme.font_scale);
+        gg.draw_text(val_str, vx + (box_w - text_w) / 2.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        self.prev_item_rect = types.rect(vx, by, box_w, h);
         self.advance(box_w, h);
         self.same_line();
 
@@ -1118,9 +1134,9 @@ frame GUI {
         if (label != "") {
             self.same_line();
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, self.cursor_x + 4.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-            var lw = (len(label) * 8 * self.theme.font_scale) as float;
-            self.advance(lw + 4.0, h);
+            gg.draw_text(label, self.cursor_x + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
+            var lw = self._text_w(label, self.theme.font_scale);
+            self.advance(lw + 8.0, h);
         }
 
         return new_val;
@@ -1142,13 +1158,16 @@ frame GUI {
         var val_str = "{new_val}";
         var tc = self.get_style_color(types.COLOR_TEXT);
         var fbg = self.get_style_color(types.COLOR_FRAME_BG);
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var vx = self.cursor_x;
-        gg.draw_rect_primitive(vx, by, box_w, h, fbg.r, fbg.g, fbg.b, fbg.a);
-        var text_w = (len(val_str) * 8 * self.theme.font_scale) as float;
-        gg.draw_text(val_str, vx + (box_w - text_w) / 2.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        self._draw_box(vx, by, box_w, h, rad, fbg, border, 1.0);
+        val lh = self._line_h(self.theme.font_scale);
+        var text_w = self._text_w(val_str, self.theme.font_scale);
+        gg.draw_text(val_str, vx + (box_w - text_w) / 2.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        self.prev_item_rect = types.rect(vx, by, box_w, h);
         self.advance(box_w, h);
         self.same_line();
-
 
         if (self.button(" + ", btn_w, h)) {
             new_val = new_val + step;
@@ -1158,9 +1177,9 @@ frame GUI {
         if (label != "") {
             self.same_line();
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, self.cursor_x + 4.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-            var lw = (len(label) * 8 * self.theme.font_scale) as float;
-            self.advance(lw + 4.0, h);
+            gg.draw_text(label, self.cursor_x + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
+            var lw = self._text_w(label, self.theme.font_scale);
+            self.advance(lw + 8.0, h);
         }
 
         return new_val;
@@ -1360,23 +1379,19 @@ frame GUI {
             self.scroll_offsets[id] = vp.scroll_y;
         }
 
-        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-
-        if (show_line_numbers) {
-            var gbg = color.Color(r=bg.r * 0.85, g=bg.g * 0.85, b=bg.b * 0.85, a=bg.a);
-            gg.draw_rect_primitive(bx + 1.0, by + 1.0, gutter_w, h - 2.0, gbg.r, gbg.g, gbg.b, gbg.a);
-            var sep = self.get_style_color(types.COLOR_SEPARATOR);
-            gg.draw_rect_primitive(bx + gutter_w, by + 1.0, 1.0, h - 2.0, sep.r, sep.g, sep.b, sep.a);
-        }
-
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var border = self.theme.checkbox_border;
         if (is_focused) {
             border = self.get_style_color(types.COLOR_ACCENT);
         }
-        gg.draw_rect_primitive(bx, by, w, 1.0, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx, by + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx, by, 1.0, h, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx + w - 1.0, by, 1.0, h, border.r, border.g, border.b, border.a);
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
+
+        if (show_line_numbers) {
+            var gbg = color.Color(r=bg.r * 0.85, g=bg.g * 0.85, b=bg.b * 0.85, a=bg.a);
+            gg.draw_rect_rounded_primitive(bx + 1.0, by + 1.0, gutter_w, h - 2.0, rad, gbg.r, gbg.g, gbg.b, gbg.a);
+            var sep = self.get_style_color(types.COLOR_SEPARATOR);
+            gg.draw_rect_primitive(bx + gutter_w, by + 1.0, 1.0, h - 2.0, sep.r, sep.g, sep.b, sep.a);
+        }
 
         var tc = self.get_style_color(types.COLOR_TEXT);
 
@@ -1464,6 +1479,8 @@ frame GUI {
 
         gg.pop_clip();
 
+        self._draw_scrollbar(bx + w - 8.0, by, h, vp.scroll_y, total_content_h);
+
         if (label != nil and len(label) > 0) {
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
             gg.draw_text(label, bx + w + 8.0, by + 6.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
@@ -1500,16 +1517,12 @@ frame GUI {
             bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER);
         }
 
-        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var border = self.theme.checkbox_border;
         if (is_focused) {
             border = self.get_style_color(types.COLOR_ACCENT);
         }
-        gg.draw_rect_primitive(bx, by, w, 1.0, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx, by + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx, by, 1.0, h, border.r, border.g, border.b, border.a);
-        gg.draw_rect_primitive(bx + w - 1.0, by, 1.0, h, border.r, border.g, border.b, border.a);
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
 
         var res_text = text;
         if (is_focused) {
@@ -1530,12 +1543,21 @@ frame GUI {
         if (is_focused) {
             display_text = display_text + "|";
         }
+        val lh = self._line_h(self.theme.font_scale);
+        val tw = self._text_w(display_text, self.theme.font_scale);
+        val inner_w = w - 12.0;
+        var text_x = bx + 6.0;
+        if (tw > inner_w and inner_w > 0.0) {
+            text_x = text_x - (tw - inner_w);
+        }
         var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(display_text, bx + 6.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        gg.push_clip(bx + 4.0, by + 1.0, w - 8.0, h - 2.0);
+        gg.draw_text(display_text, text_x, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        gg.pop_clip();
 
         if (label != "") {
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + w + 8.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
+            gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
         }
 
         self.prev_item_hovered = hovered;
@@ -1577,32 +1599,24 @@ frame GUI {
         var border = self.theme.checkbox_border;
         if (is_open) { border = self.get_style_color(types.COLOR_ACCENT); }
 
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, by, w, h, rad, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_border_primitive(bx, by, w, h, rad, 1.0, border.r, border.g, border.b, border.a);
-        } else {
-            gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_primitive(bx, by, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by, 1.0, h, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx + w - 1.0, by, 1.0, h, border.r, border.g, border.b, border.a);
-        }
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
 
         var current_text = "";
         if (selected_idx >= 0 and selected_idx < len(items)) {
             current_text = items[selected_idx];
         }
+        val lh = self._line_h(self.theme.font_scale);
         var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(current_text, bx + 6.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        gg.draw_text(current_text, bx + 8.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
-        var arrow_char = "v";
-        if (is_open) { arrow_char = "^"; }
         var ac = self.theme.text_muted;
-        gg.draw_text(arrow_char, bx + w - 16.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ac.r, ac.g, ac.b, ac.a, self.theme.font_scale);
+        var chev_dir = 0;
+        if (is_open) { chev_dir = 1; }
+        self._draw_chevron(bx + w - 12.0, by + h * 0.5, 4.0, chev_dir, ac);
 
         if (label != "") {
             var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + w + 8.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
+            gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
         }
 
         var new_idx = selected_idx;
@@ -1686,107 +1700,28 @@ frame GUI {
     }
 
     pub fn plot_lines(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
-        var bx = self.cursor_x;
-        var by = self.cursor_y;
-        var count = len(values);
-
-        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
-        var bg = self.get_style_color(types.COLOR_FRAME_BG);
-        var border = self.theme.checkbox_border;
-
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, by, w, h, rad, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_border_primitive(bx, by, w, h, rad, 1.0, border.r, border.g, border.b, border.a);
-        } else {
-            gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_primitive(bx, by, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by, 1.0, h, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx + w - 1.0, by, 1.0, h, border.r, border.g, border.b, border.a);
-        }
-
-        var val_range = max_val - min_val;
-        if (val_range <= 0.0) { val_range = 1.0; }
-
-        if (count > 1) {
-            var step_x = (w - 8.0) / ((count - 1) as float);
-            var lc = self.get_style_color(types.COLOR_PLOT_LINES);
-            var prev_px = 0.0;
-            var prev_py = 0.0;
-            var i = 0;
-            while (i < count) {
-                var cur_px = bx + 4.0 + (i as float) * step_x;
-                var norm = (values[i] - min_val) / val_range;
-                if (norm < 0.0) { norm = 0.0; }
-                if (norm > 1.0) { norm = 1.0; }
-                var cur_py = by + h - norm * (h - 10.0) - 5.0;
-
-                if (i > 0) {
-                    gg.draw_line_primitive(prev_px, prev_py, cur_px, cur_py, lc.r, lc.g, lc.b, lc.a, 2.0);
-                }
-                prev_px = cur_px;
-                prev_py = cur_py;
-                i = i + 1;
-            }
-        }
-
-        if (label != "") {
-            var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + 6.0, by + 4.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-        }
-
+        val bx = self.cursor_x;
+        val by = self.cursor_y;
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val border = self.theme.checkbox_border;
+        val lc = self.get_style_color(types.COLOR_PLOT_LINES);
+        val ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        charts.draw_plot_lines(bx, by, w, h, rad, bg, border, lc, ltc, self.theme.font_scale, label, values, min_val, max_val);
         self.prev_item_hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + w) and self.mouse_y >= by and self.mouse_y <= (by + h));
         self.prev_item_rect = types.rect(bx, by, w, h);
         self.advance(w, h);
     }
 
     pub fn plot_histogram(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
-        var bx = self.cursor_x;
-        var by = self.cursor_y;
-        var count = len(values);
-
-        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
-        var bg = self.get_style_color(types.COLOR_FRAME_BG);
-        var border = self.theme.checkbox_border;
-
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, by, w, h, rad, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_border_primitive(bx, by, w, h, rad, 1.0, border.r, border.g, border.b, border.a);
-        } else {
-            gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-            gg.draw_rect_primitive(bx, by, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx, by, 1.0, h, border.r, border.g, border.b, border.a);
-            gg.draw_rect_primitive(bx + w - 1.0, by, 1.0, h, border.r, border.g, border.b, border.a);
-        }
-
-        var val_range = max_val - min_val;
-        if (val_range <= 0.0) { val_range = 1.0; }
-
-        if (count > 0) {
-            var bar_w = (w - 8.0 - (count as float) * 2.0) / (count as float);
-            if (bar_w < 1.0) { bar_w = 1.0; }
-            var hc = self.get_style_color(types.COLOR_PLOT_HISTOGRAM);
-
-            var i = 0;
-            while (i < count) {
-                var bar_x = bx + 4.0 + (i as float) * (bar_w + 2.0);
-                var norm = (values[i] - min_val) / val_range;
-                if (norm < 0.0) { norm = 0.0; }
-                if (norm > 1.0) { norm = 1.0; }
-                var bar_h = norm * (h - 8.0);
-                var bar_y = by + h - bar_h - 4.0;
-
-                gg.draw_rect_rounded_primitive(bar_x, bar_y, bar_w, bar_h, 1.5, hc.r, hc.g, hc.b, hc.a);
-                i = i + 1;
-            }
-        }
-
-        if (label != "") {
-            var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + 6.0, by + 4.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-        }
-
+        val bx = self.cursor_x;
+        val by = self.cursor_y;
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val border = self.theme.checkbox_border;
+        val hc = self.get_style_color(types.COLOR_PLOT_HISTOGRAM);
+        val ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        charts.draw_plot_histogram(bx, by, w, h, rad, bg, border, hc, ltc, self.theme.font_scale, label, values, min_val, max_val);
         self.prev_item_hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + w) and self.mouse_y >= by and self.mouse_y <= (by + h));
         self.prev_item_rect = types.rect(bx, by, w, h);
         self.advance(w, h);
@@ -1804,27 +1739,19 @@ frame GUI {
 
         var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var track = self.get_style_color(types.COLOR_SLIDER_TRACK);
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, by, w, h, rad, track.r, track.g, track.b, track.a);
-        } else {
-            gg.draw_rect_primitive(bx, by, w, h, track.r, track.g, track.b, track.a);
-        }
+        gg.draw_rect_rounded_primitive(bx, by, w, h, rad, track.r, track.g, track.b, track.a);
 
         if (f > 0.0) {
             var fill_w = w * f;
             var fill_color = self.get_style_color(types.COLOR_ACCENT);
-            if (rad > 0.0) {
-                gg.draw_rect_rounded_primitive(bx, by, fill_w, h, rad, fill_color.r, fill_color.g, fill_color.b, fill_color.a);
-            } else {
-                gg.draw_rect_primitive(bx, by, fill_w, h, fill_color.r, fill_color.g, fill_color.b, fill_color.a);
-            }
+            gg.draw_rect_rounded_primitive(bx, by, fill_w, h, rad, fill_color.r, fill_color.g, fill_color.b, fill_color.a);
         }
 
         if (overlay_text != "") {
             var tc = color.Color(r=1.0, g=1.0, b=1.0, a=0.95);
-            var text_w = (len(overlay_text) * 8 * self.theme.font_scale) as float;
+            var text_w = self._text_w(overlay_text, self.theme.font_scale);
             var text_x = bx + (w - text_w) / 2.0;
-            var text_y = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
+            var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
             gg.draw_text(overlay_text, text_x, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
         }
 
@@ -1879,16 +1806,16 @@ frame GUI {
         if (hovered) {
             bg = self.get_style_color(types.COLOR_BUTTON_HOVER);
         }
-        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
 
-        var prefix = "[+] ";
-        if (is_open) {
-            prefix = "[-] ";
-        }
-        var full_title = prefix + title;
-        var ty = by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0;
         var ac = self.get_style_color(types.COLOR_ACCENT);
-        gg.draw_text(full_title, bx + 6.0, ty, ac.r, ac.g, ac.b, 1.0, self.theme.font_scale);
+        var chev_dir = 2;
+        if (is_open) { chev_dir = 0; }
+        self._draw_chevron(bx + 11.0, by + h * 0.5, 4.0, chev_dir, ac);
+        var ty = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
+        gg.draw_text(title, bx + 22.0, ty, ac.r, ac.g, ac.b, 1.0, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1904,7 +1831,8 @@ frame GUI {
     }
 
     pub fn tab_item(label: str, is_active: bool): bool {
-        var w = (len(label) * 8 * self.theme.font_scale + 20) as float;
+        var tw = self._text_w(label, self.theme.font_scale);
+        var w = tw + 24.0;
         var h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height);
         var bx = self.cursor_x;
         var by = self.cursor_y;
@@ -1927,12 +1855,14 @@ frame GUI {
         } elif (hovered) {
             bg = self.get_style_color(types.COLOR_BUTTON_HOVER);
         }
-        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        if (is_active) { border = self.get_style_color(types.COLOR_ACCENT); }
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
 
         var tc = self.get_style_color(types.COLOR_TEXT);
         if (is_active) { tc = color.white; }
-        var tw = (len(label) * 8 * self.theme.font_scale) as float;
-        gg.draw_text(label, bx + (w - tw) / 2.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        gg.draw_text(label, bx + (w - tw) / 2.0, by + (h - self._line_h(self.theme.font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1945,7 +1875,14 @@ frame GUI {
         self.cur_tab_bar_id = "";
         self.cursor_x = self.start_x + self.indent_x;
         var sp = self.get_style_var(types.VAR_SPACING, self.theme.spacing);
-        self.cursor_y = self.cursor_y + sp;
+        if (self.same_line_flag) {
+            self.same_line_flag = false;
+            var th = self.line_h;
+            if (th <= 0.0) { th = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); }
+            self.cursor_y = self.prev_item_rect.y + th + sp;
+        } else {
+            self.cursor_y = self.cursor_y + sp;
+        }
     }
 
     // ── Tree Node ──────────────────────────────────────────────────────────────
@@ -1973,13 +1910,13 @@ frame GUI {
             self.headers[id] = open;
         }
 
-        var icon = ">";
-        if (open) { icon = "v"; }
         var ac = self.get_style_color(types.COLOR_ACCENT);
-        gg.draw_text(icon, bx, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, ac.r, ac.g, ac.b, ac.a, self.theme.font_scale);
+        var chev_dir = 2;
+        if (open) { chev_dir = 0; }
+        self._draw_chevron(bx + 6.0, by + h * 0.5, 4.0, chev_dir, ac);
 
         var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(label, bx + 16.0, by + (h - 8.0 * (self.theme.font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        gg.draw_text(label, bx + 18.0, by + (h - self._line_h(self.theme.font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -2119,40 +2056,36 @@ frame GUI {
     pub fn begin_scroll_area(w: float, h: float, content_h: float): bool {
         var bx = self.cursor_x;
         var by = self.cursor_y;
-        gg.push_clip(bx, by, w, h);
 
+        self.scroll_area_bx = bx;
+        self.scroll_area_by = by;
+        self.scroll_area_w = w;
+        self.scroll_area_h = h;
+        self.scroll_saved_start_x = self.start_x;
+        self.scroll_saved_start_y = self.start_y;
+
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var bg = self.get_style_color(types.COLOR_FRAME_BG);
-        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
+        var border = self.theme.checkbox_border;
+        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
+
+        gg.push_clip(bx + 1.0, by + 1.0, w - 2.0, h - 2.0);
 
         var hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + w) and
         self.mouse_y >= by and self.mouse_y <= (by + h));
 
         if (hovered and self.mouse_wheel != 0.0) {
             self.scroll_y = self.scroll_y - self.mouse_wheel * 20.0;
-            var max_scroll = content_h - h;
-            if (max_scroll < 0.0) { max_scroll = 0.0; }
-            if (self.scroll_y < 0.0) { self.scroll_y = 0.0; }
-            if (self.scroll_y > max_scroll) { self.scroll_y = max_scroll; }
         }
+        var max_scroll = content_h - h;
+        if (max_scroll < 0.0) { max_scroll = 0.0; }
+        if (self.scroll_y < 0.0) { self.scroll_y = 0.0; }
+        if (self.scroll_y > max_scroll) { self.scroll_y = max_scroll; }
 
-        if (content_h > h) {
-            var sb_w = 6.0;
-            var sb_x = bx + w - sb_w - 2.0;
-            var track_c = self.get_style_color(types.COLOR_SLIDER_TRACK);
-            gg.draw_rect_primitive(sb_x, by, sb_w, h, track_c.r, track_c.g, track_c.b, track_c.a);
+        self._draw_scrollbar(bx + w - 8.0, by, h, self.scroll_y, content_h);
 
-            var thumb_h = (h / content_h) * h;
-            if (thumb_h < 15.0) { thumb_h = 15.0; }
-            var max_scroll = content_h - h;
-            var norm = 0.0;
-            if (max_scroll > 0.0) { norm = self.scroll_y / max_scroll; }
-            var thumb_y = by + norm * (h - thumb_h);
-            var thumb_c = self.get_style_color(types.COLOR_SLIDER_THUMB);
-            gg.draw_rect_primitive(sb_x, thumb_y, sb_w, thumb_h, thumb_c.r, thumb_c.g, thumb_c.b, thumb_c.a);
-        }
-
-        self.cursor_x = bx + 4.0;
-        self.cursor_y = by + 4.0 - self.scroll_y;
+        self.cursor_x = bx + 6.0;
+        self.cursor_y = by + 6.0 - self.scroll_y;
         self.start_x = self.cursor_x;
         self.start_y = self.cursor_y;
         return true;
@@ -2160,6 +2093,10 @@ frame GUI {
 
     pub fn end_scroll_area(): nil {
         gg.pop_clip();
+        self.start_x = self.scroll_saved_start_x;
+        self.start_y = self.scroll_saved_start_y;
+        self.prev_item_rect = types.rect(self.scroll_area_bx, self.scroll_area_by, self.scroll_area_w, self.scroll_area_h);
+        self.advance(self.scroll_area_w, self.scroll_area_h);
     }
 
     // ── Floating Window Management ─────────────────────────────────────────────

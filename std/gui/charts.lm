@@ -1,0 +1,74 @@
+// std/gui/charts.lm
+// Line and histogram chart rendering helpers for std.gui.
+
+import std.gg as gg;
+import std.color as color;
+import std.gui.draw as draw;
+
+fn _plot_setup(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, label: str, ltc: color.Color, font_scale: int): float {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    if (label != "") {
+        val lh = draw.line_height(font_scale);
+        gg.draw_text(label, bx + 8.0, by + 4.0, ltc.r, ltc.g, ltc.b, ltc.a, font_scale);
+        return by + lh + 6.0;
+    }
+    return by + 5.0;
+}
+
+pub fn draw_plot_lines(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, lc: color.Color, ltc: color.Color, font_scale: int, label: str, values: [float], min_val: float, max_val: float): nil {
+    val plot_top = _plot_setup(bx, by, w, h, rad, bg, border, label, ltc, font_scale);
+    var plot_h = (by + h - 5.0) - plot_top;
+    if (plot_h < 6.0) { plot_h = 6.0; }
+
+    var val_range = max_val - min_val;
+    if (val_range <= 0.0) { val_range = 1.0; }
+
+    val count = len(values);
+    if (count > 1) {
+        val step_x = (w - 12.0) / ((count - 1) as float);
+        var prev_px = 0.0;
+        var prev_py = 0.0;
+        var i = 0;
+        while (i < count) {
+            val cur_px = bx + 6.0 + (i as float) * step_x;
+            var norm = (values[i] - min_val) / val_range;
+            if (norm < 0.0) { norm = 0.0; }
+            if (norm > 1.0) { norm = 1.0; }
+            val cur_py = plot_top + (1.0 - norm) * plot_h;
+            if (i > 0) {
+                gg.draw_line_primitive(prev_px, prev_py, cur_px, cur_py, lc.r, lc.g, lc.b, lc.a, 2.0);
+            }
+            prev_px = cur_px;
+            prev_py = cur_py;
+            i = i + 1;
+        }
+    }
+}
+
+pub fn draw_plot_histogram(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, hc: color.Color, ltc: color.Color, font_scale: int, label: str, values: [float], min_val: float, max_val: float): nil {
+    val plot_top = _plot_setup(bx, by, w, h, rad, bg, border, label, ltc, font_scale);
+    var plot_h = (by + h - 5.0) - plot_top;
+    if (plot_h < 6.0) { plot_h = 6.0; }
+
+    var val_range = max_val - min_val;
+    if (val_range <= 0.0) { val_range = 1.0; }
+
+    val count = len(values);
+    if (count > 0) {
+        var bar_w = (w - 12.0 - ((count - 1) as float) * 2.0) / (count as float);
+        if (bar_w < 1.0) { bar_w = 1.0; }
+        var i = 0;
+        while (i < count) {
+            val bar_x = bx + 6.0 + (i as float) * (bar_w + 2.0);
+            var norm = (values[i] - min_val) / val_range;
+            if (norm < 0.0) { norm = 0.0; }
+            if (norm > 1.0) { norm = 1.0; }
+            val bar_h = norm * plot_h;
+            val bar_y = (by + h - 5.0) - bar_h;
+            if (bar_h >= 1.0) {
+                gg.draw_rect_rounded_primitive(bar_x, bar_y, bar_w, bar_h, 1.5, hc.r, hc.g, hc.b, hc.a);
+            }
+            i = i + 1;
+        }
+    }
+}

@@ -162,6 +162,9 @@ public:
     // Staged frame templates ('staged frame'): declared templates and their synthesized frames.
     std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::FrameDeclaration>> staged_frame_templates_;
     std::unordered_map<std::string, TypePtr> generated_staged_frames_;   // mangled name -> frame type
+    std::unordered_map<std::string, std::vector<TypePtr>> staged_frame_args_; // mangled name -> type args
+    std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>> generic_fn_templates_;
+    std::unordered_set<std::string> generated_generic_fns_;
     size_t staged_frame_depth_ = 0;                                      // nested instantiation guard
     static constexpr size_t STAGED_FRAME_MAX_DEPTH = 64;                 // nested template instantiations
     static constexpr size_t STAGED_FRAME_MAX_GENERATED = 512;            // synthesized frames per compilation
@@ -314,6 +317,25 @@ private:
     // codegen ever runs. Cached by mangled name, so repeated requests share one frame.
     TypePtr instantiate_staged_frame(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& annotation,
                                      const std::string& template_key, int line);
+    std::string instantiate_generic_fn(const std::string& tmpl_key,
+                                       const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& tmpl,
+                                       std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+                                       int line);
+    std::shared_ptr<LM::Frontend::AST::FrameMethod> instantiate_generic_method(
+        const std::string& frame_name,
+        const LM::Frontend::TypeChecker::FrameInfo& frame_info,
+        const std::shared_ptr<LM::Frontend::AST::FrameMethod>& tmpl,
+        std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+        int line);
+    std::shared_ptr<LM::Frontend::AST::TypeAnnotation> expr_to_type_annotation(const std::shared_ptr<LM::Frontend::AST::Expression>& e) const;
+    bool resolve_or_deduce_generic_args(
+        const std::string& display_name,
+        const std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>>& params,
+        size_t optional_count,
+        std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+        std::vector<std::string>& out_type_names,
+        std::vector<TypePtr>& out_type_args,
+        int line);
     // Pass-2 frame signature resolution, extracted so synthesized frames can be adopted
     // mid-check with the exact same registration a hand-written frame receives.
     void register_frame_signature(const std::string& name,

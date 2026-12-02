@@ -982,7 +982,7 @@ fn measure_text_at(text_str: str, size_idx: int): float {
 }
 
 pub fn measure_text(text_str: str, scale: int = 1): float {
-    return measure_text_at(text_str, size_index_for_scale(scale));
+    return measure_text_px(text_str, atlas_px(size_index_for_scale(scale)));
 }
 
 pub fn measure_text_px(text_str: str, px: float): float {
@@ -1021,7 +1021,7 @@ fn line_height_at(size_idx: int): float {
 }
 
 pub fn get_line_height(scale: int = 1): float {
-    return line_height_at(size_index_for_scale(scale));
+    return get_line_height_px(atlas_px(size_index_for_scale(scale)));
 }
 
 pub fn get_line_height_px(px: float): float {

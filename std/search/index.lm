@@ -5,10 +5,7 @@
 import std.algorithm.search as search;
 import std.algorithm.binary_search as bs;
 
-/// Performs linear search on an arbitrary sequence.
-pub fn linear_search(items: [any], target): int {
-    return search.linear_search(items, target);
-}
+pub import std.algorithm.search show linear_search;
 
 /// Performs binary search on a sorted sequence.
 pub fn binary_search(items: [any], target): int {

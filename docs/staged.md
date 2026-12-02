@@ -39,15 +39,16 @@ of the grammar, because the compiler can already infer everything they would say
   meaning, so it is stage 0 by definition; this mirrors value position, where
   `val x = square(5);` folds with no prefix either.
 
-One restriction the grammar already implies but is easy to miss: `Stage0Arg ::= TypeAnnotation |
-Literal` means a **value** argument must be a literal. Only `INT` / `FLOAT` / `STRING` / `true` /
-`false` tokens take the value-argument path in `src/frontend/parser/types.cpp`; an identifier in
-that position is parsed as a type name instead. So with `const FLAG = 0;` and a
-`pick(flag: int, a: type, b: type)` constructor, `var x: pick(FLAG, A, B) = ...;` fails with
-*cannot find type `FLAG`* and then reports `pick`'s parameter as needing a `type` annotation.
-Write the literal (`pick(0, A, B)`). Regressions: `tests/staged/staged_type_fn_test.lm` (item 5,
-value-conditioned selection) and `tests/staged/staged_value_param_test.lm` (bool value argument,
-value-conditioned constructor nested inside a type-only one, alias of a `pick`, and this limit).
+`Stage0Arg` accepts type annotations, literals (including negative numeric literals), and resolved `const` identifiers when the target parameter is a compile-time value parameter (e.g. `const FLAG = 0; var x: pick(FLAG, A, B) = ...;`).
+
+### Staged Generics Extensions (Zen-Aligned)
+
+Following [docs/zen.md](zen.md) (*"Explicit is better than implicit"*, *"There should be one-- and preferably only one --obvious way to do it"*), Lymar completes its generics story by extending `(T: type)` rather than adding a second `<T>` syntax:
+
+1. **Generic Runtime Functions & Methods via `(T: type)`**: Regular `fn` declarations and frame methods may declare `type` / `enum` / `frame` parameters (e.g. `fn sort(T: type, items: [T]): [T]` or `pub fn map_to(U: type, f: fn(T): U): Option(U)`). At each call site, the caller passes the type explicitly (`sort(int, nums)`, `opt.map_to(str, f)`), and the type checker monomorphizes the function/method in LIR with zero runtime `any` boxing.
+2. **Direct Staged Frame Instantiation (`Frame(Args)(ctorArgs)`)**: Staged frame templates can be constructed directly without an outer type annotation (`val opt = Option(int)(true, 42);`, `val v = Vector(str)();`), while `var opt: Option(int) = Option(true, 42);` constructor steering continues to work.
+3. **`const` Identifiers in `Stage0Arg`**: Resolved `const` bindings are accepted for value parameters in stage-0 type constructors (`pick(FLAG, A, B)`).
+4. **Clear `std/` Boundaries**: Homogeneous containers and algorithms use `staged frame(T: type)` + `(T: type)` functions; polymorphic behavior uses `trait` contracts instead of `any` or `{str: any}`.
 
 ### AST Node Representations
 

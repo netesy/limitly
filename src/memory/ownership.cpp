@@ -228,6 +228,7 @@ class Analyzer {
     void collect(const std::shared_ptr<A::Statement>& s, const std::string& prefix = "") {
         if (!s) return;
         if (auto f = std::dynamic_pointer_cast<A::FunctionDeclaration>(s)) {
+            if (f->isGenericTemplate) return;
             auto p = f->params; for (const auto& optional : f->optionalParams) p.emplace_back(optional.first, optional.second.first);
             register_callable(*f, prefix + f->name, p, f->body);
             if (f->body) for (const auto& child : f->body->statements) collect(child);
@@ -237,7 +238,7 @@ class Analyzer {
             constructors[identity(*f)] = f->init ? identity(*f->init) : 0;
             constructor_names[prefix + f->name] = identity(*f);
             auto method = [&](const std::shared_ptr<A::FrameMethod>& m) {
-                if (!m || !m->body) return;
+                if (!m || !m->body || m->isGenericTemplate) return;
                 auto p = m->parameters;
                 if (!m->isStatic) p.insert(p.begin(), {"self", nullptr});
                 for (const auto& optional : m->optionalParams) p.emplace_back(optional.first, optional.second.first);

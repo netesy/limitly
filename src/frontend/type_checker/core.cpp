@@ -62,6 +62,7 @@ void TypeChecker::register_frame_signature(const std::string& name,
         function_signatures[init_name] = sig;
     }
     for (const auto& m : frame_decl->methods) {
+        if (m->isGenericTemplate) continue;
         std::string m_name = name + "." + m->name;
         FunctionSignature sig;
         sig.name = m_name;
@@ -363,6 +364,7 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
                     }
                 }
                 for (const auto& [name, sig] : checker.function_signatures) {
+                    if (!sig.declaration) continue;
                     bool decl = is_declared_symbol(name);
                     if (decl || name.starts_with(path + ".")) {
                         this->function_signatures[name] = sig;
@@ -442,7 +444,8 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
         }
     }
 
-    for (const auto& stmt : program->statements) {
+    for (size_t si = 0; si < program->statements.size(); ++si) {
+        auto stmt = program->statements[si];
         if (auto mod_decl = std::dynamic_pointer_cast<LM::Frontend::AST::ModuleDeclaration>(stmt)) {
             check_module_declaration(mod_decl);
         } else if (auto import_stmt = std::dynamic_pointer_cast<LM::Frontend::AST::ImportStatement>(stmt)) {
@@ -474,7 +477,8 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
         }
     };
 
-    for (const auto& stmt : program->statements) {
+    for (size_t si = 0; si < program->statements.size(); ++si) {
+        auto stmt = program->statements[si];
         std::string name;
         if (auto frame = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(stmt)) name = frame->name;
         else if (auto trait = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(stmt)) name = trait->name;
@@ -518,6 +522,12 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
             chk_ti.declaration = trait_decl;
             trait_declarations[name] = chk_ti;
         } else if (auto func_decl = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(stmt)) {
+            if (func_decl->isGenericTemplate) {
+                std::string canon = canonical_symbol_name(name, stmt);
+                generic_fn_templates_[canon] = func_decl;
+                if (canon != name) generic_fn_templates_[name] = func_decl;
+                return;
+            }
             if (function_signatures.count(name) && function_signatures[name].return_type && function_signatures[name].return_type->tag != TypeTag::Any) {
                 return;
             }
@@ -573,7 +583,11 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
         }
     };
 
-    for (const auto& stmt : program->statements) {
+    // Index-based: resolving signatures/vars can instantiate staged frames mid-pass,
+    // appending to `program->statements` and invalidating range iterators.
+    const size_t n_pass2 = program->statements.size();
+    for (size_t si = 0; si < n_pass2; ++si) {
+        auto stmt = program->statements[si];
         std::string name;
         if (auto frame = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(stmt)) name = frame->name;
         else if (auto trait = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(stmt)) name = trait->name;

@@ -474,7 +474,13 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::finishCall(std::shared_pt
     if (cstMode && config.detailedExpressionNodes) callTokens.push_back(leftParen);
     if (!check(TokenType::RIGHT_PAREN)) {
         do {
-            if (check(TokenType::IDENTIFIER) && peek().lexeme.length() > 0) {
+            if (isPrimitiveType(peek().type) || peek().type == TokenType::ANY_TYPE) {
+                auto tlit = std::make_shared<LM::Frontend::AST::TypeLiteralExpr>();
+                tlit->line = peek().line;
+                tlit->annotation = parseTypeAnnotation();
+                if (!tlit->annotation) return nullptr;
+                arguments.push_back(tlit);
+            } else if (check(TokenType::IDENTIFIER) && peek().lexeme.length() > 0) {
                 Token nameToken = peek(); advance();
                 if (match({TokenType::EQUAL})) {
                     Token equalToken = previous();
@@ -636,19 +642,21 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
             thisExpr->line = token.line; return thisExpr;
         } else {
             if (check(TokenType::LEFT_BRACE)) {
-                auto objExpr = std::make_shared<LM::Frontend::AST::ObjectLiteralExpr>();
-                objExpr->line = token.line; objExpr->constructorName = token.lexeme;
+                auto frameInst = std::make_shared<LM::Frontend::AST::FrameInstantiationExpr>();
+                frameInst->line = token.line;
+                frameInst->frameName = token.lexeme;
                 advance();
                 if (!check(TokenType::RIGHT_BRACE)) {
                     do {
                         Token keyToken;
                         if (isIdentifierLike(peek())) keyToken = advance();
-                        else keyToken = consume(TokenType::IDENTIFIER, "Expected property name in object literal.");
-                        consume(TokenType::COLON, "Expected ':' after property name.");
-                        objExpr->properties[keyToken.lexeme] = expression();
+                        else keyToken = consume(TokenType::IDENTIFIER, "Expected field name in frame literal.");
+                        consume(TokenType::COLON, "Expected ':' after field name.");
+                        frameInst->namedArgs[keyToken.lexeme] = expression();
                     } while (match({TokenType::COMMA}));
                 }
-                consume(TokenType::RIGHT_BRACE, "Expected '}' after object literal properties."); return objExpr;
+                consume(TokenType::RIGHT_BRACE, "Expected '}' after frame literal.");
+                return frameInst;
             } else {
                 auto varExpr = createNodeWithContext<LM::Frontend::AST::VariableExpr>();
                 varExpr->line = token.line; varExpr->name = token.lexeme;

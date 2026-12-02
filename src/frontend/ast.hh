@@ -506,6 +506,9 @@ namespace AST {
         bool isStatic = false;                                  // For static functions
         bool isStaged = false;                                  // For staged functions
         std::vector<bool> stagedParams;                         // For staged parameters
+        bool isGenericTemplate = false;                         // True when any param has type `type`/`enum`/`frame`
+        bool isGenerated = false;                               // Synthesized monomorphized instance
+        std::vector<LM::Frontend::Token> templateTokens;        // Tokens from '(' through '}'
     };
 
     // Block statement (sequence of statements)
@@ -774,6 +777,9 @@ namespace AST {
         bool isInit = false;  // Special marker for init() method
         bool isDeinit = false;  // Special marker for deinit() method
         bool isStatic = false;   // Static method (no self binding)
+        bool isGenericTemplate = false;
+        bool isGenerated = false;
+        std::vector<LM::Frontend::Token> templateTokens;
 
         FrameMethod() : visibility(VisibilityLevel::Private), body(nullptr), isInit(false), isDeinit(false),
                         isStatic(false) {}

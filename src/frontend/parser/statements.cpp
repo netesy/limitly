@@ -639,6 +639,7 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
         consume(TokenType::RIGHT_BRACKET, "Expected ']' after generic parameters.");
     }
 
+    size_t sig_begin = current;
     consume(TokenType::LEFT_PAREN, "Expected '(' after " + kind + " name.");
 
     if (!check(TokenType::RIGHT_PAREN)) {
@@ -719,6 +720,28 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
             popBlockContext();
             if (std::string(e.what()).find("Too many syntax errors") != std::string::npos) throw;
             synchronize();
+        }
+    }
+
+    if (!func->isStaged && !hadError() && func->body) {
+        auto is_meta = [](const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& ann) {
+            return ann && !ann->isStagedCall &&
+                   (ann->typeName == "type" || ann->typeName == "enum" || ann->typeName == "frame");
+        };
+        bool has_type_param = false;
+        for (const auto& p : func->params) {
+            if (is_meta(p.second)) { has_type_param = true; break; }
+        }
+        if (has_type_param) {
+            func->isGenericTemplate = true;
+            const auto& all = scanner.getTokens();
+            for (size_t ti = sig_begin; ti < current && ti < all.size(); ++ti) {
+                const Token& t = all[ti];
+                if (t.type == TokenType::WHITESPACE || t.type == TokenType::NEWLINE ||
+                    t.type == TokenType::COMMENT_LINE || t.type == TokenType::COMMENT_BLOCK)
+                    continue;
+                func->templateTokens.push_back(t);
+            }
         }
     }
 
@@ -900,6 +923,7 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
             Token methodName = consume(TokenType::IDENTIFIER, "Expected method name.");
             frameMethod->line = methodName.line > 0 ? methodName.line : fnTok.line;
             frameMethod->name = methodName.lexeme;
+            size_t sig_begin = current;
             consume(TokenType::LEFT_PAREN, "Expected '(' after method name.");
             if (!check(TokenType::RIGHT_PAREN)) {
                 do {
@@ -920,6 +944,27 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
             } else {
                 consume(TokenType::LEFT_BRACE, "Expected '{' or ';' after method declaration.");
                 frameMethod->body = block();
+            }
+            if (!hadError() && frameMethod->body) {
+                bool has_type_param = false;
+                for (const auto& p : frameMethod->parameters) {
+                    if (p.second && !p.second->isStagedCall &&
+                        (p.second->typeName == "type" || p.second->typeName == "enum" || p.second->typeName == "frame")) {
+                        has_type_param = true;
+                        break;
+                    }
+                }
+                if (has_type_param) {
+                    frameMethod->isGenericTemplate = true;
+                    const auto& all = scanner.getTokens();
+                    for (size_t ti = sig_begin; ti < current && ti < all.size(); ++ti) {
+                        const Token& t = all[ti];
+                        if (t.type == TokenType::WHITESPACE || t.type == TokenType::NEWLINE ||
+                            t.type == TokenType::COMMENT_LINE || t.type == TokenType::COMMENT_BLOCK)
+                            continue;
+                        frameMethod->templateTokens.push_back(t);
+                    }
+                }
             }
             if (frameMethod->name == "init") { frameMethod->isInit = true; frameDecl->init = frameMethod; }
             else if (frameMethod->name == "deinit") { frameMethod->isDeinit = true; frameDecl->deinit = frameMethod; }

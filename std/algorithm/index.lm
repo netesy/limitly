@@ -2,7 +2,7 @@
 //
 // Searching, sorting, sequence manipulation, filtering, and numerical utilities.
 
-pub import std.algorithm.search show find, find_if, any_match, none, all, count, linear_search, interpolation_search;
+pub import std.algorithm.search show find, find_if, any_match, none, all, count, linear_search, contains, interpolation_search;
 pub import std.algorithm.sort show sort, quicksort, quicksort_descending, mergesort, heapsort, insertion_sort, counting_sort, radix_sort, timsort, stable_sort, partial_sort, compare_ordering;
 pub import std.algorithm.partition show partition, partition_copy, is_partitioned;
 pub import std.algorithm.transform show map, zip, unzip, transform, reverse, rotate;

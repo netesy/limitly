@@ -129,9 +129,10 @@ std::shared_ptr<LM::Frontend::AST::TypeAnnotation> Parser::parseBasicType() {
             type->isUserDefined = false;
             if (!check(TokenType::RIGHT_PAREN)) {
                 do {
-                    // Literal value argument, e.g. the 8 in `vector(8, int)`.
+                    // Literal value argument, e.g. the 8 in `vector(8, int)` or `-1`.
                     if (check(TokenType::INT_LITERAL) || check(TokenType::FLOAT_LITERAL) ||
-                        check(TokenType::STRING) || check(TokenType::TRUE) || check(TokenType::FALSE)) {
+                        check(TokenType::STRING) || check(TokenType::TRUE) || check(TokenType::FALSE) ||
+                        check(TokenType::MINUS)) {
                         auto holder = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
                         holder->stagedCallValueArg = expression();
                         if (!holder->stagedCallValueArg) return nullptr;

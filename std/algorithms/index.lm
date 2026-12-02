@@ -1,5 +1,0 @@
-// Standard Library Algorithms Module (Plural Alias)
-//
-// Re-exports algorithm utilities from std.algorithm.
-
-pub import std.algorithm show is_prime, sort, find, binary_search;

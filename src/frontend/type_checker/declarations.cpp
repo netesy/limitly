@@ -808,8 +808,9 @@ TypePtr TypeChecker::check_frame_declaration_with_name(const std::string& name, 
     }
     
     // Check other methods
-    for (const auto& method : frame->methods) {
-        if (!method) continue;
+    for (size_t mi = 0; mi < frame->methods.size(); ++mi) {
+        auto method = frame->methods[mi];
+        if (!method || method->isGenericTemplate || method->isGenerated) continue;
         
         enter_scope();
         
@@ -1179,6 +1180,13 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
         }
 
         if (f) {
+            if (f->isGenericTemplate) {
+                auto fn_tmpl = std::dynamic_pointer_cast<AST::FunctionDeclaration>(stmt);
+                for (const auto& qname : targets) {
+                    generic_fn_templates_[qname] = fn_tmpl;
+                }
+                return;
+            }
             FunctionSignature base_sig;
             if (function_signatures.count(full_path_base)) {
                 base_sig = function_signatures[full_path_base];
@@ -1300,6 +1308,10 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
                             if (auto rf = dynamic_cast<LM::Frontend::AST::FunctionDeclaration*>(rstmt.get())) {
                                 if (rf->visibility == LM::Frontend::AST::VisibilityLevel::Public) {
                                     std::string sub_qname = qname + "." + rf->name;
+                                    if (rf->isGenericTemplate) {
+                                        generic_fn_templates_[sub_qname] = std::dynamic_pointer_cast<AST::FunctionDeclaration>(rstmt);
+                                        continue;
+                                    }
                                     FunctionSignature sig;
                                     sig.name = sub_qname;
                                     sig.declaration = rstmt;
@@ -1442,6 +1454,7 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
             };
             std::vector<ResolvedMethod> resolved_methods;
             for (const auto& method : fr->methods) {
+                if (method->isGenericTemplate) continue;
                 ResolvedMethod rm;
                 rm.name = method->name;
                 rm.decl = method;

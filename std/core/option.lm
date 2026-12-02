@@ -67,15 +67,28 @@
             return default_value;
         }
 
-        /// Transforms the contained value using function f if present.
+        /// Transforms the contained value using function `f` into `Option(U)` if present.
         ///
-        /// @param f Transformation function.
-        /// @return New Option containing the transformed value.
-        pub fn map(f: fn(T): T): Option(T) {
+        /// @param U Target value type.
+        /// @param f Transformation function `fn(T): U`.
+        /// @return New `Option(U)` containing the transformed value, or empty `Option(U)`.
+        pub fn map(U: type, f: fn(T): U): Option(U) {
             if (self.present) {
-                return Option(true, f(self.value as T));
+                return Option(U)(true, f(self.value as T));
             }
-            return self;
+            return Option(U)(false, nil);
+        }
+
+        /// Flat-maps the contained value to `Option(U)` if present.
+        ///
+        /// @param U Target value type.
+        /// @param f Function returning `Option(U)`.
+        /// @return Result of `f`, or empty `Option(U)`.
+        pub fn and_then(U: type, f: fn(T): Option(U)): Option(U) {
+            if (self.present) {
+                return f(self.value as T);
+            }
+            return Option(U)(false, nil);
         }
 
         /// Retains the value only if the predicate matches.

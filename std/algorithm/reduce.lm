@@ -1,35 +1,19 @@
 // Standard Library Sequence Reduction Submodule
 //
-// Left-associative accumulation and fold operations.
+// Type-safe left-associative accumulation and fold operations.
 
-/// Reduces a sequence to a single accumulated value using a binary reducer function.
-///
-/// @param items Sequence of elements to accumulate.
-/// @param f Binary reducer function `f(accumulator, current_item)`.
-/// @param initial Initial accumulator starting value.
-/// @return Final accumulated value.
-///
-/// @example
-/// ```lymar
-/// fn add(a: any, b: any): any { return (a as int) + (b as int); }
-/// var sum = reduce([1, 2, 3, 4], add, 0); // 10
-/// ```
-pub fn reduce(items: [any], f: fn(any, any): any, initial) {
+pub fn reduce(T: type, U: type, items: [T], f: fn(U, T): U, initial: U): U {
     var acc = initial;
-    var i = 0;
-    while (i < len(items)) {
-        acc = f(acc, items[i]);
-        i = i + 1;
+    iter (item in items) {
+        acc = f(acc, item);
     }
     return acc;
 }
 
-/// Folds a sequence starting from an initial value using a binary accumulation function.
-///
-/// @param items Sequence of elements.
-/// @param initial Initial starting value.
-/// @param f Binary folding function `f(accumulator, item)`.
-/// @return Final accumulated value.
-pub fn fold(items: [any], initial, f: fn(any, any): any) {
-    return reduce(items, f, initial);
+pub fn fold(T: type, U: type, items: [T], initial: U, f: fn(U, T): U): U {
+    var acc = initial;
+    iter (item in items) {
+        acc = f(acc, item);
+    }
+    return acc;
 }

@@ -1,18 +1,16 @@
 // std/algorithm/transform.lm
-// Transform submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe transform submodule for std.algorithm.
 
-pub fn map(items: [any], f: fn(any): any): [any] {
-    var res: [any] = [];
-    var i = 0;
-    while (i < len(items)) {
-        res.append(f(items[i]));
-        i = i + 1;
+pub fn map(T: type, U: type, items: [T], f: fn(T): U): [U] {
+    var res: [U] = [];
+    iter (item in items) {
+        res.append(f(item));
     }
     return res;
 }
 
-pub fn zip(left: [any], right: [any]): [any] {
-    var res: [any] = [];
+pub fn zip(A: type, B: type, left: [A], right: [B]): [(A, B)] {
+    var res: [(A, B)] = [];
     var i = 0;
     var count = len(left);
     if (len(right) < count) {
@@ -25,24 +23,21 @@ pub fn zip(left: [any], right: [any]): [any] {
     return res;
 }
 
-pub fn unzip(pairs: [any]): ([any], [any]) {
-    var left_res: [any] = [];
-    var right_res: [any] = [];
-    var i = 0;
-    while (i < len(pairs)) {
-        var pair = pairs[i] as (any, any);
-        left_res.append(pair[0]);
-        right_res.append(pair[1]);
-        i = i + 1;
+pub fn unzip(A: type, B: type, pairs: [(A, B)]): ([A], [B]) {
+    var left_res: [A] = [];
+    var right_res: [B] = [];
+    iter (pair in pairs) {
+        left_res.append(pair.0);
+        right_res.append(pair.1);
     }
     return (left_res, right_res);
 }
 
-pub fn transform(items: [any], f: fn(any): any): [any] {
-    return map(items, f);
+pub fn transform(T: type, U: type, items: [T], f: fn(T): U): [U] {
+    return map(T, U, items, f);
 }
 
-fn _reverse_range(items: [any], start: int, end: int) {
+fn _reverse_range(T: type, items: [T], start: int, end: int) {
     var s = start;
     var e = end;
     while (s < e) {
@@ -54,7 +49,7 @@ fn _reverse_range(items: [any], start: int, end: int) {
     }
 }
 
-pub fn reverse(items: [any]) {
+pub fn reverse(T: type, items: [T]) {
     var n = len(items);
     var i = 0;
     while (i < n / 2) {
@@ -65,14 +60,18 @@ pub fn reverse(items: [any]) {
     }
 }
 
-pub fn rotate(items: [any], k: int) {
+pub fn rotate(T: type, items: [T], k: int) {
     var n = len(items);
     if (n == 0) return;
     var shift = k % n;
     if (shift < 0) shift = shift + n;
     if (shift == 0) return;
 
-    _reverse_range(items, 0, n - 1);
-    _reverse_range(items, 0, shift - 1);
-    _reverse_range(items, shift, n - 1);
+    var s = 0;
+    var e = n - 1;
+    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
+    s = 0; e = shift - 1;
+    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
+    s = shift; e = n - 1;
+    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
 }

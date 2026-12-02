@@ -12,9 +12,12 @@ This document provides essential guidelines for AI agents generating code for th
 - [x] **Note**: `list`, `dict`, `array` are **NOT** reserved keywords and can be used as identifiers.
 
 ### **Generics/Template Types**
-- [ ] `fn my_func<T>(param: T): T` - Generic type parameters are NOT supported.
-- [ ] `List<T>` / `Dict<K, V>` - Generic collections are NOT implemented (use `[int]` or `{str: int}`).
-- [ ] `Option<T>` / `Result<T, E>` - Generic option/result types are NOT supported as built-in generics (use option/result union types or standard library wrappers).
+- [ ] `fn my_func<T>(param: T): T` - Angle-bracket `<T>` generic syntax is NOT supported.
+- [ ] `List<T>` / `Dict<K, V>` - Angle-bracket collections are NOT implemented (use `[int]` or `{str: int}`).
+- [x] **Use `staged frame` and `(T: type)` parameters instead**:
+  * Generic frames: `staged frame Box(T: type) { ... }` — instantiate via annotation (`var b: Box(int) = Box(42);`) or directly (`val b = Box(int)(42);`).
+  * Generic functions & methods: `fn sort(T: type, items: [T]): [T]` or `pub fn map_to(U: type, f: fn(T): U): Option(U)` — pass the type explicitly at call sites (`sort(int, nums)`, `opt.map_to(str, f)`).
+  * For plain absence/errors, prefer native `T?` and `T?ErrorType`.
 
 ### **List Concatenation**
 - [ ] `list1 + list2` - List concatenation using the `+` operator is NOT supported.
@@ -106,7 +109,7 @@ This document provides essential guidelines for AI agents generating code for th
 - **Lists**: Homogeneous collection, shorthand: `[int]`. Literal: `[1, 2, 3]`.
 - **Dictionaries**: Shorthand: `{str: int}`. Literal: `{"a": 1, "b": 2}`. Bare identifiers are allowed as string keys: `{name: "John"}`.
 - **Tuples**: Shorthand: `(int, str)`. Literal: `(42, "hello")`. Indexed with dot notation: `tuple.0`.
-- **Objects (frames)**: Construct with the frame's constructor — `var p = Point();` then assign fields, or `Point(10, 20)` when the frame declares `init(x: int, y: int)`. The brace literal `Point { x: 10, y: 20 }` **parses but is rejected by the type checker** (`E003: Unknown expression type`, followed by a spurious `Type 'Nil' has no member ...`), so do not use it.
+- **Objects (frames)**: Construct with the frame's constructor (`var p = Point();`, `Point(10, 20)` when `init(x: int, y: int)` is declared) or brace literal (`Point { x: 10, y: 20 }`).
 - **Ranges**: `1..10` yields `1` through `9` — the end bound is **exclusive**. To iterate all `n` elements of a list use `0..n`, not `0..(n - 1)`.
 
 ---

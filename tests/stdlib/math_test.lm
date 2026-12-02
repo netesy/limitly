@@ -1,5 +1,5 @@
 import std.math as m;
-import std.algorithms as a;
+import std.algorithm as a;
 
 fn main(): int {
     assert(m.abs_int(-10) == 10, "Math abs fail");

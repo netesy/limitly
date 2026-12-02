@@ -1,0 +1,52 @@
+import std.core as core;
+import std.algorithm as algo;
+
+frame Point {
+    pub x: int;
+    pub y: int;
+}
+
+fn to_label(n: int): str {
+    return "n={n}";
+}
+
+fn non_neg_str(n: int): core.Option(str) {
+    if (n >= 0) {
+        return core.Option(str)(true, "ok:{n}");
+    }
+    return core.Option(str)(false, nil);
+}
+
+fn is_even(n: int): bool {
+    return (n % 2) == 0;
+}
+
+fn main(): int {
+    val p = Point { x: 10, y: 20 };
+    if (p.x != 10 or p.y != 20) { return 1; }
+
+    val opt = core.Option(int)(true, 42);
+    // Inferred U from fn(int): str
+    val mapped = opt.map(to_label);
+    if (not mapped.is_some() or mapped.unwrap() != "n=42") { return 2; }
+
+    // Inferred U from fn(int): Option(str)
+    val chained = opt.and_then(non_neg_str);
+    if (not chained.is_some() or chained.unwrap() != "ok:42") { return 3; }
+
+    val nums = [1, 2, 3, 4, 5, 6];
+    // Inferred T from [int] and fn(int): bool
+    val evens = algo.filter(nums, is_even);
+    val odds = algo.remove_if(nums, is_even);
+    if (len(evens) != 3 or len(odds) != 3) { return 4; }
+
+    // Explicit T still works too
+    val labels = algo.map(nums, to_label);
+    if (len(labels) != 6 or labels[0] != "n=1") { return 5; }
+
+    val idx = algo.find(nums, 4);
+    if (idx != 3 or not algo.contains(nums, 6) or algo.contains(int, nums, 99)) { return 6; }
+
+    print("stdlib transition OK");
+    return 0;
+}

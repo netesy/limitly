@@ -1,26 +1,22 @@
 // std/algorithm/filter.lm
-// Filter submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe filter submodule for std.algorithm.
 
-pub fn filter(items: [any], p: fn(any): bool): [any] {
-    var res: [any] = [];
-    var i = 0;
-    while (i < len(items)) {
-        if (p(items[i])) {
-            res.append(items[i]);
+pub fn filter(T: type, items: [T], p: fn(T): bool): [T] {
+    var res: [T] = [];
+    iter (item in items) {
+        if (p(item)) {
+            res.append(item);
         }
-        i = i + 1;
     }
     return res;
 }
 
-pub fn remove_if(items: [any], p: fn(any): bool): [any] {
-    var res: [any] = [];
-    var i = 0;
-    while (i < len(items)) {
-        if (!p(items[i])) {
-            res.append(items[i]);
+pub fn remove_if(T: type, items: [T], p: fn(T): bool): [T] {
+    var res: [T] = [];
+    iter (item in items) {
+        if (not p(item)) {
+            res.append(item);
         }
-        i = i + 1;
     }
     return res;
 }

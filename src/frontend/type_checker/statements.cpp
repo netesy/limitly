@@ -75,6 +75,7 @@ TypePtr TypeChecker::check_statement(std::shared_ptr<LM::Frontend::AST::Statemen
 
 TypePtr TypeChecker::check_function_declaration(std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> func) {
     if (!func) return nullptr;
+    if (func->isGenericTemplate) return type_system.NIL_TYPE;
 
     if (func->isStaged) {
         // Value-returning staged functions are evaluated at compile time; their calls
@@ -1586,13 +1587,25 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
         add_error("staged type constructor '" + annotation->stagedCallName + "' expects " + std::to_string(fn->params.size()) + " argument(s)");
         return type_system.NIL_TYPE;
     }
-    // Resolve each argument: type arguments become TypePtrs, literal arguments stay as
-    // expressions to be folded into the value environment (nested staged calls resolve
-    // recursively through resolve_type_annotation).
+    // Resolve each argument: type arguments become TypePtrs, literal or const-identifier
+    // value arguments stay as expressions to be folded into the value environment.
     std::vector<TypePtr> arg_types;
-    for (const auto& arg : annotation->stagedCallArgs) {
+    std::vector<std::shared_ptr<LM::Frontend::AST::Expression>> value_args(fn->params.size(), nullptr);
+    for (size_t i = 0; i < annotation->stagedCallArgs.size(); ++i) {
+        const auto& arg = annotation->stagedCallArgs[i];
         if (arg->stagedCallValueArg) {
-            arg_types.push_back(nullptr);  // value argument: bound below
+            value_args[i] = arg->stagedCallValueArg;
+            arg_types.push_back(nullptr);
+            continue;
+        }
+        bool is_type_param = false;
+        (void)staged_kind_bound(fn->params[i].second, is_type_param);
+        if (!is_type_param && arg->isUserDefined && !arg->isStagedCall && !arg->typeName.empty()) {
+            auto ve = std::make_shared<LM::Frontend::AST::VariableExpr>();
+            ve->name = arg->typeName;
+            ve->line = annotation->line;
+            value_args[i] = ve;
+            arg_types.push_back(nullptr);
             continue;
         }
         TypePtr t = resolve_type_annotation(arg);
@@ -1608,13 +1621,13 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
     for (size_t i = 0; i < fn->params.size(); ++i) {
         const std::string& pn = fn->params[i].first;
         const auto& pann = fn->params[i].second;
-        const bool is_value_arg = (bool)annotation->stagedCallArgs[i]->stagedCallValueArg;
+        const bool is_value_arg = (bool)value_args[i];
         constant_types_.erase(pn);
         constant_ints.erase(pn);
         constant_doubles.erase(pn);
         constant_enums_.erase(pn);
         if (is_value_arg) {
-            // Constant value parameter, e.g. `vector(8, int)` driving a comptime `if`.
+            // Constant value parameter, e.g. `vector(8, int)` or `pick(FLAG, A, B)`.
             bool is_type_param = false;
             (void)staged_kind_bound(pann, is_type_param);
             if (is_type_param) {
@@ -1622,7 +1635,7 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
                 bind_ok = false;
                 break;
             }
-            auto fa = fold_stage0_expr(annotation->stagedCallArgs[i]->stagedCallValueArg, 0);
+            auto fa = fold_stage0_expr(value_args[i], 0);
             long long etag = 0; std::string ename;
             if (try_stage0_enum_value(fa, etag, ename)) {
                 constant_enums_[pn] = {ename, etag};
@@ -2020,6 +2033,7 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
     TypePtr frame_type = type_system.getUserDefinedType(mangled);
     if (!frame_type) frame_type = type_system.createFrameType(mangled);
     generated_staged_frames_[mangled] = frame_type;   // before body check: requests raised
+    staged_frame_args_[mangled] = args;               // inside re-enter on this same frame
                                                       // inside re-enter on this same frame
     register_frame_signature(mangled, gen);
     check_frame_declaration_with_name(mangled, gen);
@@ -2027,6 +2041,425 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
     stage0_charge(line, 0, toks.size() * sizeof(Token));
     --staged_frame_depth_;
     return frame_type;
+}
+
+static std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> synthesize_generic_fn_ast(
+    const std::string& fn_ident,
+    const std::vector<LM::Frontend::Token>& tmpl_tokens,
+    const std::vector<std::string>& type_param_names,
+    const std::vector<TypePtr>& type_args,
+    int line,
+    const std::function<std::vector<LM::Frontend::Token>(const TypePtr&)>& type_to_tokens) {
+    using LM::Frontend::Token;
+    using LM::Frontend::TokenType;
+    if (tmpl_tokens.empty() || tmpl_tokens[0].type != TokenType::LEFT_PAREN) return nullptr;
+
+    // Find matching ')' of parameter list.
+    int depth = 0;
+    size_t close_paren = 0;
+    for (size_t i = 0; i < tmpl_tokens.size(); ++i) {
+        if (tmpl_tokens[i].type == TokenType::LEFT_PAREN) ++depth;
+        else if (tmpl_tokens[i].type == TokenType::RIGHT_PAREN) {
+            if (--depth == 0) { close_paren = i; break; }
+        }
+    }
+    if (close_paren == 0) return nullptr;
+
+    // Split top-level parameter segments inside '(' ... ')'.
+    std::vector<std::vector<Token>> segments;
+    std::vector<Token> cur_seg;
+    int inner_depth = 0;
+    for (size_t i = 1; i < close_paren; ++i) {
+        const Token& t = tmpl_tokens[i];
+        if (t.type == TokenType::LEFT_PAREN || t.type == TokenType::LEFT_BRACKET || t.type == TokenType::LEFT_BRACE) ++inner_depth;
+        else if (t.type == TokenType::RIGHT_PAREN || t.type == TokenType::RIGHT_BRACKET || t.type == TokenType::RIGHT_BRACE) --inner_depth;
+        if (t.type == TokenType::COMMA && inner_depth == 0) {
+            segments.push_back(std::move(cur_seg));
+            cur_seg.clear();
+        } else {
+            cur_seg.push_back(t);
+        }
+    }
+    if (!cur_seg.empty()) segments.push_back(std::move(cur_seg));
+
+    auto is_type_param_name = [&](const std::string& n) {
+        for (const auto& tp : type_param_names) if (tp == n) return true;
+        return false;
+    };
+
+    std::vector<Token> toks;
+    toks.push_back(Token(TokenType::FN, "fn", line));
+    toks.push_back(Token(TokenType::IDENTIFIER, fn_ident, line));
+    toks.push_back(Token(TokenType::LEFT_PAREN, "(", line));
+    bool first_kept = true;
+    for (const auto& seg : segments) {
+        if (!seg.empty() && seg[0].type == TokenType::IDENTIFIER && is_type_param_name(seg[0].lexeme)) {
+            continue;  // strip (T: type) parameter
+        }
+        if (!first_kept) toks.push_back(Token(TokenType::COMMA, ",", line));
+        first_kept = false;
+        for (const auto& bt : seg) {
+            int slot = -1;
+            if (bt.type == TokenType::IDENTIFIER) {
+                for (size_t k = 0; k < type_param_names.size(); ++k) {
+                    if (type_param_names[k] == bt.lexeme) { slot = (int)k; break; }
+                }
+            }
+            if (slot < 0) { toks.push_back(bt); continue; }
+            auto repl = type_to_tokens(type_args[(size_t)slot]);
+            if (repl.empty()) return nullptr;
+            for (auto& rt : repl) rt.line = bt.line;
+            toks.insert(toks.end(), repl.begin(), repl.end());
+        }
+    }
+    toks.push_back(Token(TokenType::RIGHT_PAREN, ")", line));
+
+    for (size_t i = close_paren + 1; i < tmpl_tokens.size(); ++i) {
+        const auto& bt = tmpl_tokens[i];
+        int slot = -1;
+        if (bt.type == TokenType::IDENTIFIER) {
+            for (size_t k = 0; k < type_param_names.size(); ++k) {
+                if (type_param_names[k] == bt.lexeme) { slot = (int)k; break; }
+            }
+        }
+        if (slot < 0) { toks.push_back(bt); continue; }
+        auto repl = type_to_tokens(type_args[(size_t)slot]);
+        if (repl.empty()) return nullptr;
+        for (auto& rt : repl) rt.line = bt.line;
+        toks.insert(toks.end(), repl.begin(), repl.end());
+    }
+    toks.push_back(Token(TokenType::EOF_TOKEN, "", line));
+
+    try {
+        LM::Frontend::Scanner synth_scanner(toks);
+        LM::Frontend::Parser synth_parser(synth_scanner, false);
+        auto prog = synth_parser.parse();
+        if (!synth_parser.hadError() && prog && prog->statements.size() == 1) {
+            return std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(prog->statements[0]);
+        }
+    } catch (const std::runtime_error&) {}
+    return nullptr;
+}
+
+static void unify_generic_param(
+    const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& ann,
+    const TypePtr& actual,
+    const std::unordered_set<std::string>& type_param_set,
+    const std::unordered_map<std::string, std::vector<TypePtr>>& staged_frame_args,
+    std::unordered_map<std::string, TypePtr>& deduced,
+    bool& conflict) {
+    if (!ann || !actual) return;
+    if (ann->isUserDefined && !ann->isStagedCall && type_param_set.count(ann->typeName)) {
+        if (actual->tag == TypeTag::Any || actual->tag == TypeTag::Nil) return;
+        auto it = deduced.find(ann->typeName);
+        if (it == deduced.end()) {
+            deduced[ann->typeName] = actual;
+        } else if (it->second->toString() != actual->toString()) {
+            conflict = true;
+        }
+        return;
+    }
+    if (ann->isList && ann->elementType && actual->tag == TypeTag::List) {
+        if (const auto* lt = std::get_if<ListType>(&actual->extra)) {
+            unify_generic_param(ann->elementType, lt->elementType, type_param_set, staged_frame_args, deduced, conflict);
+        }
+        return;
+    }
+    if (ann->isTuple && actual->tag == TypeTag::Tuple) {
+        if (const auto* tt = std::get_if<TupleType>(&actual->extra)) {
+            size_t n = std::min(ann->tupleTypes.size(), tt->elementTypes.size());
+            for (size_t k = 0; k < n; ++k) {
+                unify_generic_param(ann->tupleTypes[k], tt->elementTypes[k], type_param_set, staged_frame_args, deduced, conflict);
+            }
+        }
+        return;
+    }
+    if (ann->isDict && actual->tag == TypeTag::Dict) {
+        if (const auto* dt = std::get_if<DictType>(&actual->extra)) {
+            if (ann->keyType) unify_generic_param(ann->keyType, dt->keyType, type_param_set, staged_frame_args, deduced, conflict);
+            if (ann->valueType) unify_generic_param(ann->valueType, dt->valueType, type_param_set, staged_frame_args, deduced, conflict);
+        }
+        return;
+    }
+    if (ann->isOptional && actual->tag == TypeTag::Union) {
+        if (const auto* ut = std::get_if<UnionType>(&actual->extra)) {
+            for (const auto& mt : ut->types) {
+                if (mt && mt->tag != TypeTag::Nil) {
+                    if (ann->isUserDefined && !ann->isStagedCall && type_param_set.count(ann->typeName)) {
+                        if (mt->tag != TypeTag::Any) {
+                            auto it = deduced.find(ann->typeName);
+                            if (it == deduced.end()) deduced[ann->typeName] = mt;
+                            else if (it->second->toString() != mt->toString()) conflict = true;
+                        }
+                    } else if (ann->elementType) {
+                        unify_generic_param(ann->elementType, mt, type_param_set, staged_frame_args, deduced, conflict);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (ann->isFunction && actual->tag == TypeTag::Function) {
+        if (const auto* ft = std::get_if<FunctionType>(&actual->extra)) {
+            size_t n = std::min(ann->functionParameters.size(), ft->paramTypes.size());
+            for (size_t k = 0; k < n; ++k) {
+                unify_generic_param(ann->functionParameters[k].type, ft->paramTypes[k], type_param_set, staged_frame_args, deduced, conflict);
+            }
+            if (ann->returnType && ft->returnType) {
+                unify_generic_param(ann->returnType, ft->returnType, type_param_set, staged_frame_args, deduced, conflict);
+            }
+        }
+        return;
+    }
+    if (ann->isStagedCall && actual->tag == TypeTag::Frame) {
+        if (const auto* fr = std::get_if<FrameType>(&actual->extra)) {
+            auto ait = staged_frame_args.find(fr->name);
+            if (ait != staged_frame_args.end() && ait->second.size() == ann->stagedCallArgs.size()) {
+                for (size_t k = 0; k < ann->stagedCallArgs.size(); ++k) {
+                    unify_generic_param(ann->stagedCallArgs[k], ait->second[k], type_param_set, staged_frame_args, deduced, conflict);
+                }
+            }
+        }
+    }
+}
+
+bool TypeChecker::resolve_or_deduce_generic_args(
+    const std::string& display_name,
+    const std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>>& params,
+    size_t optional_count,
+    std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+    std::vector<std::string>& out_type_names,
+    std::vector<TypePtr>& out_type_args,
+    int line) {
+    std::vector<std::pair<std::string, std::optional<TypeTag>>> type_params;
+    std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>> runtime_params;
+    std::unordered_set<std::string> type_param_set;
+    for (const auto& p : params) {
+        bool is_bound = false;
+        auto req = staged_kind_bound(p.second, is_bound);
+        if (is_bound) {
+            type_params.push_back({p.first, req});
+            type_param_set.insert(p.first);
+        } else {
+            runtime_params.push_back(p);
+        }
+    }
+
+    const bool can_infer = !type_params.empty() &&
+        call_args.size() < params.size() &&
+        call_args.size() >= runtime_params.size() &&
+        call_args.size() <= runtime_params.size() + optional_count;
+
+    if (can_infer) {
+        std::unordered_map<std::string, TypePtr> deduced;
+        bool conflict = false;
+        for (size_t j = 0; j < runtime_params.size() && j < call_args.size(); ++j) {
+            TypePtr actual = check_expression(call_args[j]);
+            unify_generic_param(runtime_params[j].second, actual, type_param_set, staged_frame_args_, deduced, conflict);
+        }
+        if (conflict) {
+            add_error("conflicting inferred type arguments in call to '" + display_name + "'; pass type arguments explicitly", line);
+            return false;
+        }
+        for (const auto& tp : type_params) {
+            auto dit = deduced.find(tp.first);
+            if (dit == deduced.end() || !dit->second) {
+                add_error("cannot infer type parameter '" + tp.first + "' for '" + display_name + "'; pass it explicitly", line);
+                return false;
+            }
+            if (tp.second && dit->second->tag != *tp.second) {
+                add_error("inferred type `" + dit->second->toString() + "` for '" + tp.first + "' does not satisfy kind constraint in '" + display_name + "'", line);
+                return false;
+            }
+            out_type_names.push_back(tp.first);
+            out_type_args.push_back(dit->second);
+        }
+        return true;
+    }
+
+    std::vector<std::shared_ptr<LM::Frontend::AST::Expression>> runtime_args;
+    for (size_t i = 0; i < params.size(); ++i) {
+        bool is_bound = false;
+        auto req = staged_kind_bound(params[i].second, is_bound);
+        if (is_bound) {
+            if (i >= call_args.size()) {
+                add_error("'" + display_name + "' missing type argument for '" + params[i].first + "'", line);
+                return false;
+            }
+            auto ann = expr_to_type_annotation(call_args[i]);
+            TypePtr t = ann ? resolve_type_annotation(ann) : nullptr;
+            if (!t) {
+                add_error("invalid type argument in call to '" + display_name + "'", line);
+                return false;
+            }
+            if (req && t->tag != *req) {
+                add_error("'" + display_name + "' parameter '" + params[i].first + "' requires " +
+                          params[i].second->typeName + ", found `" + t->toString() + "`", line);
+                return false;
+            }
+            out_type_names.push_back(params[i].first);
+            out_type_args.push_back(t);
+        } else if (i < call_args.size()) {
+            runtime_args.push_back(call_args[i]);
+        }
+    }
+    for (size_t i = params.size(); i < call_args.size(); ++i) {
+        runtime_args.push_back(call_args[i]);
+    }
+    call_args = std::move(runtime_args);
+    return true;
+}
+
+std::string TypeChecker::instantiate_generic_fn(
+    const std::string& tmpl_key,
+    const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& tmpl,
+    std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+    int line) {
+    if (!tmpl || tmpl->templateTokens.empty()) {
+        add_error("generic function '" + tmpl_key + "' has no template tokens", line);
+        return tmpl_key;
+    }
+    std::vector<std::string> type_param_names;
+    std::vector<TypePtr> type_args;
+    if (!resolve_or_deduce_generic_args(tmpl_key, tmpl->params, tmpl->optionalParams.size(), call_args, type_param_names, type_args, line)) {
+        return tmpl_key;
+    }
+
+    std::string mangled = sf_sanitize(tmpl_key);
+    for (const auto& a : type_args) {
+        std::string m = staged_frame_mangle(a);
+        if (m.empty()) {
+            add_error("generic function '" + tmpl_key + "': unsupported type argument `" + a->toString() + "`", line);
+            return tmpl_key;
+        }
+        mangled += "_" + m;
+    }
+    if (generated_generic_fns_.count(mangled)) return mangled;
+
+    auto gen = synthesize_generic_fn_ast(mangled, tmpl->templateTokens, type_param_names, type_args, line,
+                                         [](const TypePtr& t) { return staged_frame_type_tokens(t); });
+    if (!gen) {
+        add_error("failed to instantiate generic function '" + mangled + "' from '" + tmpl_key + "'", line);
+        return tmpl_key;
+    }
+    gen->isGenerated = true;
+    gen->visibility = tmpl->visibility;
+    generated_generic_fns_.insert(mangled);
+
+    FunctionSignature sig;
+    sig.name = mangled;
+    sig.return_type = gen->returnType ? resolve_type_annotation(gen->returnType.value()) : type_system.NIL_TYPE;
+    sig.declaration = gen;
+    sig.can_fail = gen->canFail || gen->throws;
+    sig.error_types = gen->declaredErrorTypes;
+    for (const auto& p : gen->params) {
+        sig.param_types.push_back(resolve_type_annotation(p.second));
+        sig.optional_params.push_back(false);
+    }
+    for (const auto& op : gen->optionalParams) {
+        sig.param_types.push_back(resolve_type_annotation(op.second.first));
+        sig.optional_params.push_back(true);
+    }
+    function_signatures[mangled] = sig;
+
+    std::vector<std::string> param_names;
+    std::vector<bool> has_defaults;
+    for (const auto& p : gen->params) { param_names.push_back(p.first); has_defaults.push_back(false); }
+    for (const auto& op : gen->optionalParams) { param_names.push_back(op.first); has_defaults.push_back(op.second.second != nullptr); }
+    TypePtr ft = type_system.createFunctionType(param_names, sig.param_types, sig.return_type, has_defaults);
+    variable_types[mangled] = ft;
+    declare_variable(mangled, ft);
+
+    auto prev_fn = current_function;
+    auto prev_ret = current_return_type;
+    check_function_declaration(gen);
+    current_function = prev_fn;
+    current_return_type = prev_ret;
+    if (current_program_) current_program_->statements.push_back(gen);
+    return mangled;
+}
+
+std::shared_ptr<LM::Frontend::AST::FrameMethod> TypeChecker::instantiate_generic_method(
+    const std::string& frame_name,
+    const LM::Frontend::TypeChecker::FrameInfo& frame_info,
+    const std::shared_ptr<LM::Frontend::AST::FrameMethod>& tmpl,
+    std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
+    int line) {
+    if (!tmpl || tmpl->templateTokens.empty()) {
+        add_error("generic method '" + frame_name + "." + (tmpl ? tmpl->name : "") + "' has no template tokens", line);
+        return tmpl;
+    }
+    std::vector<std::string> type_param_names;
+    std::vector<TypePtr> type_args;
+    if (!resolve_or_deduce_generic_args(frame_name + "." + tmpl->name, tmpl->parameters, tmpl->optionalParams.size(), call_args, type_param_names, type_args, line)) {
+        return tmpl;
+    }
+
+    std::string mangled_method = tmpl->name;
+    for (const auto& a : type_args) {
+        std::string m = staged_frame_mangle(a);
+        if (m.empty()) {
+            add_error("generic method '" + tmpl->name + "': unsupported type argument `" + a->toString() + "`", line);
+            return tmpl;
+        }
+        mangled_method += "_" + m;
+    }
+    std::string full_key = frame_name + "." + mangled_method;
+    if (frame_info.declaration) {
+        for (const auto& existing : frame_info.declaration->methods) {
+            if (existing && existing->name == mangled_method) return existing;
+        }
+    }
+
+    auto gen_fn = synthesize_generic_fn_ast(mangled_method, tmpl->templateTokens, type_param_names, type_args, line,
+                                            [](const TypePtr& t) { return staged_frame_type_tokens(t); });
+    if (!gen_fn) {
+        add_error("failed to instantiate generic method '" + full_key + "'", line);
+        return tmpl;
+    }
+    auto gen_m = std::make_shared<LM::Frontend::AST::FrameMethod>();
+    gen_m->name = mangled_method;
+    gen_m->parameters = gen_fn->params;
+    gen_m->optionalParams = gen_fn->optionalParams;
+    if (gen_fn->returnType) gen_m->returnType = *gen_fn->returnType;
+    gen_m->body = gen_fn->body;
+    gen_m->visibility = tmpl->visibility;
+    gen_m->isStatic = tmpl->isStatic;
+    gen_m->isGenerated = true;
+    gen_m->line = tmpl->line;
+
+    if (frame_info.declaration) {
+        frame_info.declaration->methods.push_back(gen_m);
+    }
+
+    FunctionSignature sig;
+    sig.name = full_key;
+    sig.declaration = gen_m;
+    sig.return_type = gen_m->returnType ? resolve_type_annotation(gen_m->returnType) : type_system.NIL_TYPE;
+    sig.param_types.push_back(type_system.createFrameType(frame_name));
+    for (const auto& p : gen_m->parameters) sig.param_types.push_back(resolve_type_annotation(p.second));
+    for (const auto& op : gen_m->optionalParams) sig.param_types.push_back(resolve_type_annotation(op.second.first));
+    function_signatures[full_key] = sig;
+
+    // Type check the instantiated method body with `self` and enclosing frame context.
+    auto prev_frame = current_frame;
+    auto prev_return = current_return_type;
+    current_frame = frame_info.declaration;
+    current_return_type = sig.return_type;
+    enter_scope();
+    TypePtr self_type = type_system.createFrameType(frame_name);
+    declare_variable("self", self_type);
+    for (const auto& p : gen_m->parameters) {
+        declare_variable(p.first, resolve_type_annotation(p.second));
+    }
+    for (const auto& op : gen_m->optionalParams) {
+        declare_variable(op.first, resolve_type_annotation(op.second.first));
+    }
+    if (gen_m->body) check_statement(gen_m->body);
+    exit_scope();
+    current_return_type = prev_return;
+    current_frame = prev_frame;
+    return gen_m;
 }
 
 } // namespace Frontend

@@ -18,7 +18,7 @@ namespace LIR {
 void Generator::collect_function_signatures(const LM::Frontend::TypeCheckResult& type_check_result) {
     for (const auto& stmt : type_check_result.program->statements) {
         if (auto func_stmt = dynamic_cast<LM::Frontend::AST::FunctionDeclaration*>(stmt.get())) {
-            if (func_stmt->isStaged) continue;  // staged fns are compile-time only
+            if (func_stmt->isStaged || func_stmt->isGenericTemplate) continue;  // staged/generic templates are compile-time only
             collect_function_signature(*func_stmt);
         }
     }
@@ -47,7 +47,7 @@ void Generator::lower_function_bodies(const LM::Frontend::TypeCheckResult& type_
         for (const auto& stmt : type_check_result.program->statements) {
             if (!stmt) continue;
             if (auto func_stmt = dynamic_cast<LM::Frontend::AST::FunctionDeclaration*>(stmt.get())) {
-                 if (func_stmt->isStaged) continue;  // staged fns are compile-time only
+                 if (func_stmt->isStaged || func_stmt->isGenericTemplate) continue;  // staged/generic templates are compile-time only
                  lower_function_body(*func_stmt);
             } else if (auto trait_stmt = dynamic_cast<LM::Frontend::AST::TraitDeclaration*>(stmt.get())) {
                 lower_trait_declaration(*trait_stmt);
@@ -98,7 +98,7 @@ void Generator::lower_function_bodies(const LM::Frontend::TypeCheckResult& type_
         for (const auto& stmt : module->ast->statements) {
             if (!stmt) continue;
             if (auto func_stmt = dynamic_cast<LM::Frontend::AST::FunctionDeclaration*>(stmt.get())) {
-                if (func_stmt->isStaged) continue;  // staged fns are compile-time only
+                if (func_stmt->isStaged || func_stmt->isGenericTemplate) continue;  // staged/generic templates are compile-time only
                 std::string original_name = func_stmt->name;
                 std::string qname = path + "." + original_name;
                 if (!function_table_.count(qname)) {
@@ -118,7 +118,7 @@ void Generator::lower_function_bodies(const LM::Frontend::TypeCheckResult& type_
         for (const auto& stmt : module->ast->statements) {
             if (!stmt) continue;
             if (auto func_stmt = dynamic_cast<LM::Frontend::AST::FunctionDeclaration*>(stmt.get())) {
-                if (func_stmt->isStaged) continue;  // staged fns are compile-time only
+                if (func_stmt->isStaged || func_stmt->isGenericTemplate) continue;  // staged/generic templates are compile-time only
                 std::string original_name = func_stmt->name;
                 std::string qname = path + "." + original_name;
                 func_stmt->name = qname;
@@ -448,6 +448,7 @@ void Generator::collect_frame_signature(std::shared_ptr<LM::Frontend::AST::Frame
     
     // Collect method information
     for (const auto& method : frame_decl->methods) {
+        if (method->isGenericTemplate) continue;
         frame_info.method_names.push_back(method->name);
         frame_info.method_indices[method->name] = frame_info.method_names.size() - 1;
         

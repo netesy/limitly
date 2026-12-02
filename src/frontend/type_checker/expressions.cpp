@@ -610,11 +610,16 @@ bool evaluate_const_expr(std::shared_ptr<LM::Frontend::AST::Expression> expr, lo
             return false;
         }
 
-        long long left_int = 0, right_int = 0;
-        double left_double = 0.0, right_double = 0.0;
-        bool left_is_int = false, right_is_int = false;
-
-        if (evaluate_const_expr(binary->left, left_int, left_double, left_is_int, checker) &&
+        long long left_int = 0, right_int = 0;
+
+        double left_double = 0.0, right_double = 0.0;
+
+        bool left_is_int = false, right_is_int = false;
+
+
+
+        if (evaluate_const_expr(binary->left, left_int, left_double, left_is_int, checker) &&
+
             evaluate_const_expr(binary->right, right_int, right_double, right_is_int, checker)) {
 
             bool both_int = left_is_int && right_is_int;
@@ -1060,8 +1065,126 @@ TypePtr TypeChecker::check_unary_expr(std::shared_ptr<LM::Frontend::AST::UnaryEx
     }
 }
 
+std::shared_ptr<LM::Frontend::AST::TypeAnnotation> TypeChecker::expr_to_type_annotation(const std::shared_ptr<LM::Frontend::AST::Expression>& e) const {
+    if (!e) return nullptr;
+    if (auto tl = std::dynamic_pointer_cast<LM::Frontend::AST::TypeLiteralExpr>(e)) {
+        return tl->annotation;
+    }
+    if (auto v = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(e)) {
+        auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+        ann->typeName = v->name;
+        ann->isUserDefined = true;
+        ann->line = v->line;
+        return ann;
+    }
+    if (auto m = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(e)) {
+        std::string p;
+        std::function<std::string(const std::shared_ptr<LM::Frontend::AST::Expression>&)> path_of =
+            [&](const std::shared_ptr<LM::Frontend::AST::Expression>& sub) -> std::string {
+            if (auto sv = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(sub)) return sv->name;
+            if (auto sm = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(sub)) {
+                auto base = path_of(sm->object);
+                return base.empty() ? "" : (base + "." + sm->name);
+            }
+            return "";
+        };
+        std::string base = path_of(m->object);
+        if (!base.empty()) {
+            if (auto alias_it = import_aliases.find(base); alias_it != import_aliases.end()) {
+                base = alias_it->second;
+            }
+            auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+            ann->typeName = base + "." + m->name;
+            ann->isUserDefined = true;
+            ann->line = m->line;
+            return ann;
+        }
+    }
+    if (auto c = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+        std::string cname;
+        if (auto cv = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(c->callee)) {
+            cname = cv->name;
+        } else if (auto cm = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(c->callee)) {
+            auto base_ann = expr_to_type_annotation(cm->object);
+            if (base_ann) {
+                std::string mod = base_ann->typeName;
+                if (auto alias_it = import_aliases.find(mod); alias_it != import_aliases.end()) mod = alias_it->second;
+                cname = mod + "." + cm->name;
+            }
+        }
+        if (!cname.empty()) {
+            auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+            ann->isStagedCall = true;
+            ann->stagedCallName = cname;
+            ann->typeName = cname;
+            ann->line = c->line;
+            for (const auto& a : c->arguments) {
+                auto sub = expr_to_type_annotation(a);
+                if (!sub) return nullptr;
+                ann->stagedCallArgs.push_back(sub);
+            }
+            return ann;
+        }
+    }
+    if (auto l = std::dynamic_pointer_cast<LM::Frontend::AST::ListExpr>(e)) {
+        if (l->elements.size() == 1) {
+            auto elem = expr_to_type_annotation(l->elements[0]);
+            if (elem) {
+                auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+                ann->isList = true;
+                ann->elementType = elem;
+                ann->line = l->line;
+                return ann;
+            }
+        }
+    }
+    auto holder = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+    holder->stagedCallValueArg = e;
+    holder->line = e->line;
+    return holder;
+}
+
 TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr> expr, TypePtr expected_type) {
     if (!expr) return nullptr;
+
+    // Direct staged frame constructor: `Option(int)(true, 42)` or `core.Option(int)(true, 42)`
+    if (auto inner_call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(expr->callee)) {
+        std::string tmpl_name;
+        if (auto iv = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(inner_call->callee)) {
+            tmpl_name = iv->name;
+        } else if (auto im = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(inner_call->callee)) {
+            if (auto mv = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(im->object)) {
+                std::string mod = mv->name;
+                if (auto ait = import_aliases.find(mod); ait != import_aliases.end()) mod = ait->second;
+                tmpl_name = mod + "." + im->name;
+            }
+        }
+        if (!tmpl_name.empty() && staged_frame_templates_.count(tmpl_name)) {
+            auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+            ann->isStagedCall = true;
+            ann->stagedCallName = tmpl_name;
+            ann->typeName = tmpl_name;
+            ann->line = expr->line;
+            for (const auto& a : inner_call->arguments) {
+                auto sub = expr_to_type_annotation(a);
+                if (!sub) {
+                    add_error("invalid type argument in staged frame constructor '" + tmpl_name + "'", expr->line);
+                    expr->inferred_type = type_system.ANY_TYPE;
+                    return type_system.ANY_TYPE;
+                }
+                ann->stagedCallArgs.push_back(sub);
+            }
+            TypePtr inst = instantiate_staged_frame(ann, tmpl_name, expr->line);
+            if (inst && inst->tag == TypeTag::Frame) {
+                if (const auto* fd = std::get_if<FrameType>(&inst->extra)) {
+                    auto rewritten = std::make_shared<LM::Frontend::AST::VariableExpr>();
+                    rewritten->name = fd->name;
+                    rewritten->line = expr->line;
+                    expr->callee = rewritten;
+                }
+            }
+        }
+    }
 
     std::string target_name = "";
     if (auto var_expr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr->callee)) {
@@ -1166,7 +1289,9 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             if (!resolved_mod.empty()) {
                 std::string qualified = resolved_mod + "." + member_expr->name;
                 auto frame_it = frame_declarations.find(qualified);
-                if (frame_it != frame_declarations.end()) {
+                if (frame_it != frame_declarations.end() &&
+                    (frame_it->second.declaration != nullptr ||
+                     (!generic_fn_templates_.count(qualified) && !function_signatures.count(qualified)))) {
                     target_name = qualified + ".init";
                 } else if (staged_frame_templates_.count(qualified)) {
                     // Qualified construction from a staged frame template, e.g.
@@ -1212,6 +1337,18 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                     }
                 }
             }
+        }
+    }
+
+    if (!target_name.empty()) {
+        auto gfit = generic_fn_templates_.find(target_name);
+        if (gfit != generic_fn_templates_.end()) {
+            std::string mangled = instantiate_generic_fn(target_name, gfit->second, expr->arguments, expr->line);
+            auto rewritten = std::make_shared<LM::Frontend::AST::VariableExpr>();
+            rewritten->name = mangled;
+            rewritten->line = expr->line;
+            expr->callee = rewritten;
+            target_name = mangled;
         }
     }
 
@@ -1442,6 +1579,10 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 arg_expected = it->second.param_types[i];
             }
         }
+        if (std::dynamic_pointer_cast<LM::Frontend::AST::TypeLiteralExpr>(expr->arguments[i])) {
+            arg_types.push_back(type_system.ANY_TYPE);
+            continue;
+        }
         TypePtr arg_type = check_expression(expr->arguments[i], arg_expected);
         arg_types.push_back(arg_type);
         
@@ -1605,7 +1746,9 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
 
                 // 1. Check if it's a frame instantiation (e.g., test.Counter())
                 auto frame_it = frame_declarations.find(qualified_name);
-                if (frame_it != frame_declarations.end() && (frame_it->second.declaration != nullptr || function_signatures.find(qualified_name) == function_signatures.end())) {
+                if (frame_it != frame_declarations.end() &&
+                    (frame_it->second.declaration != nullptr ||
+                     (!generic_fn_templates_.count(qualified_name) && function_signatures.find(qualified_name) == function_signatures.end()))) {
                     const FrameInfo& frame_info = frame_it->second;
                     std::string init_name = qualified_name + ".init";
                     auto sig_it = function_signatures.find(init_name);
@@ -1918,6 +2061,22 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 return type_system.ANY_TYPE;
             }
             
+            if (method && method->isGenericTemplate) {
+                method = instantiate_generic_method(frame_name, frame_info, method, expr->arguments, expr->line);
+                method_name = method->name;
+                member_expr->name = method_name;
+                arg_types.clear();
+                for (size_t i = 0; i < expr->arguments.size(); ++i) {
+                    TypePtr expected_p = nullptr;
+                    if (i < method->parameters.size()) {
+                        expected_p = resolve_type_annotation(method->parameters[i].second);
+                    } else if (i - method->parameters.size() < method->optionalParams.size()) {
+                        expected_p = resolve_type_annotation(method->optionalParams[i - method->parameters.size()].second.first);
+                    }
+                    arg_types.push_back(check_expression(expr->arguments[i], expected_p));
+                }
+            }
+
             std::string qualified_method_name = frame_name + "." + method_name;
             size_t old_arg_count = expr->arguments.size();
             resolve_call_arguments(expr, qualified_method_name);
