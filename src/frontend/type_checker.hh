@@ -163,6 +163,8 @@ public:
     std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::FrameDeclaration>> staged_frame_templates_;
     std::unordered_map<std::string, TypePtr> generated_staged_frames_;   // mangled name -> frame type
     std::unordered_map<std::string, std::vector<TypePtr>> staged_frame_args_; // mangled name -> type args
+    std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::TraitDeclaration>> staged_trait_templates_;
+    std::unordered_map<std::string, TypePtr> generated_staged_traits_;   // mangled name -> trait type
     std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>> generic_fn_templates_;
     std::unordered_set<std::string> generated_generic_fns_;
     size_t staged_frame_depth_ = 0;                                      // nested instantiation guard
@@ -317,6 +319,10 @@ private:
     // codegen ever runs. Cached by mangled name, so repeated requests share one frame.
     TypePtr instantiate_staged_frame(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& annotation,
                                      const std::string& template_key, int line);
+    void register_staged_trait_template(const std::string& name,
+                                       const std::shared_ptr<LM::Frontend::AST::TraitDeclaration>& decl);
+    TypePtr instantiate_staged_trait(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& annotation,
+                                     const std::string& template_key, int line);
     std::string instantiate_generic_fn(const std::string& tmpl_key,
                                        const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& tmpl,
                                        std::vector<std::shared_ptr<LM::Frontend::AST::Expression>>& call_args,
@@ -358,6 +364,11 @@ private:
     bool bind_staged_type_arg(const std::string& ctor_name, const std::string& pn,
                               const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& pann,
                               TypePtr arg, int line);
+    bool check_staged_type_bound(const std::string& owner_desc, const std::string& param_name,
+                                 const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& pann,
+                                 const TypePtr& arg, int line);
+    void finish_instantiation_errors(size_t err_before, const std::string& target_name,
+                                     const std::vector<TypePtr>& type_args, int call_line);
     // Executes a staged function body against the current constant environment; emits
     // result into out_* . Returns false if the body cannot be reduced to a constant.
     // want_type selects type mode: the folded return value is a TypePtr in out_type.

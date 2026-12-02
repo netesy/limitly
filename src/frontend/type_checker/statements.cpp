@@ -1534,28 +1534,111 @@ std::optional<TypeTag> TypeChecker::staged_kind_bound(const std::shared_ptr<LM::
                                                       bool& is_kind_bound) {
     is_kind_bound = false;
     if (!pann) return std::nullopt;
-    // `type`/`enum`/`frame` reach the checker as plain annotation names: none of them is a
-    // known primitive type name, so the parser treats them as user-defined and we decide here.
-    if (pann->typeName == "type") { is_kind_bound = true; return std::nullopt; }  // any type
-    if (pann->typeName == "enum") { is_kind_bound = true; return TypeTag::Enum; }
-    if (pann->typeName == "frame") { is_kind_bound = true; return TypeTag::Frame; }
+    // `type`/`enum`/`frame` and trait bounds reach the checker as annotation names: we decide here
+    // whether the parameter accepts a type argument and whether it has a built-in TypeTag bound.
+    const std::string& bname = pann->isStagedCall ? pann->stagedCallName : pann->typeName;
+    if (bname == "type") { is_kind_bound = true; return std::nullopt; }  // any type
+    if (bname == "enum") { is_kind_bound = true; return TypeTag::Enum; }
+    if (bname == "frame") { is_kind_bound = true; return TypeTag::Frame; }
+    if (bname == "Comparable" || bname == "Equatable" ||
+        trait_declarations.count(bname) || staged_trait_templates_.count(bname)) {
+        is_kind_bound = true;
+        return std::nullopt;
+    }
     return std::nullopt;
+}
+
+bool TypeChecker::check_staged_type_bound(const std::string& owner_desc, const std::string& param_name,
+                                          const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& pann,
+                                          const TypePtr& arg, int line) {
+    if (!pann || !arg) return true;
+    const std::string& bname = pann->isStagedCall ? pann->stagedCallName : pann->typeName;
+    if (bname == "type") return true;
+    if (bname == "enum") {
+        if (arg->tag != TypeTag::Enum) {
+            add_error(owner_desc + " parameter '" + param_name + "' requires an enum type, found `" + arg->toString() + "`", line);
+            return false;
+        }
+        return true;
+    }
+    if (bname == "frame") {
+        if (arg->tag != TypeTag::Frame) {
+            add_error(owner_desc + " parameter '" + param_name + "' requires a frame type, found `" + arg->toString() + "`", line);
+            return false;
+        }
+        return true;
+    }
+    auto frame_implements_name = [&](const std::string& target) -> bool {
+        if (arg->tag != TypeTag::Frame) return false;
+        const auto* f = std::get_if<FrameType>(&arg->extra);
+        const std::string fname = (f && !f->name.empty()) ? f->name : arg->toString();
+        const FrameInfo* fi = lookup_frame_info(fname);
+        if (!fi || !fi->declaration) return false;
+        for (const auto& imp : fi->declaration->implements) {
+            if (imp == target) return true;
+        }
+        for (const auto& iann : fi->declaration->implementsAnnotations) {
+            if (!iann) continue;
+            if (iann->isStagedCall && iann->stagedCallName == target) return true;
+            if (!iann->isStagedCall && iann->typeName == target) return true;
+        }
+        return false;
+    };
+    if (bname == "Comparable") {
+        if (type_system.isNumericType(arg) || arg->tag == TypeTag::String || frame_implements_name("Comparable")) {
+            return true;
+        }
+        add_error("type `" + arg->toString() + "` passed to '" + owner_desc + "' for '" + param_name + "' does not implement 'Comparable'", line);
+        return false;
+    }
+    if (bname == "Equatable") {
+        if (type_system.isNumericType(arg) || arg->tag == TypeTag::String ||
+            arg->tag == TypeTag::Bool || arg->tag == TypeTag::Nil || arg->tag == TypeTag::Enum ||
+            frame_implements_name("Equatable") || frame_implements_name("Comparable")) {
+            return true;
+        }
+        add_error("type `" + arg->toString() + "` passed to '" + owner_desc + "' for '" + param_name + "' does not implement 'Equatable'", line);
+        return false;
+    }
+    if (trait_declarations.count(bname) || staged_trait_templates_.count(bname)) {
+        if (pann->isStagedCall) {
+            TypePtr resolved_trait = resolve_staged_call_annotation(pann);
+            if (resolved_trait && frame_implements_name(resolved_trait->toString())) return true;
+        }
+        if (frame_implements_name(bname)) return true;
+        add_error("type `" + arg->toString() + "` passed to '" + owner_desc + "' for '" + param_name + "' does not implement '" + bname + "'", line);
+        return false;
+    }
+    return true;
+}
+
+void TypeChecker::finish_instantiation_errors(size_t err_before, const std::string& target_name,
+                                              const std::vector<TypePtr>& type_args, int call_line) {
+    if (errors.size() <= err_before) return;
+    constexpr size_t kMaxInstErrors = 2;
+    if (errors.size() > err_before + kMaxInstErrors) {
+        errors.resize(err_before + kMaxInstErrors);
+    }
+    std::string args_str;
+    for (size_t i = 0; i < type_args.size(); ++i) {
+        if (i > 0) args_str += ", ";
+        args_str += type_args[i] ? type_args[i]->toString() : "?";
+    }
+    add_error("note: in instantiation of '" + target_name + "(" + args_str + ")'", call_line);
 }
 
 bool TypeChecker::bind_staged_type_arg(const std::string& ctor_name, const std::string& pn,
                                        const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& pann,
                                        TypePtr arg, int line) {
     bool is_kind_bound = false;
-    auto required = staged_kind_bound(pann, is_kind_bound);
+    (void)staged_kind_bound(pann, is_kind_bound);
     if (!is_kind_bound) {
         // A type argument bound to a value parameter: the value type is carried as an
         // int tag only if the body never reads it, so reject it explicitly.
-        add_error("staged type constructor '" + ctor_name + "' parameter '" + pn + "' must be annotated 'type' (or a kind bound such as 'enum'/'frame') to receive a type argument", line);
+        add_error("staged type constructor '" + ctor_name + "' parameter '" + pn + "' must be annotated 'type' (or a kind/trait bound) to receive a type argument", line);
         return false;
     }
-    if (required && arg && arg->tag != *required) {
-        std::string kind = pann->typeName;
-        add_error("staged type constructor '" + ctor_name + "' parameter '" + pn + "' requires " + std::string(kind_article(kind)) + " " + kind + " type, found `" + arg->toString() + "`", line);
+    if (!check_staged_type_bound("staged type constructor '" + ctor_name + "'", pn, pann, arg, line)) {
         return false;
     }
     // A parameter is bound in exactly one domain: clear any same-named value binding first.
@@ -1575,6 +1658,10 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
         auto tf = staged_frame_templates_.find(annotation->stagedCallName);
         if (tf != staged_frame_templates_.end()) {
             return instantiate_staged_frame(annotation, annotation->stagedCallName, annotation->line);
+        }
+        auto tt = staged_trait_templates_.find(annotation->stagedCallName);
+        if (tt != staged_trait_templates_.end()) {
+            return instantiate_staged_trait(annotation, annotation->stagedCallName, annotation->line);
         }
     }
     auto it = find_staged_decl(annotation->stagedCallName, stage0_scope_module_);
@@ -1934,12 +2021,7 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
             --staged_frame_depth_;
             return type_system.NIL_TYPE;
         }
-        bool is_bound = false;
-        auto required = staged_kind_bound(tmpl->templateParams[i].bound, is_bound);
-        if (required && t->tag != *required) {
-            add_error("staged frame '" + template_key + "' parameter '" + pn + "' requires " +
-                      std::string(kind_article(tmpl->templateParams[i].bound->typeName)) + " " +
-                      tmpl->templateParams[i].bound->typeName + " type, found `" + t->toString() + "`", line);
+        if (!check_staged_type_bound("staged frame '" + template_key + "'", pn, tmpl->templateParams[i].bound, t, line)) {
             --staged_frame_depth_;
             return type_system.NIL_TYPE;
         }
@@ -2026,6 +2108,20 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
     }
     gen->isGenerated = true;
     gen->implements = tmpl->implements;
+    for (const auto& iann : tmpl->implementsAnnotations) {
+        if (!iann) continue;
+        auto cloned = std::make_shared<LM::Frontend::AST::TypeAnnotation>(*iann);
+        for (auto& sarg : cloned->stagedCallArgs) {
+            if (!sarg) continue;
+            for (size_t pi = 0; pi < tmpl->templateParams.size() && pi < annotation->stagedCallArgs.size(); ++pi) {
+                if (sarg->typeName == tmpl->templateParams[pi].name && !sarg->isStagedCall) {
+                    sarg = annotation->stagedCallArgs[pi];
+                    break;
+                }
+            }
+        }
+        gen->implementsAnnotations.push_back(cloned);
+    }
 
     // Adopt: exactly the registration a hand-written frame receives in passes 1-3, in the
     // order the checker performs them, then into the program AST for codegen.
@@ -2036,11 +2132,169 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
     staged_frame_args_[mangled] = args;               // inside re-enter on this same frame
                                                       // inside re-enter on this same frame
     register_frame_signature(mangled, gen);
+    size_t err_before = errors.size();
     check_frame_declaration_with_name(mangled, gen);
+    finish_instantiation_errors(err_before, template_key, args, line);
     if (current_program_) current_program_->statements.push_back(gen);
     stage0_charge(line, 0, toks.size() * sizeof(Token));
     --staged_frame_depth_;
     return frame_type;
+}
+
+void TypeChecker::register_staged_trait_template(const std::string& name,
+                                                 const std::shared_ptr<LM::Frontend::AST::TraitDeclaration>& decl) {
+    if (!decl) return;
+    auto prev = staged_trait_templates_.find(name);
+    if (prev != staged_trait_templates_.end()) {
+        if (prev->second.get() != decl.get())
+            add_error("duplicate staged trait template '" + name + "'", decl->line);
+        return;
+    }
+    for (const auto& p : decl->templateParams) {
+        bool is_bound = false;
+        staged_kind_bound(p.bound, is_bound);
+        if (!is_bound) {
+            add_error("staged trait '" + name + "' parameter '" + p.name +
+                      "' must be bound to a stage-0 kind (`type`, `enum`, or `frame`)", decl->line);
+        }
+    }
+    staged_trait_templates_[name] = decl;
+}
+
+TypePtr TypeChecker::instantiate_staged_trait(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& annotation,
+                                              const std::string& template_key, int line) {
+    auto tmpl_it = staged_trait_templates_.find(template_key);
+    if (tmpl_it == staged_trait_templates_.end()) {
+        add_error("cannot find staged trait template '" + template_key + "'", line);
+        return type_system.NIL_TYPE;
+    }
+    auto tmpl = tmpl_it->second;
+    if (!stage0_charge(line, 1, sizeof(LM::Frontend::AST::TraitDeclaration))) return type_system.NIL_TYPE;
+    if (annotation->stagedCallArgs.size() != tmpl->templateParams.size()) {
+        add_error("staged trait '" + template_key + "' expects " + std::to_string(tmpl->templateParams.size()) +
+                  " type argument(s), got " + std::to_string(annotation->stagedCallArgs.size()), line);
+        return type_system.NIL_TYPE;
+    }
+    if (++staged_frame_depth_ > STAGED_FRAME_MAX_DEPTH) {
+        --staged_frame_depth_;
+        add_error("staged trait instantiation error: maximum nesting depth exceeded", line);
+        return type_system.NIL_TYPE;
+    }
+
+    std::vector<TypePtr> args;
+    args.reserve(annotation->stagedCallArgs.size());
+    for (size_t i = 0; i < annotation->stagedCallArgs.size(); ++i) {
+        const auto& argann = annotation->stagedCallArgs[i];
+        if (!argann || argann->stagedCallValueArg) {
+            add_error("staged trait '" + template_key + "' takes a type argument, not a value", line);
+            --staged_frame_depth_;
+            return type_system.NIL_TYPE;
+        }
+        TypePtr t = resolve_type_annotation(argann);
+        if (!t) {
+            --staged_frame_depth_;
+            return type_system.NIL_TYPE;
+        }
+        if (!check_staged_type_bound("staged trait '" + template_key + "'", tmpl->templateParams[i].name,
+                                     tmpl->templateParams[i].bound, t, line)) {
+            --staged_frame_depth_;
+            return type_system.NIL_TYPE;
+        }
+        args.push_back(t);
+    }
+
+    std::string mangled = sf_sanitize(template_key);
+    for (const auto& a : args) {
+        std::string m = staged_frame_mangle(a);
+        if (m.empty()) {
+            add_error("staged trait '" + template_key + "': unsupported type argument `" + a->toString() + "`", line);
+            --staged_frame_depth_;
+            return type_system.NIL_TYPE;
+        }
+        mangled += "_" + m;
+    }
+
+    if (auto it = generated_staged_traits_.find(mangled); it != generated_staged_traits_.end()) {
+        --staged_frame_depth_;
+        return it->second;
+    }
+
+    std::unordered_map<std::string, std::vector<Token>> sub_map;
+    for (size_t i = 0; i < tmpl->templateParams.size(); ++i) {
+        sub_map[tmpl->templateParams[i].name] = staged_frame_type_tokens(args[i]);
+    }
+
+    std::vector<Token> toks;
+    toks.push_back(Token(TokenType::TRAIT, "trait", tmpl->line));
+    toks.push_back(Token(TokenType::IDENTIFIER, mangled, tmpl->line));
+    toks.push_back(Token(TokenType::LEFT_BRACE, "{", tmpl->line));
+    for (const auto& bt : tmpl->templateBodyTokens) {
+        if (bt.type == TokenType::IDENTIFIER) {
+            auto sit = sub_map.find(bt.lexeme);
+            if (sit != sub_map.end() && !sit->second.empty()) {
+                for (auto rt : sit->second) {
+                    rt.line = bt.line;
+                    toks.push_back(rt);
+                }
+                continue;
+            }
+        }
+        toks.push_back(bt);
+    }
+    toks.push_back(Token(TokenType::RIGHT_BRACE, "}", tmpl->line));
+    toks.push_back(Token(TokenType::EOF_TOKEN, "", tmpl->line));
+
+    std::shared_ptr<LM::Frontend::AST::TraitDeclaration> gen;
+    try {
+        Scanner synth_scanner(toks);
+        Parser synth_parser(synth_scanner, false);
+        auto synth_program = synth_parser.parse();
+        if (!synth_parser.hadError() && synth_program && synth_program->statements.size() == 1) {
+            gen = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(synth_program->statements[0]);
+        }
+    } catch (const std::runtime_error&) {
+        gen = nullptr;
+    }
+    if (!gen) {
+        add_error("failed to synthesize staged trait '" + mangled + "' from template '" + template_key + "'", line);
+        --staged_frame_depth_;
+        return type_system.NIL_TYPE;
+    }
+    gen->isGenerated = true;
+    gen->extends = tmpl->extends;
+
+    TypePtr trait_type = std::make_shared<::Type>(TypeTag::Trait, TraitType{mangled, {}, {}});
+    type_system.addUserDefinedType(mangled, trait_type);
+    generated_staged_traits_[mangled] = trait_type;
+
+    TypeSystem::TraitInfo sys_ti;
+    sys_ti.name = mangled;
+    sys_ti.declaration = gen;
+    sys_ti.extends = gen->extends;
+    for (const auto& m : gen->methods) {
+        std::string m_name = mangled + "." + m->name;
+        FunctionSignature sig;
+        sig.name = m_name;
+        sig.return_type = m->returnType ? resolve_type_annotation(m->returnType.value()) : type_system.NIL_TYPE;
+        sig.param_types.push_back(type_system.ANY_TYPE);
+        for (const auto& p : m->params) sig.param_types.push_back(resolve_type_annotation(p.second));
+        function_signatures[m_name] = sig;
+        sys_ti.methodSignatures[m->name] = sig.return_type;
+    }
+    type_system.registerTrait(mangled, sys_ti);
+
+    TraitInfo chk_ti;
+    chk_ti.name = mangled;
+    chk_ti.extends = gen->extends;
+    chk_ti.declaration = gen;
+    trait_declarations[mangled] = chk_ti;
+
+    size_t err_before = errors.size();
+    check_trait_declaration(gen);
+    finish_instantiation_errors(err_before, template_key, args, line);
+    if (current_program_) current_program_->statements.push_back(gen);
+    --staged_frame_depth_;
+    return trait_type;
 }
 
 static std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> synthesize_generic_fn_ast(
@@ -2181,6 +2435,23 @@ static void unify_generic_param(
         }
         return;
     }
+    if (ann->isFunction && actual->tag == TypeTag::Function) {
+        if (const auto* ft = std::get_if<FunctionType>(&actual->extra)) {
+            if (auto fann = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionTypeAnnotation>(ann)) {
+                size_t n = std::min(fann->parameters.size(), ft->paramTypes.size());
+                for (size_t k = 0; k < n; ++k) {
+                    unify_generic_param(fann->parameters[k].type, ft->paramTypes[k], type_param_set, staged_frame_args, deduced, conflict);
+                }
+                auto ret_ann = fann->returnType ? fann->returnType : ann->returnType;
+                if (ret_ann && ft->returnType) {
+                    unify_generic_param(ret_ann, ft->returnType, type_param_set, staged_frame_args, deduced, conflict);
+                }
+            } else if (ann->returnType && ft->returnType) {
+                unify_generic_param(ann->returnType, ft->returnType, type_param_set, staged_frame_args, deduced, conflict);
+            }
+        }
+        return;
+    }
     if (ann->isOptional && actual->tag == TypeTag::Union) {
         if (const auto* ut = std::get_if<UnionType>(&actual->extra)) {
             for (const auto& mt : ut->types) {
@@ -2231,14 +2502,14 @@ bool TypeChecker::resolve_or_deduce_generic_args(
     std::vector<std::string>& out_type_names,
     std::vector<TypePtr>& out_type_args,
     int line) {
-    std::vector<std::pair<std::string, std::optional<TypeTag>>> type_params;
+    std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>> type_params;
     std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>> runtime_params;
     std::unordered_set<std::string> type_param_set;
     for (const auto& p : params) {
         bool is_bound = false;
-        auto req = staged_kind_bound(p.second, is_bound);
+        (void)staged_kind_bound(p.second, is_bound);
         if (is_bound) {
-            type_params.push_back({p.first, req});
+            type_params.push_back({p.first, p.second});
             type_param_set.insert(p.first);
         } else {
             runtime_params.push_back(p);
@@ -2286,8 +2557,7 @@ bool TypeChecker::resolve_or_deduce_generic_args(
                 add_error("cannot infer type parameter '" + tp.first + "' for '" + display_name + "'; pass it explicitly", line);
                 return false;
             }
-            if (tp.second && dit->second->tag != *tp.second) {
-                add_error("inferred type `" + dit->second->toString() + "` for '" + tp.first + "' does not satisfy kind constraint in '" + display_name + "'", line);
+            if (!check_staged_type_bound(display_name, tp.first, tp.second, dit->second, line)) {
                 return false;
             }
             out_type_names.push_back(tp.first);
@@ -2299,7 +2569,7 @@ bool TypeChecker::resolve_or_deduce_generic_args(
     std::vector<std::shared_ptr<LM::Frontend::AST::Expression>> runtime_args;
     for (size_t i = 0; i < params.size(); ++i) {
         bool is_bound = false;
-        auto req = staged_kind_bound(params[i].second, is_bound);
+        (void)staged_kind_bound(params[i].second, is_bound);
         if (is_bound) {
             if (i >= call_args.size()) {
                 add_error("'" + display_name + "' missing type argument for '" + params[i].first + "'", line);
@@ -2311,9 +2581,7 @@ bool TypeChecker::resolve_or_deduce_generic_args(
                 add_error("invalid type argument in call to '" + display_name + "'", line);
                 return false;
             }
-            if (req && t->tag != *req) {
-                add_error("'" + display_name + "' parameter '" + params[i].first + "' requires " +
-                          params[i].second->typeName + ", found `" + t->toString() + "`", line);
+            if (!check_staged_type_bound(display_name, params[i].first, params[i].second, t, line)) {
                 return false;
             }
             out_type_names.push_back(params[i].first);
@@ -2389,9 +2657,21 @@ std::string TypeChecker::instantiate_generic_fn(
     variable_types[mangled] = ft;
     declare_variable(mangled, ft);
 
+    std::string def_mod;
+    if (auto sit = staged_fn_modules_.find(tmpl.get()); sit != staged_fn_modules_.end()) {
+        def_mod = sit->second;
+    } else if (auto dot = tmpl_key.rfind('.'); dot != std::string::npos) {
+        def_mod = tmpl_key.substr(0, dot);
+    }
+
     auto prev_fn = current_function;
     auto prev_ret = current_return_type;
+    auto prev_mod = current_module_name;
+    if (!def_mod.empty()) current_module_name = def_mod;
+    size_t err_before = errors.size();
     check_function_declaration(gen);
+    finish_instantiation_errors(err_before, tmpl_key, type_args, line);
+    current_module_name = prev_mod;
     current_function = prev_fn;
     current_return_type = prev_ret;
     if (current_program_) current_program_->statements.push_back(gen);
@@ -2474,7 +2754,9 @@ std::shared_ptr<LM::Frontend::AST::FrameMethod> TypeChecker::instantiate_generic
     for (const auto& op : gen_m->optionalParams) {
         declare_variable(op.first, resolve_type_annotation(op.second.first));
     }
+    size_t err_before = errors.size();
     if (gen_m->body) check_statement(gen_m->body);
+    finish_instantiation_errors(err_before, frame_name + "." + tmpl->name, type_args, line);
     exit_scope();
     current_return_type = prev_return;
     current_frame = prev_frame;

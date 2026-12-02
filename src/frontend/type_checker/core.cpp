@@ -151,6 +151,8 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
     for (const auto& st : program->statements) {
         if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
             if (fr->isStaged) register_staged_frame_template(fr->name, fr);
+        } else if (auto tr = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(st)) {
+            if (tr->isStaged) register_staged_trait_template(tr->name, tr);
         }
     }
     
@@ -492,6 +494,10 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
                 type_system.addUserDefinedType(name.substr(ld + 1), ft);
             }
         } else if (auto trait_decl = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(stmt)) {
+            if (trait_decl->isStaged) {
+                register_staged_trait_template(name, trait_decl);
+                return;
+            }
             TypePtr trait_type = std::make_shared<::Type>(TypeTag::Trait, TraitType{name, {}, {}});
             type_system.addUserDefinedType(name, trait_type);
         }
@@ -517,6 +523,7 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
             register_frame_signature(canonical_symbol_name(name, stmt), frame_decl);
 
         } else if (auto trait_decl = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(stmt)) {
+            if (trait_decl->isStaged) return;
             TypeSystem::TraitInfo info;
             info.name = name;
             info.declaration = trait_decl;

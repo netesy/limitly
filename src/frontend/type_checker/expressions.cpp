@@ -1717,6 +1717,15 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             }
         }
 
+        if (function_signatures.find(target_name) == function_signatures.end() &&
+            !current_module_name.empty() && current_module_name != "root") {
+            std::string mod_qualified = current_module_name + "." + target_name;
+            if (function_signatures.count(mod_qualified)) {
+                target_name = mod_qualified;
+                var_expr->name = mod_qualified;
+            }
+        }
+
         if (check_function_call(target_name, arg_types, result_type, expr->line)) {
             expr->inferred_type = result_type;
             return result_type;

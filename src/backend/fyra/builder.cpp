@@ -4304,13 +4304,42 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         {tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a), b_hdr_it->second},
                         context_->getIntegerType(64));
                 } else {
-                    // value_equal consumes tagged LmValue words only; raw scalar
-                    // operands must be SMI/immediate-tagged first or small ints
-                    // alias VAL_NIL/VAL_FALSE (e.g. raw 2 == nil).
-                    equal = builder_->createExternCall("lymar_aot_value_equal",
-                        {tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a),
-                         tag_word(load_reg(inst.b, inst.type_b), inst.b, inst.type_b)},
-                        context_->getIntegerType(64));
+                    auto is_unboxed_scalar_eq = [&](uint32_t r, LIR::Type t, ::TypeTag& out_kind) -> bool {
+                        if (tagged_word_regs.count(r) || pointer_assigned_regs.count(r)) return false;
+                        if (reg_types.count(r) && (reg_types[r] == LIR::Type::Ptr || reg_types[r] == LIR::Type::F64 || reg_types[r] == LIR::Type::F32)) return false;
+                        auto it = lir_func.register_language_types.find(r);
+                        if (it != lir_func.register_language_types.end() && it->second) {
+                            auto tag = it->second->tag;
+                            if (tag == ::TypeTag::Bool) { out_kind = ::TypeTag::Bool; return true; }
+                            if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
+                                tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8) {
+                                out_kind = ::TypeTag::Int64;
+                                return true;
+                            }
+                            return false;
+                        }
+                        if (t == LIR::Type::Bool) { out_kind = ::TypeTag::Bool; return true; }
+                        if (t == LIR::Type::I64 || t == LIR::Type::I32 || t == LIR::Type::U64) { out_kind = ::TypeTag::Int64; return true; }
+                        return false;
+                    };
+                    ::TypeTag ka = ::TypeTag::Any, kb = ::TypeTag::Any;
+                    if (!is_float_op(inst) &&
+                        is_unboxed_scalar_eq(inst.a, inst.type_a, ka) &&
+                        is_unboxed_scalar_eq(inst.b, inst.type_b, kb) &&
+                        ka == kb) {
+                        ir::Value* cmp = builder_->createCeq(load_reg(inst.a, inst.type_a), load_reg(inst.b, inst.type_b));
+                        equal = builder_->createCast(cmp, context_->getIntegerType(64));
+                    } else {
+                        // value_equal consumes tagged LmValue words only; raw scalar
+                        // operands must be SMI/immediate-tagged first or small ints
+                        // alias VAL_NIL/VAL_FALSE (e.g. raw 2 == nil).
+                        equal = builder_->createExternCall("lymar_aot_value_equal",
+                            {tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a),
+                             tag_word(load_reg(inst.b, inst.type_b), inst.b, inst.type_b)},
+                            context_->getIntegerType(64));
+                    }
                 }
                 store_reg(inst.dst, inst.op == LIR::LIR_Op::CmpEQ ? equal
                     : builder_->createCeq(equal, context_->getConstantInt(context_->getIntegerType(64), 0)), LIR::Type::Bool);

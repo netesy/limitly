@@ -65,6 +65,15 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::declaration() {
                 }
                 return decl;
             }
+            if (match({TokenType::TRAIT})) {
+                auto decl = traitDeclaration(true);
+                if (decl) {
+                    decl->annotations = annotations;
+                    decl->visibility = visibility;
+                    decl->hasExplicitVisibility = hasExplicitVisibility;
+                }
+                return decl;
+            }
             if (match({TokenType::FN})) {
                 auto decl = function("function");
                 if (decl) {
@@ -726,11 +735,35 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
     if (!func->isStaged && !hadError() && func->body) {
         auto is_meta = [](const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& ann) {
             return ann && !ann->isStagedCall &&
-                   (ann->typeName == "type" || ann->typeName == "enum" || ann->typeName == "frame");
+                   (ann->typeName == "type" || ann->typeName == "enum" || ann->typeName == "frame" ||
+                    ann->typeName == "Comparable" || ann->typeName == "Equatable");
+        };
+        std::function<bool(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>&, const std::string&)> ann_uses =
+            [&](const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& a, const std::string& tname) -> bool {
+            if (!a) return false;
+            if (!a->isStagedCall && a->typeName == tname) return true;
+            if (ann_uses(a->elementType, tname) || ann_uses(a->keyType, tname) ||
+                ann_uses(a->valueType, tname) || ann_uses(a->returnType, tname)) return true;
+            for (const auto& t : a->tupleTypes) if (ann_uses(t, tname)) return true;
+            for (const auto& fp : a->functionParameters) if (ann_uses(fp.type, tname)) return true;
+            for (const auto& t : a->functionParams) if (ann_uses(t, tname)) return true;
+            for (const auto& t : a->unionTypes) if (ann_uses(t, tname)) return true;
+            for (const auto& t : a->stagedCallArgs) if (ann_uses(t, tname)) return true;
+            return false;
         };
         bool has_type_param = false;
-        for (const auto& p : func->params) {
+        for (size_t pi = 0; pi < func->params.size() && !has_type_param; ++pi) {
+            const auto& p = func->params[pi];
             if (is_meta(p.second)) { has_type_param = true; break; }
+            if (p.second && !p.second->isStagedCall) {
+                if (func->returnType && ann_uses(*func->returnType, p.first)) { has_type_param = true; break; }
+                for (size_t pj = 0; pj < func->params.size(); ++pj) {
+                    if (pj != pi && ann_uses(func->params[pj].second, p.first)) { has_type_param = true; break; }
+                }
+                for (const auto& op : func->optionalParams) {
+                    if (ann_uses(op.second.first, p.first)) { has_type_param = true; break; }
+                }
+            }
         }
         if (has_type_param) {
             func->isGenericTemplate = true;
@@ -839,14 +872,12 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
     }
     if (match({TokenType::COLON})) {
         do {
-            std::string traitName;
-            Token traitToken = consume(TokenType::IDENTIFIER, "Expected trait name.");
-            traitName = traitToken.lexeme;
-            while (match({TokenType::DOT})) {
-                traitName += ".";
-                traitName += consume(TokenType::IDENTIFIER, "Expected trait name after '.'.").lexeme;
+            auto ann = parseTypeAnnotation();
+            if (ann && ann->isStagedCall) {
+                frameDecl->implementsAnnotations.push_back(ann);
+            } else if (ann && !ann->typeName.empty()) {
+                frameDecl->implements.push_back(ann->typeName);
             }
-            frameDecl->implements.push_back(traitName);
         } while (match({TokenType::COMMA}));
     }
     Token leftBrace = consume(TokenType::LEFT_BRACE, "Expected '{' before frame body.");
@@ -946,12 +977,36 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                 frameMethod->body = block();
             }
             if (!hadError() && frameMethod->body) {
+                std::function<bool(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>&, const std::string&)> ann_uses =
+                    [&](const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& a, const std::string& tname) -> bool {
+                    if (!a) return false;
+                    if (!a->isStagedCall && a->typeName == tname) return true;
+                    if (ann_uses(a->elementType, tname) || ann_uses(a->keyType, tname) ||
+                        ann_uses(a->valueType, tname) || ann_uses(a->returnType, tname)) return true;
+                    for (const auto& t : a->tupleTypes) if (ann_uses(t, tname)) return true;
+                    for (const auto& fp : a->functionParameters) if (ann_uses(fp.type, tname)) return true;
+            for (const auto& t : a->functionParams) if (ann_uses(t, tname)) return true;
+                    for (const auto& t : a->unionTypes) if (ann_uses(t, tname)) return true;
+                    for (const auto& t : a->stagedCallArgs) if (ann_uses(t, tname)) return true;
+                    return false;
+                };
                 bool has_type_param = false;
-                for (const auto& p : frameMethod->parameters) {
+                for (size_t pi = 0; pi < frameMethod->parameters.size() && !has_type_param; ++pi) {
+                    const auto& p = frameMethod->parameters[pi];
                     if (p.second && !p.second->isStagedCall &&
-                        (p.second->typeName == "type" || p.second->typeName == "enum" || p.second->typeName == "frame")) {
+                        (p.second->typeName == "type" || p.second->typeName == "enum" || p.second->typeName == "frame" ||
+                         p.second->typeName == "Comparable" || p.second->typeName == "Equatable")) {
                         has_type_param = true;
                         break;
+                    }
+                    if (p.second && !p.second->isStagedCall) {
+                        if (frameMethod->returnType && ann_uses(frameMethod->returnType, p.first)) { has_type_param = true; break; }
+                        for (size_t pj = 0; pj < frameMethod->parameters.size(); ++pj) {
+                            if (pj != pi && ann_uses(frameMethod->parameters[pj].second, p.first)) { has_type_param = true; break; }
+                        }
+                        for (const auto& op : frameMethod->optionalParams) {
+                            if (ann_uses(op.second.first, p.first)) { has_type_param = true; break; }
+                        }
                     }
                 }
                 if (has_type_param) {
@@ -1394,9 +1449,10 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::matchStatement() {
     return stmt;
 }
 
-std::shared_ptr<LM::Frontend::AST::Statement> Parser::traitDeclaration() {
+std::shared_ptr<LM::Frontend::AST::Statement> Parser::traitDeclaration(bool is_staged) {
     auto traitDecl = std::make_shared<LM::Frontend::AST::TraitDeclaration>();
     traitDecl->line = previous().line;
+    traitDecl->isStaged = is_staged;
     // 'open' is no longer a keyword; treat as identifier for backward compat.
     if (check(TokenType::IDENTIFIER) && peek().lexeme == "open") {
         advance();
@@ -1404,6 +1460,17 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::traitDeclaration() {
     }
     Token name = consume(TokenType::IDENTIFIER, "Expected trait name.");
     traitDecl->name = name.lexeme;
+    if (is_staged && match({TokenType::LEFT_PAREN})) {
+        if (!check(TokenType::RIGHT_PAREN)) {
+            do {
+                Token paramTok = consume(TokenType::IDENTIFIER, "Expected staged trait parameter name.");
+                consume(TokenType::COLON, "Expected ':' after staged trait parameter name.");
+                auto bound = parseTypeAnnotation();
+                traitDecl->templateParams.push_back({paramTok.lexeme, bound});
+            } while (match({TokenType::COMMA}));
+        }
+        consume(TokenType::RIGHT_PAREN, "Expected ')' after staged trait parameters.");
+    }
     if (match({TokenType::COLON})) {
         do {
             Token parentName = consume(TokenType::IDENTIFIER, "Expected parent trait name.");
@@ -1411,6 +1478,22 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::traitDeclaration() {
         } while (match({TokenType::COMMA}));
     }
     consume(TokenType::LEFT_BRACE, "Expected '{' before trait body.");
+    if (is_staged) {
+        int braceDepth = 1;
+        while (!isAtEnd() && braceDepth > 0) {
+            Token tok = advance();
+            if (tok.type == TokenType::LEFT_BRACE) {
+                ++braceDepth;
+                traitDecl->templateBodyTokens.push_back(tok);
+            } else if (tok.type == TokenType::RIGHT_BRACE) {
+                --braceDepth;
+                if (braceDepth > 0) traitDecl->templateBodyTokens.push_back(tok);
+            } else {
+                traitDecl->templateBodyTokens.push_back(tok);
+            }
+        }
+        return traitDecl;
+    }
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
         if (match({TokenType::FN})) {
             auto method = std::make_shared<LM::Frontend::AST::FunctionDeclaration>();

@@ -1,0 +1,30 @@
+staged trait Container(T: type) {
+    fn get(): T;
+    fn tag(): str { return "container"; }
+}
+
+staged frame Box(T: type): Container(T) {
+    pub val_x: T;
+    pub init(v: T) { self.val_x = v; }
+    pub fn get(): T { return self.val_x; }
+}
+
+frame PairBox: Container(int) {
+    pub a: int;
+    pub b: int;
+    pub fn get(): int { return self.a + self.b; }
+}
+
+fn read_box(c: Container(int)): int {
+    assert(c.tag() == "container");
+    return c.get();
+}
+
+fn main(): int {
+    val b = Box(int)(42);
+    val p = PairBox { a: 20, b: 22 };
+    assert(read_box(b) == 42);
+    assert(read_box(p) == 42);
+    print("staged_trait_ok");
+    return 0;
+}

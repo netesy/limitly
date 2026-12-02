@@ -344,13 +344,22 @@ std::vector<std::string> signature_parameters(const RequiredParams& required,
 // spell as their base type, which keeps `int where x > 0` interchangeable with
 // `int` instead of rejecting a comparison the runtime cannot distinguish.
 bool signature_compatible(const std::string& required, const std::string& offered) {
-    return required == offered || required == "any" || offered == "any";
+    auto norm = [](const std::string& s) -> std::string {
+        if (s == "i64") return "int";
+        if (s == "u64") return "uint";
+        if (s == "f64") return "float";
+        return s;
+    };
+    std::string r = norm(required);
+    std::string o = norm(offered);
+    return r == o || r == "any" || o == "any";
 }
 
 } // namespace
 
 TypePtr TypeChecker::check_trait_declaration(std::shared_ptr<LM::Frontend::AST::TraitDeclaration> trait) {
     if (!trait) return nullptr;
+    if (trait->isStaged) return type_system.NIL_TYPE;
 
     if (trait->hasExplicitVisibility) {
         add_error("`trait` declarations cannot have a visibility modifier (`trait` is already public by default)", trait->line);
@@ -471,6 +480,17 @@ TypePtr TypeChecker::check_frame_declaration_with_name(const std::string& name, 
             }
         } else {
             add_error("Unknown mixin '" + mixin_name + "' included in frame '" + frame->name + "'", frame->line);
+        }
+    }
+
+    for (const auto& iann : frame->implementsAnnotations) {
+        TypePtr tt = resolve_type_annotation(iann);
+        if (tt && tt->tag == TypeTag::Trait) {
+            if (auto* tdata = std::get_if<TraitType>(&tt->extra)) {
+                if (std::find(frame->implements.begin(), frame->implements.end(), tdata->name) == frame->implements.end()) {
+                    frame->implements.push_back(tdata->name);
+                }
+            }
         }
     }
 
@@ -1347,6 +1367,8 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
                                     TypePtr var_type = type_system.ANY_TYPE;
                                     if (rv->type.has_value()) {
                                         var_type = resolve_type_annotation(rv->type.value());
+                                    } else if (rv->inferred_type && rv->inferred_type->tag != TypeTag::Any && rv->inferred_type->tag != TypeTag::Nil) {
+                                        var_type = rv->inferred_type;
                                     } else if (variable_types.count(orig_full)) {
                                         var_type = variable_types[orig_full];
                                     }
@@ -1419,6 +1441,8 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
                 TypePtr var_type = type_system.ANY_TYPE;
                 if (v->type.has_value()) {
                     var_type = resolve_type_annotation(v->type.value());
+                } else if (v->inferred_type && v->inferred_type->tag != TypeTag::Any && v->inferred_type->tag != TypeTag::Nil) {
+                    var_type = v->inferred_type;
                 } else if (variable_types.count(full_path_base)) {
                     var_type = variable_types[full_path_base];
                 }

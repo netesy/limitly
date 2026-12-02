@@ -210,12 +210,18 @@ void Generator::lower_function_bodies(const LM::Frontend::TypeCheckResult& type_
             if (src_it == module->reexport_sources.end()) continue;
             std::string alias_name = path + "." + var_stmt->name;
             Reg alias_reg = allocate_register();
-            LIR_Inst load_inst(LIR_Op::LoadGlobal, Type::Ptr, alias_reg, 0, 0);
+            Type alias_abi = var_stmt->inferred_type ? language_type_to_abi_type(var_stmt->inferred_type) : Type::Ptr;
+            LIR_Inst load_inst(LIR_Op::LoadGlobal, alias_abi, alias_reg, 0, 0);
             auto orig_it = module->reexport_orig_names.find(var_stmt->name);
             std::string orig_name = (orig_it != module->reexport_orig_names.end()) ? orig_it->second : var_stmt->name;
             load_inst.func_name = src_it->second + "." + orig_name;
             emit_instruction(load_inst);
+            if (var_stmt->inferred_type) {
+                set_register_language_type(alias_reg, var_stmt->inferred_type);
+                set_register_abi_type(alias_reg, alias_abi);
+            }
             LIR_Inst store_inst(LIR_Op::StoreGlobal, Type::Void, 0, alias_reg, 0);
+            store_inst.type_a = alias_abi;
             store_inst.func_name = alias_name;
             emit_instruction(store_inst);
             global_variables_.insert(alias_name);

@@ -1,0 +1,22 @@
+import tests.modules.reexport_const_facade as fac;
+
+fn main(): int {
+    print(fac.M);
+    if (fac.M != 7) {
+        print("FAIL_M_NEQ");
+    } else {
+        print("OK_M_EQ");
+    }
+    if (fac.M == 7) {
+        print("OK_M_EQ2");
+    } else {
+        print("FAIL_M_EQ2");
+    }
+    print(fac.M + 3);
+    assert(fac.M == 7);
+    assert(not (fac.M != 7));
+    assert(fac.NEG == -42);
+    assert(fac.FLAG == true);
+    assert(fac.TAG == "lymar");
+    return 0;
+}

@@ -1,0 +1,4 @@
+pub const M = 7;
+pub const NEG = -42;
+pub const FLAG = true;
+pub const TAG = "lymar";

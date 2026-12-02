@@ -747,6 +747,14 @@ namespace AST {
         std::vector<std::shared_ptr<FunctionDeclaration>> methods;
         std::vector<std::string> extends;  // Trait inheritance
         bool isOpen = false;
+        struct TemplateParam {
+            std::string name;
+            std::shared_ptr<TypeAnnotation> bound;
+        };
+        bool isStaged = false;
+        bool isGenerated = false;
+        std::vector<TemplateParam> templateParams;
+        std::vector<LM::Frontend::Token> templateBodyTokens;
         
         // JIT Focus: Dynamic dispatch info
         std::vector<std::string> method_names;
@@ -804,6 +812,7 @@ namespace AST {
         std::vector<std::shared_ptr<FrameField>> fields;
         std::vector<std::shared_ptr<FrameMethod>> methods;
         std::vector<std::string> implements;  // Trait names this frame implements
+        std::vector<std::shared_ptr<TypeAnnotation>> implementsAnnotations; // Staged trait applications (e.g. Iterator(int))
         std::vector<std::shared_ptr<EmbedStatement>> embeds; // Embedded components
         std::vector<std::string> mixins;       // Mixins injected into frame
         std::shared_ptr<FrameMethod> init;    // Optional init() method

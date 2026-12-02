@@ -156,7 +156,7 @@ public:
     std::shared_ptr<LM::Frontend::AST::EnumDeclaration> enumDeclaration();
     std::shared_ptr<LM::Frontend::AST::Statement> matchStatement();
     std::shared_ptr<LM::Frontend::AST::Statement> typeDeclaration();
-    std::shared_ptr<LM::Frontend::AST::Statement> traitDeclaration();
+    std::shared_ptr<LM::Frontend::AST::Statement> traitDeclaration(bool is_staged = false);
     std::shared_ptr<LM::Frontend::AST::Statement> moduleDeclaration();
     std::shared_ptr<LM::Frontend::AST::Statement> iterStatement();
     std::shared_ptr<LM::Frontend::AST::Statement> unsafeBlock();
