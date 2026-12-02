@@ -59,11 +59,9 @@ fn _project_vertices_parallel(
     val m8 = m[8]; val m9 = m[9]; val m10 = m[10]; val m11 = m[11];
     val m12 = m[12]; val m13 = m[13]; val m14 = m[14]; val m15 = m[15];
 
-    var p_chunks: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
     val workers = 4;
     parallel(cores=4) {
         iter (wid in 0..4) {
-            var lp: [float] = [];
             val chunk = (v_count + workers - 1) / workers;
             val start_v = wid * chunk;
             var end_v = start_v + chunk;
@@ -87,20 +85,13 @@ fn _project_vertices_parallel(
                     cz = cz * inv_w;
                 }
 
-                lp.append(viewport_x + (cx + 1.0) * half_vw);
-                lp.append(viewport_y + (1.0 - cy) * half_vh);
-                lp.append(cz);
-                lp.append(cw);
+                val out_idx = vi * 4;
+                proj_buf[out_idx] = viewport_x + (cx + 1.0) * half_vw;
+                proj_buf[out_idx + 1] = viewport_y + (1.0 - cy) * half_vh;
+                proj_buf[out_idx + 2] = cz;
+                proj_buf[out_idx + 3] = cw;
                 vi = vi + 1;
             }
-            p_chunks[wid] = lp;
-        }
-    }
-    var write_i = 0;
-    iter (wid in 0..4) {
-        iter (pv in p_chunks[wid]) {
-            proj_buf[write_i] = pv;
-            write_i = write_i + 1;
         }
     }
 }
@@ -112,21 +103,21 @@ fn _render_mesh_item(
     world: Matrix,
     mvp: Matrix,
     lights: [lgt.Light],
-    n_lights: int,
-    amb_r: float,
-    amb_g: float,
-    amb_b: float,
-    viewport_x: float,
-    viewport_y: float,
-    half_vw: float,
-    half_vh: float,
-    bound_w: float,
-    bound_h: float,
-    bound_min_x: float,
-    bound_max_x: float,
-    bound_min_y: float,
-    bound_max_y: float
+    n_lights: int
 ): nil {
+            val amb_r = renderer._amb_r;
+            val amb_g = renderer._amb_g;
+            val amb_b = renderer._amb_b;
+            val viewport_x = renderer._vp_x;
+            val viewport_y = renderer._vp_y;
+            val half_vw = renderer._half_vw;
+            val half_vh = renderer._half_vh;
+            val bound_w = renderer._bound_w;
+            val bound_h = renderer._bound_h;
+            val bound_min_x = renderer._bound_min_x;
+            val bound_max_x = renderer._bound_max_x;
+            val bound_min_y = renderer._bound_min_y;
+            val bound_max_y = renderer._bound_max_y;
             val rot_m: Matrix = world;
             val rm = rot_m.data;
             val rm0 = rm[0]; val rm1 = rm[1]; val rm2 = rm[2]; val rm3 = rm[3];
@@ -311,10 +302,22 @@ fn _render_mesh_item(
                                     val wcx = rm0 * g_verts[i0 * 3] + rm1 * g_verts[i0 * 3 + 1] + rm2 * g_verts[i0 * 3 + 2] + rm3;
                                     val wcy = rm4 * g_verts[i0 * 3] + rm5 * g_verts[i0 * 3 + 1] + rm6 * g_verts[i0 * 3 + 2] + rm7;
                                     val wcz = rm8 * g_verts[i0 * 3] + rm9 * g_verts[i0 * 3 + 1] + rm10 * g_verts[i0 * 3 + 2] + rm11;
-                                    val ill = _accumulate_lights(lights, n_lights, base_ill_r, base_ill_g, base_ill_b, fnx, fny, fnz, wcx, wcy, wcz, mat_diff, mat_spec, mat_shin);
-                                    out_r = mat_col_r * ill.0;
-                                    out_g = mat_col_g * ill.1;
-                                    out_b = mat_col_b * ill.2;
+                                    renderer._l_base_r = base_ill_r;
+                                    renderer._l_base_g = base_ill_g;
+                                    renderer._l_base_b = base_ill_b;
+                                    renderer._l_fnx = fnx;
+                                    renderer._l_fny = fny;
+                                    renderer._l_fnz = fnz;
+                                    renderer._l_wcx = wcx;
+                                    renderer._l_wcy = wcy;
+                                    renderer._l_wcz = wcz;
+                                    renderer._l_diff = mat_diff;
+                                    renderer._l_spec = mat_spec;
+                                    renderer._l_shin = mat_shin;
+                                    _accumulate_lights_into(renderer, lights, n_lights);
+                                    out_r = mat_col_r * renderer._ill_r;
+                                    out_g = mat_col_g * renderer._ill_g;
+                                    out_b = mat_col_b * renderer._ill_b;
                                 },
                                 types.ShadingModel.Smooth => {
                                     var fnx = 0.0; var fny = 1.0; var fnz = 0.0;
@@ -340,15 +343,33 @@ fn _render_mesh_item(
                                     val wcx = rm0 * lcx + rm1 * lcy + rm2 * lcz + rm3;
                                     val wcy = rm4 * lcx + rm5 * lcy + rm6 * lcz + rm7;
                                     val wcz = rm8 * lcx + rm9 * lcy + rm10 * lcz + rm11;
-                                    val ill = _accumulate_lights(lights, n_lights, base_ill_r, base_ill_g, base_ill_b, fnx, fny, fnz, wcx, wcy, wcz, mat_diff, mat_spec, mat_shin);
-                                    out_r = mat_col_r * ill.0;
-                                    out_g = mat_col_g * ill.1;
-                                    out_b = mat_col_b * ill.2;
+                                    renderer._l_base_r = base_ill_r;
+                                    renderer._l_base_g = base_ill_g;
+                                    renderer._l_base_b = base_ill_b;
+                                    renderer._l_fnx = fnx;
+                                    renderer._l_fny = fny;
+                                    renderer._l_fnz = fnz;
+                                    renderer._l_wcx = wcx;
+                                    renderer._l_wcy = wcy;
+                                    renderer._l_wcz = wcz;
+                                    renderer._l_diff = mat_diff;
+                                    renderer._l_spec = mat_spec;
+                                    renderer._l_shin = mat_shin;
+                                    _accumulate_lights_into(renderer, lights, n_lights);
+                                    out_r = mat_col_r * renderer._ill_r;
+                                    out_g = mat_col_g * renderer._ill_g;
+                                    out_b = mat_col_b * renderer._ill_b;
                                 }
                             }
 
                             val avg_z = (renderer.proj_buf[b0 + 2] + renderer.proj_buf[b1 + 2] + renderer.proj_buf[b2 + 2]) * 0.33333333;
-                            renderer.push_triangle(p0_x, p0_y, p1_x, p1_y, p2_x, p2_y, avg_z, out_r, out_g, out_b, mat_col_a, is_wire, mat_wire_w);
+                            renderer._t_x0 = p0_x; renderer._t_y0 = p0_y;
+                            renderer._t_x1 = p1_x; renderer._t_y1 = p1_y;
+                            renderer._t_x2 = p2_x; renderer._t_y2 = p2_y;
+                            renderer._t_z = avg_z;
+                            renderer._t_r = out_r; renderer._t_g = out_g; renderer._t_b = out_b; renderer._t_a = mat_col_a;
+                            renderer._t_wire = is_wire; renderer._t_ww = mat_wire_w;
+                            renderer._push_cur_tri();
                         }
                     }
                 }
@@ -682,7 +703,7 @@ fn _render_scene_gpu(
 }
 
 pub fn render_scene(renderer: Renderer3D, target_scene: sc.Scene3D, target_camera: cam.Camera3D, viewport_x: float, viewport_y: float, viewport_w: float, viewport_h: float) {
-    if (gg.is_valid()) {
+    if (gg.is_valid() and not gg.is_native_active()) {
         _render_scene_gpu(renderer, target_scene, target_camera, viewport_x, viewport_y, viewport_w, viewport_h);
         return;
     }
@@ -738,6 +759,20 @@ fn _render_scene_cpu(
     val bound_min_y = -vh * 0.5;
     val bound_max_y = vh * 1.5;
 
+    renderer._amb_r = amb_r;
+    renderer._amb_g = amb_g;
+    renderer._amb_b = amb_b;
+    renderer._vp_x = viewport_x;
+    renderer._vp_y = viewport_y;
+    renderer._half_vw = half_vw;
+    renderer._half_vh = half_vh;
+    renderer._bound_w = bound_w;
+    renderer._bound_h = bound_h;
+    renderer._bound_min_x = bound_min_x;
+    renderer._bound_max_x = bound_max_x;
+    renderer._bound_min_y = bound_min_y;
+    renderer._bound_max_y = bound_max_y;
+
     // Reset pooled SoA triangle buffer without reallocating backing lists
     renderer.tri_count = 0;
 
@@ -756,9 +791,7 @@ fn _render_scene_cpu(
             val geo: geom.Geometry = cur_mesh.geometry;
             if (cull.sphere_visible(frustum, geo, world_m)) {
                 _render_mesh_item(renderer, geo, cur_mesh.material, world_m, vp.multiply(world_m),
-                                  s_lights, n_lights, amb_r, amb_g, amb_b,
-                                  viewport_x, viewport_y, half_vw, half_vh,
-                                  bound_w, bound_h, bound_min_x, bound_max_x, bound_min_y, bound_max_y);
+                                  s_lights, n_lights);
             }
         }
     }
@@ -775,9 +808,7 @@ fn _render_scene_cpu(
                 val geo: geom.Geometry = im.geometry;
                 if (cull.sphere_visible(frustum, geo, eff_world)) {
                     _render_mesh_item(renderer, geo, im.material, eff_world, vp.multiply(eff_world),
-                                      s_lights, n_lights, amb_r, amb_g, amb_b,
-                                      viewport_x, viewport_y, half_vw, half_vh,
-                                      bound_w, bound_h, bound_min_x, bound_max_x, bound_min_y, bound_max_y);
+                                      s_lights, n_lights);
                 }
             }
         }
@@ -818,22 +849,23 @@ fn _render_scene_cpu(
     gg.end_batch();
 }
 
-fn _accumulate_lights(
+fn _accumulate_lights_into(
+    renderer: Renderer3D,
     s_lights: [lgt.Light],
-    n_lights: int,
-    base_r: float,
-    base_g: float,
-    base_b: float,
-    fnx: float,
-    fny: float,
-    fnz: float,
-    wcx: float,
-    wcy: float,
-    wcz: float,
-    mat_diff: float,
-    mat_spec: float,
-    mat_shin: float
-): (float, float, float) {
+    n_lights: int
+): nil {
+    val base_r = renderer._l_base_r;
+    val base_g = renderer._l_base_g;
+    val base_b = renderer._l_base_b;
+    val fnx = renderer._l_fnx;
+    val fny = renderer._l_fny;
+    val fnz = renderer._l_fnz;
+    val wcx = renderer._l_wcx;
+    val wcy = renderer._l_wcy;
+    val wcz = renderer._l_wcz;
+    val mat_diff = renderer._l_diff;
+    val mat_spec = renderer._l_spec;
+    val mat_shin = renderer._l_shin;
     var ill_r = base_r;
     var ill_g = base_g;
     var ill_b = base_b;
@@ -896,7 +928,9 @@ fn _accumulate_lights(
     if (ill_r > 1.0) { ill_r = 1.0; }
     if (ill_g > 1.0) { ill_g = 1.0; }
     if (ill_b > 1.0) { ill_b = 1.0; }
-    return (ill_r, ill_g, ill_b);
+    renderer._ill_r = ill_r;
+    renderer._ill_g = ill_g;
+    renderer._ill_b = ill_b;
 }
 
 frame Renderer3D {
@@ -917,6 +951,49 @@ frame Renderer3D {
     pub pipeline_id: int;
     pub uniform_scratch: [float];
 
+    // Scratch fields (avoids >4 float stack args under Win64 AOT).
+    pub _amb_r: float = 0.0;
+    pub _amb_g: float = 0.0;
+    pub _amb_b: float = 0.0;
+    pub _vp_x: float = 0.0;
+    pub _vp_y: float = 0.0;
+    pub _half_vw: float = 0.0;
+    pub _half_vh: float = 0.0;
+    pub _bound_w: float = 0.0;
+    pub _bound_h: float = 0.0;
+    pub _bound_min_x: float = 0.0;
+    pub _bound_max_x: float = 0.0;
+    pub _bound_min_y: float = 0.0;
+    pub _bound_max_y: float = 0.0;
+    pub _l_base_r: float = 0.0;
+    pub _l_base_g: float = 0.0;
+    pub _l_base_b: float = 0.0;
+    pub _l_fnx: float = 0.0;
+    pub _l_fny: float = 0.0;
+    pub _l_fnz: float = 0.0;
+    pub _l_wcx: float = 0.0;
+    pub _l_wcy: float = 0.0;
+    pub _l_wcz: float = 0.0;
+    pub _l_diff: float = 0.0;
+    pub _l_spec: float = 0.0;
+    pub _l_shin: float = 0.0;
+    pub _ill_r: float = 0.0;
+    pub _ill_g: float = 0.0;
+    pub _ill_b: float = 0.0;
+    pub _t_x0: float = 0.0;
+    pub _t_y0: float = 0.0;
+    pub _t_x1: float = 0.0;
+    pub _t_y1: float = 0.0;
+    pub _t_x2: float = 0.0;
+    pub _t_y2: float = 0.0;
+    pub _t_z: float = 0.0;
+    pub _t_r: float = 0.0;
+    pub _t_g: float = 0.0;
+    pub _t_b: float = 0.0;
+    pub _t_a: float = 0.0;
+    pub _t_wire: bool = false;
+    pub _t_ww: float = 1.0;
+
     pub init(w: int = 800, h: int = 600) {
         self.width = w;
         self.height = h;
@@ -932,46 +1009,56 @@ frame Renderer3D {
         self.uniform_scratch = [];
     }
 
+    pub fn _push_cur_tri(): nil {
+        val idx = self.tri_count;
+        val cb = idx * 7;
+        val colb = idx * 4;
+        if (idx < len(self.tri_wire)) {
+            self.tri_coords[cb] = self._t_x0;
+            self.tri_coords[cb + 1] = self._t_y0;
+            self.tri_coords[cb + 2] = self._t_x1;
+            self.tri_coords[cb + 3] = self._t_y1;
+            self.tri_coords[cb + 4] = self._t_x2;
+            self.tri_coords[cb + 5] = self._t_y2;
+            self.tri_coords[cb + 6] = self._t_z;
+            self.tri_colors[colb] = self._t_r;
+            self.tri_colors[colb + 1] = self._t_g;
+            self.tri_colors[colb + 2] = self._t_b;
+            self.tri_colors[colb + 3] = self._t_a;
+            self.tri_wire[idx] = self._t_wire;
+            self.tri_wire_w[idx] = self._t_ww;
+            self.tri_order[idx] = idx;
+        } else {
+            self.tri_coords.append(self._t_x0);
+            self.tri_coords.append(self._t_y0);
+            self.tri_coords.append(self._t_x1);
+            self.tri_coords.append(self._t_y1);
+            self.tri_coords.append(self._t_x2);
+            self.tri_coords.append(self._t_y2);
+            self.tri_coords.append(self._t_z);
+            self.tri_colors.append(self._t_r);
+            self.tri_colors.append(self._t_g);
+            self.tri_colors.append(self._t_b);
+            self.tri_colors.append(self._t_a);
+            self.tri_wire.append(self._t_wire);
+            self.tri_wire_w.append(self._t_ww);
+            self.tri_order.append(idx);
+        }
+        self.tri_count = idx + 1;
+    }
+
     pub fn push_triangle(
         x0: float, y0: float, x1: float, y1: float, x2: float, y2: float,
         avg_z: float, r: float, g: float, b: float, a: float,
         is_wire: bool, wire_w: float
     ) {
-        val idx = self.tri_count;
-        val cb = idx * 7;
-        val colb = idx * 4;
-        if (idx < len(self.tri_wire)) {
-            self.tri_coords[cb] = x0;
-            self.tri_coords[cb + 1] = y0;
-            self.tri_coords[cb + 2] = x1;
-            self.tri_coords[cb + 3] = y1;
-            self.tri_coords[cb + 4] = x2;
-            self.tri_coords[cb + 5] = y2;
-            self.tri_coords[cb + 6] = avg_z;
-            self.tri_colors[colb] = r;
-            self.tri_colors[colb + 1] = g;
-            self.tri_colors[colb + 2] = b;
-            self.tri_colors[colb + 3] = a;
-            self.tri_wire[idx] = is_wire;
-            self.tri_wire_w[idx] = wire_w;
-            self.tri_order[idx] = idx;
-        } else {
-            self.tri_coords.append(x0);
-            self.tri_coords.append(y0);
-            self.tri_coords.append(x1);
-            self.tri_coords.append(y1);
-            self.tri_coords.append(x2);
-            self.tri_coords.append(y2);
-            self.tri_coords.append(avg_z);
-            self.tri_colors.append(r);
-            self.tri_colors.append(g);
-            self.tri_colors.append(b);
-            self.tri_colors.append(a);
-            self.tri_wire.append(is_wire);
-            self.tri_wire_w.append(wire_w);
-            self.tri_order.append(idx);
-        }
-        self.tri_count = idx + 1;
+        self._t_x0 = x0; self._t_y0 = y0;
+        self._t_x1 = x1; self._t_y1 = y1;
+        self._t_x2 = x2; self._t_y2 = y2;
+        self._t_z = avg_z;
+        self._t_r = r; self._t_g = g; self._t_b = b; self._t_a = a;
+        self._t_wire = is_wire; self._t_ww = wire_w;
+        self._push_cur_tri();
     }
 
     pub fn set_size(w: int, h: int) {

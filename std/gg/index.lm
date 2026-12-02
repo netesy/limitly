@@ -358,6 +358,10 @@ pub fn is_valid(): bool {
     return global_graphics_context.handle != -1;
 }
 
+pub fn is_native_active(): bool {
+    return osid.GG_BACKEND != osid.GG_BACKEND_SOKOL and _native_on != 0;
+}
+
 pub fn begin_batch(): nil {
     global_graphics_context.batch.clear();
     global_graphics_context.batching = true;

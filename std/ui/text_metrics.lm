@@ -35,6 +35,9 @@ pub var _font_state: int = 0; // 0 = untried, 1 = loaded, 2 = unavailable
 // Metric cache: results never stale (font is fixed per process).
 pub var _width_cache: {str: float} = {};
 pub var _height_cache: {str: float} = {};
+pub var _lh_last_fs: float = -1.0;
+pub var _lh_last_rs: float = -1.0;
+pub var _lh_last_val: float = 0.0;
 
 // Root font scale — the "rem" unit for all UI text. Widget font_scale
 // values are em-style multipliers of BASE_FONT_PX; root_scale multiplies
@@ -71,7 +74,7 @@ fn ensure_font(): int {
 
 // Whether the live-graphics-context (pixel-exact) path is active.
 pub fn using_renderer_metrics(): bool {
-    return gg.global_graphics_context.handle != -1;
+    return gg.global_graphics_context.handle != -1 or gg.is_native_active();
 }
 
 // Whether a fallback real font is loaded (diagnostics).
@@ -161,12 +164,19 @@ pub fn text_widths(texts: [str], font_scale: float = 1.0): [float] {
 
 // Line height for single-line widgets at the given font_scale.
 pub fn line_height(font_scale: float = 1.0): float {
+    if (font_scale == _lh_last_fs and root_scale == _lh_last_rs and _lh_last_val > 0.0) {
+        return _lh_last_val;
+    }
     var eff: float = eff_scale(font_scale);
     var px: float = BASE_FONT_PX * eff;
     var key: str = "lh#" + (((eff * 1000.0) as int) as str);
     val hit = _height_cache[key];
     if (hit != nil) {
-        return hit as float;
+        val hv = hit as float;
+        _lh_last_fs = font_scale;
+        _lh_last_rs = root_scale;
+        _lh_last_val = hv;
+        return hv;
     }
     var h: float = 0.0;
     if (using_renderer_metrics()) {
@@ -179,5 +189,8 @@ pub fn line_height(font_scale: float = 1.0): float {
         h = FALLBACK_CHAR_W * 1.25 * eff;
     }
     _height_cache[key] = h;
+    _lh_last_fs = font_scale;
+    _lh_last_rs = root_scale;
+    _lh_last_val = h;
     return h;
 }

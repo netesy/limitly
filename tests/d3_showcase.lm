@@ -332,7 +332,6 @@ fn main(): int {
 
     var g = game.Game(cfg);
     var a = app.App(cfg.title, cfg.width, cfg.height);
-    a.open();
 
     g.gui.set_theme(theme.cyberpunk_theme());
 
@@ -441,6 +440,7 @@ fn main(): int {
     var last_h: int = 700;
     var anim_tick: int = 0;
 
+    a.open();
     print("Running 3D render loop...");
 
     while (a.is_running()) {

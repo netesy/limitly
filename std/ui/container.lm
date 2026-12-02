@@ -23,6 +23,10 @@ import std.color as color;
 // ── Flow ─────────────────────────────────────────────────────────────────────
 // Linear row or column of children with spacing.
 
+var _clip_active: int = 0;
+var _clip_y0: float = 0.0;
+var _clip_y1: float = 0.0;
+
 frame Flow {
     embed Placed;
     pub var children: [comp.Component];
@@ -47,6 +51,8 @@ frame Flow {
     // Flex scratch: per-child measured main-axis size, total expand weight,
     // leftover main-axis space, and the current child's share.
     pub var _msz: [float] = [] as [float];
+    pub var _cy0: [float] = [] as [float];
+    pub var _cy1: [float] = [] as [float];
     pub var _wsum: float = 0.0;
     pub var _leftover: float = 0.0;
     pub var _share: float = 0.0;
@@ -133,9 +139,11 @@ frame Flow {
         self._aw = w - self.pad_x * 2.0;
         self._ah = h - self.pad_y * 2.0;
         self._cur = 0.0;
-        // Grow _msz to child count once; entries are overwritten each pass.
+        // Grow _msz/_cy0/_cy1 to child count once; entries are overwritten each pass.
         while (len(self._msz) < len(self.children)) {
             self._msz.append(0.0);
+            self._cy0.append(0.0);
+            self._cy1.append(0.0);
         }
         // Pass 1: measure every child at its natural size (clamped to the
         // remaining space, so expandable children like ScrollView still cap
@@ -187,6 +195,8 @@ frame Flow {
                 self._share = self._leftover * ew / self._wsum;
             }
             if (self.vertical != 0) {
+                self._cy0[i] = self._oy + self._cur;
+                self._cy1[i] = self._cy0[i] + self._msz[i] + self._share;
                 c.arrange(self._ox, self._oy + self._cur, self._aw, self._msz[i] + self._share);
                 self._cur = self._cur + self._msz[i] + self._share + self.spacing;
             } else {
@@ -199,6 +209,15 @@ frame Flow {
 
     pub fn paint(): nil {
         var i = 0;
+        if (self.vertical != 0 and _clip_active != 0) {
+            while (i < len(self.children)) {
+                if (self._cy1[i] >= _clip_y0 and self._cy0[i] <= _clip_y1) {
+                    self.children[i].paint();
+                }
+                i = i + 1;
+            }
+            return;
+        }
         while (i < len(self.children)) {
             self.children[i].paint();
             i = i + 1;
@@ -409,9 +428,24 @@ frame ScrollView {
     }
 
     pub fn paint(): nil {
+        val prev_active = _clip_active;
+        val prev_y0 = _clip_y0;
+        val prev_y1 = _clip_y1;
+        var ny0 = self.rect.y - 16.0;
+        var ny1 = self.rect.y + self.rect.h + 16.0;
+        if (prev_active != 0) {
+            if (prev_y0 > ny0) { ny0 = prev_y0; }
+            if (prev_y1 < ny1) { ny1 = prev_y1; }
+        }
+        _clip_active = 1;
+        _clip_y0 = ny0;
+        _clip_y1 = ny1;
         dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h);
         self.child.paint();
         dl.dl_pop_clip(dl.paint_ctx.dl);
+        _clip_active = prev_active;
+        _clip_y0 = prev_y0;
+        _clip_y1 = prev_y1;
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {

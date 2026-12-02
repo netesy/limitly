@@ -75,9 +75,16 @@ var _vdata: int = 0;
 var _vdata_cap: int = 0;
 var _vcount: int = 0;
 
-// scissor stack: flat array [x0, y0, x1, y1, ...]
-var _clip: [int] = [];
+// scissor stack: persistent i64 buffer [x0, y0, x1, y1, ...] (up to 64 nested clips)
+var _clip_buf: int = 0;
+var _clip_cap: int = 256;
 var _clip_n: int = 0;
+var _cr_x0: int = 0;
+var _cr_y0: int = 0;
+var _cr_x1: int = 0;
+var _cr_y1: int = 0;
+var _inv_fw: float = 0.0;
+var _inv_fh: float = 0.0;
 
 // ── persistent allocation tracking ───────────────────────────────────
 
@@ -399,14 +406,16 @@ fn vtx(x: float, y: float, u: float, v: float,
         // Callers emit top-left-origin pixel coordinates; the drivers expect
         // clip-space position. D3D11 NDC has +y up (flip), Vulkan NDC has +y
         // down like the framebuffer (no flip).
-        var fw = _w as float;
-        var fh = _h as float;
-        var nx = (x / fw) * 2.0 - 1.0;
+        var inv_w = _inv_fw;
+        var inv_h = _inv_fh;
+        if (inv_w <= 0.0 and _w > 0) { inv_w = 2.0 / (_w as float); _inv_fw = inv_w; }
+        if (inv_h <= 0.0 and _h > 0) { inv_h = 2.0 / (_h as float); _inv_fh = inv_h; }
+        var nx = x * inv_w - 1.0;
         var ny = 0.0;
         if (_is_vk != 0) {
-            ny = (y / fh) * 2.0 - 1.0;
+            ny = y * inv_h - 1.0;
         } else {
-            ny = 1.0 - (y / fh) * 2.0;
+            ny = 1.0 - y * inv_h;
         }
         var p = ffi.ptr_add(_vdata, _vcount * 48);
         ffi.store_f32(p, nx);
@@ -448,17 +457,25 @@ pub fn flush_verts(): int {
 
 // ── clip stack ──────────────────────────────────────────────────────
 
-fn clip_rect(): (int, int, int, int) {
-    if (_clip_n == 0) { return (0, 0, _w, _h); }
-    return (_clip[_clip_n - 4], _clip[_clip_n - 3],
-            _clip[_clip_n - 2], _clip[_clip_n - 1]);
+fn clip_rect_out(): nil {
+    if (_clip_n == 0 or _clip_buf == 0) {
+        _cr_x0 = 0; _cr_y0 = 0; _cr_x1 = _w; _cr_y1 = _h;
+        return;
+    }
+    unsafe {
+        val base = (_clip_n - 4) * 8;
+        _cr_x0 = ffi.load_i64(ffi.ptr_add(_clip_buf, base));
+        _cr_y0 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 8));
+        _cr_x1 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 16));
+        _cr_y1 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 24));
+    }
 }
 
 fn clip_emit(): nil {
     unsafe {
         flush_verts();
-        var r = clip_rect();
-        drv_scissor(r.0, r.1, r.2 - r.0, r.3 - r.1);
+        clip_rect_out();
+        drv_scissor(_cr_x0, _cr_y0, _cr_x1 - _cr_x0, _cr_y1 - _cr_y0);
     }
 }
 
@@ -545,6 +562,8 @@ pub fn begin_pass(w: int, h: int, r: float, g: float, b: float, a: float): int {
         _frame_open = 1;
         _vcount = 0;
         _clip_n = 0;
+        if (w > 0) { _inv_fw = 2.0 / (w as float); }
+        if (h > 0) { _inv_fh = 2.0 / (h as float); }
         drv_clear(r, g, b, a);
         if (pipeline_init() == 0) { return 0; }
         drv_scissor(0, 0, w, h);
@@ -761,21 +780,26 @@ pub fn draw_pie_slice(cx: float, cy: float, radius: float, a0: float, a1: float,
 pub fn push_clip(x: float, y: float, w: float, h: float,
                  shape: int, radius: float): nil {
     unsafe {
-        var cur = clip_rect();
+        clip_rect_out();
         var x0 = x as int; var y0 = y as int;
         var x1 = (x + w) as int; var y1 = (y + h) as int;
-        if (x0 < cur.0) { x0 = cur.0; }
-        if (y0 < cur.1) { y0 = cur.1; }
-        if (x1 > cur.2) { x1 = cur.2; }
-        if (y1 > cur.3) { y1 = cur.3; }
+        if (x0 < _cr_x0) { x0 = _cr_x0; }
+        if (y0 < _cr_y0) { y0 = _cr_y0; }
+        if (x1 > _cr_x1) { x1 = _cr_x1; }
+        if (y1 > _cr_y1) { y1 = _cr_y1; }
         if (x1 < x0) { x1 = x0; }
         if (y1 < y0) { y1 = y0; }
-        if (len(_clip) < _clip_n + 4) {
-            while (len(_clip) < _clip_n + 4) { _clip.append(0); }
+        if (_clip_buf == 0) {
+            _clip_buf = alloc_persist(_clip_cap * 8);
         }
-        _clip[_clip_n] = x0; _clip[_clip_n + 1] = y0;
-        _clip[_clip_n + 2] = x1; _clip[_clip_n + 3] = y1;
-        _clip_n = _clip_n + 4;
+        if (_clip_buf != 0 and _clip_n + 4 <= _clip_cap) {
+            val base = _clip_n * 8;
+            ffi.store_i64(ffi.ptr_add(_clip_buf, base), x0);
+            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 8), y0);
+            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 16), x1);
+            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 24), y1);
+            _clip_n = _clip_n + 4;
+        }
         clip_emit();
     }
 }
@@ -876,7 +900,7 @@ fn draw_text_at(text_str: str, x: float, y: float,
 pub fn draw_text(text_str: str, x: float, y: float,
                  r: float, g: float, b: float, a: float,
                  scale: int = 1): nil {
-    draw_text_at(text_str, x, y, r, g, b, a, size_index_for_scale(scale));
+    draw_text_px(text_str, x, y, r, g, b, a, atlas_px(size_index_for_scale(scale)));
 }
 
 // SDF glyph path (D3D11 only — the Vulkan SPIR-V has no t1 binding):

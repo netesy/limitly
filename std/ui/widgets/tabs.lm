@@ -35,6 +35,7 @@ frame Tabs {
     // Scratch — AOT float-local clobbering across trait calls.
     pub var _tx: float = 0.0;
     pub var _tw: float = 0.0;
+    pub var _ch: float = 0.0;
 
     pub init(titles: [str], page_list: [any], active: int = 0) {
         val pal = uitheme.palette();
@@ -175,9 +176,9 @@ frame Tabs {
             i = i + 1;
         }
         if (cur >= 0 and cur < len(self.pages)) {
-            var ch_h: float = self.rect.h - self.header_h;
-            if (ch_h > 0.0) {
-                dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y + self.header_h, self.rect.w, ch_h);
+            self._ch = self.rect.h - self.header_h;
+            if (self._ch > 0.0) {
+                dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y + self.header_h, self.rect.w, self._ch);
                 self.pages[cur].paint();
                 dl.dl_pop_clip(dl.paint_ctx.dl);
             }
