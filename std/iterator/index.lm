@@ -1,88 +1,93 @@
 // Standard Library Iterator Module
 //
-// Iterator protocol traits, adapters (map, filter, take, skip, zip, chain), and pipeline generators.
+// Typed staged Iterator(T) protocol, adapters, and compatibility wrappers.
 
+pub import std.iterator.iterator show Iterator, ListIter, RangeIter, StrByteIter, DictKeysIter, DictValuesIter, PeekableIter, ChunkIter, CycleIter, StepByIter, iter_from, range_iter, str_byte_iter, dict_keys_iter, dict_values_iter, collect_typed, fold_typed, for_each_typed, count_typed, chunk_typed, cycle_typed, step_by_typed, peekable_typed, collect_as;
 import std.iterator.iterator as it;
-import std.iterator.map as map;
-import std.iterator.filter as filter;
-import std.iterator.take as take;
-import std.iterator.skip as skip;
-import std.iterator.zip as zip;
-import std.iterator.chain as chain;
-import std.iterator.enumerate as enumerate;
-import std.iterator.flat_map as flat_map;
+import std.iterator.map as map_mod;
+import std.iterator.filter as filter_mod;
+import std.iterator.take as take_mod;
+import std.iterator.skip as skip_mod;
+import std.iterator.zip as zip_mod;
+import std.iterator.chain as chain_mod;
+import std.iterator.enumerate as enumerate_mod;
+import std.iterator.flat_map as flat_map_mod;
 
-// Types
-pub import std.iterator.iterator show Iterator, PeekableIterator, collect_as;
+pub import std.iterator.map show MapIter, map_typed;
+pub import std.iterator.filter show FilterIter, filter_typed;
+pub import std.iterator.take show TakeIter, take_typed;
+pub import std.iterator.skip show SkipIter, skip_typed;
+pub import std.iterator.chain show ChainIter, chain_typed;
+pub import std.iterator.enumerate show EnumerateIter, enumerate_typed;
+pub import std.iterator.zip show ZipIter, zip_typed;
 pub import std.traits.index show Iterable;
 pub import std.iterator.flat_map show FlatMapIterator;
 
-// Common iterator helpers
-pub fn iterator(items: [any]): Iterator {
+// Compatibility dynamic-element (Iterator(any)) helpers
+pub fn iterator(items: [any]): Iterator(any) {
     return it.iterator(items);
 }
 
-pub fn collect(source: Iterator): [any] {
+pub fn collect(source: Iterator(any)): [any] {
     return it.collect(source);
 }
 
-pub fn collect_dict(source: Iterator): {any: any} {
+pub fn collect_dict(source: Iterator(any)): {any: any} {
     return it.collect_dict(source);
 }
 
-pub fn to_dict(source: Iterator, key_fn: fn(any): any = nil, val_fn: fn(any): any = nil): {any: any} {
+pub fn to_dict(source: Iterator(any), key_fn: fn(any): any = nil, val_fn: fn(any): any = nil): {any: any} {
     return it.to_dict(source, key_fn, val_fn);
 }
 
-// Submodule functions
-pub fn map(source: Iterator, f: fn(any): any): Iterator {
-    return map.map(source, f);
+pub fn map(source: Iterator(any), f: fn(any): any): Iterator(any) {
+    return map_mod.map(source, f);
 }
 
-pub fn flat_map(source: Iterator, f: fn(any): any): Iterator {
-    return flat_map.flat_map(source, f);
+pub fn flat_map(source: Iterator(any), f: fn(any): any): Iterator(any) {
+    return flat_map_mod.flat_map(source, f);
 }
 
-pub fn flatten(source: Iterator): Iterator {
-    return flat_map.flatten(source);
+pub fn flatten(source: Iterator(any)): Iterator(any) {
+    return flat_map_mod.flatten(source);
 }
 
-pub fn filter(source: Iterator, p: fn(any): bool): Iterator {
-    return filter.filter(source, p);
+pub fn filter(source: Iterator(any), p: fn(any): bool): Iterator(any) {
+    return filter_mod.filter(source, p);
 }
 
-pub fn take(source: Iterator, count: int): Iterator {
-    return take.take(source, count);
+pub fn take(source: Iterator(any), count: int): Iterator(any) {
+    return take_mod.take(source, count);
 }
 
-pub fn skip(source: Iterator, count: int): Iterator {
-    return skip.skip(source, count);
+pub fn skip(source: Iterator(any), count: int): Iterator(any) {
+    return skip_mod.skip(source, count);
 }
 
-pub fn zip(left: Iterator, right: Iterator): Iterator {
-    return zip.zip(left, right);
+pub fn zip(left: Iterator(any), right: Iterator(any)): Iterator(any) {
+    return zip_mod.zip(left, right);
 }
 
-pub fn chain(left: Iterator, right: Iterator): Iterator {
-    return chain.chain(left, right);
+pub fn chain(left: Iterator(any), right: Iterator(any)): Iterator(any) {
+    return chain_mod.chain(left, right);
 }
 
-pub fn enumerate(source: Iterator): Iterator {
-    return enumerate.enumerate(source);
+pub fn enumerate(source: Iterator(any)): Iterator(any) {
+    return enumerate_mod.enumerate(source);
 }
 
-pub fn chunk(source: Iterator, size: int): Iterator {
+pub fn chunk(source: Iterator(any), size: int): Iterator(any) {
     return it.chunk(source, size);
 }
 
-pub fn cycle(items: [any]): Iterator {
+pub fn cycle(items: [any]): Iterator(any) {
     return it.cycle(items);
 }
 
-pub fn step_by(source: Iterator, step: int): Iterator {
+pub fn step_by(source: Iterator(any), step: int): Iterator(any) {
     return it.step_by(source, step);
 }
 
-pub fn peekable(source: Iterator): PeekableIterator {
+pub fn peekable(source: Iterator(any)): PeekableIter(any) {
     return it.peekable(source);
 }

@@ -1,0 +1,136 @@
+// std/gui/window.lm
+// Window chrome, popups, tooltips, scroll areas, and deferred combo dropdown rendering.
+
+import std.gg as gg;
+import std.color as color;
+import std.gui.types as types;
+import std.gui.draw as draw;
+import std.gui.state as st;
+import std.graphics.shadow as shadow;
+
+pub fn draw_shadow_if_any(sh_opt: shadow.Shadow | nil, x: float, y: float, w: float, h: float): nil {
+    if (sh_opt != nil) {
+        val sh = sh_opt as shadow.Shadow;
+        if (sh.a > 0.0) {
+            gg.draw_shadow_primitive(x, y, w, h, sh.r, sh.g, sh.b, sh.a, sh.offset_x, sh.offset_y, sh.blur_radius, sh.spread_radius);
+        }
+    }
+}
+
+pub fn step_window_drag(win: st.WindowState, id: str, active_id: str, mx: float, my: float, pressed: bool, down: bool, titlebar_h: float): str {
+    var next_active = active_id;
+    val title_hovered = (mx >= win.x and mx <= (win.x + win.w) and my >= win.y and my <= (win.y + titlebar_h));
+    if (title_hovered and pressed) {
+        win.is_dragging = true;
+        win.drag_off_x = mx - win.x;
+        win.drag_off_y = my - win.y;
+        next_active = id;
+    }
+    if (win.is_dragging) {
+        if (down) {
+            win.x = mx - win.drag_off_x;
+            win.y = my - win.drag_off_y;
+        } else {
+            win.is_dragging = false;
+            if (next_active == id) { next_active = ""; }
+        }
+    }
+    return next_active;
+}
+
+pub fn draw_window_chrome(title: str, wx: float, wy: float, ww: float, panel_h: float, titlebar_h: float, rad: float, bg: color.Color, tb: color.Color, tc: color.Color, pad: float, font_scale: int): nil {
+    if (rad > 0.0) {
+        gg.draw_rect_rounded_primitive(wx, wy, ww, panel_h, rad, bg.r, bg.g, bg.b, bg.a);
+        gg.draw_rect_rounded_primitive(wx, wy, ww, titlebar_h, rad, tb.r, tb.g, tb.b, tb.a);
+        if (panel_h > titlebar_h) {
+            gg.draw_rect_primitive(wx, wy + titlebar_h - rad, ww, rad, tb.r, tb.g, tb.b, tb.a);
+        }
+        val border_col = color.Color(r=tb.r * 1.3, g=tb.g * 1.3, b=tb.b * 1.3, a=0.5);
+        gg.draw_rect_border_primitive(wx, wy, ww, panel_h, rad, 1.0, border_col.r, border_col.g, border_col.b, border_col.a);
+    } else {
+        gg.draw_rect_primitive(wx, wy, ww, panel_h, bg.r, bg.g, bg.b, bg.a);
+        gg.draw_rect_primitive(wx, wy, ww, titlebar_h, tb.r, tb.g, tb.b, tb.a);
+    }
+    val text_y = wy + (titlebar_h - 8.0 * (font_scale as float)) / 2.0;
+    gg.draw_text(title, wx + pad, text_y, tc.r, tc.g, tc.b, 1.0, font_scale);
+}
+
+pub fn draw_popup_chrome(x: float, y: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color): nil {
+    if (rad > 0.0) {
+        gg.draw_rect_rounded_primitive(x, y, w, h, rad, bg.r, bg.g, bg.b, bg.a);
+        gg.draw_rect_border_primitive(x, y, w, h, rad, 1.5, border.r, border.g, border.b, border.a);
+    } else {
+        gg.draw_rect_primitive(x, y, w, h, bg.r, bg.g, bg.b, bg.a);
+        gg.draw_rect_primitive(x, y, w, 1.0, border.r, border.g, border.b, border.a);
+        gg.draw_rect_primitive(x, y + h - 1.0, w, 1.0, border.r, border.g, border.b, border.a);
+        gg.draw_rect_primitive(x, y, 1.0, h, border.r, border.g, border.b, border.a);
+        gg.draw_rect_primitive(x + w - 1.0, y, 1.0, h, border.r, border.g, border.b, border.a);
+    }
+}
+
+pub fn draw_tooltip_box(text: str, mx: float, my: float, bg: color.Color, border: color.Color, tc: color.Color, font_scale: int): nil {
+    val tw = (len(text) * 8 * font_scale + 16) as float;
+    val th = 22.0;
+    val tx = mx + 12.0;
+    val ty = my + 12.0;
+    gg.draw_rect_primitive(tx, ty, tw, th, bg.r, bg.g, bg.b, bg.a);
+    gg.draw_rect_primitive(tx, ty, tw, 1.0, border.r, border.g, border.b, border.a);
+    gg.draw_rect_primitive(tx, ty + th - 1.0, tw, 1.0, border.r, border.g, border.b, border.a);
+    gg.draw_rect_primitive(tx, ty, 1.0, th, border.r, border.g, border.b, border.a);
+    gg.draw_rect_primitive(tx + tw - 1.0, ty, 1.0, th, border.r, border.g, border.b, border.a);
+    gg.draw_text(text, tx + 8.0, ty + (th - 8.0 * (font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn render_deferred_combo_popup(bx: float, by: float, w: float, h: float, items: [str], selected_idx: int, mx: float, my: float, pressed: bool, rad: float, sh_opt: shadow.Shadow | nil, pbg: color.Color, popup_border: color.Color, hbg: color.Color, tc: color.Color, acc: color.Color, font_scale: int): int {
+    val item_count = len(items);
+    val popup_h = (item_count as float) * h;
+    val popup_y = by + h + 2.0;
+    draw_shadow_if_any(sh_opt, bx, popup_y, w, popup_h);
+    draw.draw_box(bx, popup_y, w, popup_h, rad, pbg, popup_border, 1.0);
+    val lh = draw.line_height(font_scale);
+    var picked = -1;
+    var k = 0;
+    while (k < item_count) {
+        val iy = popup_y + (k as float) * h;
+        val item_hovered = (mx >= bx and mx <= (bx + w) and my >= iy and my <= (iy + h));
+        if (item_hovered) {
+            gg.draw_rect_rounded_primitive(bx + 2.0, iy + 1.0, w - 4.0, h - 2.0, rad, hbg.r, hbg.g, hbg.b, hbg.a);
+            if (pressed) { picked = k; }
+        }
+        if (k == selected_idx) {
+            gg.draw_text(items[k], bx + 8.0, iy + (h - lh) / 2.0, acc.r, acc.g, acc.b, acc.a, font_scale);
+        } else {
+            gg.draw_text(items[k], bx + 8.0, iy + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+        }
+        k = k + 1;
+    }
+    return picked;
+}
+
+pub fn step_scroll_offset(scroll_y: float, bx: float, by: float, w: float, h: float, content_h: float, mx: float, my: float, wheel: float): float {
+    var next_y = scroll_y;
+    val hovered = (mx >= bx and mx <= (bx + w) and my >= by and my <= (by + h));
+    if (hovered and wheel != 0.0) { next_y = next_y - wheel * 20.0; }
+    var max_scroll = content_h - h;
+    if (max_scroll < 0.0) { max_scroll = 0.0; }
+    if (next_y < 0.0) { next_y = 0.0; }
+    if (next_y > max_scroll) { next_y = max_scroll; }
+    return next_y;
+}
+
+pub fn render_window_frame(win: st.WindowState, title: str, titlebar_h: float, rad: float, wbg: color.Color, wt: color.Color, tc: color.Color, pad: float, font_scale: int, sh_opt: shadow.Shadow | nil): float {
+    var panel_h = win.h;
+    if (win.collapsed) { panel_h = titlebar_h; }
+    draw_shadow_if_any(sh_opt, win.x, win.y, win.w, panel_h);
+    draw_window_chrome(title, win.x, win.y, win.w, panel_h, titlebar_h, rad, wbg, wt, tc, pad, font_scale);
+    if (not win.collapsed) { gg.push_clip(win.x, win.y + titlebar_h, win.w, win.h - titlebar_h); }
+    return panel_h;
+}
+
+pub fn begin_scroll_chrome(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, scroll_y: float, content_h: float, mx: float, my: float, wheel: float, track_c: color.Color, thumb_c: color.Color): float {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    gg.push_clip(bx + 1.0, by + 1.0, w - 2.0, h - 2.0);
+    val next_y = step_scroll_offset(scroll_y, bx, by, w, h, content_h, mx, my, wheel);
+    draw.draw_scrollbar(bx + w - 8.0, by, h, next_y, content_h, track_c, thumb_c);
+    return next_y;
+}

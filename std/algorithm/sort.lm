@@ -3,13 +3,13 @@
 
 import std.types show Ordering;
 
-pub fn compare_ordering(T: type, a: T, b: T): Ordering {
+pub fn compare_ordering(T: Comparable, a: T, b: T): Ordering {
     if (a < b) { return Ordering.Less; }
     if (a > b) { return Ordering.Greater; }
     return Ordering.Equal;
 }
 
-pub fn insertion_sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn insertion_sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     val n = len(items);
     var i = 1;
     while (i < n) {
@@ -35,7 +35,7 @@ pub fn insertion_sort(T: type, items: [T], descending: bool = false, cmp: fn(T, 
     }
 }
 
-pub fn quicksort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn quicksort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
     var stack_lo: [int] = [0];
@@ -73,7 +73,7 @@ pub fn quicksort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): i
     }
 }
 
-pub fn quicksort_descending(T: type, items: [T]) {
+pub fn quicksort_descending(T: Comparable, items: [T]) {
     val n = len(items);
     if (n <= 1) { return; }
     var stack_lo: [int] = [0];
@@ -104,7 +104,7 @@ pub fn quicksort_descending(T: type, items: [T]) {
     }
 }
 
-pub fn mergesort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn mergesort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
     var width = 1;
@@ -147,7 +147,7 @@ pub fn mergesort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): i
     }
 }
 
-pub fn heapsort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn heapsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
     var start = n / 2 - 1;
@@ -239,19 +239,19 @@ pub fn radix_sort(items: [int], descending: bool = false) {
     counting_sort(items, descending);
 }
 
-pub fn timsort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn timsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     insertion_sort(T, items, descending, cmp);
 }
 
-pub fn stable_sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn stable_sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     insertion_sort(T, items, descending, cmp);
 }
 
-pub fn partial_sort(T: type, items: [T], count: int, descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn partial_sort(T: Comparable, items: [T], count: int, descending: bool = false, cmp: fn(T, T): int = nil) {
     insertion_sort(T, items, descending, cmp);
     if (count < 0) { return; }
 }
 
-pub fn sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
     insertion_sort(T, items, descending, cmp);
 }

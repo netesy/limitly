@@ -1,0 +1,22 @@
+import std.algorithm as algo;
+
+fn main(): int {
+    var nums = [5, 1, 4, 2, 3, 2];
+    algo.sort(nums);
+    assert(nums[0] == 1 and nums[5] == 5);
+    assert(algo.binary_search(nums, 4) >= 0);
+    assert(algo.contains(nums, 2));
+    assert(algo.count(nums, 2) == 2);
+    val uniq = algo.unique(nums);
+    assert(len(uniq) == 5);
+
+    var words = ["pear", "apple", "fig"];
+    algo.sort(words);
+    assert(words[0] == "apple" and words[2] == "pear");
+    assert(algo.contains(words, "fig"));
+
+    algo.reverse(nums);
+    assert(nums[0] == 5);
+    print("algorithm_bounds_ok");
+    return 0;
+}

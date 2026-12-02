@@ -1,14 +1,14 @@
 // Standard Library Filter Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame FilterIterator: it.Iterator {
-    pub p: fn(any): bool;
-    pub source: it.Iterator;
+staged frame FilterIter(T: type): Iterator(T) {
+    pub p: fn(T): bool;
+    pub source: Iterator(T);
     pub ready: bool;
-    pub pending: any;
+    pub pending: T | nil;
 
-    pub init(source: it.Iterator, p: fn(any): bool) {
+    pub init(source: Iterator(T), p: fn(T): bool) {
         self.source = source;
         self.p = p;
         self.ready = false;
@@ -18,7 +18,7 @@ frame FilterIterator: it.Iterator {
     // The first match is buffered so has_next() can answer without consuming.
     fn _fill() {
         while (self.source.has_next()) {
-            var item = self.source.next();
+            val item = self.source.next() as T;
             if (self.p(item)) {
                 self.pending = item;
                 self.ready = true;
@@ -35,17 +35,23 @@ frame FilterIterator: it.Iterator {
         return self.ready;
     }
 
-    pub fn next(): any {
+    pub fn next(): T | nil {
         if (not self.has_next()) {
             return nil;
         }
-        var out = self.pending;
+        val out = self.pending;
         self.pending = nil;
         self.ready = false;
         return out;
     }
 }
 
-pub fn filter(source: it.Iterator, p: fn(any): bool): it.Iterator {
-    return FilterIterator(source, p);
+pub fn filter_typed(T: type, source: Iterator(T), p: fn(T): bool): Iterator(T) {
+    val f: FilterIter(T) = FilterIter(T)(source, p);
+    return f;
+}
+
+pub fn filter(source: Iterator(any), p: fn(any): bool): Iterator(any) {
+    val f: FilterIter(any) = FilterIter(any)(source, p);
+    return f;
 }

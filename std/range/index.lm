@@ -23,7 +23,7 @@ frame Range {
     }
 }
 
-frame RangeIterator : Iterator {
+frame RangeIterator : Iterator(any) {
     var current: int;
     var stop: int;
     var step: int;

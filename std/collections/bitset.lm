@@ -2,7 +2,7 @@
 
 import std.traits show Iterator;
 
-frame BitSetIterator : Iterator {
+frame BitSetIterator : Iterator(any) {
     var bitset: BitSet;
     var current: int;
     var yielded: int;

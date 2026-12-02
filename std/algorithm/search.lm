@@ -2,7 +2,7 @@
 //
 // Type-safe linear search, predicate search, quantifiers, and interpolation search.
 
-pub fn linear_search(T: type, items: [T], value: T): int {
+pub fn linear_search(T: Equatable, items: [T], value: T): int {
     var i = 0;
     iter (item in items) {
         if (item == value) {
@@ -13,11 +13,11 @@ pub fn linear_search(T: type, items: [T], value: T): int {
     return -1;
 }
 
-pub fn find(T: type, items: [T], value: T): int {
+pub fn find(T: Equatable, items: [T], value: T): int {
     return linear_search(T, items, value);
 }
 
-pub fn contains(T: type, items: [T], value: T): bool {
+pub fn contains(T: Equatable, items: [T], value: T): bool {
     return linear_search(T, items, value) >= 0;
 }
 
@@ -54,7 +54,7 @@ pub fn all(T: type, items: [T], p: fn(T): bool): bool {
     return true;
 }
 
-pub fn count(T: type, items: [T], value: T): int {
+pub fn count(T: Equatable, items: [T], value: T): int {
     var c = 0;
     iter (item in items) {
         if (item == value) {

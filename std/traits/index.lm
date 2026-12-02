@@ -10,5 +10,5 @@ pub import std.iterator.iterator show Iterator;
 
 // Iterable trait for types that can create an iterator
 trait Iterable {
-    fn iterator(): Iterator;
+    fn iterator(): Iterator(any);
 }

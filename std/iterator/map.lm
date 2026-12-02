@@ -1,15 +1,12 @@
 // Standard Library Map Iterator
-// Architectural Note: Per AGENTS.md, Lymar currently lacks generic frame/template parameters (e.g. MapIterator<T>).
-// Until generic monomorphization is added to the Lymar frontend type checker, MapIterator relies on duck-typed field access
-// or dynamic trait bounds for its source iterator.
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame MapIterator: it.Iterator {
-    pub source: it.Iterator;
-    pub f: fn(any): any;
+staged frame MapIter(T: type, U: type): Iterator(U) {
+    pub source: Iterator(T);
+    pub f: fn(T): U;
 
-    pub init(source: it.Iterator, f: fn(any): any) {
+    pub init(source: Iterator(T), f: fn(T): U) {
         self.source = source;
         self.f = f;
     }
@@ -18,12 +15,18 @@ frame MapIterator: it.Iterator {
         return self.source.has_next();
     }
 
-    pub fn next(): any {
-        var item = self.source.next();
+    pub fn next(): U | nil {
+        val item = self.source.next() as T;
         return self.f(item);
     }
 }
 
-pub fn map(source: it.Iterator, f: fn(any): any): it.Iterator {
-    return MapIterator(source, f);
+pub fn map_typed(T: type, U: type, source: Iterator(T), f: fn(T): U): Iterator(U) {
+    val m: MapIter(T, U) = MapIter(T, U)(source, f);
+    return m;
+}
+
+pub fn map(source: Iterator(any), f: fn(any): any): Iterator(any) {
+    val m: MapIter(any, any) = MapIter(any, any)(source, f);
+    return m;
 }

@@ -1,0 +1,68 @@
+// std/gui/layout.lm
+// Cursor flow, spacing, indentation, multi-column, and table grid layout helpers.
+
+import std.gg as gg;
+import std.color as color;
+import std.gui.draw as draw;
+
+pub fn advance_cursor(start_x: float, indent_x: float, prev_y: float, line_h: float, item_h: float, sp: float, same_line: bool): (float, float, float) {
+    if (same_line) {
+        var nh = line_h;
+        if (item_h > nh) { nh = item_h; }
+        return (start_x + indent_x, prev_y + nh + sp, nh);
+    }
+    return (start_x + indent_x, prev_y + item_h + sp, item_h);
+}
+
+pub fn calc_columns_width(width: float, in_window: bool, cur_window_w: float, pad: float, count: int): float {
+    var total_w = width;
+    if (total_w <= 0.0) {
+        if (in_window) {
+            total_w = cur_window_w - 2.0 * pad;
+        } else {
+            total_w = 400.0;
+        }
+    }
+    return total_w / (count as float);
+}
+
+pub fn step_next_column(start_x: float, col_w: float, col_idx: int, count: int, cur_y: float, line_h: float, sp: float): (int, float, float) {
+    val next_idx = col_idx + 1;
+    if (next_idx >= count) {
+        return (0, start_x, cur_y + line_h + sp);
+    }
+    return (next_idx, start_x + (next_idx as float) * col_w, cur_y);
+}
+
+pub fn draw_separator_line(cx: float, cy: float, in_window: bool, cur_window_w: float, pad: float, col: color.Color): float {
+    var w = 200.0;
+    if (in_window) { w = cur_window_w - (pad * 2.0); }
+    gg.draw_rect_primitive(cx, cy + 2.0, w, 1.0, col.r, col.g, col.b, col.a);
+    return cy + 5.0;
+}
+
+pub fn draw_table_headers(bx: float, by: float, in_window: bool, cur_window_w: float, pad: float, row_height: float, headers: [str], hbg: color.Color, tc: color.Color, font_scale: int): float {
+    var total_w = 400.0;
+    if (in_window) { total_w = cur_window_w - (pad * 2.0); }
+    val col_count = len(headers);
+    val col_w = total_w / (col_count as float);
+    gg.draw_rect_primitive(bx, by, total_w, row_height, hbg.r, hbg.g, hbg.b, hbg.a);
+    var c_idx = 0;
+    while (c_idx < col_count) {
+        val cx = bx + (c_idx as float) * col_w;
+        gg.draw_text(headers[c_idx], cx + 6.0, by + (row_height - 8.0 * (font_scale as float)) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+        c_idx = c_idx + 1;
+    }
+    return total_w;
+}
+
+pub fn draw_stepper_display(vx: float, by: float, h: float, rad: float, bg: color.Color, border: color.Color, tc: color.Color, val_str: str, font_scale: int): nil {
+    val lh = draw.line_height(font_scale);
+    draw.draw_box(vx, by, 60.0, h, rad, bg, border, 1.0);
+    gg.draw_text(val_str, vx + (60.0 - draw.text_width(val_str, font_scale)) / 2.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_stepper_label(cx: float, by: float, h: float, ltc: color.Color, label: str, font_scale: int): float {
+    gg.draw_text(label, cx + 8.0, by + (h - draw.line_height(font_scale)) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, font_scale);
+    return draw.text_width(label, font_scale) + 8.0;
+}

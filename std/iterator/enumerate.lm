@@ -1,12 +1,12 @@
 // Standard Library Enumerate Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame EnumerateIterator: it.Iterator {
+staged frame EnumerateIter(T: type): Iterator((int, T)) {
     pub index: int;
-    pub source: it.Iterator;
+    pub source: Iterator(T);
 
-    pub init(source: it.Iterator) {
+    pub init(source: Iterator(T)) {
         self.source = source;
         self.index = 0;
     }
@@ -15,14 +15,43 @@ frame EnumerateIterator: it.Iterator {
         return self.source.has_next();
     }
 
-    pub fn next(): any {
-        var index = self.index;
-        var item = self.source.next();
+    pub fn next(): (int, T) | nil {
+        if (not self.source.has_next()) {
+            return nil;
+        }
+        val idx = self.index;
+        val item = self.source.next() as T;
         self.index = self.index + 1;
-        return (index, item);
+        return (idx, item);
     }
 }
 
-pub fn enumerate(source: it.Iterator): it.Iterator {
-    return EnumerateIterator(source);
+frame EnumerateAnyIter: Iterator(any) {
+    pub index: int;
+    pub source: Iterator(any);
+
+    pub init(source: Iterator(any)) {
+        self.source = source;
+        self.index = 0;
+    }
+
+    pub fn has_next(): bool {
+        return self.source.has_next();
+    }
+
+    pub fn next(): any | nil {
+        val idx = self.index;
+        val item = self.source.next();
+        self.index = self.index + 1;
+        return (idx, item);
+    }
+}
+
+pub fn enumerate_typed(T: type, source: Iterator(T)): Iterator((int, T)) {
+    val e: EnumerateIter(T) = EnumerateIter(T)(source);
+    return e;
+}
+
+pub fn enumerate(source: Iterator(any)): Iterator(any) {
+    return EnumerateAnyIter(source);
 }

@@ -1,0 +1,46 @@
+import std.iterator as iter;
+
+fn is_even(x: int): bool { return x % 2 == 0; }
+fn times_ten(x: int): int { return x * 10; }
+fn sum_acc(acc: int, x: int): int { return acc + x; }
+
+fn main(): int {
+    // 1. RangeIter -> filter_typed -> map_typed -> take_typed -> collect_typed
+    val r = iter.range_iter(1, 10);
+    val evens = iter.filter_typed(int, r, is_even);
+    val scaled = iter.map_typed(int, int, evens, times_ten);
+    val top3 = iter.take_typed(int, scaled, 3);
+    val out = iter.collect_typed(int, top3);
+    assert(len(out) == 3);
+    assert(out[0] == 20);
+    assert(out[1] == 40);
+    assert(out[2] == 60);
+
+    // 2. ListIter + skip_typed + fold_typed
+    val nums = [1, 2, 3, 4, 5];
+    val skipped = iter.skip_typed(int, iter.iter_from(int, nums), 2);
+    val total = iter.fold_typed(int, int, skipped, 0, sum_acc);
+    assert(total == 12);
+
+    // 3. ZipIter + ChainIter
+    val left = iter.iter_from(int, [10, 20]);
+    val right = iter.iter_from(str, ["a", "b"]);
+    val zipped = iter.zip_typed(int, str, left, right);
+    assert(zipped.has_next());
+    val p0 = zipped.next();
+    assert(p0 != nil);
+    val t0 = p0 as (int, str);
+    assert(t0.0 == 10 and t0.1 == "a");
+    assert(zipped.has_next());
+    val p1 = zipped.next();
+    assert(p1 != nil);
+    val t1 = p1 as (int, str);
+    assert(t1.0 == 20 and t1.1 == "b");
+    assert(not zipped.has_next());
+
+    val chained = iter.chain_typed(int, iter.iter_from(int, [1, 2]), iter.iter_from(int, [3, 4]));
+    assert(iter.count_typed(int, chained) == 4);
+
+    print("iterator_staged_parity_ok");
+    return 0;
+}

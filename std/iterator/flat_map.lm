@@ -1,15 +1,15 @@
 // Standard Library FlatMap Iterator
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator, iterator;
 
-frame FlatMapIterator: it.Iterator {
-    pub source: it.Iterator;
+frame FlatMapIterator: Iterator(any) {
+    pub source: Iterator(any);
     pub f: fn(any): any;
     pub inner_iter: any;
     pub has_inner: bool;
     pub ready: bool;
     pub pending: any;
 
-    pub init(source: it.Iterator, f: fn(any): any) {
+    pub init(source: Iterator(any), f: fn(any): any) {
         self.source = source;
         self.f = f;
         self.inner_iter = nil;
@@ -23,7 +23,7 @@ frame FlatMapIterator: it.Iterator {
     fn _advance(): bool {
         while (true) {
             if (self.has_inner) {
-                var inner_it = self.inner_iter as it.Iterator;
+                var inner_it = self.inner_iter as Iterator(any);
                 if (inner_it.has_next()) {
                     self.pending = inner_it.next();
                     self.ready = true;
@@ -45,11 +45,11 @@ frame FlatMapIterator: it.Iterator {
                 continue;
             }
 
-            var as_iter = inner_obj as it.Iterator;
+            var as_iter = inner_obj as Iterator(any);
             if (as_iter != nil) {
                 self.inner_iter = as_iter;
             } else {
-                self.inner_iter = it.iterator(inner_obj as [any]);
+                self.inner_iter = iterator(inner_obj as [any]);
             }
             self.has_inner = true;
         }
@@ -74,10 +74,10 @@ frame FlatMapIterator: it.Iterator {
     }
 }
 
-pub fn flat_map(source: it.Iterator, f: fn(any): any): it.Iterator {
+pub fn flat_map(source: Iterator(any), f: fn(any): any): Iterator(any) {
     return FlatMapIterator(source, f);
 }
 
-pub fn flatten(source: it.Iterator): it.Iterator {
+pub fn flatten(source: Iterator(any)): Iterator(any) {
     return FlatMapIterator(source, fn(x: any): any { return x; });
 }

@@ -12,7 +12,7 @@ staged frame Node(T: type) {
     }
 }
 
-staged frame LinkedListIterator(T: type): Iterator {
+staged frame LinkedListIterator(T: type): Iterator(any) {
     var current: any;
 
     pub init(head: any) {

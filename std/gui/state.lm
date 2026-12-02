@@ -1,0 +1,591 @@
+// std/gui/state.lm
+// Core IMGUI state: window persistence, input snapshot, ID stack, style stack, popups, and focus.
+
+import std.gg as gg;
+import std.color as color;
+import std.math as math;
+import std.math.vector2 show Vector2;
+import std.gui.types as types;
+import std.gui.draw as draw;
+import std.text.controller as text_ctrl;
+import std.focus.manager as focus;
+import std.animation as anim;
+import std.graphics.shadow as shadow;
+
+frame WindowState {
+    embed types.Rect;
+
+    pub var collapsed: bool;
+    pub var is_dragging: bool;
+    pub var drag_off_x: float;
+    pub var drag_off_y: float;
+
+    pub init(x: float = 0.0, y: float = 0.0, w: float = 200.0, h: float = 200.0) {
+        self.x = x;
+        self.y = y;
+        self.w = w;
+        self.h = h;
+        self.collapsed = false;
+        self.is_dragging = false;
+        self.drag_off_x = 0.0;
+        self.drag_off_y = 0.0;
+    }
+}
+
+frame GuiState {
+    pub var theme: types.GUITheme;
+
+    // Input snapshot for current frame
+    pub var mouse_x: float;
+    pub var mouse_y: float;
+    pub var mouse_down: bool;
+    pub var mouse_pressed: bool;
+    pub var mouse_released: bool;
+    pub var mouse_wheel: float;
+    pub var prev_mouse_down: bool;
+    pub var dt: float;
+    pub var keys_down: [int];
+    pub var keys_pressed: [int];
+    pub var typed_chars: [int];
+    pub var active_modifiers: int;
+    pub var get_clipboard_cb: (fn(): str)?;
+    pub var set_clipboard_cb: (fn(str): nil)?;
+
+    // Interaction tracking
+    pub var hot_id: str;
+    pub var active_id: str;
+    pub var id_prefix: str;
+    pub var prev_item_hovered: bool;
+    pub var prev_item_rect: types.Rect;
+
+    // Layout & Flow cursor
+    pub var cursor_x: float;
+    pub var cursor_y: float;
+    pub var start_x: float;
+    pub var start_y: float;
+    pub var line_h: float;
+    pub var same_line_flag: bool;
+    pub var prev_item_w: float;
+    pub var indent_x: float;
+
+    // Multi-column layout
+    pub var columns_count: int;
+    pub var columns_idx: int;
+    pub var columns_start_x: float;
+    pub var columns_width: float;
+
+    // Scrolling & Popups
+    pub var scroll_y: float;
+    pub var scroll_area_bx: float;
+    pub var scroll_area_by: float;
+    pub var scroll_area_w: float;
+    pub var scroll_area_h: float;
+    pub var scroll_saved_start_x: float;
+    pub var scroll_saved_start_y: float;
+    pub var active_popup_id: str;
+    pub var popup_x: float;
+    pub var popup_y: float;
+    pub var popup_w: float;
+    pub var popup_h: float;
+    pub var cur_tab_bar_id: str;
+    pub var combo_open_id: str;
+    pub var has_deferred_combo: bool;
+    pub var deferred_combo_bx: float;
+    pub var deferred_combo_by: float;
+    pub var deferred_combo_w: float;
+    pub var deferred_combo_h: float;
+    pub var deferred_combo_items: [str];
+    pub var deferred_combo_selected: int;
+    pub var deferred_combo_id: str;
+    pub var combo_selected_new: int;
+    pub var combo_selected_changed: bool;
+    pub var editor_controllers: {str: text_ctrl.EditorController};
+    pub var scroll_offsets: {str: float};
+    pub var focus_manager: focus.Manager;
+
+    // Immediate-mode Modifier Support (Shadows, Opacity, Disabled)
+    pub var next_shadow: shadow.Shadow | nil;
+    pub var has_next_shadow: bool;
+    pub var shadow_stack: [shadow.Shadow];
+    pub var shadow_stack_top: int;
+    pub var next_opacity: float;
+    pub var has_next_opacity: bool;
+    pub var next_disabled: bool;
+    pub var has_next_disabled: bool;
+
+    // Window management
+    pub var in_window: bool;
+    pub var cur_window_title: str;
+    pub var cur_window_x: float;
+    pub var cur_window_y: float;
+    pub var cur_window_w: float;
+    pub var cur_window_h: float;
+
+    // Persistent storage for windows & collapsing headers
+    pub var windows: {str: WindowState};
+    pub var headers: {str: bool};
+    pub var anim_store: anim.IMGUIAnimationStore;
+
+    // Moddable Style Stack (O(1) push/pop via top cursors)
+    pub var style_color_indices: [int];
+    pub var style_color_stack: [color.Color];
+    pub var style_color_top: int;
+    pub var style_var_indices: [int];
+    pub var style_var_stack: [float];
+    pub var style_var_top: int;
+
+    pub fn init_defaults(theme: types.GUITheme | nil = nil): nil {
+        if (theme == nil) {
+            self.theme = types.default_theme();
+        } else {
+            self.theme = theme as types.GUITheme;
+        }
+        self.mouse_x = 0.0;
+        self.mouse_y = 0.0;
+        self.mouse_down = false;
+        self.mouse_pressed = false;
+        self.mouse_released = false;
+        self.mouse_wheel = 0.0;
+        self.prev_mouse_down = false;
+        self.dt = 0.016;
+        self.hot_id = "";
+        self.has_deferred_combo = false;
+        self.active_id = "";
+        self.id_prefix = "";
+        self.prev_item_hovered = false;
+        self.prev_item_rect = types.rect(0.0, 0.0, 0.0, 0.0);
+        self.cursor_x = 10.0;
+        self.cursor_y = 10.0;
+        self.start_x = 10.0;
+        self.start_y = 10.0;
+        self.line_h = 0.0;
+        self.same_line_flag = false;
+        self.prev_item_w = 0.0;
+        self.indent_x = 0.0;
+        self.columns_count = 1;
+        self.columns_idx = 0;
+        self.columns_start_x = 10.0;
+        self.columns_width = 400.0;
+        self.scroll_y = 0.0;
+        self.scroll_area_bx = 0.0;
+        self.scroll_area_by = 0.0;
+        self.scroll_area_w = 0.0;
+        self.scroll_area_h = 0.0;
+        self.scroll_saved_start_x = 0.0;
+        self.scroll_saved_start_y = 0.0;
+        self.active_popup_id = "";
+        self.popup_x = 0.0;
+        self.popup_y = 0.0;
+        self.popup_w = 0.0;
+        self.popup_h = 0.0;
+        self.cur_tab_bar_id = "";
+        self.combo_open_id = "";
+        self.deferred_combo_bx = 0.0;
+        self.deferred_combo_by = 0.0;
+        self.deferred_combo_w = 0.0;
+        self.deferred_combo_h = 0.0;
+        self.deferred_combo_items = [] as [str];
+        self.deferred_combo_selected = 0;
+        self.deferred_combo_id = "";
+        self.combo_selected_new = -1;
+        self.combo_selected_changed = false;
+        self.editor_controllers = {} as {str: text_ctrl.EditorController};
+        self.scroll_offsets = {} as {str: float};
+        self.focus_manager = focus.Manager();
+        self.next_shadow = nil;
+        self.has_next_shadow = false;
+        self.shadow_stack = [] as [shadow.Shadow];
+        self.shadow_stack_top = 0;
+        self.next_opacity = 1.0;
+        self.has_next_opacity = false;
+        self.next_disabled = false;
+        self.has_next_disabled = false;
+        self.in_window = false;
+        self.cur_window_title = "";
+        self.cur_window_x = 0.0;
+        self.cur_window_y = 0.0;
+        self.cur_window_w = 0.0;
+        self.cur_window_h = 0.0;
+        self.windows = {} as {str: WindowState};
+        self.headers = {} as {str: bool};
+        self.anim_store = anim.global_imgui_anim_store;
+        self.style_color_indices = [];
+        self.style_color_stack = [];
+        self.style_color_top = 0;
+        self.style_var_indices = [];
+        self.style_var_stack = [];
+        self.style_var_top = 0;
+    }
+
+    pub fn is_occluded(x: float, y: float, w: float, h: float): bool {
+        if (self.active_popup_id != "" or self.combo_open_id != "") {
+            if (self.mouse_x >= self.popup_x and self.mouse_x <= (self.popup_x + self.popup_w) and
+                self.mouse_y >= self.popup_y and self.mouse_y <= (self.popup_y + self.popup_h)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    pub fn set_theme(new_theme: types.GUITheme): nil { self.theme = new_theme; }
+
+    pub fn push_style_color(idx: int, c: color.Color): nil {
+        if (self.style_color_top < len(self.style_color_indices)) {
+            self.style_color_indices[self.style_color_top] = idx;
+            self.style_color_stack[self.style_color_top] = c;
+        } else {
+            self.style_color_indices.append(idx);
+            self.style_color_stack.append(c);
+        }
+        self.style_color_top = self.style_color_top + 1;
+    }
+
+    pub fn push_color_role(role: types.ColorRole, c: color.Color): nil {
+        self.push_style_color(role as int, c);
+    }
+
+    pub fn pop_style_color(count: int = 1): nil {
+        self.style_color_top = self.style_color_top - count;
+        if (self.style_color_top < 0) { self.style_color_top = 0; }
+    }
+
+    pub fn push_style_var(idx: int, value: float): nil {
+        if (self.style_var_top < len(self.style_var_indices)) {
+            self.style_var_indices[self.style_var_top] = idx;
+            self.style_var_stack[self.style_var_top] = value;
+        } else {
+            self.style_var_indices.append(idx);
+            self.style_var_stack.append(value);
+        }
+        self.style_var_top = self.style_var_top + 1;
+    }
+
+    pub fn pop_style_var(count: int = 1): nil {
+        self.style_var_top = self.style_var_top - count;
+        if (self.style_var_top < 0) { self.style_var_top = 0; }
+    }
+
+    pub fn set_next_shadow(s: shadow.Shadow | nil): nil {
+        self.next_shadow = s;
+        self.has_next_shadow = true;
+    }
+
+    pub fn push_shadow(s: shadow.Shadow): nil {
+        if (self.shadow_stack_top < len(self.shadow_stack)) {
+            self.shadow_stack[self.shadow_stack_top] = s;
+        } else {
+            self.shadow_stack.append(s);
+        }
+        self.shadow_stack_top = self.shadow_stack_top + 1;
+    }
+
+    pub fn pop_shadow(): nil {
+        if (self.shadow_stack_top > 0) { self.shadow_stack_top = self.shadow_stack_top - 1; }
+    }
+
+    pub fn get_active_shadow(): shadow.Shadow | nil {
+        if (self.has_next_shadow) {
+            val s = self.next_shadow;
+            self.has_next_shadow = false;
+            self.next_shadow = nil;
+            return s;
+        }
+        if (self.shadow_stack_top > 0) { return self.shadow_stack[self.shadow_stack_top - 1]; }
+        return nil;
+    }
+
+    pub fn get_style_color(idx: int): color.Color {
+        var i = self.style_color_top - 1;
+        while (i >= 0) {
+            if (self.style_color_indices[i] == idx) { return self.style_color_stack[i]; }
+            i = i - 1;
+        }
+        return self.get_color_role(types.color_role_from_index(idx));
+    }
+
+    pub fn get_style_var(idx: int, default_value: float): float {
+        var i = self.style_var_top - 1;
+        while (i >= 0) {
+            if (self.style_var_indices[i] == idx) { return self.style_var_stack[i]; }
+            i = i - 1;
+        }
+        return self.get_var_type(types.style_var_from_index(idx), default_value);
+    }
+
+    pub fn get_color_role(role: types.ColorRole): color.Color {
+        match (role) {
+            types.ColorRole.WindowBg => { return self.theme.bg_window; },
+            types.ColorRole.WindowTitle => { return self.theme.bg_window_title; },
+            types.ColorRole.PanelBg => { return self.theme.bg_panel; },
+            types.ColorRole.Text => { return self.theme.text; },
+            types.ColorRole.TextMuted => { return self.theme.text_muted; },
+            types.ColorRole.Accent => { return self.theme.accent; },
+            types.ColorRole.Button => { return self.theme.btn_normal; },
+            types.ColorRole.ButtonHover => { return self.theme.btn_hover; },
+            types.ColorRole.ButtonActive => { return self.theme.btn_active; },
+            types.ColorRole.SliderTrack => { return self.theme.slider_track; },
+            types.ColorRole.SliderThumb => { return self.theme.slider_thumb; },
+            types.ColorRole.CheckboxBorder => { return self.theme.checkbox_border; },
+            types.ColorRole.CheckboxCheck => { return self.theme.checkbox_check; },
+            types.ColorRole.Separator => { return self.theme.separator; },
+            types.ColorRole.FrameBg => { return self.theme.frame_bg; },
+            types.ColorRole.FrameBgHover => { return self.theme.frame_bg_hover; },
+            types.ColorRole.FrameBgActive => { return self.theme.frame_bg_active; },
+            types.ColorRole.Tab => { return self.theme.tab_normal; },
+            types.ColorRole.TabActive => { return self.theme.tab_active; },
+            types.ColorRole.PlotLines => { return self.theme.plot_lines; },
+            types.ColorRole.PlotHistogram => { return self.theme.plot_histogram; },
+            _ => { return self.theme.text; }
+        }
+    }
+
+    pub fn get_var_type(v: types.StyleVar, default_value: float): float {
+        match (v) {
+            types.StyleVar.Padding => { return self.theme.padding; },
+            types.StyleVar.Spacing => { return self.theme.spacing; },
+            types.StyleVar.ItemHeight => { return self.theme.item_height; },
+            types.StyleVar.Rounding => { return self.theme.rounding; },
+            _ => { return default_value; }
+        }
+    }
+
+    pub fn make_id(label: str): str {
+        if (self.id_prefix == "") { return label; }
+        return self.id_prefix + "/" + label;
+    }
+
+    pub fn push_id(prefix: str): nil {
+        if (self.id_prefix == "") { self.id_prefix = prefix; }
+        else { self.id_prefix = self.id_prefix + "/" + prefix; }
+    }
+
+    pub fn pop_id(): nil {
+        val n = len(self.id_prefix);
+        var last_slash = -1;
+        var i = 0;
+        while (i < n) {
+            if (_builtin_substring(self.id_prefix, i, i + 1) == "/") { last_slash = i; }
+            i = i + 1;
+        }
+        if (last_slash != -1) { self.id_prefix = _builtin_substring(self.id_prefix, 0, last_slash); }
+        else { self.id_prefix = ""; }
+    }
+
+    pub fn open_popup(id: str): nil { self.active_popup_id = id; }
+    pub fn close_popup(id: str): nil { if (self.active_popup_id == id) { self.active_popup_id = ""; } }
+    pub fn is_popup_open(id: str): bool { return self.active_popup_id == id; }
+    pub fn end_popup(): nil {}
+
+    pub fn is_key_down(k: int): bool {
+        iter (kd in self.keys_down) { if (kd == k) { return true; } }
+        return false;
+    }
+
+    pub fn is_key_pressed(k: int): bool {
+        iter (kp in self.keys_pressed) { if (kp == k) { return true; } }
+        return false;
+    }
+
+    pub fn get_typed_chars(): [int] { return self.typed_chars; }
+
+    pub fn get_editor_controller(label: str): text_ctrl.EditorController | nil {
+        return self.editor_controllers[self.make_id(label)];
+    }
+
+    pub fn set_multiline_selection(label: str, line: int, col: int, end_line: int, end_col: int): nil {
+        val id = self.make_id(label);
+        val ctrl_val = self.editor_controllers[id];
+        if (ctrl_val != nil) {
+            val ctrl = ctrl_val as text_ctrl.EditorController;
+            ctrl.set_cursor(line, col);
+            ctrl.set_selection(end_line, end_col);
+            val lh = gg.get_line_height(self.theme.font_scale);
+            var target_scroll = (line as float) * lh - 60.0;
+            if (target_scroll < 0.0) { target_scroll = 0.0; }
+            if (self.scroll_offsets != nil) { self.scroll_offsets[id] = target_scroll; }
+        }
+    }
+
+    pub fn set_multiline_text(label: str, new_text: str): nil {
+        val ctrl_val = self.editor_controllers[self.make_id(label)];
+        if (ctrl_val != nil) { (ctrl_val as text_ctrl.EditorController).set_text(new_text); }
+    }
+
+    pub fn get_multiline_cursor(label: str): (int, int) {
+        val ctrl_val = self.editor_controllers[self.make_id(label)];
+        if (ctrl_val != nil) {
+            val ctrl = ctrl_val as text_ctrl.EditorController;
+            return (ctrl.get_cursor_line(), ctrl.get_cursor_col());
+        }
+        return (0, 0);
+    }
+
+    pub fn set_window_rect(title: str, x: float, y: float, w: float, h: float): nil {
+        val win = self.windows[title];
+        if (win != nil) {
+            win.x = x; win.y = y; win.w = w; win.h = h;
+        } else {
+            self.windows[title] = WindowState(x, y, w, h);
+        }
+    }
+
+    pub fn draw_rect(x: float, y: float, w: float, h: float, col: color.Color): nil {
+        gg.draw_rect_primitive(x, y, w, h, col.r, col.g, col.b, col.a);
+    }
+
+    pub fn _draw_scrollbar(x: float, y: float, h: float, scroll_y: float, content_h: float): nil {
+        val track_c = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val thumb_c = self.get_style_color(types.COLOR_SLIDER_THUMB);
+        draw.draw_scrollbar(x, y, h, scroll_y, content_h, track_c, thumb_c);
+    }
+
+    pub fn _draw_button_shadow(sh: shadow.Shadow, bx: float, by: float, w: float, h: float, active_opacity: float, hovered: bool, is_active: bool): nil {
+        if (sh.a > 0.0) {
+            var s_alpha = sh.a * active_opacity;
+            var s_y = sh.offset_y;
+            var s_blur = sh.blur_radius;
+            if (is_active) {
+                s_alpha = s_alpha * 0.5; s_y = s_y * 0.5; s_blur = s_blur * 0.5;
+            } elif (hovered) {
+                s_alpha = s_alpha * 1.25;
+                if (s_alpha > 1.0) { s_alpha = 1.0; }
+                s_y = s_y * 1.3; s_blur = s_blur * 1.3;
+            }
+            gg.draw_shadow_primitive(bx, by, w, h, sh.r, sh.g, sh.b, s_alpha, sh.offset_x, s_y, s_blur, sh.spread_radius);
+        }
+    }
+
+    pub fn resolve_popup_shadow(): shadow.Shadow | nil {
+        val raw = self.get_active_shadow();
+        if (raw != nil) { return raw; }
+        if (self.theme.popup_shadow != nil) { return self.theme.popup_shadow as shadow.Shadow; }
+        return nil;
+    }
+
+    pub fn resolve_window_shadow(): shadow.Shadow | nil {
+        val raw = self.get_active_shadow();
+        if (raw != nil) { return raw; }
+        if (self.theme.window_shadow != nil) { return self.theme.window_shadow as shadow.Shadow; }
+        return nil;
+    }
+
+    pub fn consume_disabled(): bool {
+        if (not self.has_next_disabled) { return false; }
+        val d = self.next_disabled;
+        self.has_next_disabled = false;
+        self.next_disabled = false;
+        return d;
+    }
+
+    pub fn consume_opacity(): float {
+        if (not self.has_next_opacity) { return 1.0; }
+        val o = self.next_opacity;
+        self.has_next_opacity = false;
+        self.next_opacity = 1.0;
+        return o;
+    }
+
+    pub fn reset_frame(mx: float, my: float, is_down: bool, wheel: float, dt: float, is_pressed: bool, is_released: bool): nil {
+        self.mouse_x = mx; self.mouse_y = my;
+        self.mouse_pressed = is_pressed or (is_down and not self.prev_mouse_down);
+        self.mouse_released = is_released or (not is_down and self.prev_mouse_down);
+        self.mouse_down = is_down; self.prev_mouse_down = is_down;
+        self.mouse_wheel = wheel; self.dt = dt;
+        self.hot_id = ""; self.has_deferred_combo = false;
+        self.cursor_x = 10.0; self.cursor_y = 10.0; self.start_x = 10.0; self.start_y = 10.0;
+        self.line_h = 0.0; self.same_line_flag = false; self.prev_item_w = 0.0; self.indent_x = 0.0;
+        self.id_prefix = ""; self.in_window = false; self.prev_item_hovered = false;
+        self.columns_count = 1; self.columns_idx = 0;
+        self.has_next_shadow = false; self.next_shadow = nil;
+        self.has_next_opacity = false; self.next_opacity = 1.0;
+        self.has_next_disabled = false; self.next_disabled = false;
+    }
+
+    pub fn set_cursor(x: float, y: float): nil { self.cursor_x = x; self.cursor_y = y; }
+    pub fn same_line(spacing: float = -1.0): nil {
+        var sp = spacing;
+        if (sp < 0.0) { sp = self.get_style_var(types.VAR_SPACING, self.theme.spacing); }
+        self.same_line_flag = true;
+        self.cursor_x = self.prev_item_rect.x + self.prev_item_rect.w + sp;
+        self.cursor_y = self.prev_item_rect.y;
+    }
+    pub fn spacing(amount: float = -1.0): nil {
+        var sp = amount;
+        if (sp < 0.0) { sp = self.get_style_var(types.VAR_SPACING, self.theme.spacing); }
+        self.cursor_y = self.cursor_y + sp;
+    }
+    pub fn indent(amount: float = 16.0): nil { self.indent_x = self.indent_x + amount; self.cursor_x = self.cursor_x + amount; }
+    pub fn unindent(amount: float = 16.0): nil {
+        self.indent_x = self.indent_x - amount;
+        if (self.indent_x < 0.0) { self.indent_x = 0.0; }
+        self.cursor_x = self.start_x + self.indent_x;
+    }
+    pub fn begin_tab_bar(id: str): bool { self.cur_tab_bar_id = id; return true; }
+    pub fn tree_pop(): nil { self.unindent(16.0); }
+    pub fn end_window(): nil {
+        if (not self.in_window) { return; }
+        val win = self.windows[self.cur_window_title];
+        if (win != nil and not win.collapsed) { gg.pop_clip(); }
+        self.in_window = false; self.cur_window_title = "";
+    }
+
+    pub fn dismiss_popups_if_outside(mx: float, my: float): nil {
+        if ((self.active_popup_id != "" or self.combo_open_id != "") and self.mouse_pressed) {
+            val in_pop = (mx >= self.popup_x and mx <= (self.popup_x + self.popup_w) and my >= self.popup_y and my <= (self.popup_y + self.popup_h));
+            var in_cb = false;
+            if (self.combo_open_id != "") {
+                in_cb = (mx >= self.deferred_combo_bx and mx <= (self.deferred_combo_bx + self.deferred_combo_w) and my >= self.deferred_combo_by and my <= (self.deferred_combo_by + self.deferred_combo_h));
+            }
+            if (not in_pop and not in_cb) { self.active_popup_id = ""; self.combo_open_id = ""; }
+        }
+    }
+
+    pub fn set_deferred_combo(bx: float, by: float, w: float, h: float, items: [str], selected: int, id: str): nil {
+        self.has_deferred_combo = true; self.deferred_combo_bx = bx; self.deferred_combo_by = by; self.deferred_combo_w = w; self.deferred_combo_h = h;
+        self.deferred_combo_items = items; self.deferred_combo_selected = selected; self.deferred_combo_id = id;
+        self.popup_x = bx; self.popup_y = by + h + 2.0; self.popup_w = w; self.popup_h = (len(items) as float) * h; self.active_popup_id = id;
+    }
+
+    pub fn end_tab_bar(): nil {
+        self.cur_tab_bar_id = ""; self.cursor_x = self.start_x + self.indent_x;
+        val sp = self.get_style_var(types.VAR_SPACING, self.theme.spacing);
+        if (self.same_line_flag) {
+            self.same_line_flag = false; var th = self.line_h; if (th <= 0.0) { th = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); }
+            self.cursor_y = self.prev_item_rect.y + th + sp;
+        } else { self.cursor_y = self.cursor_y + sp; }
+    }
+
+    pub fn set_origin(x: float, y: float): nil {
+        self.cursor_x = x; self.cursor_y = y; self.start_x = x; self.start_y = y;
+    }
+
+    pub fn get_or_init_editor(id: str, text: str, is_focused: bool): text_ctrl.EditorController {
+        if (self.editor_controllers[id] == nil) { self.editor_controllers[id] = text_ctrl.EditorController(text); }
+        val ctrl = self.editor_controllers[id] as text_ctrl.EditorController;
+        ctrl.get_clipboard = self.get_clipboard_cb; ctrl.set_clipboard = self.set_clipboard_cb;
+        if (not is_focused and text != ctrl.get_text()) { ctrl.set_text(text); }
+        return ctrl;
+    }
+
+    pub fn save_scroll_bounds(bx: float, by: float, w: float, h: float): nil {
+        self.scroll_area_bx = bx; self.scroll_area_by = by; self.scroll_area_w = w; self.scroll_area_h = h;
+        self.scroll_saved_start_x = self.start_x; self.scroll_saved_start_y = self.start_y;
+    }
+
+    pub fn get_or_init_window(title: str, dx: float, dy: float, dw: float, dh: float): WindowState {
+        var win = self.windows[title];
+        if (win == nil) { win = WindowState(dx, dy, dw, dh); self.windows[title] = win; }
+        return win;
+    }
+
+    pub fn set_cur_window(title: str, win: WindowState): nil {
+        self.in_window = true; self.cur_window_title = title;
+        self.cur_window_x = win.x; self.cur_window_y = win.y; self.cur_window_w = win.w; self.cur_window_h = win.h;
+    }
+
+    pub fn get_or_init_header(id: str, def_open: bool): bool {
+        if (self.headers[id] != nil) { return self.headers[id]; }
+        self.headers[id] = def_open;
+        return def_open;
+    }
+}

@@ -1564,6 +1564,13 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
                 }
             }
         } else if (t) {
+            if (t->isStaged) {
+                auto t_tmpl = std::dynamic_pointer_cast<AST::TraitDeclaration>(stmt);
+                for (const auto& qname : targets) {
+                    register_staged_trait_template(qname, t_tmpl);
+                }
+                return;
+            }
             TraitType trait_extra;
             trait_extra.name = full_path_base;
             trait_extra.extends = t->extends;
@@ -1668,8 +1675,8 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
         }
     };
 
-    for (const auto& s : module->ast->statements) import_statement_decl(s);
     for (const auto& s : module->reexports) import_statement_decl(s);
+    for (const auto& s : module->ast->statements) import_statement_decl(s);
 
     import_stmt->inferred_type = type_system.NIL_TYPE;
     return type_system.NIL_TYPE;

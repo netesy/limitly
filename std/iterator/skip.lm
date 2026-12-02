@@ -1,12 +1,12 @@
 // Standard Library Skip Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame SkipIterator: it.Iterator {
+staged frame SkipIter(T: type): Iterator(T) {
     pub remaining: int;
-    pub source: it.Iterator;
+    pub source: Iterator(T);
 
-    pub init(source: it.Iterator, count: int) {
+    pub init(source: Iterator(T), count: int) {
         self.source = source;
         self.remaining = count;
     }
@@ -23,12 +23,18 @@ frame SkipIterator: it.Iterator {
         return self.source.has_next();
     }
 
-    pub fn next(): any {
+    pub fn next(): T | nil {
         self._drain();
         return self.source.next();
     }
 }
 
-pub fn skip(source: it.Iterator, count: int): it.Iterator {
-    return SkipIterator(source, count);
+pub fn skip_typed(T: type, source: Iterator(T), count: int): Iterator(T) {
+    val s: SkipIter(T) = SkipIter(T)(source, count);
+    return s;
+}
+
+pub fn skip(source: Iterator(any), count: int): Iterator(any) {
+    val s: SkipIter(any) = SkipIter(any)(source, count);
+    return s;
 }

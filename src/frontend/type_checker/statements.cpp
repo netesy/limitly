@@ -1,5 +1,6 @@
 #include "../type_checker.hh"
 #include "../parser.hh"
+#include "../module_manager.hh"
 
 using namespace LM::Frontend;
 
@@ -1533,10 +1534,10 @@ TypePtr TypeChecker::resolve_staged_type_expr(std::shared_ptr<LM::Frontend::AST:
 std::optional<TypeTag> TypeChecker::staged_kind_bound(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& pann,
                                                       bool& is_kind_bound) {
     is_kind_bound = false;
-    if (!pann) return std::nullopt;
-    // `type`/`enum`/`frame` and trait bounds reach the checker as annotation names: we decide here
-    // whether the parameter accepts a type argument and whether it has a built-in TypeTag bound.
-    const std::string& bname = pann->isStagedCall ? pann->stagedCallName : pann->typeName;
+    if (!pann || pann->isStagedCall) return std::nullopt;
+    // `type`/`enum`/`frame` and trait bounds reach the checker as bare annotation names:
+    // staged calls like `Iterator(T)` are concrete trait types for runtime parameters.
+    const std::string& bname = pann->typeName;
     if (bname == "type") { is_kind_bound = true; return std::nullopt; }  // any type
     if (bname == "enum") { is_kind_bound = true; return TypeTag::Enum; }
     if (bname == "frame") { is_kind_bound = true; return TypeTag::Frame; }
@@ -1660,6 +1661,20 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
             return instantiate_staged_frame(annotation, annotation->stagedCallName, annotation->line);
         }
         auto tt = staged_trait_templates_.find(annotation->stagedCallName);
+        if (tt == staged_trait_templates_.end()) {
+            for (const auto& [mpath, m] : ModuleManager::getInstance().get_all_modules()) {
+                if (!m || !m->ast) continue;
+                for (const auto& s : m->ast->statements) {
+                    if (auto tr = std::dynamic_pointer_cast<AST::TraitDeclaration>(s);
+                        tr && tr->isStaged && tr->name == annotation->stagedCallName) {
+                        register_staged_trait_template(annotation->stagedCallName, tr);
+                        tt = staged_trait_templates_.find(annotation->stagedCallName);
+                        break;
+                    }
+                }
+                if (tt != staged_trait_templates_.end()) break;
+            }
+        }
         if (tt != staged_trait_templates_.end()) {
             return instantiate_staged_trait(annotation, annotation->stagedCallName, annotation->line);
         }
@@ -2108,19 +2123,28 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
     }
     gen->isGenerated = true;
     gen->implements = tmpl->implements;
-    for (const auto& iann : tmpl->implementsAnnotations) {
-        if (!iann) continue;
-        auto cloned = std::make_shared<LM::Frontend::AST::TypeAnnotation>(*iann);
-        for (auto& sarg : cloned->stagedCallArgs) {
-            if (!sarg) continue;
+    std::function<std::shared_ptr<LM::Frontend::AST::TypeAnnotation>(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>&)> subst_impl_ann =
+        [&](const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& a) -> std::shared_ptr<LM::Frontend::AST::TypeAnnotation> {
+        if (!a) return nullptr;
+        if (!a->isStagedCall) {
             for (size_t pi = 0; pi < tmpl->templateParams.size() && pi < annotation->stagedCallArgs.size(); ++pi) {
-                if (sarg->typeName == tmpl->templateParams[pi].name && !sarg->isStagedCall) {
-                    sarg = annotation->stagedCallArgs[pi];
-                    break;
+                if (a->typeName == tmpl->templateParams[pi].name) {
+                    return annotation->stagedCallArgs[pi];
                 }
             }
         }
-        gen->implementsAnnotations.push_back(cloned);
+        auto cloned = std::make_shared<LM::Frontend::AST::TypeAnnotation>(*a);
+        cloned->elementType = subst_impl_ann(a->elementType);
+        cloned->keyType = subst_impl_ann(a->keyType);
+        cloned->valueType = subst_impl_ann(a->valueType);
+        cloned->returnType = subst_impl_ann(a->returnType);
+        for (auto& sarg : cloned->stagedCallArgs) sarg = subst_impl_ann(sarg);
+        for (auto& tt : cloned->tupleTypes) tt = subst_impl_ann(tt);
+        return cloned;
+    };
+    for (const auto& iann : tmpl->implementsAnnotations) {
+        if (!iann) continue;
+        gen->implementsAnnotations.push_back(subst_impl_ann(iann));
     }
 
     // Adopt: exactly the registration a hand-written frame receives in passes 1-3, in the
@@ -2203,7 +2227,7 @@ TypePtr TypeChecker::instantiate_staged_trait(const std::shared_ptr<LM::Frontend
         args.push_back(t);
     }
 
-    std::string mangled = sf_sanitize(template_key);
+    std::string mangled = sf_sanitize(tmpl->name);
     for (const auto& a : args) {
         std::string m = staged_frame_mangle(a);
         if (m.empty()) {

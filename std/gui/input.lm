@@ -1,0 +1,273 @@
+// std/gui/input.lm
+// Hit-testing, mouse/keyboard interaction transitions, and text editor input routing.
+
+import std.gg as gg;
+import std.color as color;
+import std.string as std_string;
+import std.gui.draw as draw;
+import std.text.controller as text_ctrl;
+import std.focus.manager as focus;
+import std.graphics.text_layout as text_layout;
+import std.ui.viewport as viewport;
+import std.widget as widget;
+import std.animation as anim;
+
+pub fn hit_test(mx: float, my: float, x: float, y: float, w: float, h: float): bool {
+    return mx >= x and mx <= (x + w) and my >= y and my <= (y + h);
+}
+
+pub fn key_in_list(keys: [int], k: int): bool {
+    iter (kd in keys) { if (kd == k) { return true; } }
+    return false;
+}
+
+pub fn step_button_click(id: str, active_id: str, hovered: bool, is_disabled: bool, pressed: bool, released: bool, down: bool, keys_pressed: [int], fm: focus.Manager): (bool, str) {
+    if (is_disabled) { return (false, active_id); }
+    var clicked = false;
+    var next_active = active_id;
+    if (next_active == id) {
+        if (released or not down) {
+            next_active = "";
+            if (hovered) { clicked = true; }
+        }
+    } elif (hovered and pressed) {
+        next_active = id;
+        fm.request_focus(id);
+        if (released or not down) {
+            next_active = "";
+            clicked = true;
+        }
+    }
+    val is_focused = (next_active == id or fm.has_focus(id));
+    if (is_focused and (key_in_list(keys_pressed, 13) or key_in_list(keys_pressed, 32))) {
+        clicked = true;
+    }
+    return (clicked, next_active);
+}
+
+pub fn step_slider_drag(id: str, active_id: str, hovered: bool, pressed: bool, down: bool, mx: float, bx: float, w: float, value: float, min_val: float, max_val: float): (float, str) {
+    var current_val = value;
+    var next_active = active_id;
+    if (next_active == id) {
+        if (down) {
+            val norm = widget.clamp_value((mx - bx) / w, 0.0, 1.0);
+            current_val = widget.ratio_to_value(norm, min_val, max_val);
+        } else {
+            next_active = "";
+        }
+    } elif ((next_active == "" or next_active == id) and hovered and (pressed or (down and next_active == id))) {
+        next_active = id;
+        val norm2 = widget.clamp_value((mx - bx) / w, 0.0, 1.0);
+        current_val = widget.ratio_to_value(norm2, min_val, max_val);
+    }
+    return (current_val, next_active);
+}
+
+pub fn edit_single_line(text: str, typed_chars: [int], keys_pressed: [int], max_len: int): str {
+    var res_text = text;
+    if (typed_chars != nil) {
+        iter (cp in typed_chars) {
+            if (cp >= 32 and cp <= 126 and len(res_text) < max_len) {
+                res_text = res_text + _builtin_string_from_bytes([cp]);
+            }
+        }
+    }
+    if ((key_in_list(keys_pressed, 8) or key_in_list(keys_pressed, 259)) and len(res_text) > 0) {
+        res_text = std_string.substring(res_text, 0, len(res_text) - 1);
+    }
+    return res_text;
+}
+
+pub fn apply_multiline_keyboard(ctrl: text_ctrl.EditorController, typed_chars: [int], keys_pressed: [int], active_modifiers: int): nil {
+    const MOD_CTRL = 2;
+    if (typed_chars != nil) {
+        iter (cp in typed_chars) {
+            if (cp >= 32 and cp <= 126) {
+                ctrl.insert_text(_builtin_string_from_bytes([cp]));
+            } elif (cp == 10 or cp == 13) {
+                ctrl.insert_newline();
+            }
+        }
+    }
+    if (key_in_list(keys_pressed, 8) or key_in_list(keys_pressed, 259)) { ctrl.backspace(); }
+    if (key_in_list(keys_pressed, 257) or key_in_list(keys_pressed, 13) or key_in_list(keys_pressed, 10) or key_in_list(keys_pressed, 335)) {
+        ctrl.insert_newline();
+    }
+    if (key_in_list(keys_pressed, 258) or key_in_list(keys_pressed, 9)) { ctrl.insert_text("    "); }
+    if (key_in_list(keys_pressed, 262)) { ctrl.move_right(false); }
+    if (key_in_list(keys_pressed, 263)) { ctrl.move_left(false); }
+    if (key_in_list(keys_pressed, 264)) { ctrl.move_down(false); }
+    if (key_in_list(keys_pressed, 265)) { ctrl.move_up(false); }
+    if (key_in_list(keys_pressed, 90) and (active_modifiers & MOD_CTRL) != 0) { ctrl.undo(); }
+    if (key_in_list(keys_pressed, 89) and (active_modifiers & MOD_CTRL) != 0) { ctrl.redo(); }
+    if (key_in_list(keys_pressed, 67) and (active_modifiers & MOD_CTRL) != 0) { ctrl.copy(); }
+    if (key_in_list(keys_pressed, 86) and (active_modifiers & MOD_CTRL) != 0) { ctrl.paste(); }
+    if (key_in_list(keys_pressed, 88) and (active_modifiers & MOD_CTRL) != 0) { ctrl.cut(); }
+}
+
+pub fn render_multiline_editor(ctrl: text_ctrl.EditorController, bx: float, by: float, w: float, h: float, gutter_w: float, text_area_w: float, text_origin_x: float, scroll_y: float, lh: float, rad: float, bg: color.Color, border: color.Color, sep: color.Color, tc: color.Color, muted_c: color.Color, acc: color.Color, show_line_numbers: bool, is_focused: bool, font_scale: int): nil {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    if (show_line_numbers) {
+        val gbg = color.Color(r=bg.r * 0.85, g=bg.g * 0.85, b=bg.b * 0.85, a=bg.a);
+        gg.draw_rect_rounded_primitive(bx + 1.0, by + 1.0, gutter_w, h - 2.0, rad, gbg.r, gbg.g, gbg.b, gbg.a);
+        gg.draw_rect_primitive(bx + gutter_w, by + 1.0, 1.0, h - 2.0, sep.r, sep.g, sep.b, sep.a);
+    }
+
+    var start_line = (scroll_y / lh) as int;
+    if (start_line < 0) { start_line = 0; }
+    val visible_lines = ((h / lh) as int) + 2;
+    var end_line = start_line + visible_lines;
+    if (end_line > ctrl.get_line_count()) { end_line = ctrl.get_line_count(); }
+
+    if (show_line_numbers) {
+        gg.push_clip(bx + 1.0, by + 1.0, gutter_w - 1.0, h - 2.0);
+        var gi = start_line;
+        while (gi < end_line) {
+            val g_cy = by + 6.0 - scroll_y + (gi as float) * lh;
+            val line_num_str = "{gi + 1}";
+            val num_w = gg.measure_text(line_num_str, font_scale);
+            val num_x = bx + gutter_w - num_w - 6.0;
+            if (is_focused and gi == ctrl.get_cursor_line()) {
+                gg.draw_rect_primitive(bx + 1.0, g_cy, gutter_w - 1.0, lh, acc.r, acc.g, acc.b, 0.18);
+                gg.draw_text(line_num_str, num_x, g_cy, acc.r, acc.g, acc.b, acc.a, font_scale);
+            } else {
+                gg.draw_text(line_num_str, num_x, g_cy, muted_c.r, muted_c.g, muted_c.b, muted_c.a, font_scale);
+            }
+            gi = gi + 1;
+        }
+        gg.pop_clip();
+    }
+
+    gg.push_clip(bx + gutter_w + 1.0, by + 1.0, text_area_w, h - 2.0);
+    var ii = start_line;
+    while (ii < end_line) {
+        val cy = by + 6.0 - scroll_y + (ii as float) * lh;
+        var line_text = ctrl.get_line(ii);
+        if (line_text == nil) { line_text = ""; }
+        if (ctrl.is_selected()) {
+            val sel_rng = ctrl.get_selection_range();
+            val r_s_line = sel_rng[0];
+            val r_s_col = sel_rng[1];
+            val r_e_line = sel_rng[2];
+            val r_e_col = sel_rng[3];
+            if (ii >= r_s_line and ii <= r_e_line) {
+                var l_start_col = 0;
+                var l_end_col = len(line_text);
+                if (ii == r_s_line) { l_start_col = r_s_col; }
+                if (ii == r_e_line) { l_end_col = r_e_col; }
+                if (l_start_col < 0) { l_start_col = 0; }
+                if (l_end_col > len(line_text)) { l_end_col = len(line_text); }
+                if (l_end_col > l_start_col) {
+                    var pre_sel = "";
+                    if (l_start_col > 0) { pre_sel = std_string.substring(line_text, 0, l_start_col); }
+                    val sel_str = std_string.substring(line_text, l_start_col, l_end_col);
+                    val s_x = gg.measure_text(pre_sel, font_scale);
+                    var s_w = gg.measure_text(sel_str, font_scale);
+                    if (s_w < 4.0) { s_w = 4.0; }
+                    gg.draw_rect_primitive(text_origin_x + s_x, cy, s_w, lh, acc.r, acc.g, acc.b, 0.4);
+                }
+            }
+        }
+        gg.draw_text(line_text, text_origin_x, cy, tc.r, tc.g, tc.b, tc.a, font_scale);
+        if (is_focused and ii == ctrl.get_cursor_line()) {
+            var cur_col = ctrl.get_cursor_col();
+            if (cur_col > len(line_text)) { cur_col = len(line_text); }
+            var prefix = "";
+            if (cur_col > 0) { prefix = std_string.substring(line_text, 0, cur_col); }
+            val cur_x = gg.measure_text(prefix, font_scale);
+            gg.draw_rect_primitive(text_origin_x + cur_x, cy, 2.0, lh, tc.r, tc.g, tc.b, tc.a);
+        }
+        ii = ii + 1;
+    }
+    gg.pop_clip();
+}
+
+pub fn resolve_button_bg(is_dis: bool, is_active: bool, hover_t: float, op: float, btn_c: color.Color, frame_c: color.Color, act_c: color.Color, hov_c: color.Color): color.Color {
+    if (is_dis) {
+        return color.Color(r=frame_c.r, g=frame_c.g, b=frame_c.b, a=frame_c.a * 0.5 * op);
+    }
+    if (is_active) {
+        return color.Color(r=act_c.r, g=act_c.g, b=act_c.b, a=act_c.a * op);
+    }
+    if (hover_t > 0.0) {
+        return color.Color(
+            r=anim.lerp_float(btn_c.r, hov_c.r, hover_t),
+            g=anim.lerp_float(btn_c.g, hov_c.g, hover_t),
+            b=anim.lerp_float(btn_c.b, hov_c.b, hover_t),
+            a=anim.lerp_float(btn_c.a, hov_c.a, hover_t) * op
+        );
+    }
+    return color.Color(r=btn_c.r, g=btn_c.g, b=btn_c.b, a=btn_c.a * op);
+}
+
+pub fn step_multiline_editor(ctrl: text_ctrl.EditorController, bx: float, by: float, width: float, height: float, gutter_w: float, text_area_w: float, text_origin_x: float, cur_scroll_in: float, lh: float, is_focused: bool, hovered: bool, is_active: bool, mx: float, my: float, pressed: bool, down: bool, wheel: float, typed_chars: [int], keys_pressed: [int], active_mods: int, show_line_numbers: bool, font_scale: int): (float, bool) {
+    var want_focus = false;
+    if (hovered and pressed) {
+        want_focus = true;
+        var rx = mx - text_origin_x; if (rx < 0.0) { rx = 0.0; }
+        val hit = text_layout.hit_test_multiline(ctrl.get_lines(), rx, my - (by + 6.0) + cur_scroll_in, lh, font_scale);
+        if (show_line_numbers and mx < (bx + gutter_w)) {
+            ctrl.set_cursor(hit[0], 0);
+            val ls = ctrl.get_line(hit[0]); var ll = 0; if (ls != nil) { ll = len(ls); }
+            ctrl.set_selection(hit[0], ll);
+        } else {
+            ctrl.set_cursor(hit[0], hit[1]);
+        }
+    } elif (is_active and down) {
+        var rx = mx - text_origin_x; if (rx < 0.0) { rx = 0.0; }
+        val hit = text_layout.hit_test_multiline(ctrl.get_lines(), rx, my - (by + 6.0) + cur_scroll_in, lh, font_scale);
+        ctrl.set_selection(hit[0], hit[1]);
+    }
+    var cur_scroll = cur_scroll_in;
+    if (is_focused) { apply_multiline_keyboard(ctrl, typed_chars, keys_pressed, active_mods); }
+    if (hovered and wheel != 0.0) { cur_scroll = cur_scroll - wheel * 20.0; }
+    val total_h = (ctrl.get_line_count() as float) * lh + 12.0;
+    val vp = viewport.Viewport(text_area_w, height - 2.0, text_area_w, total_h);
+    vp.scroll_y = cur_scroll;
+    if (is_focused) {
+        val cl = ctrl.get_cursor_line(); var lt = ctrl.get_line(cl); if (lt == nil) { lt = ""; }
+        val cc = ctrl.get_cursor_col(); var pf = ""; if (cc > 0) { pf = std_string.substring(lt, 0, cc); } if (pf == nil) { pf = ""; }
+        vp.ensure_visible(gg.measure_text(pf, font_scale), (cl as float) * lh, 2.0, lh);
+    } else {
+        vp.clamp_scroll();
+    }
+    return (vp.scroll_y, want_focus);
+}
+
+pub fn eval_button_hover(mx: float, my: float, bx: float, by: float, w: float, h: float, is_dis: bool, occ: bool, px: float, py: float, pw: float, ph: float): bool {
+    if (is_dis) { return false; }
+    var hovered = hit_test(mx, my, bx, by, w, h);
+    if (hovered and occ) {
+        if (not (bx >= px and (bx + w) <= (px + pw) and by >= py and (by + h) <= (py + ph))) { hovered = false; }
+    }
+    return hovered;
+}
+
+pub fn draw_color_swatch(bx: float, by: float, w: float, h: float, border: color.Color, col: color.Color): nil {
+    gg.draw_rect_primitive(bx, by, w, h, border.r, border.g, border.b, border.a);
+    gg.draw_rect_primitive(bx + 2.0, by + 2.0, w - 4.0, h - 4.0, col.r, col.g, col.b, col.a);
+}
+
+pub fn step_input_text_state(mx: float, my: float, bx: float, by: float, w: float, h: float, occ: bool, pressed: bool, is_focused: bool, text: str, typed_chars: [int], keys_pressed: [int], max_len: int): (bool, bool, str, str) {
+    val hovered = hit_test(mx, my, bx, by, w, h) and not occ;
+    val want_focus = hovered and pressed;
+    var res_text = text;
+    if (is_focused) { res_text = edit_single_line(text, typed_chars, keys_pressed, max_len); }
+    var disp = res_text;
+    if (is_focused) { disp = disp + "|"; }
+    return (hovered, want_focus, res_text, disp);
+}
+
+pub fn step_toggle_hit(mx: float, my: float, bx: float, by: float, w: float, h: float, occ: bool, pressed: bool, cur: bool): (bool, bool) {
+    val hovered = hit_test(mx, my, bx, by, w, h) and not occ;
+    var nv = cur;
+    if (hovered and pressed) { nv = not cur; }
+    return (hovered, nv);
+}
+
+pub fn scale_slider_int(new_norm: float, min_val: int, max_val: int, range: float): int {
+    var res = ((min_val * 1.0) + new_norm * range + 0.5) as int;
+    if (res < min_val) { res = min_val; }
+    if (res > max_val) { res = max_val; }
+    return res;
+}

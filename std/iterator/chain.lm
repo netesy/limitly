@@ -1,13 +1,13 @@
 // Standard Library Chain Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame ChainIterator: it.Iterator {
-    pub left: it.Iterator;
+staged frame ChainIter(T: type): Iterator(T) {
+    pub left: Iterator(T);
     pub on_left: bool;
-    pub right: it.Iterator;
+    pub right: Iterator(T);
 
-    pub init(left: it.Iterator, right: it.Iterator) {
+    pub init(left: Iterator(T), right: Iterator(T)) {
         self.left = left;
         self.right = right;
         self.on_left = true;
@@ -23,7 +23,7 @@ frame ChainIterator: it.Iterator {
         return self.right.has_next();
     }
 
-    pub fn next(): any {
+    pub fn next(): T | nil {
         if (not self.has_next()) {
             return nil;
         }
@@ -34,6 +34,12 @@ frame ChainIterator: it.Iterator {
     }
 }
 
-pub fn chain(left: it.Iterator, right: it.Iterator): it.Iterator {
-    return ChainIterator(left, right);
+pub fn chain_typed(T: type, left: Iterator(T), right: Iterator(T)): Iterator(T) {
+    val c: ChainIter(T) = ChainIter(T)(left, right);
+    return c;
+}
+
+pub fn chain(left: Iterator(any), right: Iterator(any)): Iterator(any) {
+    val c: ChainIter(any) = ChainIter(any)(left, right);
+    return c;
 }

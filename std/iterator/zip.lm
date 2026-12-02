@@ -1,12 +1,12 @@
 // Standard Library Zip Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame ZipIterator: it.Iterator {
-    pub left: it.Iterator;
-    pub right: it.Iterator;
+staged frame ZipIter(A: type, B: type): Iterator((A, B)) {
+    pub left: Iterator(A);
+    pub right: Iterator(B);
 
-    pub init(left: it.Iterator, right: it.Iterator) {
+    pub init(left: Iterator(A), right: Iterator(B)) {
         self.left = left;
         self.right = right;
     }
@@ -15,13 +15,41 @@ frame ZipIterator: it.Iterator {
         return self.left.has_next() and self.right.has_next();
     }
 
-    pub fn next(): any {
-        var a = self.left.next();
-        var b = self.right.next();
+    pub fn next(): (A, B) | nil {
+        if (not self.has_next()) {
+            return nil;
+        }
+        val a = self.left.next() as A;
+        val b = self.right.next() as B;
         return (a, b);
     }
 }
 
-pub fn zip(left: it.Iterator, right: it.Iterator): it.Iterator {
-    return ZipIterator(left, right);
+frame ZipAnyIter: Iterator(any) {
+    pub left: Iterator(any);
+    pub right: Iterator(any);
+
+    pub init(left: Iterator(any), right: Iterator(any)) {
+        self.left = left;
+        self.right = right;
+    }
+
+    pub fn has_next(): bool {
+        return self.left.has_next() and self.right.has_next();
+    }
+
+    pub fn next(): any | nil {
+        val a = self.left.next();
+        val b = self.right.next();
+        return (a, b);
+    }
+}
+
+pub fn zip_typed(A: type, B: type, left: Iterator(A), right: Iterator(B)): Iterator((A, B)) {
+    val z: ZipIter(A, B) = ZipIter(A, B)(left, right);
+    return z;
+}
+
+pub fn zip(left: Iterator(any), right: Iterator(any)): Iterator(any) {
+    return ZipAnyIter(left, right);
 }

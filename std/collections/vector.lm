@@ -1,7 +1,7 @@
 // Standard Library Vector, ArrayList, and RingBuffer Collections
 
 import std.iterator as iterator;
-import std.iterator show Iterator;
+import std.iterator.iterator show Iterator;
 
 staged frame Vector(T: type) {
     pub var data: [T];
@@ -141,13 +141,13 @@ staged frame Vector(T: type) {
         self.size = 0;
     }
 
-    pub fn iterator(): Iterator {
+    pub fn iterator(): Iterator(any) {
         var it: VectorIterator(T) = VectorIterator(self.data);
         return it;
     }
 }
 
-staged frame VectorIterator(T: type): Iterator {
+staged frame VectorIterator(T: type): Iterator(any) {
     var data: [T];
     var index: int;
 
@@ -217,7 +217,7 @@ staged frame ArrayList(T: type) {
         return self.data.size();
     }
 
-    pub fn iterator(): Iterator {
+    pub fn iterator(): Iterator(any) {
         return self.data.iterator();
     }
 }

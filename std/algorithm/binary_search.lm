@@ -2,7 +2,7 @@
 //
 // Type-safe logarithmic searching on sorted sequences.
 
-pub fn binary_search(T: type, items: [T], value: T): int {
+pub fn binary_search(T: Comparable, items: [T], value: T): int {
     var low = 0;
     var high = len(items) - 1;
     while (low <= high) {
@@ -19,7 +19,7 @@ pub fn binary_search(T: type, items: [T], value: T): int {
     return -1;
 }
 
-pub fn lower_bound(T: type, items: [T], value: T): int {
+pub fn lower_bound(T: Comparable, items: [T], value: T): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
@@ -33,7 +33,7 @@ pub fn lower_bound(T: type, items: [T], value: T): int {
     return low;
 }
 
-pub fn upper_bound(T: type, items: [T], value: T): int {
+pub fn upper_bound(T: Comparable, items: [T], value: T): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
@@ -47,7 +47,7 @@ pub fn upper_bound(T: type, items: [T], value: T): int {
     return low;
 }
 
-pub fn equal_range(T: type, items: [T], value: T): (int, int) {
+pub fn equal_range(T: Comparable, items: [T], value: T): (int, int) {
     var low = 0;
     var high = len(items);
     while (low < high) {

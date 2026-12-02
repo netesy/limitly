@@ -6660,7 +6660,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
                         builder_->setInsertPoint(b_match);
                         ir::Value* call_res = builder_->createCall(candidates[ci].second, h_args);
-                        builder_->createStore(tag_indirect_result(call_res, candidates[ci].first), res_slot);
+                        builder_->createStore(tag_indirect_result(call_res, candidates[ci].first + "." + method_name), res_slot);
                         builder_->createJmp(b_join);
 
                         if (ci + 1 < candidates.size()) {
@@ -6689,6 +6689,18 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // erased_word boxed the callee's double return; unbox it.
                     store_float_reg(inst.dst, builder_->createExternCall("lymar_aot_to_float",
                         {joined}, context_->getDoubleType()));
+                } else if (res_t == LIR::Type::Bool) {
+                    // tag_indirect_result boxed false as non-zero VAL_FALSE; unbox to 0/1.
+                    auto* i64ty = context_->getIntegerType(64);
+                    ir::Value* is_not_zero = builder_->createCne(joined, context_->getConstantInt(i64ty, 0));
+                    ir::Value* is_not_vfalse = builder_->createCne(joined, context_->getConstantInt(i64ty, VAL_FALSE));
+                    ir::Value* is_not_vnil = builder_->createCne(joined, context_->getConstantInt(i64ty, VAL_NIL));
+                    ir::Value* b1 = builder_->createAnd(is_not_zero, builder_->createAnd(is_not_vfalse, is_not_vnil));
+                    store_reg(inst.dst, builder_->createCast(b1, i64ty), LIR::Type::Bool);
+                } else if ((res_t == LIR::Type::I64 || res_t == LIR::Type::I32 || res_t == LIR::Type::U64) &&
+                           !lang_type_is_erased(inst.dst)) {
+                    store_reg(inst.dst, builder_->createExternCall("lymar_aot_to_integer",
+                        {joined}, context_->getIntegerType(64)), res_t);
                 } else {
                     store_reg(inst.dst, joined, res_t, true);
                 }

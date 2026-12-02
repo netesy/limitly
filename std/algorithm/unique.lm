@@ -1,7 +1,7 @@
 // std/algorithm/unique.lm
 // Type-safe unique submodule for std.algorithm.
 
-pub fn unique(T: type, items: [T]): [T] {
+pub fn unique(T: Equatable, items: [T]): [T] {
     var res: [T] = [];
     iter (item in items) {
         var found = false;

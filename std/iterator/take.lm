@@ -1,12 +1,12 @@
 // Standard Library Take Iterator
 
-import std.iterator.iterator as it;
+import std.iterator.iterator show Iterator;
 
-frame TakeIterator: it.Iterator {
+staged frame TakeIter(T: type): Iterator(T) {
     pub remaining: int;
-    pub source: it.Iterator;
+    pub source: Iterator(T);
 
-    pub init(source: it.Iterator, count: int) {
+    pub init(source: Iterator(T), count: int) {
         self.source = source;
         self.remaining = count;
     }
@@ -15,7 +15,7 @@ frame TakeIterator: it.Iterator {
         return self.remaining > 0 and self.source.has_next();
     }
 
-    pub fn next(): any {
+    pub fn next(): T | nil {
         if (self.remaining <= 0) {
             return nil;
         }
@@ -24,6 +24,12 @@ frame TakeIterator: it.Iterator {
     }
 }
 
-pub fn take(source: it.Iterator, count: int): it.Iterator {
-    return TakeIterator(source, count);
+pub fn take_typed(T: type, source: Iterator(T), count: int): Iterator(T) {
+    val t: TakeIter(T) = TakeIter(T)(source, count);
+    return t;
+}
+
+pub fn take(source: Iterator(any), count: int): Iterator(any) {
+    val t: TakeIter(any) = TakeIter(any)(source, count);
+    return t;
 }
