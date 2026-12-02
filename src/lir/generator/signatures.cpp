@@ -211,7 +211,9 @@ void Generator::lower_function_bodies(const LM::Frontend::TypeCheckResult& type_
             std::string alias_name = path + "." + var_stmt->name;
             Reg alias_reg = allocate_register();
             LIR_Inst load_inst(LIR_Op::LoadGlobal, Type::Ptr, alias_reg, 0, 0);
-            load_inst.func_name = src_it->second + "." + var_stmt->name;
+            auto orig_it = module->reexport_orig_names.find(var_stmt->name);
+            std::string orig_name = (orig_it != module->reexport_orig_names.end()) ? orig_it->second : var_stmt->name;
+            load_inst.func_name = src_it->second + "." + orig_name;
             emit_instruction(load_inst);
             LIR_Inst store_inst(LIR_Op::StoreGlobal, Type::Void, 0, alias_reg, 0);
             store_inst.func_name = alias_name;

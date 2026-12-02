@@ -1009,6 +1009,129 @@ Reg Generator::emit_binary_expr(LM::Frontend::AST::BinaryExpr& expr) {
             emit_instruction(LIR_Inst(LIR_Op::STR_CONCAT, Type::Ptr, dst, left, right));
             return dst;
         }
+
+        if (left_type && left_type->tag == ::TypeTag::List && right_type && right_type->tag == ::TypeTag::List) {
+            Reg dst = allocate_register();
+            TypePtr res_type = expr.inferred_type ? expr.inferred_type : left_type;
+            set_register_type(dst, res_type);
+            set_register_language_type(dst, res_type);
+            emit_instruction(LIR_Inst(LIR_Op::ListCreate, Type::Ptr, dst, 0u, 0u, 0u));
+
+            TypePtr elem_lang = std::make_shared<::Type>(::TypeTag::Any);
+            if (auto* lt = std::get_if<ListType>(&res_type->extra); lt && lt->elementType) {
+                elem_lang = lt->elementType;
+            }
+            Type elem_abi = language_type_to_abi_type(elem_lang);
+
+            auto emit_append_all = [&](Reg src_list) {
+                Reg len_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::ListLen, Type::I64, len_reg, src_list));
+                Reg idx_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, idx_reg, make_i64(0)));
+                Reg one_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, make_i64(1)));
+
+                LIR_BasicBlock* loop_bb = create_basic_block("list_cat_loop");
+                LIR_BasicBlock* body_bb = create_basic_block("list_cat_body");
+                LIR_BasicBlock* end_bb = create_basic_block("list_cat_end");
+
+                emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, loop_bb->id));
+                add_block_edge(get_current_block(), loop_bb);
+                set_current_block(loop_bb);
+
+                Reg cond_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::CmpLT, Type::Bool, cond_reg, idx_reg, len_reg));
+                emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, 0, cond_reg, 0, end_bb->id));
+                add_block_edge(loop_bb, body_bb);
+                add_block_edge(loop_bb, end_bb);
+
+                set_current_block(body_bb);
+                Reg elem_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::ListIndex, elem_abi, elem_reg, src_list, idx_reg, 1u));
+                set_register_type(elem_reg, elem_lang);
+                set_register_language_type(elem_reg, elem_lang);
+                emit_instruction(LIR_Inst(LIR_Op::ListAppend, Type::Void, 0, dst, elem_reg));
+                Reg next_idx = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::Add, Type::I64, next_idx, idx_reg, one_reg));
+                emit_instruction(LIR_Inst(LIR_Op::Mov, Type::I64, idx_reg, next_idx));
+                emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, loop_bb->id));
+                add_block_edge(body_bb, loop_bb);
+
+                set_current_block(end_bb);
+            };
+            emit_append_all(left);
+            emit_append_all(right);
+            return dst;
+        }
+    }
+
+    if (expr.op == LM::Frontend::TokenType::IN) {
+        Reg dst = allocate_register();
+        auto bool_type = std::make_shared<::Type>(::TypeTag::Bool);
+        set_register_type(dst, bool_type);
+        set_register_language_type(dst, bool_type);
+        TypePtr right_type = get_register_type(right);
+        if (right_type && right_type->tag == ::TypeTag::Dict) {
+            emit_instruction(LIR_Inst(LIR_Op::DictHas, Type::Bool, dst, right, left));
+            return dst;
+        }
+        TypePtr elem_lang = std::make_shared<::Type>(::TypeTag::Any);
+        if (right_type && right_type->tag == ::TypeTag::List) {
+            if (auto* lt = std::get_if<ListType>(&right_type->extra); lt && lt->elementType) {
+                elem_lang = lt->elementType;
+            }
+        }
+        Type elem_abi = language_type_to_abi_type(elem_lang);
+
+        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Bool, dst, VAL_FALSE));
+        Reg len_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::ListLen, Type::I64, len_reg, right));
+        Reg idx_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, idx_reg, make_i64(0)));
+        Reg one_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, make_i64(1)));
+
+        LIR_BasicBlock* loop_bb = create_basic_block("in_loop");
+        LIR_BasicBlock* body_bb = create_basic_block("in_body");
+        LIR_BasicBlock* found_bb = create_basic_block("in_found");
+        LIR_BasicBlock* next_bb = create_basic_block("in_next");
+        LIR_BasicBlock* end_bb = create_basic_block("in_end");
+
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, loop_bb->id));
+        add_block_edge(get_current_block(), loop_bb);
+        set_current_block(loop_bb);
+
+        Reg cond_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::CmpLT, Type::Bool, cond_reg, idx_reg, len_reg));
+        emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, 0, cond_reg, 0, end_bb->id));
+        add_block_edge(loop_bb, body_bb);
+        add_block_edge(loop_bb, end_bb);
+
+        set_current_block(body_bb);
+        Reg elem_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::ListIndex, elem_abi, elem_reg, right, idx_reg, 1u));
+        set_register_type(elem_reg, elem_lang);
+        set_register_language_type(elem_reg, elem_lang);
+        Reg eq_reg = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::CmpEQ, Type::Bool, eq_reg, elem_reg, left));
+        emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, 0, eq_reg, 0, next_bb->id));
+        add_block_edge(body_bb, found_bb);
+        add_block_edge(body_bb, next_bb);
+
+        set_current_block(found_bb);
+        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Bool, dst, VAL_TRUE));
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, end_bb->id));
+        add_block_edge(found_bb, end_bb);
+
+        set_current_block(next_bb);
+        Reg next_idx = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::Add, Type::I64, next_idx, idx_reg, one_reg));
+        emit_instruction(LIR_Inst(LIR_Op::Mov, Type::I64, idx_reg, next_idx));
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, loop_bb->id));
+        add_block_edge(next_bb, loop_bb);
+
+        set_current_block(end_bb);
+        return dst;
     }
 
     // Handle as arithmetic operation
@@ -2162,6 +2285,23 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                 if (arg_regs.size() > 1) {
                     emit_instruction(LIR_Inst(LIR_Op::ListAppend, Type::Void, result, object_reg, arg_regs[1]));
                 }
+                return result;
+            }
+            if (method_name == "pop" && object_type->tag == TypeTag::List) {
+                LIR_Inst inst;
+                inst.op = LIR_Op::CallBuiltin;
+                inst.dst = result;
+                inst.func_name = "_builtin_list_pop";
+                inst.call_args.push_back(object_reg);
+                if (auto* lt = std::get_if<ListType>(&object_type->extra); lt && lt->elementType) {
+                    inst.result_type = language_type_to_abi_type(lt->elementType);
+                    set_register_type(result, lt->elementType);
+                    set_register_language_type(result, lt->elementType);
+                } else {
+                    inst.result_type = Type::Ptr;
+                    tag_register_erased(result);
+                }
+                emit_instruction(inst);
                 return result;
             }
             if (method_name == "reserve") {

@@ -44,6 +44,8 @@ struct Module {
     std::vector<std::shared_ptr<AST::Statement>> reexports;
     // Re-exported symbol name -> path of the module that actually defines it.
     std::map<std::string, std::string> reexport_sources;
+    // Renamed re-export symbol name -> original symbol name in the defining module.
+    std::map<std::string, std::string> reexport_orig_names;
     std::set<std::string> used_symbols;
     bool is_checked = false;
     bool is_initialized = false;

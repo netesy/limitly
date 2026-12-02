@@ -1168,16 +1168,18 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::taskStatement() {
     // and parse a second expression for the iterable. Otherwise the first
     // expression is the iterable.
     if (!check(TokenType::RIGHT_PAREN)) {
-        auto firstExpr = expression();
-        if (match({TokenType::IN})) {
-            if (auto idExpr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(firstExpr)) {
-                stmt->loopVar = idExpr->name;
+        size_t saved = current;
+        if (check(TokenType::IDENTIFIER)) {
+            Token ident = advance();
+            if (match({TokenType::IN})) {
+                stmt->loopVar = ident.lexeme;
+                stmt->iterable = expression();
             } else {
-                error("Expected identifier before 'in' in task statement");
+                current = saved;
+                stmt->iterable = expression();
             }
-            stmt->iterable = expression();
         } else {
-            stmt->iterable = firstExpr;
+            stmt->iterable = expression();
         }
     }
     consume(TokenType::RIGHT_PAREN, "Expected ')' after task arguments.");
@@ -1260,7 +1262,18 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::importStatement() {
         filter.type = LM::Frontend::AST::ImportFilterType::Show;
         if (!check(TokenType::RIGHT_BRACE)) {
             do {
-                if (isIdentifierLike(peek())) filter.identifiers.push_back(advance().lexeme);
+                if (isIdentifierLike(peek())) {
+                    std::string id_name = advance().lexeme;
+                    filter.identifiers.push_back(id_name);
+                    if (match({TokenType::AS})) {
+                        if (isIdentifierLike(peek())) {
+                            filter.renames[id_name] = advance().lexeme;
+                        } else {
+                            error("Expected alias identifier after 'as' in import selection list.");
+                            return nullptr;
+                        }
+                    }
+                }
                 else { error("Expected identifier in import selection list."); return nullptr; }
             } while (match({TokenType::COMMA}));
         }
@@ -1270,7 +1283,18 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::importStatement() {
         LM::Frontend::AST::ImportFilter filter;
         filter.type = previous().type == TokenType::SHOW ? LM::Frontend::AST::ImportFilterType::Show : LM::Frontend::AST::ImportFilterType::Hide;
         do {
-            if (isIdentifierLike(peek())) filter.identifiers.push_back(advance().lexeme);
+            if (isIdentifierLike(peek())) {
+                std::string id_name = advance().lexeme;
+                filter.identifiers.push_back(id_name);
+                if (filter.type == LM::Frontend::AST::ImportFilterType::Show && match({TokenType::AS})) {
+                    if (isIdentifierLike(peek())) {
+                        filter.renames[id_name] = advance().lexeme;
+                    } else {
+                        error("Expected alias identifier after 'as' in show list.");
+                        return nullptr;
+                    }
+                }
+            }
             else { error("Expected identifier in filter list."); return nullptr; }
         } while (match({TokenType::COMMA}));
         stmt->filter = filter;

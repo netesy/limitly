@@ -7,6 +7,8 @@ import std.math as math;
 import std.gui.types as types;
 import std.gui.draw as draw;
 import std.gui.charts as charts;
+import std.gui.widgets.controls as controls;
+import std.gui.widgets.editor as editor;
 import std.color as color;
 import std.string as std_string;
 import std.text.controller as text_ctrl;
@@ -805,30 +807,8 @@ frame GUI {
             }
         }
 
-        // Button Base
+        // Button Base & Label
         var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
-        if (rad > 0.0) {
-            gg.draw_rect_rounded_primitive(bx, by, w, h, rad, bg.r, bg.g, bg.b, bg.a);
-            var border_col = color.Color(r=bg.r + 0.12, g=bg.g + 0.12, b=bg.b + 0.12, a=0.45);
-            if (hovered) {
-                var acc = self.get_style_color(types.COLOR_ACCENT);
-                border_col = color.Color(r=acc.r, g=acc.g, b=acc.b, a=0.7);
-            }
-            gg.draw_rect_border_primitive(bx, by, w, h, rad, 1.0, border_col.r, border_col.g, border_col.b, border_col.a);
-        } else {
-            gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
-        }
-
-        // Focus Highlight Ring
-        if (is_focused and not is_disabled) {
-            var focus_color = self.get_style_color(types.COLOR_ACCENT);
-            var f_alpha = 0.95 * active_opacity;
-            gg.draw_rect_border_primitive(bx - 1.0, by - 1.0, w + 2.0, h + 2.0, rad + 1.0, 1.5, focus_color.r, focus_color.g, focus_color.b, f_alpha);
-        }
-
-        var text_w = self._text_w(text, self.theme.font_scale);
-        var text_x = bx + (w - text_w) / 2.0;
-        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
         var tc = self.get_style_color(types.COLOR_TEXT);
         if (is_disabled) {
             tc = self.get_style_color(types.COLOR_TEXT_MUTED);
@@ -836,7 +816,8 @@ frame GUI {
         if (active_opacity < 1.0) {
             tc.a = tc.a * active_opacity;
         }
-        gg.draw_text(text, text_x, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        var acc = self.get_style_color(types.COLOR_ACCENT);
+        controls.draw_button(bx, by, w, h, rad, bg, acc, tc, hovered, is_focused, is_disabled, active_opacity, text, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -875,32 +856,15 @@ frame GUI {
             new_checked = not checked;
         }
 
-        var box_y = by + (h - box_size) / 2.0;
         var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         if (rad > 4.0) { rad = 4.0; }
-
         var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
-        if (hovered or new_checked) {
-            border = self.get_style_color(types.COLOR_ACCENT);
-        }
-
+        if (hovered or new_checked) { border = self.get_style_color(types.COLOR_ACCENT); }
         var bg = self.get_style_color(types.COLOR_FRAME_BG);
-        if (new_checked) {
-            bg = self.get_style_color(types.COLOR_ACCENT);
-        }
-
-        self._draw_box(bx, box_y, box_size, box_size, rad, bg, border, 1.5);
-
-        if (new_checked) {
-            var check_col = self.get_style_color(types.COLOR_CHECKBOX_CHECK);
-            gg.draw_line_primitive(bx + 4.5, box_y + 9.5, bx + 7.5, box_y + 13.0, check_col.r, check_col.g, check_col.b, check_col.a, 2.0);
-            gg.draw_line_primitive(bx + 7.5, box_y + 13.0, bx + 13.5, box_y + 5.5, check_col.r, check_col.g, check_col.b, check_col.a, 2.0);
-        }
-
-        var text_x = bx + box_size + 8.0;
-        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-        var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(label, text_x, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        if (new_checked) { bg = self.get_style_color(types.COLOR_ACCENT); }
+        val check_col = self.get_style_color(types.COLOR_CHECKBOX_CHECK);
+        val tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_checkbox(bx, by, h, box_size, rad, bg, border, check_col, new_checked, label, tc, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, total_w, h);
@@ -925,25 +889,12 @@ frame GUI {
             clicked = true;
         }
 
-        var radio_y = by + (h - size) / 2.0;
         var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
         if (hovered or active) { border = self.get_style_color(types.COLOR_ACCENT); }
-        var bg = self.get_style_color(types.COLOR_FRAME_BG);
-        var rad = size * 0.5;
-
-        // Circular radio outline
-        gg.draw_rect_rounded_primitive(bx, radio_y, size, size, rad, bg.r, bg.g, bg.b, bg.a);
-        gg.draw_rect_border_primitive(bx, radio_y, size, size, rad, 1.5, border.r, border.g, border.b, border.a);
-
-        if (active) {
-            var check_col = self.get_style_color(types.COLOR_ACCENT);
-            var dot_s = size - 8.0;
-            gg.draw_rect_rounded_primitive(bx + 4.0, radio_y + 4.0, dot_s, dot_s, dot_s * 0.5, check_col.r, check_col.g, check_col.b, check_col.a);
-        }
-
-        var tc = self.get_style_color(types.COLOR_TEXT);
-        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-        gg.draw_text(label, bx + size + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        val bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val check_col = self.get_style_color(types.COLOR_ACCENT);
+        val tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_radio(bx, by, h, size, bg, border, check_col, active, label, tc, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, total_w, h);
@@ -976,25 +927,10 @@ frame GUI {
             new_enabled = not enabled;
         }
 
-        var pill_y = by + (h - pill_h) / 2.0;
         var bg = self.get_style_color(types.COLOR_BUTTON);
-        if (new_enabled) {
-            bg = self.get_style_color(types.COLOR_ACCENT);
-        }
-        var pill_rad = pill_h * 0.5;
-        gg.draw_rect_rounded_primitive(bx, pill_y, pill_w, pill_h, pill_rad, bg.r, bg.g, bg.b, bg.a);
-
-        var thumb_size = pill_h - 4.0;
-        var thumb_x = bx + 2.0;
-        if (new_enabled) {
-            thumb_x = bx + pill_w - thumb_size - 2.0;
-        }
-        var thumb_rad = thumb_size * 0.5;
-        gg.draw_rect_rounded_primitive(thumb_x, pill_y + 2.0, thumb_size, thumb_size, thumb_rad, 1.0, 1.0, 1.0, 1.0);
-
-        var tc = self.get_style_color(types.COLOR_TEXT);
-        var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-        gg.draw_text(label, bx + pill_w + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        if (new_enabled) { bg = self.get_style_color(types.COLOR_ACCENT); }
+        val tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_toggle(bx, by, h, pill_w, pill_h, bg, new_enabled, label, tc, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, total_w, h);
@@ -1037,24 +973,9 @@ frame GUI {
             current_val = widget.ratio_to_value(norm2, min_val, max_val);
         }
 
-        var track_y = by + (h - track_h) / 2.0;
-        var track_rad = track_h * 0.5;
         var track_color = self.get_style_color(types.COLOR_SLIDER_TRACK);
-        gg.draw_rect_rounded_primitive(bx, track_y, w, track_h, track_rad, track_color.r, track_color.g, track_color.b, track_color.a);
-
         var t = widget.value_to_ratio(current_val, min_val, max_val);
-
-        // Active fill from left to thumb
-        var fill_w = t * w;
-        if (fill_w > 0.0) {
-            var acc = self.get_style_color(types.COLOR_ACCENT);
-            gg.draw_rect_rounded_primitive(bx, track_y, fill_w, track_h, track_rad, acc.r, acc.g, acc.b, acc.a * 0.85);
-        }
-
-        var thumb_x = bx + t * (w - thumb_size);
-        var thumb_y = by + (h - thumb_size) / 2.0;
-        var thumb_rad = thumb_size * 0.5;
-
+        var acc = self.get_style_color(types.COLOR_ACCENT);
         var thumb_color = self.get_style_color(types.COLOR_SLIDER_THUMB);
         if (self.active_id == id or self.hot_id == id) {
             if (self.theme.slider_thumb_hover != nil) {
@@ -1063,15 +984,8 @@ frame GUI {
                 thumb_color = self.get_style_color(types.COLOR_ACCENT);
             }
         }
-        gg.draw_rect_rounded_primitive(thumb_x, thumb_y, thumb_size, thumb_size, thumb_rad, thumb_color.r, thumb_color.g, thumb_color.b, thumb_color.a);
-        gg.draw_rect_border_primitive(thumb_x, thumb_y, thumb_size, thumb_size, thumb_rad, 1.5, 1.0, 1.0, 1.0, 0.95);
-
-        if (label != "") {
-            var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            var label_x = bx + w + 8.0;
-            var label_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-            gg.draw_text(label, label_x, label_y, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-        }
+        var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        controls.draw_slider(bx, by, w, h, track_h, thumb_size, t, track_color, acc, thumb_color, ltc, label, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1522,7 +1436,6 @@ frame GUI {
         if (is_focused) {
             border = self.get_style_color(types.COLOR_ACCENT);
         }
-        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
 
         var res_text = text;
         if (is_focused) {
@@ -1543,22 +1456,9 @@ frame GUI {
         if (is_focused) {
             display_text = display_text + "|";
         }
-        val lh = self._line_h(self.theme.font_scale);
-        val tw = self._text_w(display_text, self.theme.font_scale);
-        val inner_w = w - 12.0;
-        var text_x = bx + 6.0;
-        if (tw > inner_w and inner_w > 0.0) {
-            text_x = text_x - (tw - inner_w);
-        }
         var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.push_clip(bx + 4.0, by + 1.0, w - 8.0, h - 2.0);
-        gg.draw_text(display_text, text_x, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
-        gg.pop_clip();
-
-        if (label != "") {
-            var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-        }
+        var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        editor.draw_input_text(bx, by, w, h, rad, bg, border, tc, ltc, display_text, label, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1599,25 +1499,14 @@ frame GUI {
         var border = self.theme.checkbox_border;
         if (is_open) { border = self.get_style_color(types.COLOR_ACCENT); }
 
-        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
-
         var current_text = "";
         if (selected_idx >= 0 and selected_idx < len(items)) {
             current_text = items[selected_idx];
         }
-        val lh = self._line_h(self.theme.font_scale);
         var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(current_text, bx + 8.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
-
         var ac = self.theme.text_muted;
-        var chev_dir = 0;
-        if (is_open) { chev_dir = 1; }
-        self._draw_chevron(bx + w - 12.0, by + h * 0.5, 4.0, chev_dir, ac);
-
-        if (label != "") {
-            var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
-            gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale);
-        }
+        var ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        controls.draw_combo(bx, by, w, h, rad, bg, border, tc, ac, ltc, current_text, label, is_open, self.theme.font_scale);
 
         var new_idx = selected_idx;
         if (self.combo_selected_changed and self.combo_open_id == "" and id == self.deferred_combo_id) {
@@ -1737,23 +1626,10 @@ frame GUI {
         if (f < 0.0) { f = 0.0; }
         if (f > 1.0) { f = 1.0; }
 
-        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
-        var track = self.get_style_color(types.COLOR_SLIDER_TRACK);
-        gg.draw_rect_rounded_primitive(bx, by, w, h, rad, track.r, track.g, track.b, track.a);
-
-        if (f > 0.0) {
-            var fill_w = w * f;
-            var fill_color = self.get_style_color(types.COLOR_ACCENT);
-            gg.draw_rect_rounded_primitive(bx, by, fill_w, h, rad, fill_color.r, fill_color.g, fill_color.b, fill_color.a);
-        }
-
-        if (overlay_text != "") {
-            var tc = color.Color(r=1.0, g=1.0, b=1.0, a=0.95);
-            var text_w = self._text_w(overlay_text, self.theme.font_scale);
-            var text_x = bx + (w - text_w) / 2.0;
-            var text_y = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-            gg.draw_text(overlay_text, text_x, text_y, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
-        }
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val track = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val fill_color = self.get_style_color(types.COLOR_ACCENT);
+        controls.draw_progress_bar(bx, by, w, h, rad, track, fill_color, f, overlay_text, self.theme.font_scale);
 
         self.prev_item_hovered = (self.mouse_x >= bx and self.mouse_x <= (bx + w) and self.mouse_y >= by and self.mouse_y <= (by + h));
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1806,16 +1682,10 @@ frame GUI {
         if (hovered) {
             bg = self.get_style_color(types.COLOR_BUTTON_HOVER);
         }
-        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
-        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
-        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
-
-        var ac = self.get_style_color(types.COLOR_ACCENT);
-        var chev_dir = 2;
-        if (is_open) { chev_dir = 0; }
-        self._draw_chevron(bx + 11.0, by + h * 0.5, 4.0, chev_dir, ac);
-        var ty = by + (h - self._line_h(self.theme.font_scale)) / 2.0;
-        gg.draw_text(title, bx + 22.0, ty, ac.r, ac.g, ac.b, 1.0, self.theme.font_scale);
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        val ac = self.get_style_color(types.COLOR_ACCENT);
+        controls.draw_header(bx, by, w, h, rad, bg, border, ac, is_open, title, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1855,14 +1725,12 @@ frame GUI {
         } elif (hovered) {
             bg = self.get_style_color(types.COLOR_BUTTON_HOVER);
         }
-        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
         var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
         if (is_active) { border = self.get_style_color(types.COLOR_ACCENT); }
-        self._draw_box(bx, by, w, h, rad, bg, border, 1.0);
-
         var tc = self.get_style_color(types.COLOR_TEXT);
         if (is_active) { tc = color.white; }
-        gg.draw_text(label, bx + (w - tw) / 2.0, by + (h - self._line_h(self.theme.font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        controls.draw_tab_item(bx, by, w, h, rad, bg, border, tc, tw, label, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);
@@ -1910,13 +1778,9 @@ frame GUI {
             self.headers[id] = open;
         }
 
-        var ac = self.get_style_color(types.COLOR_ACCENT);
-        var chev_dir = 2;
-        if (open) { chev_dir = 0; }
-        self._draw_chevron(bx + 6.0, by + h * 0.5, 4.0, chev_dir, ac);
-
-        var tc = self.get_style_color(types.COLOR_TEXT);
-        gg.draw_text(label, bx + 18.0, by + (h - self._line_h(self.theme.font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, self.theme.font_scale);
+        val ac = self.get_style_color(types.COLOR_ACCENT);
+        val tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_tree_node(bx, by, h, ac, tc, open, label, self.theme.font_scale);
 
         self.prev_item_hovered = hovered;
         self.prev_item_rect = types.rect(bx, by, w, h);

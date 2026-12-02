@@ -456,6 +456,15 @@ LmValue helper(void *context, uint32_t operation, LmValue a, LmValue b,
       }
       return VAL_NIL;
     }
+    if (name == "_builtin_list_pop") {
+      auto *list = object<LmList>(arg(0), TYPE_LIST);
+      if (list && list->size > 0) {
+        LmValue popped = list->data[list->size - 1];
+        list->size -= 1;
+        return popped;
+      }
+      return VAL_NIL;
+    }
     if (name == "_builtin_list_with_capacity") {
       int64_t cap = as_i64(arg(0));
       if (cap < 0) cap = 0;

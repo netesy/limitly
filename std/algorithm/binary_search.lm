@@ -1,18 +1,8 @@
 // Standard Library Binary Search Submodule
 //
-// Fast logarithmic searching on sorted sequences.
+// Type-safe logarithmic searching on sorted sequences.
 
-/// Performs binary search on a sorted list to locate the index of a target value.
-///
-/// @param items Sorted list of elements.
-/// @param value Target element to search for.
-/// @return Zero-based index if found, or -1 if not present.
-///
-/// @example
-/// ```lymar
-/// var idx = binary_search([1, 3, 5, 7, 9], 5); // 2
-/// ```
-pub fn binary_search(items: [any], value): int {
+pub fn binary_search(T: type, items: [T], value: T): int {
     var low = 0;
     var high = len(items) - 1;
     while (low <= high) {
@@ -29,12 +19,7 @@ pub fn binary_search(items: [any], value): int {
     return -1;
 }
 
-/// Finds the index of the first element not less than value in a sorted list.
-///
-/// @param items Sorted list of elements.
-/// @param value Target comparison value.
-/// @return Index in range [0, len(items)].
-pub fn lower_bound(items: [any], value): int {
+pub fn lower_bound(T: type, items: [T], value: T): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
@@ -48,12 +33,7 @@ pub fn lower_bound(items: [any], value): int {
     return low;
 }
 
-/// Finds the index of the first element strictly greater than value in a sorted list.
-///
-/// @param items Sorted list of elements.
-/// @param value Target comparison value.
-/// @return Index in range [0, len(items)].
-pub fn upper_bound(items: [any], value): int {
+pub fn upper_bound(T: type, items: [T], value: T): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
@@ -67,11 +47,20 @@ pub fn upper_bound(items: [any], value): int {
     return low;
 }
 
-/// Computes the [lower_bound, upper_bound) range for a value in a sorted list.
-///
-/// @param items Sorted list of elements.
-/// @param value Target value.
-/// @return Tuple containing (lower_bound, upper_bound).
-pub fn equal_range(items: [any], value): (int, int) {
-    return (lower_bound(items, value), upper_bound(items, value));
+pub fn equal_range(T: type, items: [T], value: T): (int, int) {
+    var low = 0;
+    var high = len(items);
+    while (low < high) {
+        var mid = (low + high) / 2;
+        if (items[mid] < value) { low = mid + 1; } else { high = mid; }
+    }
+    val lb = low;
+
+    low = lb;
+    high = len(items);
+    while (low < high) {
+        var mid = (low + high) / 2;
+        if (items[mid] <= value) { low = mid + 1; } else { high = mid; }
+    }
+    return (lb, low);
 }

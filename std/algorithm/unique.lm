@@ -1,22 +1,19 @@
 // std/algorithm/unique.lm
-// Unique submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe unique submodule for std.algorithm.
 
-pub fn unique(items: [any]): [any] {
-    var res: [any] = [];
-    var i = 0;
-    while (i < len(items)) {
+pub fn unique(T: type, items: [T]): [T] {
+    var res: [T] = [];
+    iter (item in items) {
         var found = false;
-        var j = 0;
-        while (j < len(res)) {
-            if (res[j] == items[i]) {
+        iter (existing in res) {
+            if (existing == item) {
                 found = true;
+                break;
             }
-            j = j + 1;
         }
-        if (!found) {
-            res.append(items[i]);
+        if (not found) {
+            res.append(item);
         }
-        i = i + 1;
     }
     return res;
 }

@@ -1,0 +1,134 @@
+// std/gui/widgets/controls.lm
+// Shared rendering helpers for immediate-mode GUI controls.
+
+import std.gg as gg;
+import std.color as color;
+import std.gui.draw as draw;
+
+pub fn draw_checkbox(bx: float, by: float, h: float, box_size: float, rad: float, bg: color.Color, border: color.Color, check_col: color.Color, checked: bool, label: str, tc: color.Color, font_scale: int): nil {
+    val box_y = by + (h - box_size) / 2.0;
+    draw.draw_box(bx, box_y, box_size, box_size, rad, bg, border, 1.5);
+    if (checked) {
+        gg.draw_line_primitive(bx + 4.5, box_y + 9.5, bx + 7.5, box_y + 13.0, check_col.r, check_col.g, check_col.b, check_col.a, 2.0);
+        gg.draw_line_primitive(bx + 7.5, box_y + 13.0, bx + 13.5, box_y + 5.5, check_col.r, check_col.g, check_col.b, check_col.a, 2.0);
+    }
+    val text_x = bx + box_size + 8.0;
+    val text_y = by + (h - draw.line_height(font_scale)) / 2.0;
+    gg.draw_text(label, text_x, text_y, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_radio(bx: float, by: float, h: float, size: float, bg: color.Color, border: color.Color, check_col: color.Color, active: bool, label: str, tc: color.Color, font_scale: int): nil {
+    val radio_y = by + (h - size) / 2.0;
+    val rad = size * 0.5;
+    gg.draw_rect_rounded_primitive(bx, radio_y, size, size, rad, bg.r, bg.g, bg.b, bg.a);
+    gg.draw_rect_border_primitive(bx, radio_y, size, size, rad, 1.5, border.r, border.g, border.b, border.a);
+    if (active) {
+        val dot_s = size - 8.0;
+        gg.draw_rect_rounded_primitive(bx + 4.0, radio_y + 4.0, dot_s, dot_s, dot_s * 0.5, check_col.r, check_col.g, check_col.b, check_col.a);
+    }
+    val text_y = by + (h - draw.line_height(font_scale)) / 2.0;
+    gg.draw_text(label, bx + size + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_toggle(bx: float, by: float, h: float, pill_w: float, pill_h: float, bg: color.Color, enabled: bool, label: str, tc: color.Color, font_scale: int): nil {
+    val pill_y = by + (h - pill_h) / 2.0;
+    gg.draw_rect_rounded_primitive(bx, pill_y, pill_w, pill_h, pill_h * 0.5, bg.r, bg.g, bg.b, bg.a);
+    val thumb_size = pill_h - 4.0;
+    var thumb_x = bx + 2.0;
+    if (enabled) {
+        thumb_x = bx + pill_w - thumb_size - 2.0;
+    }
+    gg.draw_rect_rounded_primitive(thumb_x, pill_y + 2.0, thumb_size, thumb_size, thumb_size * 0.5, 1.0, 1.0, 1.0, 1.0);
+    val text_y = by + (h - draw.line_height(font_scale)) / 2.0;
+    gg.draw_text(label, bx + pill_w + 8.0, text_y, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_progress_bar(bx: float, by: float, w: float, h: float, rad: float, track: color.Color, fill_color: color.Color, fraction: float, overlay_text: str, font_scale: int): nil {
+    gg.draw_rect_rounded_primitive(bx, by, w, h, rad, track.r, track.g, track.b, track.a);
+    if (fraction > 0.0) {
+        gg.draw_rect_rounded_primitive(bx, by, w * fraction, h, rad, fill_color.r, fill_color.g, fill_color.b, fill_color.a);
+    }
+    if (overlay_text != "") {
+        val text_w = draw.text_width(overlay_text, font_scale);
+        val text_x = bx + (w - text_w) / 2.0;
+        val text_y = by + (h - draw.line_height(font_scale)) / 2.0;
+        gg.draw_text(overlay_text, text_x, text_y, 1.0, 1.0, 1.0, 0.95, font_scale);
+    }
+}
+
+pub fn draw_header(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, ac: color.Color, is_open: bool, title: str, font_scale: int): nil {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    var chev_dir = 2;
+    if (is_open) { chev_dir = 0; }
+    draw.draw_chevron(bx + 11.0, by + h * 0.5, 4.0, chev_dir, ac);
+    val ty = by + (h - draw.line_height(font_scale)) / 2.0;
+    gg.draw_text(title, bx + 22.0, ty, ac.r, ac.g, ac.b, 1.0, font_scale);
+}
+
+pub fn draw_tab_item(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, tc: color.Color, tw: float, label: str, font_scale: int): nil {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    gg.draw_text(label, bx + (w - tw) / 2.0, by + (h - draw.line_height(font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_tree_node(bx: float, by: float, h: float, ac: color.Color, tc: color.Color, is_open: bool, label: str, font_scale: int): nil {
+    var chev_dir = 2;
+    if (is_open) { chev_dir = 0; }
+    draw.draw_chevron(bx + 6.0, by + h * 0.5, 4.0, chev_dir, ac);
+    gg.draw_text(label, bx + 18.0, by + (h - draw.line_height(font_scale)) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_button(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, acc: color.Color, tc: color.Color, hovered: bool, is_focused: bool, is_disabled: bool, active_opacity: float, text: str, font_scale: int): nil {
+    if (rad > 0.0) {
+        gg.draw_rect_rounded_primitive(bx, by, w, h, rad, bg.r, bg.g, bg.b, bg.a);
+        var border_col = color.Color(r=bg.r + 0.12, g=bg.g + 0.12, b=bg.b + 0.12, a=0.45);
+        if (hovered) {
+            border_col = color.Color(r=acc.r, g=acc.g, b=acc.b, a=0.7);
+        }
+        gg.draw_rect_border_primitive(bx, by, w, h, rad, 1.0, border_col.r, border_col.g, border_col.b, border_col.a);
+    } else {
+        gg.draw_rect_primitive(bx, by, w, h, bg.r, bg.g, bg.b, bg.a);
+    }
+    if (is_focused and not is_disabled) {
+        val f_alpha = 0.95 * active_opacity;
+        gg.draw_rect_border_primitive(bx - 1.0, by - 1.0, w + 2.0, h + 2.0, rad + 1.0, 1.5, acc.r, acc.g, acc.b, f_alpha);
+    }
+    val text_w = draw.text_width(text, font_scale);
+    val text_x = bx + (w - text_w) / 2.0;
+    val text_y = by + (h - draw.line_height(font_scale)) / 2.0;
+    gg.draw_text(text, text_x, text_y, tc.r, tc.g, tc.b, tc.a, font_scale);
+}
+
+pub fn draw_slider(bx: float, by: float, w: float, h: float, track_h: float, thumb_size: float, t: float, track_color: color.Color, acc: color.Color, thumb_color: color.Color, ltc: color.Color, label: str, font_scale: int): nil {
+    val track_y = by + (h - track_h) / 2.0;
+    val track_rad = track_h * 0.5;
+    gg.draw_rect_rounded_primitive(bx, track_y, w, track_h, track_rad, track_color.r, track_color.g, track_color.b, track_color.a);
+
+    val fill_w = t * w;
+    if (fill_w > 0.0) {
+        gg.draw_rect_rounded_primitive(bx, track_y, fill_w, track_h, track_rad, acc.r, acc.g, acc.b, acc.a * 0.85);
+    }
+
+    val thumb_x = bx + t * (w - thumb_size);
+    val thumb_y = by + (h - thumb_size) / 2.0;
+    val thumb_rad = thumb_size * 0.5;
+    gg.draw_rect_rounded_primitive(thumb_x, thumb_y, thumb_size, thumb_size, thumb_rad, thumb_color.r, thumb_color.g, thumb_color.b, thumb_color.a);
+    gg.draw_rect_border_primitive(thumb_x, thumb_y, thumb_size, thumb_size, thumb_rad, 1.5, 1.0, 1.0, 1.0, 0.95);
+
+    if (label != "") {
+        val label_x = bx + w + 8.0;
+        val label_y = by + (h - draw.line_height(font_scale)) / 2.0;
+        gg.draw_text(label, label_x, label_y, ltc.r, ltc.g, ltc.b, ltc.a, font_scale);
+    }
+}
+
+pub fn draw_combo(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, tc: color.Color, ac: color.Color, ltc: color.Color, current_text: str, label: str, is_open: bool, font_scale: int): nil {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    val lh = draw.line_height(font_scale);
+    gg.draw_text(current_text, bx + 8.0, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+    var chev_dir = 0;
+    if (is_open) { chev_dir = 1; }
+    draw.draw_chevron(bx + w - 12.0, by + h * 0.5, 4.0, chev_dir, ac);
+    if (label != "") {
+        gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, font_scale);
+    }
+}

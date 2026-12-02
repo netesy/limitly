@@ -186,6 +186,7 @@ void register_builtin_functions(TypeChecker& checker) {
     checker.register_builtin_function("_builtin_string_join", {ts.createTypedListType(ts.STRING_TYPE), ts.STRING_TYPE}, ts.STRING_TYPE);
     checker.register_builtin_function("_builtin_list_slice", {ts.createTypedListType(ts.ANY_TYPE), ts.INT_TYPE, ts.INT_TYPE}, ts.createTypedListType(ts.ANY_TYPE));
     checker.register_builtin_function("_builtin_list_reserve", {ts.createTypedListType(ts.ANY_TYPE), ts.INT_TYPE}, ts.NIL_TYPE);
+    checker.register_builtin_function("_builtin_list_pop", {ts.createTypedListType(ts.ANY_TYPE)}, ts.ANY_TYPE);
     checker.register_builtin_function("_builtin_list_with_capacity", {ts.INT_TYPE}, ts.createTypedListType(ts.ANY_TYPE));
     // String functions
     checker.register_builtin_function("concat", {ts.STRING_TYPE, ts.STRING_TYPE}, ts.STRING_TYPE);

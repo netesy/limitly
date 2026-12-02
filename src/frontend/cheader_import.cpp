@@ -198,17 +198,21 @@ std::string resolve_c_header_import(
     std::error_code ec;
     fs::create_directories(bind_dir, ec);
 
+    static constexpr const char* kBindingCacheVersion = "// lymar-binding-version: 2";
     if (fs::exists(out_path, ec)) {
         auto hdr_time = fs::last_write_time(resolved, ec);
         auto bind_time = fs::last_write_time(out_path, ec);
         bool source_matches = false;
+        bool version_matches = false;
         {
             std::ifstream chk(out_path);
-            std::string first;
+            std::string first, second;
             std::getline(chk, first);
+            std::getline(chk, second);
             source_matches = first == "// c-import-source: " + resolved;
+            version_matches = second == kBindingCacheVersion;
         }
-        if (!ec && bind_time >= hdr_time && source_matches && filter.identifiers.empty()) {
+        if (!ec && bind_time >= hdr_time && source_matches && version_matches && filter.identifiers.empty()) {
             // Cached and header hasn't changed: reuse (skip cache when filtered)
             return out_path.string();
         }
@@ -217,7 +221,7 @@ std::string resolve_c_header_import(
     // 7. Generate bindings (also re-registers direct signatures)
     std::string lib_path = from_lib.value_or("");
     std::string gen_source = Backend::Native::generate_bindings(decls, constants, namespace_alias, lib_path);
-    gen_source = "// c-import-source: " + resolved + "\n" + gen_source;
+    gen_source = "// c-import-source: " + resolved + "\n" + std::string(kBindingCacheVersion) + "\n" + gen_source;
 
     // 8. Write to cache
     std::ofstream ofs(out_path);

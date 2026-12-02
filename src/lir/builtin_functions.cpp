@@ -714,6 +714,12 @@ void LIRBuiltinFunctions::registerUtilityFunctions() {
         }
     ));
     registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_list_pop", std::vector<TypeTag>{TypeTag::List}, TypeTag::Any,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Nil), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
         "_builtin_list_with_capacity", std::vector<TypeTag>{TypeTag::Int}, TypeTag::List,
         [](const std::vector<ValuePtr>& args) -> ValuePtr {
             ListValue result;

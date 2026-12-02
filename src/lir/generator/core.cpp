@@ -128,9 +128,22 @@ std::unique_ptr<LIR_Function> Generator::generate_program(const LM::Frontend::Ty
     }
 
     // 3. Automatically call main() if defined
+    Reg main_res = UINT32_MAX;
+    bool main_returns_int = false;
     if (LIRFunctionManager::getInstance().hasFunction("main") || function_table_.count("main")) {
         std::vector<Reg> empty_args;
-        Reg main_res = allocate_register();
+        main_res = allocate_register();
+        auto main_lir = FunctionRegistry::getInstance().getFunction("main");
+        if (main_lir && main_lir->return_language_type) {
+            auto tag = main_lir->return_language_type->tag;
+            main_returns_int = (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 ||
+                tag == ::TypeTag::Int32 || tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8);
+            if (main_returns_int) {
+                set_register_language_type(main_res, main_lir->return_language_type);
+            }
+        }
         emit_instruction(LIR_Inst(LIR_Op::Call, main_res, "main", empty_args));
     }
     
@@ -142,7 +155,11 @@ std::unique_ptr<LIR_Function> Generator::generate_program(const LM::Frontend::Ty
     if (get_current_block() && !get_current_block()->has_terminator()) {
         // For main function, use halt instead of return for proper termination
         if (current_function_->name == "__top_level_wrapper__") {
-            emit_instruction(LIR_Inst(LIR_Op::Ret, Type::Void, 0, UINT32_MAX, 0)); // Use Ret for main termination
+            if (main_returns_int && main_res != UINT32_MAX) {
+                emit_instruction(LIR_Inst(LIR_Op::Ret, Type::I64, 0, main_res, 0));
+            } else {
+                emit_instruction(LIR_Inst(LIR_Op::Ret, Type::Void, 0, UINT32_MAX, 0)); // Use Ret for main termination
+            }
         } else {
             emit_instruction(LIR_Inst(LIR_Op::Return, Type::Void, 0, UINT32_MAX, 0));
         }

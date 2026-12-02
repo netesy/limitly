@@ -1,12 +1,11 @@
 // std/algorithm/shuffle.lm
-// Shuffle submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe shuffle submodule for std.algorithm.
 
-pub fn shuffle(items: [any]) {
+pub fn shuffle(T: type, items: [T]) {
     var n = len(items);
     if (n <= 1) {
         return;
     }
-    // Simple LCG random number generator
     var seed = 123456789;
     var i = n - 1;
     while (i > 0) {

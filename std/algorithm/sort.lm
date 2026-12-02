@@ -1,203 +1,221 @@
 // std/algorithm/sort.lm
-// Sort submodule for std.algorithm. Algorithmic utilities, searching, filtering, and sequence manipulation.
+// Type-safe sort submodule for std.algorithm.
 
 import std.types show Ordering;
 
-/// Compares two elements and yields an Ordering enum value.
-///
-/// @param a First element.
-/// @param b Second element.
-/// @return Ordering value (Less, Greater, or Equal).
-pub fn compare_ordering(a, b): Ordering {
-    if (a < b) {
-        return Ordering.Less;
-    } elif (a > b) {
-        return Ordering.Greater;
-    } else {
-        return Ordering.Equal;
-    }
+pub fn compare_ordering(T: type, a: T, b: T): Ordering {
+    if (a < b) { return Ordering.Less; }
+    if (a > b) { return Ordering.Greater; }
+    return Ordering.Equal;
 }
 
-pub fn _compare(a, b, descending: bool = false, cmp: fn(any, any): int = nil): int {
-    var result: int = 0;
-    if (cmp != nil) {
-        var res = cmp(a, b);
-        result = res as int;
-    } else {
-        match (compare_ordering(a, b)) {
-            Ordering.Less => { result = -1; },
-            Ordering.Greater => { result = 1; },
-            Ordering.Equal => { result = 0; }
-        }
-    }
-    if (descending) {
-        return 0 - result;
-    }
-    return result;
-}
-
-
-pub fn _swap(items: [any], i: int, j: int) {
-    var temp = items[i];
-    items[i] = items[j];
-    items[j] = temp;
-}
-
-pub fn insertion_sort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    var n = len(items);
+pub fn insertion_sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    val n = len(items);
     var i = 1;
     while (i < n) {
-        var key = items[i];
+        val key = items[i];
         var j = i - 1;
-        while (j >= 0 and _compare(items[j], key, descending, cmp) > 0) {
-            items[j + 1] = items[j];
-            j = j - 1;
+        while (j >= 0) {
+            var c = 0;
+            if (cmp != nil) {
+                c = cmp(items[j], key);
+            } else {
+                if (items[j] < key) { c = -1; } elif (items[j] > key) { c = 1; }
+            }
+            if (descending) { c = 0 - c; }
+            if (c > 0) {
+                items[j + 1] = items[j];
+                j = j - 1;
+            } else {
+                break;
+            }
         }
         items[j + 1] = key;
         i = i + 1;
     }
 }
 
-pub fn _partition(items: [any], low: int, high: int, descending: bool, cmp: fn(any, any): int): int {
-    var pivot = items[high];
-    var i = low - 1;
-    var j = low;
-    while (j < high) {
-        if (_compare(items[j], pivot, descending, cmp) <= 0) {
-            i = i + 1;
-            _swap(items, i, j);
-        }
-        j = j + 1;
-    }
-    _swap(items, i + 1, high);
-    return i + 1;
-}
-
-pub fn _quicksort_range(items: [any], low: int, high: int, descending: bool, cmp: fn(any, any): int) {
-    if (low < high) {
-        var p = _partition(items, low, high, descending, cmp);
-        _quicksort_range(items, low, p - 1, descending, cmp);
-        _quicksort_range(items, p + 1, high, descending, cmp);
-    }
-}
-
-pub fn quicksort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    if (len(items) > 1) {
-        _quicksort_range(items, 0, len(items) - 1, descending, cmp);
-    }
-}
-
-pub fn quicksort_descending(items: [any]) {
-    quicksort(items, true, nil);
-}
-
-pub fn _merge(items: [any], left: int, mid: int, right: int, descending: bool, cmp: fn(any, any): int) {
-    var temp: [any] = [];
-    var i = left;
-    var j = mid + 1;
-    while (i <= mid and j <= right) {
-        if (_compare(items[i], items[j], descending, cmp) <= 0) {
-            temp.append(items[i]);
-            i = i + 1;
-        } else {
-            temp.append(items[j]);
-            j = j + 1;
+pub fn quicksort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    val n = len(items);
+    if (n <= 1) { return; }
+    var stack_lo: [int] = [0];
+    var stack_hi: [int] = [n - 1];
+    while (len(stack_lo) > 0) {
+        val low = stack_lo.pop();
+        val high = stack_hi.pop();
+        if (low < high) {
+            val pivot = items[high];
+            var i = low - 1;
+            var j = low;
+            while (j < high) {
+                var c = 0;
+                if (cmp != nil) {
+                    c = cmp(items[j], pivot);
+                } else {
+                    if (items[j] < pivot) { c = -1; } elif (items[j] > pivot) { c = 1; }
+                }
+                if (descending) { c = 0 - c; }
+                if (c <= 0) {
+                    i = i + 1;
+                    val tmp = items[i];
+                    items[i] = items[j];
+                    items[j] = tmp;
+                }
+                j = j + 1;
+            }
+            val p = i + 1;
+            val tmp2 = items[p];
+            items[p] = items[high];
+            items[high] = tmp2;
+            if (p - 1 > low) { stack_lo.append(low); stack_hi.append(p - 1); }
+            if (p + 1 < high) { stack_lo.append(p + 1); stack_hi.append(high); }
         }
     }
-    while (i <= mid) {
-        temp.append(items[i]);
-        i = i + 1;
-    }
-    while (j <= right) {
-        temp.append(items[j]);
-        j = j + 1;
-    }
-    var k = 0;
-    while (k < len(temp)) {
-        items[left + k] = temp[k];
-        k = k + 1;
+}
+
+pub fn quicksort_descending(T: type, items: [T]) {
+    val n = len(items);
+    if (n <= 1) { return; }
+    var stack_lo: [int] = [0];
+    var stack_hi: [int] = [n - 1];
+    while (len(stack_lo) > 0) {
+        val low = stack_lo.pop();
+        val high = stack_hi.pop();
+        if (low < high) {
+            val pivot = items[high];
+            var i = low - 1;
+            var j = low;
+            while (j < high) {
+                if (items[j] >= pivot) {
+                    i = i + 1;
+                    val tmp = items[i];
+                    items[i] = items[j];
+                    items[j] = tmp;
+                }
+                j = j + 1;
+            }
+            val p = i + 1;
+            val tmp2 = items[p];
+            items[p] = items[high];
+            items[high] = tmp2;
+            if (p - 1 > low) { stack_lo.append(low); stack_hi.append(p - 1); }
+            if (p + 1 < high) { stack_lo.append(p + 1); stack_hi.append(high); }
+        }
     }
 }
 
-pub fn _mergesort_range(items: [any], left: int, right: int, descending: bool, cmp: fn(any, any): int) {
-    if (left < right) {
-        var mid = (left + right) / 2;
-        _mergesort_range(items, left, mid, descending, cmp);
-        _mergesort_range(items, mid + 1, right, descending, cmp);
-        _merge(items, left, mid, right, descending, cmp);
+pub fn mergesort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    val n = len(items);
+    if (n <= 1) { return; }
+    var width = 1;
+    while (width < n) {
+        var left = 0;
+        while (left < n) {
+            var mid = left + width - 1;
+            if (mid >= n - 1) { break; }
+            var right = left + 2 * width - 1;
+            if (right >= n) { right = n - 1; }
+            var temp: [T] = [];
+            var i = left;
+            var j = mid + 1;
+            while (i <= mid and j <= right) {
+                var c = 0;
+                if (cmp != nil) {
+                    c = cmp(items[i], items[j]);
+                } else {
+                    if (items[i] < items[j]) { c = -1; } elif (items[i] > items[j]) { c = 1; }
+                }
+                if (descending) { c = 0 - c; }
+                if (c <= 0) {
+                    temp.append(items[i]);
+                    i = i + 1;
+                } else {
+                    temp.append(items[j]);
+                    j = j + 1;
+                }
+            }
+            while (i <= mid) { temp.append(items[i]); i = i + 1; }
+            while (j <= right) { temp.append(items[j]); j = j + 1; }
+            var k = 0;
+            while (k < len(temp)) {
+                items[left + k] = temp[k];
+                k = k + 1;
+            }
+            left = left + 2 * width;
+        }
+        width = width * 2;
     }
 }
 
-pub fn mergesort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    if (len(items) > 1) {
-        _mergesort_range(items, 0, len(items) - 1, descending, cmp);
+pub fn heapsort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    val n = len(items);
+    if (n <= 1) { return; }
+    var start = n / 2 - 1;
+    while (start >= 0) {
+        var root = start;
+        while (2 * root + 1 < n) {
+            var child = 2 * root + 1;
+            var best = root;
+            var c1 = 0;
+            if (cmp != nil) { c1 = cmp(items[child], items[best]); }
+            else { if (items[child] < items[best]) { c1 = -1; } elif (items[child] > items[best]) { c1 = 1; } }
+            if (descending) { c1 = 0 - c1; }
+            if (c1 > 0) { best = child; }
+            if (child + 1 < n) {
+                var c2 = 0;
+                if (cmp != nil) { c2 = cmp(items[child + 1], items[best]); }
+                else { if (items[child + 1] < items[best]) { c2 = -1; } elif (items[child + 1] > items[best]) { c2 = 1; } }
+                if (descending) { c2 = 0 - c2; }
+                if (c2 > 0) { best = child + 1; }
+            }
+            if (best == root) { break; }
+            val tmp = items[root]; items[root] = items[best]; items[best] = tmp;
+            root = best;
+        }
+        start = start - 1;
     }
-}
-
-pub fn _heapify(items: [any], n: int, i: int, descending: bool, cmp: fn(any, any): int) {
-    var best = i;
-    var l = 2 * i + 1;
-    var r = 2 * i + 2;
-    if (l < n and _compare(items[l], items[best], descending, cmp) > 0) {
-        best = l;
-    }
-    if (r < n and _compare(items[r], items[best], descending, cmp) > 0) {
-        best = r;
-    }
-    if (best != i) {
-        _swap(items, i, best);
-        _heapify(items, n, best, descending, cmp);
-    }
-}
-
-pub fn heapsort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    var n = len(items);
-    if (n <= 1) return;
-    var i = n / 2 - 1;
-    while (i >= 0) {
-        _heapify(items, n, i, descending, cmp);
-        i = i - 1;
-    }
-    i = n - 1;
-    while (i > 0) {
-        _swap(items, 0, i);
-        _heapify(items, i, 0, descending, cmp);
-        i = i - 1;
-    }
-    if (not descending) {
-        return;
-    }
-    var a = 0;
-    var b = n - 1;
-    while (a < b) {
-        _swap(items, a, b);
-        a = a + 1;
-        b = b - 1;
+    var end = n - 1;
+    while (end > 0) {
+        val tmp0 = items[0]; items[0] = items[end]; items[end] = tmp0;
+        var root = 0;
+        while (2 * root + 1 < end) {
+            var child = 2 * root + 1;
+            var best = root;
+            var c1 = 0;
+            if (cmp != nil) { c1 = cmp(items[child], items[best]); }
+            else { if (items[child] < items[best]) { c1 = -1; } elif (items[child] > items[best]) { c1 = 1; } }
+            if (descending) { c1 = 0 - c1; }
+            if (c1 > 0) { best = child; }
+            if (child + 1 < end) {
+                var c2 = 0;
+                if (cmp != nil) { c2 = cmp(items[child + 1], items[best]); }
+                else { if (items[child + 1] < items[best]) { c2 = -1; } elif (items[child + 1] > items[best]) { c2 = 1; } }
+                if (descending) { c2 = 0 - c2; }
+                if (c2 > 0) { best = child + 1; }
+            }
+            if (best == root) { break; }
+            val tmp = items[root]; items[root] = items[best]; items[best] = tmp;
+            root = best;
+        }
+        end = end - 1;
     }
 }
 
 pub fn counting_sort(items: [int], descending: bool = false) {
     var n = len(items);
-    if (n <= 1) {
-        return;
-    }
+    if (n <= 1) { return; }
     var min_value = items[0];
     var max_value = items[0];
     var i = 1;
     while (i < n) {
-        if (items[i] < min_value) {
-            min_value = items[i];
-        }
-        if (items[i] > max_value) {
-            max_value = items[i];
-        }
+        if (items[i] < min_value) { min_value = items[i]; }
+        if (items[i] > max_value) { max_value = items[i]; }
         i = i + 1;
     }
     var counts: [int] = [];
     i = 0;
     while (i <= max_value - min_value) {
-        var zero: int = 0;
-        counts.append(zero);
+        counts.append(0);
         i = i + 1;
     }
     i = 0;
@@ -209,11 +227,7 @@ pub fn counting_sort(items: [int], descending: bool = false) {
     var c = 0;
     while (c < len(counts)) {
         while (counts[c] > 0) {
-            if (descending) {
-                items[out] = max_value - c;
-            } else {
-                items[out] = min_value + c;
-            }
+            if (descending) { items[out] = max_value - c; } else { items[out] = min_value + c; }
             out = out + 1;
             counts[c] = counts[c] - 1;
         }
@@ -225,21 +239,19 @@ pub fn radix_sort(items: [int], descending: bool = false) {
     counting_sort(items, descending);
 }
 
-pub fn timsort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    stable_sort(items, descending, cmp);
+pub fn timsort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    insertion_sort(T, items, descending, cmp);
 }
 
-pub fn stable_sort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    mergesort(items, descending, cmp);
+pub fn stable_sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    insertion_sort(T, items, descending, cmp);
 }
 
-pub fn partial_sort(items: [any], count: int, descending: bool = false, cmp: fn(any, any): int = nil) {
-    quicksort(items, descending, cmp);
-    if (count < 0) {
-        return;
-    }
+pub fn partial_sort(T: type, items: [T], count: int, descending: bool = false, cmp: fn(T, T): int = nil) {
+    insertion_sort(T, items, descending, cmp);
+    if (count < 0) { return; }
 }
 
-pub fn sort(items: [any], descending: bool = false, cmp: fn(any, any): int = nil) {
-    quicksort(items, descending, cmp);
+pub fn sort(T: type, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+    insertion_sort(T, items, descending, cmp);
 }

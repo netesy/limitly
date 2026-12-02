@@ -644,6 +644,7 @@ namespace AST {
     struct ImportFilter {
         ImportFilterType type;
         std::vector<std::string> identifiers;
+        std::map<std::string, std::string> renames;
     };
 
     // Import statement

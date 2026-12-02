@@ -1,0 +1,23 @@
+// std/gui/widgets/editor.lm
+// Shared rendering helpers for immediate-mode GUI text editor widgets.
+
+import std.gg as gg;
+import std.color as color;
+import std.gui.draw as draw;
+
+pub fn draw_input_text(bx: float, by: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, tc: color.Color, ltc: color.Color, display_text: str, label: str, font_scale: int): nil {
+    draw.draw_box(bx, by, w, h, rad, bg, border, 1.0);
+    val lh = draw.line_height(font_scale);
+    val tw = draw.text_width(display_text, font_scale);
+    val inner_w = w - 12.0;
+    var text_x = bx + 6.0;
+    if (tw > inner_w and inner_w > 0.0) {
+        text_x = text_x - (tw - inner_w);
+    }
+    gg.push_clip(bx + 4.0, by + 1.0, w - 8.0, h - 2.0);
+    gg.draw_text(display_text, text_x, by + (h - lh) / 2.0, tc.r, tc.g, tc.b, tc.a, font_scale);
+    gg.pop_clip();
+    if (label != "") {
+        gg.draw_text(label, bx + w + 8.0, by + (h - lh) / 2.0, ltc.r, ltc.g, ltc.b, ltc.a, font_scale);
+    }
+}

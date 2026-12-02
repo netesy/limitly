@@ -4,7 +4,7 @@ import std.geometry as geometry;
 import std.math as math;
 import std.parse as parse;
 import std.range as range;
-import std.search as search;
+import std.algorithm as search;
 import std.semver as semver;
 import std.string as string;
 

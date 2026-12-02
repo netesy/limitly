@@ -2245,8 +2245,27 @@ bool TypeChecker::resolve_or_deduce_generic_args(
         }
     }
 
+    bool first_is_type_arg = false;
+    if (!call_args.empty() && !type_params.empty() && call_args.size() >= params.size()) {
+        if (auto ann = expr_to_type_annotation(call_args[0])) {
+            bool is_var = false;
+            if (auto id = dynamic_cast<LM::Frontend::AST::VariableExpr*>(call_args[0].get())) {
+                if (lookup_variable(id->name) != nullptr) is_var = true;
+            }
+            if (!is_var) {
+                const std::string& tn = ann->typeName;
+                if (ann->isList || ann->isDict || ann->isTuple || ann->isFunction ||
+                    type_system.getType(tn) != nullptr ||
+                    type_system.getUserDefinedTypes().count(tn) ||
+                    frame_declarations.count(tn) || trait_declarations.count(tn)) {
+                    first_is_type_arg = true;
+                }
+            }
+        }
+    }
     const bool can_infer = !type_params.empty() &&
-        call_args.size() < params.size() &&
+        !first_is_type_arg &&
+        call_args.size() < params.size() + optional_count &&
         call_args.size() >= runtime_params.size() &&
         call_args.size() <= runtime_params.size() + optional_count;
 

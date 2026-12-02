@@ -1058,6 +1058,27 @@ uint64_t lymar_aot_value_equal(uint64_t left, uint64_t right) {
         return 0;
     }
 }
+uint64_t lymar_aot_str_eq_hdr(uint64_t val, uint64_t raw_hdr) {
+    try {
+    if (val == raw_hdr) return 1;
+    uint64_t len = read_word(raw_hdr, 8);
+    if ((val & TAG_MASK) == TAG_INT) {
+        return len == 1 && static_cast<uint8_t>(static_cast<int64_t>(val) >> 3) == *reinterpret_cast<const uint8_t*>(raw_hdr + 24);
+    }
+    if (!is_heap_word(val)) return 0;
+    RuntimeGuard runtime_guard;
+    auto found = heap().allocations.find(val);
+    if (found == heap().allocations.end() || found->second.raw_memory || found->second.size < 24) return 0;
+    if ((read_word(val) & 0xffffffff) != 11) return 0;
+    if (read_word(val, 8) != len) return 0;
+    return std::memcmp(reinterpret_cast<const void*>(val + 24),
+                       reinterpret_cast<const void*>(raw_hdr + 24), len) == 0 ? 1 : 0;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
 uint64_t lymar_aot_ref_create_checked(uint64_t pointer, uint64_t mode) {
     try {
     RuntimeGuard runtime_guard;
@@ -1988,6 +2009,28 @@ extern "C" uint64_t lymar_aot_input(uint64_t prompt) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
         return 0;
+    }
+}
+extern "C" uint64_t lymar_aot_list_pop(uint64_t list_val) {
+    try {
+        RuntimeGuard guard;
+        if (!list_val) return VAL_NIL;
+        uint64_t list_ptr = list_val & ~7ULL;
+        auto& h = heap();
+        auto found = h.allocations.find(list_ptr);
+        if (found == h.allocations.end() || found->second.size < 32) return VAL_NIL;
+        auto* words = reinterpret_cast<uint64_t*>(list_ptr);
+        if ((words[0] & 0xffffffff) != 1) return VAL_NIL;
+        uint64_t cur_len = words[2];
+        if (cur_len == 0 || !words[1]) return VAL_NIL;
+        auto* elems = reinterpret_cast<uint64_t*>(words[1]);
+        uint64_t popped = elems[cur_len - 1];
+        words[2] = cur_len - 1;
+        return popped;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return VAL_NIL;
     }
 }
 extern "C" uint64_t _builtin_list_reserve(uint64_t list_val, uint64_t new_cap) {

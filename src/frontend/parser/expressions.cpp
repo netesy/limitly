@@ -223,7 +223,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::comparison() {
         return rangeExpr;
     }
 
-    while (match({TokenType::GREATER, TokenType::GREATER_EQUAL, TokenType::LESS, TokenType::LESS_EQUAL, TokenType::AS})) {
+    while (match({TokenType::GREATER, TokenType::GREATER_EQUAL, TokenType::LESS, TokenType::LESS_EQUAL, TokenType::AS, TokenType::IN})) {
         auto op = previous();
 
         if (op.type == TokenType::AS) {

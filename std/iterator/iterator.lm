@@ -90,6 +90,14 @@ pub fn collect(it: Iterator): [any] {
     return res;
 }
 
+pub fn collect_as(T: type, it: Iterator): [T] {
+    var res: [T] = [];
+    while (it.has_next()) {
+        res.append(it.next() as T);
+    }
+    return res;
+}
+
 pub fn collect_dict(it: Iterator): {any: any} {
     var res: {any: any} = {};
     while (it.has_next()) {

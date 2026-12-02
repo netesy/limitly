@@ -548,9 +548,12 @@ std::string ModuleManager::canonical_symbol(const std::string& qualified_name) {
     if (dot == std::string::npos) return qualified_name;
     auto mod = get_module(qualified_name.substr(0, dot));
     if (!mod) return qualified_name;
-    auto it = mod->reexport_sources.find(qualified_name.substr(dot + 1));
+    std::string sym = qualified_name.substr(dot + 1);
+    auto it = mod->reexport_sources.find(sym);
     if (it == mod->reexport_sources.end()) return qualified_name;
-    return it->second + "." + it->first;
+    auto orig_it = mod->reexport_orig_names.find(sym);
+    std::string orig_name = (orig_it != mod->reexport_orig_names.end()) ? orig_it->second : sym;
+    return it->second + "." + orig_name;
 }
 
 std::shared_ptr<Module> ModuleManager::get_module_unlocked(const std::string& name) const {
@@ -870,10 +873,14 @@ void ModuleManager::expand_reexports(std::shared_ptr<Module> module) {
         if (!source || !source->ast) continue;
 
         for (const auto& id : imp->filter->identifiers) {
+            std::string export_name = id;
+            if (imp->filter->renames.count(id)) {
+                export_name = imp->filter->renames.at(id);
+            }
             // Only symbols the source module itself exposes can be re-exported, and a
             // local declaration always wins over a re-export of the same name.
             if (!source->public_symbols.count(id)) continue;
-            if (module->public_symbols.count(id)) continue;
+            if (module->public_symbols.count(export_name)) continue;
 
             std::shared_ptr<AST::Statement> found;
             for (const auto& s : source->ast->statements) {
@@ -885,10 +892,46 @@ void ModuleManager::expand_reexports(std::shared_ptr<Module> module) {
                 }
             }
             if (!found) continue;
+            if (export_name != id) {
+                if (auto f = std::dynamic_pointer_cast<AST::FunctionDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::FunctionDeclaration>(*f);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto v = std::dynamic_pointer_cast<AST::VarDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::VarDeclaration>(*v);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto fr = std::dynamic_pointer_cast<AST::FrameDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::FrameDeclaration>(*fr);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto t = std::dynamic_pointer_cast<AST::TraitDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::TraitDeclaration>(*t);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto e = std::dynamic_pointer_cast<AST::EnumDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::EnumDeclaration>(*e);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto td = std::dynamic_pointer_cast<AST::TypeDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::TypeDeclaration>(*td);
+                    copy->name = export_name;
+                    found = copy;
+                } else if (auto mx = std::dynamic_pointer_cast<AST::MixinDeclaration>(found)) {
+                    auto copy = std::make_shared<AST::MixinDeclaration>(*mx);
+                    copy->name = export_name;
+                    found = copy;
+                }
+            }
             module->reexports.push_back(found);
             auto chained = source->reexport_sources.find(id);
-            module->reexport_sources[id] = (chained != source->reexport_sources.end()) ? chained->second : imp->modulePath;
-            module->public_symbols.insert(id);
+            module->reexport_sources[export_name] = (chained != source->reexport_sources.end()) ? chained->second : imp->modulePath;
+            auto orig_chained = source->reexport_orig_names.find(id);
+            std::string orig_name = (orig_chained != source->reexport_orig_names.end()) ? orig_chained->second : id;
+            if (orig_name != export_name) {
+                module->reexport_orig_names[export_name] = orig_name;
+            }
+            module->public_symbols.insert(export_name);
         }
     }
 

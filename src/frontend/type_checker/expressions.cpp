@@ -924,6 +924,14 @@ TypePtr TypeChecker::check_binary_expr(std::shared_ptr<LM::Frontend::AST::Binary
                 }
             }
             return type_system.BOOL_TYPE;
+
+        case TokenType::IN:
+            if (right_base->tag == TypeTag::Dict || right_base->tag == TypeTag::List ||
+                right_base->tag == TypeTag::Any) {
+                return type_system.BOOL_TYPE;
+            }
+            add_error("'in' operator requires a dict or list on the right-hand side", expr->line);
+            return type_system.BOOL_TYPE;
             
         case TokenType::AND:
         case TokenType::OR:
@@ -2502,7 +2510,11 @@ TypePtr TypeChecker::check_member_expr(std::shared_ptr<LM::Frontend::AST::Member
             return wrap_result(type_system.createFunctionType({type_system.INT_TYPE}, type_system.NIL_TYPE));
         }
         if (object_type->tag == TypeTag::List && member_name == "pop") {
-            return wrap_result(type_system.createFunctionType({}, type_system.ANY_TYPE));
+            TypePtr elem_type = type_system.ANY_TYPE;
+            if (auto* lt = std::get_if<ListType>(&object_type->extra); lt && lt->elementType) {
+                elem_type = lt->elementType;
+            }
+            return wrap_result(type_system.createFunctionType({}, elem_type));
         }
         if ((object_type->tag == TypeTag::List || object_type->tag == TypeTag::Range || object_type->tag == TypeTag::Dict) &&
             (member_name == "iter" || member_name == "items")) {
@@ -2838,6 +2850,11 @@ TypePtr TypeChecker::check_member_expr(std::shared_ptr<LM::Frontend::AST::Member
             if (member_name == "append") {
                 if (auto* lt = std::get_if<ListType>(&object_type->extra)) {
                     return type_system.createFunctionType({lt->elementType}, type_system.NIL_TYPE);
+                }
+            }
+            if (member_name == "pop") {
+                if (auto* lt = std::get_if<ListType>(&object_type->extra)) {
+                    return type_system.createFunctionType({}, lt->elementType);
                 }
             }
             return type_system.FUNCTION_TYPE;

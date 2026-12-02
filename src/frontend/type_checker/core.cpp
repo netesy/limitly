@@ -436,6 +436,26 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
                         }
                     }
                 }
+                if (module) {
+                    for (const auto& [exp_name, orig_name] : module->reexport_orig_names) {
+                        const std::string facade_q = path + "." + exp_name;
+                        const std::string canon_q = manager.canonical_symbol(facade_q);
+                        if (this->function_signatures.count(canon_q)) {
+                            this->function_signatures[facade_q] = this->function_signatures[canon_q];
+                            this->function_signatures[facade_q].name = facade_q;
+                        }
+                        if (this->variable_types.count(canon_q)) {
+                            this->variable_types[facade_q] = this->variable_types[canon_q];
+                        }
+                        if (this->frame_declarations.count(canon_q)) {
+                            this->frame_declarations[facade_q] = this->frame_declarations[canon_q];
+                        }
+                        auto udt = this->type_system.getUserDefinedTypes();
+                        if (udt.count(canon_q)) {
+                            this->type_system.addUserDefinedType(facade_q, udt[canon_q]);
+                        }
+                    }
+                }
                 // Do not merge a dependency module's lexical import aliases into the
                 // importing/root checker. Aliases are scoped to the source file that
                 // declares the import; leaking them globally makes unrelated modules

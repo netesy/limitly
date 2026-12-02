@@ -267,6 +267,21 @@ void RegisterVM::execute_calls(const LIR::LIR_Inst* pc) {
                     }
                     if (pc->dst != UINT32_MAX && pc->dst < registers.size()) registers[pc->dst] = VAL_NIL;
                     handled = true;
+                } else if (fname == "_builtin_list_pop" && pc->call_args.size() >= 1) {
+                    RegisterValue list_val = registers[pc->call_args[0]];
+                    RegisterValue popped = VAL_NIL;
+                    if (IS_PTR(list_val)) {
+                        ObjHeader* h = (ObjHeader*)UNBOX_PTR(list_val);
+                        if (h && h->type_id == TYPE_LIST) {
+                            LmList* list = (LmList*)h;
+                            if (list->size > 0) {
+                                popped = list->data[list->size - 1];
+                                list->size -= 1;
+                            }
+                        }
+                    }
+                    if (pc->dst != UINT32_MAX && pc->dst < registers.size()) registers[pc->dst] = popped;
+                    handled = true;
                 } else if (fname == "_builtin_list_with_capacity" && pc->call_args.size() >= 1) {
                     RegisterValue cap_val = registers[pc->call_args[0]];
                     int64_t cap = IS_INT(cap_val) ? UNBOX_INT(cap_val) : as_i64(cap_val);

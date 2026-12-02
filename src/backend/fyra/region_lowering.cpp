@@ -100,6 +100,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_float_to_integer", 1, i64, ctx->getDoubleType());
     declare("lymar_aot_to_boolean", 1, i64);
     declare("lymar_aot_value_equal", 2, i64);
+    declare("lymar_aot_str_eq_hdr", 2, i64);
     declare("lymar_aot_numeric_compare", 2, i64);
     declare("lymar_aot_length", 1, i64);
     declare("lymar_aot_numeric_binary", 3, i64);
@@ -127,6 +128,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_global_edge", 2, void_type);
     declare("lymar_aot_list_append", 2, void_type);
     declare("lymar_aot_list_append_tagged", 2, void_type);
+    declare("lymar_aot_list_pop", 1, i64);
     {
         // Mixed signature (i64 list, f64 element): declare() only supports a
         // uniform argument type, so this one is spelled out.
