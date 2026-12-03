@@ -1,0 +1,11 @@
+// @error:syntax_error
+// Definition-time template validation: a staged trait body is captured as raw
+// tokens, so it must be re-parsed at definition time. A malformed method
+// signature inside an uninstantiated staged trait is a syntax error.
+staged trait BadTrait(T: type) {
+    fn req( : str
+}
+
+fn main() {
+    print("unreachable");
+}

@@ -23,7 +23,7 @@
 //   - commit(): submits draw calls to GPU and presents swapchain.
 //   - save_screenshot(path): saves current framebuffer to PNG.
 
-import std.ffi as ffi;
+import std.native.buffer as nbuf;
 import std.math as math;
 import std.os.identity as osid;
 import std.string.replace as replace;
@@ -91,13 +91,10 @@ var _inv_fh: float = 0.0;
 var _persist_pages: [int] = [];
 
 fn alloc_persist(bytes: int): int {
-    unsafe {
-        var p = ffi.alloc(bytes);
-        if (p == 0) { return 0; }
-        ffi.memset(p, 0, bytes);
-        _persist_pages.append(p);
-        return p;
-    }
+    var p = nbuf.alloc_zeroed(bytes);
+    if (p == 0) { return 0; }
+    _persist_pages.append(p);
+    return p;
 }
 
 // ── driver dispatch wrappers ─────────────────────────────────────────
@@ -210,69 +207,65 @@ fn drv_set_sampler(slot: int, smp: int): nil {
 }
 
 fn ensure_font_atlas(): int {
-    unsafe {
-        if (_atlas_rgba == 0) {
-            // Atlas: 2048x2048 packs 39 integer-px tiers (10..48).
-            // Glyph/metric buffers are sized for the tier count;
-            // size_idx*3456 stride is per-tier (96 records * 36 bytes).
-            var atlas_w = 2048;
-            var atlas_h = 2048;
-            _atlas_rgba = alloc_persist(atlas_w * atlas_h * 4);
-            _glyphs_buf = alloc_persist(39 * 96 * 36);
-            _metrics_buf = alloc_persist(39 * 3 * 4);
-            _sizes_buf = alloc_persist(39 * 4);
-            if (_atlas_rgba == 0 or _glyphs_buf == 0 or _metrics_buf == 0 or _sizes_buf == 0) {
-                return 0;
-            }
-
-            // One baked tier per integer pixel size 10..48 — near-free
-            // font sizing: any requested px snaps to the nearest 1px tier.
-            var ti = 0;
-            var tpx = 10;
-            while (tpx <= 48) {
-                ffi.store_f32(ffi.ptr_add(_sizes_buf, ti * 4), tpx as float);
-                ti = ti + 1;
-                tpx = tpx + 1;
-            }
-
-            // Native bake — same buffers/semantics as the former stb
-            // init_font_atlas_multi FFI call.
-            var baked = covatlas.bake("", atlas_w, atlas_h, _sizes_buf, 39,
-                                      _atlas_rgba, _glyphs_buf, _metrics_buf);
-            if (baked != 1) { return 0; }
+    if (_atlas_rgba == 0) {
+        // Atlas: 2048x2048 packs 39 integer-px tiers (10..48).
+        // Glyph/metric buffers are sized for the tier count;
+        // size_idx*3456 stride is per-tier (96 records * 36 bytes).
+        var atlas_w = 2048;
+        var atlas_h = 2048;
+        _atlas_rgba = alloc_persist(atlas_w * atlas_h * 4);
+        _glyphs_buf = alloc_persist(39 * 96 * 36);
+        _metrics_buf = alloc_persist(39 * 3 * 4);
+        _sizes_buf = alloc_persist(39 * 4);
+        if (_atlas_rgba == 0 or _glyphs_buf == 0 or _metrics_buf == 0 or _sizes_buf == 0) {
+            return 0;
         }
 
-        if (_atlas_tex == 0) {
-            _atlas_tex = drv_create_tex_rgba(2048, 2048, _atlas_rgba);
-            // 21 = linear filter (in both D3D11 and Vulkan)
-            // 3 = clamp to edge (in both D3D11 and Vulkan)
-            if (_atlas_smp == 0) { _atlas_smp = drv_create_sampler(21, 3, 3); }
-            if (_atlas_tex != 0 and _atlas_smp != 0) {
-                drv_set_texture(0, _atlas_tex);
-                drv_set_sampler(0, _atlas_smp);
-            }
+        // One baked tier per integer pixel size 10..48 — near-free
+        // font sizing: any requested px snaps to the nearest 1px tier.
+        var ti = 0;
+        var tpx = 10;
+        while (tpx <= 48) {
+            nbuf.write_f32(_sizes_buf, ti, tpx as float);
+            ti = ti + 1;
+            tpx = tpx + 1;
         }
-        if (_atlas_tex == 0 or _atlas_smp == 0) { return 0; }
-        return 1;
+
+        // Native bake — same buffers/semantics as the former stb
+        // init_font_atlas_multi FFI call.
+        var baked = covatlas.bake("", atlas_w, atlas_h, _sizes_buf, 39,
+                                  _atlas_rgba, _glyphs_buf, _metrics_buf);
+        if (baked != 1) { return 0; }
     }
+
+    if (_atlas_tex == 0) {
+        _atlas_tex = drv_create_tex_rgba(2048, 2048, _atlas_rgba);
+        // 21 = linear filter (in both D3D11 and Vulkan)
+        // 3 = clamp to edge (in both D3D11 and Vulkan)
+        if (_atlas_smp == 0) { _atlas_smp = drv_create_sampler(21, 3, 3); }
+        if (_atlas_tex != 0 and _atlas_smp != 0) {
+            drv_set_texture(0, _atlas_tex);
+            drv_set_sampler(0, _atlas_smp);
+        }
+    }
+    if (_atlas_tex == 0 or _atlas_smp == 0) { return 0; }
+    return 1;
 }
 
 fn ensure_white_tex(): int {
-    unsafe {
-        if (_white_tex == 0) {
-            var buf = alloc_persist(8 * 8 * 4);
-            if (buf == 0) { return 0; }
-            ffi.memset(buf, 255, 8 * 8 * 4);
-            _white_tex = drv_create_tex_rgba(8, 8, buf);
-            if (_atlas_smp == 0) { _atlas_smp = drv_create_sampler(21, 3, 3); }
-        }
-        if (_white_tex != 0 and _atlas_smp != 0) {
-            drv_set_texture(0, _white_tex);
-            drv_set_sampler(0, _atlas_smp);
-            return 1;
-        }
-        return 0;
+    if (_white_tex == 0) {
+        var buf = alloc_persist(8 * 8 * 4);
+        if (buf == 0) { return 0; }
+        nbuf.fill(buf, 255, 8 * 8 * 4);
+        _white_tex = drv_create_tex_rgba(8, 8, buf);
+        if (_atlas_smp == 0) { _atlas_smp = drv_create_sampler(21, 3, 3); }
     }
+    if (_white_tex != 0 and _atlas_smp != 0) {
+        drv_set_texture(0, _white_tex);
+        drv_set_sampler(0, _atlas_smp);
+        return 1;
+    }
+    return 0;
 }
 
 // ── shader sources ──────────────────────────────────────────────────
@@ -300,21 +293,18 @@ var _PS_HLSL: str = brace_src("Texture2D tex : register(t0); SamplerState smp : 
 // ── pipeline init ───────────────────────────────────────────────────
 
 fn spv_upload(words: [int]): int {
-    unsafe {
-        var n = len(words);
-        var p = alloc_persist(n * 4);
-        var i = 0;
-        while (i < n) {
-            ffi.store_u32(ffi.ptr_add(p, i * 4), words[i]);
-            i = i + 1;
-        }
-        return p;
+    var n = len(words);
+    var p = alloc_persist(n * 4);
+    var i = 0;
+    while (i < n) {
+        nbuf.write_u32(p, i, words[i]);
+        i = i + 1;
     }
+    return p;
 }
 
 fn pipeline_init(): int {
-    unsafe {
-        if (_pipe_ready != 0) { return 1; }
+    if (_pipe_ready != 0) { return 1; }
         var names: [str] = ["POSITION", "TEXCOORD", "COLOR", "NORMAL"];
         if (_is_vk != 0) {
             var vp = spv_upload(_VS_SPV);
@@ -393,7 +383,6 @@ fn pipeline_init(): int {
         _vdata = alloc_persist(_vdata_cap);
         _pipe_ready = 1;
         return 1;
-    }
 }
 
 // ── vertex emission ─────────────────────────────────────────────────
@@ -401,58 +390,47 @@ fn pipeline_init(): int {
 fn vtx(x: float, y: float, u: float, v: float,
        r: float, g: float, b: float, a: float,
        p0: float, p1: float, p2: float, p3: float): nil {
-    unsafe {
-        if (_vcount * 48 + 48 > _vdata_cap) { flush_verts(); }
-        // Callers emit top-left-origin pixel coordinates; the drivers expect
-        // clip-space position. D3D11 NDC has +y up (flip), Vulkan NDC has +y
-        // down like the framebuffer (no flip).
-        var inv_w = _inv_fw;
-        var inv_h = _inv_fh;
-        if (inv_w <= 0.0 and _w > 0) { inv_w = 2.0 / (_w as float); _inv_fw = inv_w; }
-        if (inv_h <= 0.0 and _h > 0) { inv_h = 2.0 / (_h as float); _inv_fh = inv_h; }
-        var nx = x * inv_w - 1.0;
-        var ny = 0.0;
-        if (_is_vk != 0) {
-            ny = y * inv_h - 1.0;
-        } else {
-            ny = 1.0 - y * inv_h;
-        }
-        var p = ffi.ptr_add(_vdata, _vcount * 48);
-        ffi.store_f32(p, nx);
-        ffi.store_f32(ffi.ptr_add(p, 4), ny);
-        ffi.store_f32(ffi.ptr_add(p, 8), u);
-        ffi.store_f32(ffi.ptr_add(p, 12), v);
-        ffi.store_f32(ffi.ptr_add(p, 16), r);
-        ffi.store_f32(ffi.ptr_add(p, 20), g);
-        ffi.store_f32(ffi.ptr_add(p, 24), b);
-        ffi.store_f32(ffi.ptr_add(p, 28), a);
-        ffi.store_f32(ffi.ptr_add(p, 32), p0);
-        ffi.store_f32(ffi.ptr_add(p, 36), p1);
-        ffi.store_f32(ffi.ptr_add(p, 40), p2);
-        ffi.store_f32(ffi.ptr_add(p, 44), p3);
-        _vcount = _vcount + 1;
+    if (_vcount * 48 + 48 > _vdata_cap) { flush_verts(); }
+    // Callers emit top-left-origin pixel coordinates; the drivers expect
+    // clip-space position. D3D11 NDC has +y up (flip), Vulkan NDC has +y
+    // down like the framebuffer (no flip).
+    var inv_w = _inv_fw;
+    var inv_h = _inv_fh;
+    if (inv_w <= 0.0 and _w > 0) { inv_w = 2.0 / (_w as float); _inv_fw = inv_w; }
+    if (inv_h <= 0.0 and _h > 0) { inv_h = 2.0 / (_h as float); _inv_fh = inv_h; }
+    var nx = x * inv_w - 1.0;
+    var ny = 0.0;
+    if (_is_vk != 0) {
+        ny = y * inv_h - 1.0;
+    } else {
+        ny = 1.0 - y * inv_h;
     }
+    // 48B vertex = vec2 pos + vec2 uv + vec4 color + vec4 params (12 f32).
+    var base = _vcount * 12;
+    nbuf.write_vec2(_vdata, base, nx, ny);
+    nbuf.write_vec2(_vdata, base + 2, u, v);
+    nbuf.write_vec4(_vdata, base + 4, r, g, b, a);
+    nbuf.write_vec4(_vdata, base + 8, p0, p1, p2, p3);
+    _vcount = _vcount + 1;
 }
 
 pub fn flush_verts(): int {
-    unsafe {
-        if (_vcount == 0) { return 1; }
-        if (pipeline_init() == 0) { _vcount = 0; return 0; }
-        var bytes = _vcount * 48;
-        if (bytes > _vb_cap) {
-            // grow: double until it fits
-            var ncap = _vb_cap * 2;
-            while (ncap < bytes) { ncap = ncap * 2; }
-            var nvb = drv_dyn_buf(ncap, 1, 48);
-            if (nvb == 0) { _vcount = 0; return 0; }
-            _vb = nvb; _vb_cap = ncap;
-            drv_set_vb(0, _vb, 48, 0);
-        }
-        if (drv_buf_update(_vb, _vdata, bytes) == 0) { _vcount = 0; return 0; }
-        drv_draw(_vcount, 0);
-        _vcount = 0;
-        return 1;
+    if (_vcount == 0) { return 1; }
+    if (pipeline_init() == 0) { _vcount = 0; return 0; }
+    var bytes = _vcount * 48;
+    if (bytes > _vb_cap) {
+        // grow: double until it fits
+        var ncap = _vb_cap * 2;
+        while (ncap < bytes) { ncap = ncap * 2; }
+        var nvb = drv_dyn_buf(ncap, 1, 48);
+        if (nvb == 0) { _vcount = 0; return 0; }
+        _vb = nvb; _vb_cap = ncap;
+        drv_set_vb(0, _vb, 48, 0);
     }
+    if (drv_buf_update(_vb, _vdata, bytes) == 0) { _vcount = 0; return 0; }
+    drv_draw(_vcount, 0);
+    _vcount = 0;
+    return 1;
 }
 
 // ── clip stack ──────────────────────────────────────────────────────
@@ -462,21 +440,17 @@ fn clip_rect_out(): nil {
         _cr_x0 = 0; _cr_y0 = 0; _cr_x1 = _w; _cr_y1 = _h;
         return;
     }
-    unsafe {
-        val base = (_clip_n - 4) * 8;
-        _cr_x0 = ffi.load_i64(ffi.ptr_add(_clip_buf, base));
-        _cr_y0 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 8));
-        _cr_x1 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 16));
-        _cr_y1 = ffi.load_i64(ffi.ptr_add(_clip_buf, base + 24));
-    }
+    val base = _clip_n - 4;
+    _cr_x0 = nbuf.read_i64(_clip_buf, base);
+    _cr_y0 = nbuf.read_i64(_clip_buf, base + 1);
+    _cr_x1 = nbuf.read_i64(_clip_buf, base + 2);
+    _cr_y1 = nbuf.read_i64(_clip_buf, base + 3);
 }
 
 fn clip_emit(): nil {
-    unsafe {
-        flush_verts();
-        clip_rect_out();
-        drv_scissor(_cr_x0, _cr_y0, _cr_x1 - _cr_x0, _cr_y1 - _cr_y0);
-    }
+    flush_verts();
+    clip_rect_out();
+    drv_scissor(_cr_x0, _cr_y0, _cr_x1 - _cr_x0, _cr_y1 - _cr_y0);
 }
 
 // ── public ops (called by std.gg routing) ───────────────────────────
@@ -486,8 +460,7 @@ pub fn set_prefer(p: str): nil { _prefer = p; }
 pub fn driver(): str { return _drv; }
 
 pub fn attach(hwnd: int, w: int, h: int): int {
-    unsafe {
-        if (_attached != 0) { return 1; }
+    if (_attached != 0) { return 1; }
         var env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
         var sync = 1;
         if (env_vsync == "0") { sync = 0; }
@@ -521,19 +494,16 @@ pub fn attach(hwnd: int, w: int, h: int): int {
         _drv = "";
         _is_vk = 0;
         return 0;
-    }
 }
 
 pub fn detach(): nil {
-    unsafe {
-        flush_verts();
-        if (_attached != 0) { drv_detach(); }
-        _attached = 0; _frame_open = 0; _pipe_ready = 0;
-        _vcount = 0; _clip_n = 0;
-        _vs = 0; _ps = 0; _il = 0; _blend = 0; _rast = 0; _depth = 0; _vb = 0;
-        _atlas_tex = 0; _atlas_smp = 0; _white_tex = 0;
-        _sdf_tex = 0; _sdf_tex_raw = 0; _sdf_smp = 0; _sdf_on = 0;
-    }
+    flush_verts();
+    if (_attached != 0) { drv_detach(); }
+    _attached = 0; _frame_open = 0; _pipe_ready = 0;
+    _vcount = 0; _clip_n = 0;
+    _vs = 0; _ps = 0; _il = 0; _blend = 0; _rast = 0; _depth = 0; _vb = 0;
+    _atlas_tex = 0; _atlas_smp = 0; _white_tex = 0;
+    _sdf_tex = 0; _sdf_tex_raw = 0; _sdf_smp = 0; _sdf_on = 0;
 }
 
 pub fn resize(w: int, h: int): int {
@@ -555,36 +525,32 @@ pub fn save_screenshot(path: str): bool {
 
 // begin_pass equivalent: opens the driver frame and clears.
 pub fn begin_pass(w: int, h: int, r: float, g: float, b: float, a: float): int {
-    unsafe {
-        if (_attached == 0) { return 0; }
-        if (_frame_open != 0) { return 1; }
-        if (drv_begin_frame() == 0) { return 0; }
-        _frame_open = 1;
-        _vcount = 0;
-        _clip_n = 0;
-        if (w > 0) { _inv_fw = 2.0 / (w as float); }
-        if (h > 0) { _inv_fh = 2.0 / (h as float); }
-        drv_clear(r, g, b, a);
-        if (pipeline_init() == 0) { return 0; }
-        drv_scissor(0, 0, w, h);
-        return 1;
-    }
+    if (_attached == 0) { return 0; }
+    if (_frame_open != 0) { return 1; }
+    if (drv_begin_frame() == 0) { return 0; }
+    _frame_open = 1;
+    _vcount = 0;
+    _clip_n = 0;
+    if (w > 0) { _inv_fw = 2.0 / (w as float); }
+    if (h > 0) { _inv_fh = 2.0 / (h as float); }
+    drv_clear(r, g, b, a);
+    if (pipeline_init() == 0) { return 0; }
+    drv_scissor(0, 0, w, h);
+    return 1;
 }
 
 // end_pass equivalent: draws are already recorded; just drop batch state.
 pub fn end_pass(): nil {
-    unsafe { flush_verts(); }
+    flush_verts();
 }
 
 // commit equivalent: flush remaining verts and present.
 pub fn commit(): int {
-    unsafe {
-        if (_frame_open == 0) { return 0; }
-        flush_verts();
-        var r = drv_end_frame();
-        _frame_open = 0;
-        return r;
-    }
+    if (_frame_open == 0) { return 0; }
+    flush_verts();
+    var r = drv_end_frame();
+    _frame_open = 0;
+    return r;
 }
 
 // ── geometric primitive emission (Analytical SDF with sub-pixel AA) ──
@@ -609,14 +575,12 @@ pub fn draw_rect_rounded(x: float, y: float, w: float, h: float, rad: float,
     var u1 = hw + 1.0;
     var v1 = hh + 1.0;
 
-    unsafe {
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0, hw, hh);
-        vtx(qx1, qy0, u1, v0, r, g, b, a, cr, 0.0, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0, hw, hh);
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0, hw, hh);
-        vtx(qx0, qy1, u0, v1, r, g, b, a, cr, 0.0, hw, hh);
-    }
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0, hw, hh);
+    vtx(qx1, qy0, u1, v0, r, g, b, a, cr, 0.0, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0, hw, hh);
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0, hw, hh);
+    vtx(qx0, qy1, u0, v1, r, g, b, a, cr, 0.0, hw, hh);
 }
 
 pub fn draw_rect(x: float, y: float, w: float, h: float,
@@ -625,33 +589,29 @@ pub fn draw_rect(x: float, y: float, w: float, h: float,
 }
 
 pub fn create_texture_rgba_ptr(w: int, h: int, ptr: int): int {
-    unsafe {
-        if (w <= 0 or h <= 0 or ptr == 0) { return 0; }
-        if (pipeline_init() == 0) { return 0; }
-        return drv_create_tex_rgba(w, h, ptr);
-    }
+    if (w <= 0 or h <= 0 or ptr == 0) { return 0; }
+    if (pipeline_init() == 0) { return 0; }
+    return drv_create_tex_rgba(w, h, ptr);
 }
 
 pub fn draw_texture_rect(tex_srv: int, x: float, y: float, w: float, h: float, a: float = 1.0): nil {
     if (tex_srv == 0 or w <= 0.0 or h <= 0.0 or a <= 0.001) { return; }
-    unsafe {
-        if (_pipe_ready == 0) {
-            if (pipeline_init() == 0) { return; }
-        }
-        flush_verts();
-        drv_set_texture(0, tex_srv);
-        var x1 = x + w;
-        var y1 = y + h;
-        vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        vtx(x1, y,  1.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        vtx(x,  y1, 0.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
-        flush_verts();
-        if (_atlas_tex != 0) { drv_set_texture(0, _atlas_tex); }
-        elif (_white_tex != 0) { drv_set_texture(0, _white_tex); }
+    if (_pipe_ready == 0) {
+        if (pipeline_init() == 0) { return; }
     }
+    flush_verts();
+    drv_set_texture(0, tex_srv);
+    var x1 = x + w;
+    var y1 = y + h;
+    vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    vtx(x1, y,  1.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    vtx(x,  y1, 0.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
+    flush_verts();
+    if (_atlas_tex != 0) { drv_set_texture(0, _atlas_tex); }
+    elif (_white_tex != 0) { drv_set_texture(0, _white_tex); }
 }
 
 pub fn draw_rect_border(x: float, y: float, w: float, h: float, rad: float, border_w: float,
@@ -678,14 +638,12 @@ pub fn draw_rect_border(x: float, y: float, w: float, h: float, rad: float, bord
     var u1 = hw + 1.0;
     var v1 = hh + 1.0;
 
-    unsafe {
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, bw, hw, hh);
-        vtx(qx1, qy0, u1, v0, r, g, b, a, cr, bw, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, bw, hw, hh);
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, bw, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, bw, hw, hh);
-        vtx(qx0, qy1, u0, v1, r, g, b, a, cr, bw, hw, hh);
-    }
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, bw, hw, hh);
+    vtx(qx1, qy0, u1, v0, r, g, b, a, cr, bw, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, bw, hw, hh);
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, bw, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, bw, hw, hh);
+    vtx(qx0, qy1, u0, v1, r, g, b, a, cr, bw, hw, hh);
 }
 
 pub fn draw_shadow(x: float, y: float, w: float, h: float,
@@ -713,27 +671,23 @@ pub fn draw_shadow(x: float, y: float, w: float, h: float,
     var u1 = hw + ext;
     var v1 = hh + ext;
 
-    unsafe {
-        // p1 = -bl encodes shadow mode (negative border_w)
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
-        vtx(qx1, qy0, u1, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
-        vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
-        vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
-        vtx(qx0, qy1, u0, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
-    }
+    // p1 = -bl encodes shadow mode (negative border_w)
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
+    vtx(qx1, qy0, u1, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
+    vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
+    vtx(qx1, qy1, u1, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
+    vtx(qx0, qy1, u0, v1, r, g, b, a, cr, 0.0 - bl, hw, hh);
 }
 
 pub fn draw_tri(x1: float, y1: float, x2: float, y2: float,
                 x3: float, y3: float,
                 r: float, g: float, b: float, a: float): nil {
-    unsafe {
-        // UV (0.002, 0.002) samples solid white pixel at (0, 0)
-        // p2 <= 0.0 signals text/textured mode (sample atlas)
-        vtx(x1, y1, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
-        vtx(x2, y2, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
-        vtx(x3, y3, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
-    }
+    // UV (0.002, 0.002) samples solid white pixel at (0, 0)
+    // p2 <= 0.0 signals text/textured mode (sample atlas)
+    vtx(x1, y1, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
+    vtx(x2, y2, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
+    vtx(x3, y3, 0.002, 0.002, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
 }
 
 // Pie slice: D3D11 emits a single quad evaluated by the analytic wedge SDF
@@ -767,48 +721,38 @@ pub fn draw_pie_slice(cx: float, cy: float, radius: float, a0: float, a1: float,
     var y0 = cy - radius - 1.0;
     var x1 = cx + radius + 1.0;
     var y1 = cy + radius + 1.0;
-    unsafe {
-        vtx(x0, y0, x0 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
-        vtx(x1, y0, x1 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
-        vtx(x1, y1, x1 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
-        vtx(x0, y0, x0 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
-        vtx(x1, y1, x1 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
-        vtx(x0, y1, x0 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
-    }
+    vtx(x0, y0, x0 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
+    vtx(x1, y0, x1 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
+    vtx(x1, y1, x1 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
+    vtx(x0, y0, x0 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
+    vtx(x1, y1, x1 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
+    vtx(x0, y1, x0 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
 }
 
 pub fn push_clip(x: float, y: float, w: float, h: float,
                  shape: int, radius: float): nil {
-    unsafe {
-        clip_rect_out();
-        var x0 = x as int; var y0 = y as int;
-        var x1 = (x + w) as int; var y1 = (y + h) as int;
-        if (x0 < _cr_x0) { x0 = _cr_x0; }
-        if (y0 < _cr_y0) { y0 = _cr_y0; }
-        if (x1 > _cr_x1) { x1 = _cr_x1; }
-        if (y1 > _cr_y1) { y1 = _cr_y1; }
-        if (x1 < x0) { x1 = x0; }
-        if (y1 < y0) { y1 = y0; }
-        if (_clip_buf == 0) {
-            _clip_buf = alloc_persist(_clip_cap * 8);
-        }
-        if (_clip_buf != 0 and _clip_n + 4 <= _clip_cap) {
-            val base = _clip_n * 8;
-            ffi.store_i64(ffi.ptr_add(_clip_buf, base), x0);
-            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 8), y0);
-            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 16), x1);
-            ffi.store_i64(ffi.ptr_add(_clip_buf, base + 24), y1);
-            _clip_n = _clip_n + 4;
-        }
-        clip_emit();
+    clip_rect_out();
+    var x0 = x as int; var y0 = y as int;
+    var x1 = (x + w) as int; var y1 = (y + h) as int;
+    if (x0 < _cr_x0) { x0 = _cr_x0; }
+    if (y0 < _cr_y0) { y0 = _cr_y0; }
+    if (x1 > _cr_x1) { x1 = _cr_x1; }
+    if (y1 > _cr_y1) { y1 = _cr_y1; }
+    if (x1 < x0) { x1 = x0; }
+    if (y1 < y0) { y1 = y0; }
+    if (_clip_buf == 0) {
+        _clip_buf = alloc_persist(_clip_cap * 8);
     }
+    if (_clip_buf != 0 and _clip_n + 4 <= _clip_cap) {
+        nbuf.write_i64x4(_clip_buf, _clip_n, x0, y0, x1, y1);
+        _clip_n = _clip_n + 4;
+    }
+    clip_emit();
 }
 
 pub fn pop_clip(): nil {
-    unsafe {
-        if (_clip_n >= 4) { _clip_n = _clip_n - 4; }
-        clip_emit();
-    }
+    if (_clip_n >= 4) { _clip_n = _clip_n - 4; }
+    clip_emit();
 }
 
 // Atlas tiers are integer px 10..48 (39 tiers, index = px - 10).
@@ -839,41 +783,40 @@ fn size_index_for_px(px: float): int {
 fn draw_text_at(text_str: str, x: float, y: float,
                 r: float, g: float, b: float, a: float,
                 size_idx: int): nil {
-    unsafe {
-        if (len(text_str) == 0 or a <= 0.001) { return; }
-        if (pipeline_init() == 0) { return; }
-        if (ensure_font_atlas() == 0) { return; }
+    if (len(text_str) == 0 or a <= 0.001) { return; }
+    if (pipeline_init() == 0) { return; }
+    if (ensure_font_atlas() == 0) { return; }
 
-        var gbuf = ffi.ptr_add(_glyphs_buf, size_idx * 3456); // 96 * 36 = 3456
-        var lh = ffi.load_f32(ffi.ptr_add(_metrics_buf, size_idx * 12 + 8));
+    // Glyph records: 9 f32 each (36B), 96 per tier; tier stride 3456B = 864 f32.
+    // Metrics: 3 f32 per tier (12B); line height at element offset 2 (+8B).
+    var lh = nbuf.read_f32(_metrics_buf, size_idx * 3 + 2);
 
-        var max_v = _vdata_cap / 48;
-        if (_vcount + len(text_str) * 6 > max_v) {
-            flush_verts();
-        }
+    var max_v = _vdata_cap / 48;
+    if (_vcount + len(text_str) * 6 > max_v) {
+        flush_verts();
+    }
 
-        var cur_x = x;
-        var cur_y = y;
-        var n = len(text_str);
-        var i = 0;
-        while (i < n) {
-            var ch = _builtin_string_byte_at(text_str, i);
-            if (ch == 10) {
-                cur_y = cur_y + lh;
-                cur_x = x;
-            } elif (ch >= 32 and ch < 128) {
-                var idx = ch - 32;
-                var goff = idx * 36;
-                var p = ffi.ptr_add(gbuf, goff);
-                var ox0 = ffi.load_f32(p);
-                var oy0 = ffi.load_f32(ffi.ptr_add(p, 4));
-                var ox1 = ffi.load_f32(ffi.ptr_add(p, 8));
-                var oy1 = ffi.load_f32(ffi.ptr_add(p, 12));
-                var gu0 = ffi.load_f32(ffi.ptr_add(p, 16));
-                var gv0 = ffi.load_f32(ffi.ptr_add(p, 20));
-                var gu1 = ffi.load_f32(ffi.ptr_add(p, 24));
-                var gv1 = ffi.load_f32(ffi.ptr_add(p, 28));
-                var xadv = ffi.load_f32(ffi.ptr_add(p, 32));
+    var cur_x = x;
+    var cur_y = y;
+    var n = len(text_str);
+    var i = 0;
+    while (i < n) {
+        var ch = _builtin_string_byte_at(text_str, i);
+        if (ch == 10) {
+            cur_y = cur_y + lh;
+            cur_x = x;
+        } elif (ch >= 32 and ch < 128) {
+            var idx = ch - 32;
+            var rec = size_idx * 864 + idx * 9;
+            var ox0 = nbuf.read_f32(_glyphs_buf, rec);
+            var oy0 = nbuf.read_f32(_glyphs_buf, rec + 1);
+            var ox1 = nbuf.read_f32(_glyphs_buf, rec + 2);
+            var oy1 = nbuf.read_f32(_glyphs_buf, rec + 3);
+            var gu0 = nbuf.read_f32(_glyphs_buf, rec + 4);
+            var gv0 = nbuf.read_f32(_glyphs_buf, rec + 5);
+            var gu1 = nbuf.read_f32(_glyphs_buf, rec + 6);
+            var gv1 = nbuf.read_f32(_glyphs_buf, rec + 7);
+            var xadv = nbuf.read_f32(_glyphs_buf, rec + 8);
 
                 // Snap glyph placement to whole physical pixels to eliminate bilinear blur
                 var sx = (cur_x + 0.5) as int as float;
@@ -890,10 +833,9 @@ fn draw_text_at(text_str: str, x: float, y: float,
                 vtx(gx1, gy1, gu1, gv1, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
                 vtx(gx0, gy1, gu0, gv1, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
 
-                cur_x = cur_x + xadv;
-            }
-            i = i + 1;
+            cur_x = cur_x + xadv;
         }
+        i = i + 1;
     }
 }
 
@@ -928,34 +870,32 @@ fn _sdf_emit(qx0: float, qy0: float, qx1: float, qy1: float,
 fn draw_text_sdf_px(text_str: str, x: float, y: float,
                     r: float, g: float, b: float, a: float,
                     px: float): nil {
-    unsafe {
-        if (len(text_str) == 0 or a <= 0.001) { return; }
-        if (pipeline_init() == 0 or _sdf_on == 0) { return; }
+    if (len(text_str) == 0 or a <= 0.001) { return; }
+    if (pipeline_init() == 0 or _sdf_on == 0) { return; }
 
-        _se_r = r; _se_g = g; _se_b = b; _se_a = a;
-        _se_srange = sdfatlas.sdf_range(px);
-        // Bulk path: layout + vertex writes happen inside sdf_atlas with no
-        // per-glyph VM dispatch. 6 verts per glyph worst case; flush first
-        // if the string can't fit in the remaining vertex buffer.
-        var vcap = _vdata_cap / 48;
-        var need = len(text_str) * 6;
-        if (_vcount + need > vcap) { flush_verts(); }
-        if (_vcount + need <= vcap) {
-            var dst = ffi.ptr_add(_vdata, _vcount * 48);
-            var vend = ffi.ptr_add(_vdata, _vdata_cap);
-            var nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
-                                              _w as float, _h as float, _is_vk,
-                                              r, g, b, a, _se_srange);
-            _vcount = _vcount + nv;
-        } else {
-            // Pathological string (> whole vertex buffer): per-glyph path
-            // flushes inside vtx() as needed.
-            sdfatlas.emit_text(text_str, x, y, px, _sdf_emit);
-        }
-        var was_dirty = sdfatlas.take_dirty();
-        if (was_dirty != 0) {
-            d3d.gfx_update_texture_rgba(_sdf_tex_raw, sdfatlas.ATLAS_W, sdfatlas.ATLAS_H, sdfatlas.atlas_ptr());
-        }
+    _se_r = r; _se_g = g; _se_b = b; _se_a = a;
+    _se_srange = sdfatlas.sdf_range(px);
+    // Bulk path: layout + vertex writes happen inside sdf_atlas with no
+    // per-glyph VM dispatch. 6 verts per glyph worst case; flush first
+    // if the string can't fit in the remaining vertex buffer.
+    var vcap = _vdata_cap / 48;
+    var need = len(text_str) * 6;
+    if (_vcount + need > vcap) { flush_verts(); }
+    if (_vcount + need <= vcap) {
+        var dst = nbuf.addr(_vdata, _vcount * 48);
+        var vend = nbuf.addr(_vdata, _vdata_cap);
+        var nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
+                                          _w as float, _h as float, _is_vk,
+                                          r, g, b, a, _se_srange);
+        _vcount = _vcount + nv;
+    } else {
+        // Pathological string (> whole vertex buffer): per-glyph path
+        // flushes inside vtx() as needed.
+        sdfatlas.emit_text(text_str, x, y, px, _sdf_emit);
+    }
+    var was_dirty = sdfatlas.take_dirty();
+    if (was_dirty != 0) {
+        d3d.gfx_update_texture_rgba(_sdf_tex_raw, sdfatlas.ATLAS_W, sdfatlas.ATLAS_H, sdfatlas.atlas_ptr());
     }
 }
 
@@ -972,13 +912,11 @@ pub fn draw_text_px(text_str: str, x: float, y: float,
 }
 
 fn measure_text_at(text_str: str, size_idx: int): float {
-    unsafe {
-        if (len(text_str) == 0) { return 0.0; }
-        if (ensure_font_atlas() == 0) {
-            return (len(text_str) * atlas_px(size_idx) * 0.6) as float;
-        }
-        return covatlas.measure_text_tier(text_str, size_idx);
+    if (len(text_str) == 0) { return 0.0; }
+    if (ensure_font_atlas() == 0) {
+        return (len(text_str) * atlas_px(size_idx) * 0.6) as float;
     }
+    return covatlas.measure_text_tier(text_str, size_idx);
 }
 
 pub fn measure_text(text_str: str, scale: int = 1): float {
@@ -1012,12 +950,10 @@ pub fn measure_texts_px(texts: [str], px: float): [float] {
 }
 
 fn line_height_at(size_idx: int): float {
-    unsafe {
-        if (ensure_font_atlas() == 0) {
-            return atlas_px(size_idx) * 1.25;
-        }
-        return ffi.load_f32(ffi.ptr_add(_metrics_buf, size_idx * 12 + 8));
+    if (ensure_font_atlas() == 0) {
+        return atlas_px(size_idx) * 1.25;
     }
+    return nbuf.read_f32(_metrics_buf, size_idx * 3 + 2);
 }
 
 pub fn get_line_height(scale: int = 1): float {

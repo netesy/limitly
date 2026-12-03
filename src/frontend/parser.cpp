@@ -297,6 +297,39 @@ void Parser::error(const std::string &message, bool suppressException) {
     // Do not throw for normal errors; let parser continue and synchronize.
 }
 
+thread_local int Parser::templateValidationDepth_ = 0;
+
+void Parser::validateTemplateSyntax(const std::vector<Token>& wrapperPrefix,
+                                    const std::vector<Token>& payload,
+                                    const std::vector<Token>& wrapperSuffix) {
+    // Only validate a cleanly-parsed definition: if the surrounding parse
+    // already failed, the template tokens are unreliable and diagnostics
+    // would be duplicates. Nested calls (the sub-parse re-encounters generic
+    // templates inside the payload) are skipped — the outermost sub-parse
+    // already covers the same tokens.
+    if (hadError() || payload.empty() || templateValidationDepth_ > 0) return;
+    ++templateValidationDepth_;
+    std::vector<Token> toks;
+    toks.reserve(wrapperPrefix.size() + payload.size() + wrapperSuffix.size() + 1);
+    toks.insert(toks.end(), wrapperPrefix.begin(), wrapperPrefix.end());
+    toks.insert(toks.end(), payload.begin(), payload.end());
+    toks.insert(toks.end(), wrapperSuffix.begin(), wrapperSuffix.end());
+    toks.push_back(Token(TokenType::EOF_TOKEN, "", payload.back().line));
+    try {
+        // The sub-scanner reuses this parser's source text and file path so
+        // diagnostics resolve the template's real file/line/column. Template
+        // parameter names survive as plain identifiers, which parse in every
+        // position a substituted type argument could occupy.
+        Scanner synth_scanner(toks, scanner.getSource(), scanner.getFilePath());
+        Parser synth_parser(synth_scanner, false);
+        synth_parser.parse();
+    } catch (...) {
+        // Syntax errors are already reported through Debugger by the sub-parser;
+        // a thrown abort (error cap, allocation) needs no further action here.
+    }
+    --templateValidationDepth_;
+}
+
 // String parsing helper - removes quotes and processes escape sequences
 std::string Parser::parseStringLiteral(const std::string& tokenLexeme) {
     if (tokenLexeme.length() < 2) {

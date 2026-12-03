@@ -14,7 +14,7 @@ import std.d3.uniforms as uni;
 import std.gg as gg;
 import std.image.png as png;
 import std.image.index as simg;
-import std.ffi as ffi;
+import std.native.buffer as nbuf;
 import std.math.arithmetic as arith;
 import std.math.matrix show Matrix;
 
@@ -453,14 +453,12 @@ fn _ensure_material_texture(material: mtrl.Material): nil {
     val w = img.width;
     val h = img.height;
     val px: [int] = [];
-    unsafe {
-        if (w > 0 and h > 0 and img.pixels != nil) {
-            val n = w * h * 4;
-            var i = 0;
-            while (i < n) {
-                px.append(ffi.load_u8(ffi.ptr_add(img.pixels, i)));
-                i = i + 1;
-            }
+    if (w > 0 and h > 0 and img.pixels != nil) {
+        val n = w * h * 4;
+        var i = 0;
+        while (i < n) {
+            px.append(nbuf.read_u8(img.pixels, i));
+            i = i + 1;
         }
     }
     img.release();

@@ -1,0 +1,108 @@
+// std/native/buffer.lm — Typed, element-indexed raw-buffer accessors.
+//
+// Thin wrappers over the std.ffi load/store/ptr intrinsics that give call
+// sites a typed view of a raw buffer WITHOUT manual byte-offset arithmetic:
+// every accessor takes an ELEMENT index, and the byte offset (`index * size`)
+// is computed here. All `unsafe` pointer operations are confined to this
+// module, so consumers (std.gg vertex buffers, std.d3 pixel loops, FFI
+// struct packing) stay in safe code.
+//
+// Zero-overhead contract: every function is a single intrinsic call on
+// scalar `int`/`float` values — no heap allocation, no `any` boxing, no
+// dynamic dispatch, no cursor state. Buffers are passed as `int` (the
+// pubptr-as-int convention used across std).
+//
+// Usage:
+//   var buf = nbuf.alloc_zeroed(4096);
+//   nbuf.write_f32(buf, 3, 1.5);        // f32 at element index 3 (byte 12)
+//   nbuf.write_vec4(buf, 4, r, g, b, a);
+//   var v = nbuf.read_u32(buf, 7);
+//   var p = nbuf.addr(buf, byte_offset); // raw byte pointer for bulk FFI
+
+import std.ffi as ffi;
+
+// ── allocation / bulk helpers ─────────────────────────────────────────
+
+// Allocate `size` zeroed bytes; returns 0 on failure.
+pub fn alloc_zeroed(size: int): int {
+    unsafe {
+        var p = ffi.alloc(size);
+        if (p == 0) { return 0; }
+        ffi.memset(p, 0, size);
+        return p;
+    }
+}
+
+// Fill `size` bytes at `b` with `value` (memset semantics).
+pub fn fill(b: int, value: int, size: int): nil {
+    unsafe { ffi.memset(b, value, size); }
+}
+
+// Raw byte pointer `b + byte_offset` for APIs that take a pointer directly
+// (bulk uploads, emit-into-buffer callbacks).
+pub fn addr(b: int, byte_offset: int): int {
+    unsafe { return ffi.ptr_add(b, byte_offset); }
+}
+
+// ── scalar typed access (element-indexed) ─────────────────────────────
+
+pub fn read_i8(b: int, i: int): int { unsafe { return ffi.load_i8(ffi.ptr_add(b, i)); } }
+pub fn read_u8(b: int, i: int): int { unsafe { return ffi.load_u8(ffi.ptr_add(b, i)); } }
+pub fn read_i16(b: int, i: int): int { unsafe { return ffi.load_i16(ffi.ptr_add(b, i * 2)); } }
+pub fn read_u16(b: int, i: int): int { unsafe { return ffi.load_u16(ffi.ptr_add(b, i * 2)); } }
+pub fn read_i32(b: int, i: int): int { unsafe { return ffi.load_i32(ffi.ptr_add(b, i * 4)); } }
+pub fn read_u32(b: int, i: int): int { unsafe { return ffi.load_u32(ffi.ptr_add(b, i * 4)); } }
+pub fn read_i64(b: int, i: int): int { unsafe { return ffi.load_i64(ffi.ptr_add(b, i * 8)); } }
+pub fn read_u64(b: int, i: int): int { unsafe { return ffi.load_u64(ffi.ptr_add(b, i * 8)); } }
+pub fn read_f32(b: int, i: int): float { unsafe { return ffi.load_f32(ffi.ptr_add(b, i * 4)); } }
+pub fn read_f64(b: int, i: int): float { unsafe { return ffi.load_f64(ffi.ptr_add(b, i * 8)); } }
+pub fn read_ptr(b: int, i: int): int { unsafe { return ffi.load_ptr(ffi.ptr_add(b, i * 8)); } }
+
+pub fn write_i8(b: int, i: int, v: int): nil { unsafe { ffi.store_i8(ffi.ptr_add(b, i), v); } }
+pub fn write_u8(b: int, i: int, v: int): nil { unsafe { ffi.store_u8(ffi.ptr_add(b, i), v); } }
+pub fn write_i16(b: int, i: int, v: int): nil { unsafe { ffi.store_i16(ffi.ptr_add(b, i * 2), v); } }
+pub fn write_u16(b: int, i: int, v: int): nil { unsafe { ffi.store_u16(ffi.ptr_add(b, i * 2), v); } }
+pub fn write_i32(b: int, i: int, v: int): nil { unsafe { ffi.store_i32(ffi.ptr_add(b, i * 4), v); } }
+pub fn write_u32(b: int, i: int, v: int): nil { unsafe { ffi.store_u32(ffi.ptr_add(b, i * 4), v); } }
+pub fn write_i64(b: int, i: int, v: int): nil { unsafe { ffi.store_i64(ffi.ptr_add(b, i * 8), v); } }
+pub fn write_u64(b: int, i: int, v: int): nil { unsafe { ffi.store_u64(ffi.ptr_add(b, i * 8), v); } }
+pub fn write_f32(b: int, i: int, v: float): nil { unsafe { ffi.store_f32(ffi.ptr_add(b, i * 4), v); } }
+pub fn write_f64(b: int, i: int, v: float): nil { unsafe { ffi.store_f64(ffi.ptr_add(b, i * 8), v); } }
+pub fn write_ptr(b: int, i: int, v: int): nil { unsafe { ffi.store_ptr(ffi.ptr_add(b, i * 8), v); } }
+
+// ── composite writers (stride-aligned struct/record packing) ──────────
+// Each writes consecutive elements starting at element index `i`.
+
+pub fn write_vec2(b: int, i: int, x: float, y: float): nil {
+    unsafe {
+        ffi.store_f32(ffi.ptr_add(b, i * 4), x);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 4), y);
+    }
+}
+
+pub fn write_vec3(b: int, i: int, x: float, y: float, z: float): nil {
+    unsafe {
+        ffi.store_f32(ffi.ptr_add(b, i * 4), x);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 4), y);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 8), z);
+    }
+}
+
+pub fn write_vec4(b: int, i: int, x: float, y: float, z: float, w: float): nil {
+    unsafe {
+        ffi.store_f32(ffi.ptr_add(b, i * 4), x);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 4), y);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 8), z);
+        ffi.store_f32(ffi.ptr_add(b, i * 4 + 12), w);
+    }
+}
+
+// 4 x i64 record (e.g. scissor/clip rectangles).
+pub fn write_i64x4(b: int, i: int, a: int, c: int, d: int, e: int): nil {
+    unsafe {
+        ffi.store_i64(ffi.ptr_add(b, i * 8), a);
+        ffi.store_i64(ffi.ptr_add(b, i * 8 + 8), c);
+        ffi.store_i64(ffi.ptr_add(b, i * 8 + 16), d);
+        ffi.store_i64(ffi.ptr_add(b, i * 8 + 24), e);
+    }
+}

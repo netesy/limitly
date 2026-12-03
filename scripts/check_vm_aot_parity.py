@@ -34,6 +34,7 @@ DEFAULT_TARGETS = [
     ("staged", "tests/staged/nested_self_call_test.lm"),
     ("equatable", "tests/stdlib/equatable_value_test.lm"),
     ("collections", "tests/collections_typed_iterator_parity_test.lm"),
+    ("ffi", "tests/ffi_typed_buffer_parity_test.lm"),
 ]
 
 

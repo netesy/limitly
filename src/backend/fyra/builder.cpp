@@ -7328,6 +7328,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // runtime extern provides, instead of paying RuntimeGuard +
                 // tag decode + memcpy + float box on every access. Narrower
                 // kinds and f32 keep the extern path (no fp narrowing opcode).
+                // f32 is handled below via Loads+Cast since the extern path
+                // returns a boxed word that corrupts across float-typed fn
+                // boundaries (the register is not marked tagged-word).
                 // Intrinsic MemoryLoad/Store leave type_a/type_b Void; the
                 // operand ABI type lives in register_types instead.
                 auto operand_type = [&](uint32_t r, LIR::Type declared) -> LIR::Type {
@@ -7342,7 +7345,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                      eff_a == LIR::Type::U32 || eff_a == LIR::Type::I16 ||
                      eff_a == LIR::Type::U16 || eff_a == LIR::Type::I8 ||
                      eff_a == LIR::Type::U8) && !lang_type_holds_tagged_word(inst.a);
-                if (raw_ptr_a && inst.imm != 8 && inst.imm != 10) {
+                if (raw_ptr_a && inst.imm != 10) {
                     auto* i64ty = context_->getIntegerType(64);
                     auto* i32ty = context_->getIntegerType(32);
                     ir::Value* addr = load_reg(inst.a, eff_a);
@@ -7354,7 +7357,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     ensure_join_slot(inst.dst, mid);
                     builder_->createBr(builder_->createCeq(addr, context_->getConstantInt(i64ty, 0)), b_nil, b_ok);
                     builder_->setInsertPoint(b_nil);
-                    if (inst.imm == 9) {
+                    if (inst.imm == 8 || inst.imm == 9) {
                         // Nil must match the slot representation store_reg
                         // fixes for this register: erased slots take the
                         // VAL_NIL word, scalar float slots take 0.0 (the
@@ -7377,6 +7380,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         case 4: v = builder_->createExtSW(builder_->createLoaduw(addr), i64ty); break;
                         case 5: v = builder_->createExtUW(builder_->createLoaduw(addr), i64ty); break;
                         case 6: case 7: v = builder_->createLoadl(addr); break;
+                        case 8: {
+                            // f32 load widened to the f64 domain value the
+                            // register slot expects (Lymar float == f64).
+                            store_reg(inst.dst, builder_->createCast(builder_->createLoads(addr), context_->getDoubleType()), LIR::Type::F64);
+                            v = nullptr;
+                            break;
+                        }
                         case 9: {
                             // store_reg applies the standard float discipline:
                             // raw double for scalar float slots, boxed tagged

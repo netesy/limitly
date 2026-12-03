@@ -1,0 +1,12 @@
+// @error:syntax_error
+// Definition-time template validation: a staged frame whose captured member
+// stream contains a syntax error must be rejected at definition time, even
+// though the template is never instantiated.
+staged frame Bad(T: type) {
+    pub value: T
+    pub init(v: T) { self.value = v; }
+}
+
+fn main() {
+    print("unreachable");
+}

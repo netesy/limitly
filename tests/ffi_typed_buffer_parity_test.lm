@@ -1,0 +1,75 @@
+// Parity test for std.native.buffer typed raw-buffer helpers.
+// Exercises every element-indexed accessor (scalar widths, sign handling,
+// composite vec/record writers, bulk helpers) under both VM and AOT.
+import std.native.buffer as nbuf;
+
+fn main(): int {
+    var b = nbuf.alloc_zeroed(1024);
+    if (b == 0) { print("alloc fail"); return 1; }
+
+    // 8/16/32/64-bit integer access, element-indexed.
+    nbuf.write_i8(b, 0, -5);
+    nbuf.write_u8(b, 1, 250);
+    nbuf.write_i16(b, 1, -1234);   // element 1 -> bytes 2..3
+    nbuf.write_u16(b, 2, 60000);
+    nbuf.write_i32(b, 3, -70000);
+    nbuf.write_u32(b, 4, 4000000000);
+    nbuf.write_i64(b, 5, -5000000000);
+    nbuf.write_u64(b, 6, 1234567890123456789);
+    nbuf.write_ptr(b, 7, 0x1234);
+
+    assert(nbuf.read_i8(b, 0) == -5);
+    assert(nbuf.read_u8(b, 1) == 250);
+    assert(nbuf.read_i16(b, 1) == -1234);
+    assert(nbuf.read_u16(b, 2) == 60000);
+    assert(nbuf.read_i32(b, 3) == -70000);
+    assert(nbuf.read_u32(b, 4) == 4000000000);
+    assert(nbuf.read_i64(b, 5) == -5000000000);
+    assert(nbuf.read_u64(b, 6) == 1234567890123456789);
+    assert(nbuf.read_ptr(b, 7) == 0x1234);
+
+    // f32/f64 access — catches the AOT f32 load/store tagging bug class.
+    nbuf.write_f32(b, 16, 1.5);
+    nbuf.write_f32(b, 17, -0.25);
+    nbuf.write_f64(b, 20, 3.14159);
+    assert(nbuf.read_f32(b, 16) == 1.5);
+    assert(nbuf.read_f32(b, 17) == -0.25);
+    assert(nbuf.read_f64(b, 20) > 3.1415 and nbuf.read_f64(b, 20) < 3.142);
+
+    // Composite writers pack consecutive elements at the given stride.
+    nbuf.write_vec2(b, 32, 1.0, 2.0);
+    nbuf.write_vec3(b, 40, 3.0, 4.0, 5.0);
+    nbuf.write_vec4(b, 48, 6.0, 7.0, 8.0, 9.0);
+    assert(nbuf.read_f32(b, 32) == 1.0);
+    assert(nbuf.read_f32(b, 33) == 2.0);
+    assert(nbuf.read_f32(b, 40) == 3.0);
+    assert(nbuf.read_f32(b, 41) == 4.0);
+    assert(nbuf.read_f32(b, 42) == 5.0);
+    assert(nbuf.read_f32(b, 48) == 6.0);
+    assert(nbuf.read_f32(b, 49) == 7.0);
+    assert(nbuf.read_f32(b, 50) == 8.0);
+    assert(nbuf.read_f32(b, 51) == 9.0);
+
+    // 4 x i64 record (scissor/clip-rect layout used by std.gg).
+    nbuf.write_i64x4(b, 60, 10, 20, 30, 40);
+    assert(nbuf.read_i64(b, 60) == 10);
+    assert(nbuf.read_i64(b, 61) == 20);
+    assert(nbuf.read_i64(b, 62) == 30);
+    assert(nbuf.read_i64(b, 63) == 40);
+
+    // fill zeroes/overwrites a byte range; addr hands out a raw byte ptr.
+    nbuf.fill(b + 200, 0xAB, 16);
+    assert(nbuf.read_u8(b, 200) == 0xAB);
+    assert(nbuf.read_u8(b, 215) == 0xAB);
+
+    // Overlapping typed views of the same bytes stay consistent.
+    // (Element indices are per-width: u32 element 100 == byte offset 400.)
+    nbuf.write_u32(b, 100, 0xCAFEBABE);
+    assert(nbuf.read_u32(b, 100) == 0xCAFEBABE);
+    assert(nbuf.read_u8(b, 400) == 0xBE);
+    assert(nbuf.read_u8(b, 403) == 0xCA);
+    assert(nbuf.read_u16(b, 200) == 0xBABE);
+
+    print("ffi_typed_buffer_parity ok");
+    return 0;
+}

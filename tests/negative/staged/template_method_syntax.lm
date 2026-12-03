@@ -1,0 +1,12 @@
+// @error:syntax_error
+// Definition-time template validation: a generic method inside a staged frame
+// captures its signature+body as template tokens. A syntax error in that body
+// must be rejected at definition time even with zero instantiations.
+staged frame Wrap(T: type) {
+    pub value: T;
+    pub fn m(U: type, x: U): U { if (x > 0 { return x; } return x; }
+}
+
+fn main() {
+    print("unreachable");
+}

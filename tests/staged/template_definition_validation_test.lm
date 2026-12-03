@@ -1,0 +1,52 @@
+// =============================================================================
+// Definition-time template syntax validation: valid generic functions, staged
+// frames (including generic methods), and staged traits that are NEVER
+// instantiated must still parse cleanly. The definition-time re-parse of
+// captured template tokens must not produce false positives.
+// =============================================================================
+
+// Uninstantiated generic function.
+fn unused_generic(T: type, a: T, b: T): T {
+    if (a == b) {
+        return a;
+    }
+    return b;
+}
+
+// Uninstantiated staged frame with fields, init, plain and generic methods.
+staged frame UnusedBox(T: type) {
+    pub var value: T;
+    pub var count: int;
+
+    pub init(v: T) {
+        self.value = v;
+        self.count = 0;
+    }
+
+    pub fn bump(): int {
+        self.count = self.count + 1;
+        return self.count;
+    }
+
+    pub fn wrap(U: type, x: U): (T, U) {
+        return (self.value, x);
+    }
+}
+
+// Uninstantiated staged trait with requirements and a default body.
+staged trait UnusedShape(T: type) {
+    fn area(): int;
+    fn name(): str { return "shape"; }
+}
+
+// A second uninstantiated generic function using tuple/list/optional types.
+fn unused_generic2(T: type, items: [T]): T? {
+    if (len(items) == 0) {
+        return nil;
+    }
+    return items[0];
+}
+
+fn main() {
+    print("ok");
+}

@@ -248,12 +248,16 @@ public:
     explicit Scanner(const std::string& source, const std::string& filePath = "") 
         : source(normalizeLineEndings(source)), filePath(filePath), start(0), current(0), line(1) {}
     
-    // Constructor that takes pre-scanned tokens (for use in string interpolation)
-    explicit Scanner(const std::vector<Token>& preScannedTokens) 
-        : source(""),  // Empty source since we're using pre-scanned tokens
-          filePath(""),
-          start(0), 
-          current(0), 
+    // Constructor that takes pre-scanned tokens (for use in string interpolation
+    // and template re-parsing). Optional source/filePath let diagnostics on the
+    // token stream resolve real file/line/column context: token `start` offsets
+    // and `line` fields index into the original normalized source.
+    explicit Scanner(const std::vector<Token>& preScannedTokens,
+                     const std::string& src = "", const std::string& path = "")
+        : source(src),
+          filePath(path),
+          start(0),
+          current(0),
           line(1) {
         tokens = preScannedTokens;  // Assign tokens after initialization
     }

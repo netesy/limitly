@@ -775,6 +775,13 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
                     continue;
                 func->templateTokens.push_back(t);
             }
+            // Definition-time syntax validation: re-parse the captured
+            // signature+body as a plain function so errors surface even when
+            // the template is never instantiated.
+            validateTemplateSyntax(
+                {Token(TokenType::FN, "fn", func->line),
+                 Token(TokenType::IDENTIFIER, "__lymar_tpl_fn", func->line)},
+                func->templateTokens, {});
         }
     }
 
@@ -1019,6 +1026,15 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                             continue;
                         frameMethod->templateTokens.push_back(t);
                     }
+                    // Definition-time syntax validation for generic methods.
+                    validateTemplateSyntax(
+                        {Token(TokenType::FRAME, "frame", frameDecl->line),
+                         Token(TokenType::IDENTIFIER, "__lymar_tpl_frame", frameDecl->line),
+                         Token(TokenType::LEFT_BRACE, "{", frameDecl->line),
+                         Token(TokenType::FN, "fn", frameMethod->line),
+                         Token(TokenType::IDENTIFIER, "__lymar_tpl_method", frameMethod->line)},
+                        frameMethod->templateTokens,
+                        {Token(TokenType::RIGHT_BRACE, "}", frameDecl->line)});
                 }
             }
             if (frameMethod->name == "init") { frameMethod->isInit = true; frameDecl->init = frameMethod; }
@@ -1100,6 +1116,15 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                 continue;
             frameDecl->templateBodyTokens.push_back(t);
         }
+        // Definition-time syntax validation: re-parse the captured member
+        // stream as a plain frame body so template syntax errors surface even
+        // when the staged frame is never instantiated.
+        validateTemplateSyntax(
+            {Token(TokenType::FRAME, "frame", frameDecl->line),
+             Token(TokenType::IDENTIFIER, "__lymar_tpl_frame", frameDecl->line),
+             Token(TokenType::LEFT_BRACE, "{", frameDecl->line)},
+            frameDecl->templateBodyTokens,
+            {Token(TokenType::RIGHT_BRACE, "}", frameDecl->line)});
     }
     popBlockContext();
     if (cstMode && !cstContextStack.empty()) popCSTContext();
@@ -1492,6 +1517,15 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::traitDeclaration(bool is_s
                 traitDecl->templateBodyTokens.push_back(tok);
             }
         }
+        // Definition-time syntax validation: the staged trait body was
+        // captured as raw tokens, so re-parse it as a plain trait body to
+        // reject syntax errors even when the template is never instantiated.
+        validateTemplateSyntax(
+            {Token(TokenType::TRAIT, "trait", traitDecl->line),
+             Token(TokenType::IDENTIFIER, "__lymar_tpl_trait", traitDecl->line),
+             Token(TokenType::LEFT_BRACE, "{", traitDecl->line)},
+            traitDecl->templateBodyTokens,
+            {Token(TokenType::RIGHT_BRACE, "}", traitDecl->line)});
         return traitDecl;
     }
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {

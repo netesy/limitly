@@ -127,6 +127,22 @@ public:
     // Block context tracking methods
     void pushBlockContext(const std::string& blockType, const Token& startToken);
     void popBlockContext();
+    // Definition-time syntax validation for captured template token streams:
+    // re-parses `payload` inside a synthetic wrapper declaration so syntax
+    // errors inside never-instantiated generic functions, staged frames, and
+    // staged traits/traits-methods are rejected when the template is defined.
+    // The sub-scanner shares this parser's source text and file path, so
+    // diagnostics point at the template's real file/line and dedup against
+    // the instantiation-time re-parse of the same tokens.
+    void validateTemplateSyntax(const std::vector<Token>& wrapperPrefix,
+                                const std::vector<Token>& payload,
+                                const std::vector<Token>& wrapperSuffix);
+    // Re-entrancy guard: the validation sub-parse re-parses payload tokens that
+    // may themselves contain generic templates, which would recurse forever.
+    // Shared across Parser instances because each sub-parse constructs a new
+    // Parser; a depth counter stops nested validation (the outermost sub-parse
+    // already validates the same token stream).
+    static thread_local int templateValidationDepth_;
     std::optional<LM::Error::BlockContext> getCurrentBlockContext() const;
     std::string generateCausedByMessage(const LM::Error::BlockContext& context) const;
     std::shared_ptr<LM::Frontend::AST::Statement> parseStatementWithContext(const std::string& blockType, const Token& contextToken);

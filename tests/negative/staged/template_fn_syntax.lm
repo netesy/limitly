@@ -1,0 +1,12 @@
+// @error:syntax_error
+// Definition-time template validation: a generic function whose body contains a
+// syntax error must be rejected when the file is parsed, even though nothing
+// ever instantiates the template.
+fn broken(T: type, a: T): T {
+    if (a > 0 { return a; }
+    return a;
+}
+
+fn main() {
+    print("unreachable");
+}
