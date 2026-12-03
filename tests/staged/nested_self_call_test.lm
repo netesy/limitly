@@ -1,0 +1,50 @@
+// Regression: arguments of a `self.f(...)` call must be evaluated exactly once.
+// Previously, calling a fn-typed *field* through `self.f(arg)` re-emitted `arg`,
+// so side-effecting arguments (method calls mutating state) ran twice.
+
+import std.iterator as iter;
+
+frame Counter {
+    pub n: int;
+    pub init() { self.n = 0; }
+    pub fn bump(): int { self.n = self.n + 1; return self.n; }
+}
+
+fn twice(x: int): int { return x * 2; }
+
+frame Holder {
+    pub f: fn(int): int;
+    pub ctr: Counter;
+    pub init() {
+        self.f = twice;
+        self.ctr = Counter();
+    }
+    // fn-field call whose argument is a nested self member call.
+    pub fn call_field(): int {
+        return self.f(self.ctr.bump());
+    }
+    // Plain method call whose argument is a nested self member call.
+    pub fn call_method(): int {
+        return self.combine(self.ctr.bump());
+    }
+    pub fn combine(x: int): int { return x + 100; }
+}
+
+fn main(): int {
+    var h = Holder();
+    // bump() must run exactly once per call: (1)*2 = 2, then (2)+100 = 102.
+    assert(h.call_field() == 2);
+    assert(h.ctr.n == 1);
+    assert(h.call_method() == 102);
+    assert(h.ctr.n == 2);
+
+    // Same invariant inside a staged frame with trait-typed fields.
+    val src = iter.iter_from(int, [1, 2, 3]);
+    val fm = iter.flat_map(int, int, src, fn(x: int): [int] { return [x, x * 10]; });
+    val out = iter.collect(int, fm);
+    assert(len(out) == 6);
+    assert(out[0] == 1 and out[1] == 10 and out[4] == 3 and out[5] == 30);
+
+    print("nested_self_call_ok");
+    return 0;
+}

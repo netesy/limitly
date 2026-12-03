@@ -443,8 +443,12 @@ TypePtr TypeChecker::check_frame_declaration_with_name(const std::string& name, 
     if (!frame) return nullptr;
 
     // Canonical module-qualified identity: types built from this frame must not
-    // collide with same-named frames declared in other modules.
-    const std::string canon = qualify_declared_name(name);
+    // collide with same-named frames declared in other modules. Synthesized
+    // staged instantiations already carry a globally unique mangled name
+    // (e.g. `VectorIterator_i64`); prefixing it with whichever module happens
+    // to trigger the instantiation would give the same frame different
+    // identities (and different LIR symbol names) per context.
+    const std::string canon = frame->isGenerated ? frame->name : qualify_declared_name(name);
 
     if (frame->isStaged) {
         // Template declaration: registered, never body-checked as written (the member
@@ -643,7 +647,13 @@ TypePtr TypeChecker::check_frame_declaration_with_name(const std::string& name, 
                 auto pos = n.rfind('.');
                 return pos == std::string::npos ? std::string() : n.substr(0, pos);
             };
-            if (!trait_info.name.empty() && !prefix_of(trait_info.name).empty() &&
+            if (trait_info.declaration && trait_info.declaration->isGenerated) {
+                // Synthesized staged traits (e.g. Iterator_i64) are not
+                // declared in any module AST and their trait_info.name may
+                // already carry a context-dependent module prefix; the
+                // mangled name is the single global identity.
+                canon_trait = trait_info.declaration->name;
+            } else if (!trait_info.name.empty() && !prefix_of(trait_info.name).empty() &&
                 tmm.get_module(prefix_of(trait_info.name))) {
                 canon_trait = trait_info.name;
             } else if (trait_info.declaration) {
@@ -657,7 +667,12 @@ TypePtr TypeChecker::check_frame_declaration_with_name(const std::string& name, 
                     }
                 }
                 if (canon_trait.empty()) {
-                    canon_trait = qualify_declared_name(trait_info.declaration->name);
+                    // Synthesized staged traits (e.g. Iterator_i64) are not
+                    // declared in any module AST; their mangled name is already
+                    // the global identity and must not pick up a module prefix.
+                    canon_trait = trait_info.declaration->isGenerated
+                        ? trait_info.declaration->name
+                        : qualify_declared_name(trait_info.declaration->name);
                 }
             } else {
                 canon_trait = trait_info.name;

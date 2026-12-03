@@ -1,26 +1,26 @@
 // Standard Library HashMap Collection
 // This implementation uses the native dict type for efficiency.
 
-frame NativeHashMap {
-    pub data: {any: any};
+staged frame NativeHashMap(K: type, V: type) {
+    pub data: {K: V};
 
     pub init() {
-        self.data = {} as {any: any};
+        self.data = {} as {K: V};
     }
 
-    pub fn put(key: any, value: any) {
+    pub fn put(key: K, value: V) {
         self.data[key] = value;
     }
 
-    pub fn get(key: any): any {
+    pub fn get(key: K): V | nil {
         return self.data[key];
     }
 
-    pub fn has(key: any): bool {
+    pub fn has(key: K): bool {
         return self.data[key] != nil;
     }
 
-    pub fn remove(key: any) {
+    pub fn remove(key: K) {
         self.data[key] = nil;
     }
 
@@ -36,28 +36,31 @@ frame NativeHashMap {
         return len(self.data);
     }
 
-    pub fn keys(): [any] {
-        var res = [];
+    pub fn keys(): [K] {
+        var res: [K] = [];
+        iter (k, _v in self.data) {
+            res.append(k);
+        }
         return res;
     }
 }
 
-frame NativeHashSet {
-    pub data: {any: any};
+staged frame NativeHashSet(T: type) {
+    pub data: {T: bool};
 
     pub init() {
-        self.data = {} as {any: any};
+        self.data = {} as {T: bool};
     }
 
-    pub fn add(item: any) {
+    pub fn add(item: T) {
         self.data[item] = true;
     }
 
-    pub fn contains(item: any): bool {
+    pub fn contains(item: T): bool {
         return self.data[item] != nil;
     }
 
-    pub fn remove(item: any) {
+    pub fn remove(item: T) {
         self.data[item] = nil;
     }
 

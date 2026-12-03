@@ -1,5 +1,5 @@
 import std.collections.hashmap as maps;
-var map = maps.HashMap(1);
+var map: maps.HashMap(any) = maps.HashMap(1);
 assert(not map.contains_key("missing"));
 map.put("a", nil);
 assert(map.contains_key("a"), "Stored nil must remain a present key");

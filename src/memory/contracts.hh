@@ -17,10 +17,15 @@ class LifetimeRegistry {
         uintptr_t address;
         uint64_t generation, region, previous = 0, next = 0;
         bool writable;
+        // Monotonic borrow-creation order shared with AOT allocation marks so
+        // a scratch-region rewind can retire exactly the borrows created
+        // inside one loop iteration.
+        uint64_t seq = 0;
     };
     std::unordered_map<uintptr_t, Allocation> allocations_;
     std::unordered_map<uint64_t, Reference> references_;
     std::unordered_map<uint64_t, uint64_t> region_heads_;
+    uint64_t order_ = 0;
     static uint64_t fresh() {
         // Shared identities also reject tokens supplied to another VM/thread.
         // Saturating CAS refuses exhaustion without ever wrapping the counter.
@@ -38,6 +43,10 @@ public:
     // The owning VM supplies synchronization. This query selects the registry;
     // resolve still checks generation and permission and must not be bypassed.
     bool has_reference(uint64_t token) const { return references_.count(token) != 0; }
+    // Shared frontier for allocation and borrow creation order. AOT scratch
+    // regions mark this value and rewind everything created after it.
+    uint64_t tick() { return ++order_; }
+    uint64_t order() const { return order_; }
     void adopt(uintptr_t address) {
         if (!address || allocations_.count(address)) return;
         allocations_.emplace(address, Allocation{fresh()});
@@ -52,7 +61,7 @@ public:
             throw std::runtime_error("Conflicting memory borrow");
         auto token = fresh();
         auto [head, inserted] = region_heads_.try_emplace(region, 0);
-        try { references_.emplace(token, Reference{address, allocation.generation, region, 0, head->second, writable}); }
+        try { references_.emplace(token, Reference{address, allocation.generation, region, 0, head->second, writable, ++order_}); }
         catch (...) { if (inserted) region_heads_.erase(head); throw; }
         if (head->second) references_.at(head->second).previous = token;
         head->second = token;
@@ -90,6 +99,21 @@ public:
             if (head == region_heads_.end()) return;
             end_borrow(head->second);
         }
+    }
+    // Ends only the borrows scoped to `region` created after `seq`. Region
+    // lists are prepended newest-first and seq is monotonic, so post-mark
+    // borrows always form a prefix of the list.
+    std::vector<uint64_t> end_region_since(uint64_t region, uint64_t seq) {
+        std::vector<uint64_t> ended;
+        for (;;) {
+            auto head = region_heads_.find(region);
+            if (head == region_heads_.end()) break;
+            auto ref = references_.find(head->second);
+            if (ref == references_.end() || ref->second.seq <= seq) break;
+            ended.push_back(head->second);
+            end_borrow(head->second);
+        }
+        return ended;
     }
     uint64_t reference_region(uint64_t token) const {
         (void)resolve(token);

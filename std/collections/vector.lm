@@ -3,6 +3,31 @@
 import std.iterator as iterator;
 import std.iterator.iterator show Iterator;
 
+staged frame VectorIterator(T: type): Iterator(T) {
+    var data: [T];
+    var index: int;
+
+    pub init(data: [T]) {
+        self.data = data;
+        self.index = 0;
+    }
+
+    // The list handle is shared with the owning Vector, so the length is read
+    // on each query: growth is observed instead of frozen at construction time.
+    pub fn has_next(): bool {
+        return self.index < len(self.data);
+    }
+
+    pub fn next(): T | nil {
+        if (self.index >= len(self.data)) {
+            return nil;
+        }
+        var item = self.data[self.index];
+        self.index = self.index + 1;
+        return item;
+    }
+}
+
 staged frame Vector(T: type) {
     pub var data: [T];
     var size: int;
@@ -141,34 +166,9 @@ staged frame Vector(T: type) {
         self.size = 0;
     }
 
-    pub fn iterator(): Iterator(any) {
+    pub fn iterator(): VectorIterator(T) {
         var it: VectorIterator(T) = VectorIterator(self.data);
         return it;
-    }
-}
-
-staged frame VectorIterator(T: type): Iterator(any) {
-    var data: [T];
-    var index: int;
-
-    pub init(data: [T]) {
-        self.data = data;
-        self.index = 0;
-    }
-
-    // The list handle is shared with the owning Vector, so the length is read
-    // on each query: growth is observed instead of frozen at construction time.
-    pub fn has_next(): bool {
-        return self.index < len(self.data);
-    }
-
-    pub fn next(): any {
-        if (self.index >= len(self.data)) {
-            return nil;
-        }
-        var item = self.data[self.index];
-        self.index = self.index + 1;
-        return item;
     }
 }
 
@@ -217,7 +217,7 @@ staged frame ArrayList(T: type) {
         return self.data.size();
     }
 
-    pub fn iterator(): Iterator(any) {
+    pub fn iterator(): VectorIterator(T) {
         return self.data.iterator();
     }
 }

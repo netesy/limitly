@@ -23,7 +23,7 @@ frame Range {
     }
 }
 
-frame RangeIterator : Iterator(any) {
+frame RangeIterator : Iterator(int) {
     var current: int;
     var stop: int;
     var step: int;
@@ -56,7 +56,7 @@ frame RangeIterator : Iterator(any) {
 
     // Yields a plain int. The previous `int?` return type leaked `ok(...)`
     // wrappers into every consumer's element stream.
-    pub fn next(): any {
+    pub fn next(): i64 | nil {
         var value = self.current;
         self.current = self.current + self.step;
         return value;

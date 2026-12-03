@@ -17,7 +17,7 @@ import std.collections as collections;
 
 fn test_list(): int {
     print("Testing List...");
-    var list_val = collections.List() as list_col.List;
+    var list_val: list_col.List(str) = list_col.List();
     assert(list_val.length() == 0, "List should be empty initially");
 
     list_val.append("first");
@@ -83,7 +83,7 @@ fn test_linked_list(): int {
 
 fn test_maps(): int {
     print("Testing Maps...");
-    var map_val = collections.Map() as map_col.HashMapWrapper;
+    var map_val: map_col.HashMapWrapper(int) = map_col.Map(int);
     print("Map created");
     map_val.put("key1", 42);
     print("Put key1 done");
@@ -95,7 +95,7 @@ fn test_maps(): int {
     print("Get key1 done: {val1}");
     assert(val1 == 42, "Map get incorrect");
 
-    var hashmap_val = collections.HashMap() as hashmap_col.HashMap;
+    var hashmap_val: hashmap_col.HashMap(int) = hashmap_col.hashmap(int);
     print("HashMap created");
     hashmap_val = hashmap_val.put("key2", 100);
     print("Put key2 done");
@@ -107,7 +107,7 @@ fn test_maps(): int {
     print("Get key2 done: {val2}");
     assert(val2 == 100, "HashMap get incorrect");
 
-    var btree_val = collections.BTreeMap() as btreemap_col.BTreeMapWrapper;
+    var btree_val: btreemap_col.BTreeMapWrapper(str, str) = btreemap_col.BTreeMap(str, str);
     print("BTreeMap created");
     btree_val.put("bkey", "bval");
     assert(btree_val.get("bkey") == "bval", "BTreeMap get incorrect");
@@ -116,13 +116,13 @@ fn test_maps(): int {
 
 fn test_sets(): int {
     print("Testing Sets...");
-    var hs_val = collections.HashSet() as hashset_col.HashSet;
+    var hs_val: hashset_col.HashSet(str) = hashset_col.HashSet();
     hs_val.add("item1");
     assert(hs_val.contains("item1"), "HashSet contains incorrect");
     hs_val.remove("item1");
     assert(not hs_val.contains("item1"), "HashSet contains after remove incorrect");
 
-    var bs_val = collections.BTreeSet() as btreeset_col.BTreeSetWrapper;
+    var bs_val: btreeset_col.BTreeSetWrapper(str) = btreeset_col.BTreeSet(str);
     bs_val.add("bitem");
     assert(bs_val.contains("bitem"), "BTreeSet contains incorrect");
     return 1;
@@ -181,7 +181,7 @@ fn test_bitset(): int {
 
 fn test_bloom_filter(): int {
     print("Testing BloomFilter...");
-    var bf_val = collections.BloomFilter(512, 3) as bloom_col.BloomFilter;
+    var bf_val: bloom_col.BloomFilter(str) = bloom_col.BloomFilter(512, 3);
     bf_val.add("hello");
     bf_val.add("world");
 

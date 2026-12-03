@@ -1,7 +1,7 @@
 import std.collections.tree as tree;
 
 fn main(): int {
-    var m = tree.TreeMap();
+    var m: tree.TreeMap(str, int) = tree.TreeMap();
     m.put("apple", 1);
     m.put("banana", 2);
     m.put("cherry", 3);
@@ -14,7 +14,7 @@ fn main(): int {
     assert(m.length() == 2, "TreeMap length after remove should be 2");
     assert(m.get("banana") == nil, "TreeMap get banana after remove should be nil");
 
-    var s = tree.TreeSet();
+    var s: tree.TreeSet(int) = tree.TreeSet();
     s.add(10);
     s.add(20);
     s.add(10);
@@ -22,7 +22,7 @@ fn main(): int {
     assert(s.contains(10), "TreeSet should contain 10");
     assert(!s.contains(15), "TreeSet should not contain 15");
 
-    var b = tree.BTree(3);
+    var b: tree.BTree(int, str) = tree.BTree(3);
     b.put(5, "five");
     b.put(1, "one");
     b.put(10, "ten");

@@ -1,0 +1,59 @@
+import std.collections as collections;
+import std.collections.linked_list as linked_list;
+import std.iterator as iter;
+
+fn times_ten(x: int): int { return x * 10; }
+fn is_even(x: int): bool { return x % 2 == 0; }
+fn sum_acc(acc: int, x: int): int { return acc + x; }
+
+fn main(): int {
+    // Vector(T).iterator() is Iterator(T): chain typed combinators end-to-end.
+    var v: collections.Vector(int) = collections.Vector();
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    v.push(4);
+
+    val vit = v.iterator();
+    assert(vit.has_next());
+    val evens = iter.filter(int, vit, is_even);
+    val scaled = iter.map(int, int, evens, times_ten);
+    val out = iter.collect(int, scaled);
+    assert(len(out) == 2);
+    assert(out[0] == 20);
+    assert(out[1] == 40);
+
+    // LinkedList(T).iterator() is Iterator(T) over Node(T)? links.
+    var l: linked_list.LinkedList(int) = linked_list.LinkedList();
+    l.push_back(5);
+    l.push_back(6);
+    l.push_front(4);
+
+    val lit = l.iterator();
+    val taken = iter.take(int, lit, 2);
+    val partial = iter.collect(int, taken);
+    assert(len(partial) == 2);
+    assert(partial[0] == 4);
+    assert(partial[1] == 5);
+
+    // ArrayList delegates to Vector's typed iterator.
+    var al: collections.ArrayList(int) = collections.ArrayList();
+    al.push(7);
+    al.push(8);
+    val ait = al.iterator();
+    val asum = iter.fold(int, int, ait, 0, sum_acc);
+    assert(asum == 15);
+
+    // Typed protocol over non-numeric element types end-to-end.
+    var v2: collections.Vector(str) = collections.Vector();
+    v2.push("x");
+    v2.push("y");
+    val s_it = v2.iterator();
+    val dyn_out = iter.collect(str, s_it);
+    assert(len(dyn_out) == 2);
+    assert(dyn_out[0] == "x");
+    assert(dyn_out[1] == "y");
+
+    print("collections_typed_iterator_ok");
+    return 0;
+}

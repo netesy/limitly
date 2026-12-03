@@ -7,8 +7,3 @@
 // module could not be handed to consumers in the other.
 
 pub import std.iterator.iterator show Iterator;
-
-// Iterable trait for types that can create an iterator
-trait Iterable {
-    fn iterator(): Iterator(any);
-}

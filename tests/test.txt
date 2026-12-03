@@ -110,12 +110,16 @@ tests/stdlib/collections/arraylist_test.lm
 tests/stdlib/collections/priority_queue_test.lm
 tests/collections/range_index_bound.lm
 tests/stdlib/collections_module_test.lm
+tests/collections_typed_iterator_parity_test.lm
 # Stdlib - Algorithm
 tests/stdlib/algorithm_module_test.lm
+tests/stdlib/algorithm_bounds_test.lm
+tests/stdlib/equatable_value_test.lm
 # Stdlib - Iterator
 tests/stdlib/iterator/iterator_test.lm
 tests/stdlib/iterator/iterator_nil_element_test.lm
 tests/stdlib/iterator_module_test.lm
+tests/iterator_staged_parity_test.lm
 # Stdlib - Math
 tests/stdlib/math_module_test.lm
 # Stdlib - String
@@ -204,6 +208,7 @@ tests/staged/staged_value_param_test.lm
 tests/staged/staged_frame_test.lm
 # Staged frame construction through a `type` alias (callee rewrite regression)
 tests/staged/staged_alias_construction_test.lm
+tests/staged/nested_self_call_test.lm
 
 # GPU compute emulation (gpu task/threads/intrinsics on the register VM)
 tests/gpu/particle_sim.lm

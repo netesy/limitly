@@ -32,6 +32,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
 #include <vector>
 #include <mutex>
 #include <thread>
@@ -127,6 +128,9 @@ struct Allocation {
     bool float_box = false;
     bool raw_memory = false;
     bool dictionary = false;
+    // Creation order from the shared lifetime frontier; scratch-region
+    // rewinds reclaim only allocations stamped after their mark.
+    uint64_t seq = 0;
 };
 struct Region {
     Word parent;
@@ -260,6 +264,20 @@ struct Heap {
     ConcurrentRegions& regions = shared_heap().regions;
     std::vector<Invocation> invocations;
     Files& files = shared_heap().files;
+    // Per-thread allocation creation log (seq, pointer) in seq order. Scratch
+    // regions rewind the suffix created after their mark; entries are dropped
+    // once no outstanding mark can still claim them.
+    std::deque<std::pair<uint64_t, Word>> alloc_log;
+    // Outstanding scratch marks (innermost last). Only used to bound log
+    // retention; stale entries from return paths degrade to extra retention,
+    // never to incorrect frees.
+    std::vector<uint64_t> mark_stack;
+    void note_allocation(Word pointer) {
+        auto seq = lifetimes.tick();
+        auto found = allocations.find(pointer);
+        if (found != allocations.end()) found->second.seq = seq;
+        alloc_log.emplace_back(seq, pointer);
+    }
 
     auto containing(Word address) {
         auto exact = allocations.find(address);
@@ -481,6 +499,7 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
         if ((w0 & 0xffffffff) == 15) {
             h.allocations[pointer] = Allocation{40, h.active, {}};
             h.regions.at(h.active).members.insert(pointer);
+            h.note_allocation(pointer);
         } else {
             char msg[256];
             snprintf(msg, sizeof(msg), "Invalid or expired frame receiver (frame=%s in_alloc=%d sz=%llu w0=%llx)", nm.c_str(), in_alloc, (unsigned long long)alloc_sz, (unsigned long long)w0);
@@ -495,6 +514,7 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
         size_t fbytes = (count > 0 ? count : 2) * sizeof(Word);
         h.allocations[fields] = Allocation{fbytes, h.active, {}};
         h.regions.at(h.active).members.insert(fields);
+        h.note_allocation(fields);
     }
     return fields + index * sizeof(Word);
 
@@ -1309,6 +1329,97 @@ void lymar_aot_region_move(uint64_t value, uint64_t lexical, uint64_t caller) {
         return;
     }
 }
+// Scratch-region marks: a persistent loop-body region is entered once before
+// the loop; each iteration marks the shared creation frontier and rewinds to
+// it at the scope boundary. Rewind frees exactly the allocations owned by the
+// active region created after the mark — the same set RegionExit cleanup
+// would release — while values that escaped via RegionMove/edge promotion
+// already live in ancestor regions and are untouched.
+uint64_t lymar_aot_region_mark() {
+    try {
+    RuntimeGuard runtime_guard;
+
+    auto& h = heap();
+    auto mark = h.lifetimes.order();
+    if (h.mark_stack.size() > 128) h.mark_stack.erase(h.mark_stack.begin(), h.mark_stack.begin() + (h.mark_stack.size() - 128));
+    h.mark_stack.push_back(mark);
+    return mark;
+
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
+void lymar_aot_region_rewind(uint64_t mark) {
+    try {
+    RuntimeGuard runtime_guard;
+
+    auto& h = heap();
+    if (!h.mark_stack.empty() && h.mark_stack.back() == mark) h.mark_stack.pop_back();
+    auto region = h.active;
+    if (!region) return;
+    // Finalize first: destructors may allocate or promote, so repeat until a
+    // full pass finds nothing left. Mirrors Heap::cleanup ordering — all
+    // finalizers run before any release so fields/children stay valid.
+    for (;;) {
+        std::vector<Word> pending;
+        for (auto it = h.alloc_log.rbegin(); it != h.alloc_log.rend() && it->first > mark; ++it) {
+            auto found = h.allocations.find(it->second);
+            if (found != h.allocations.end() && found->second.owner == region && !found->second.finalized)
+                pending.push_back(it->second);
+        }
+        if (pending.empty()) break;
+        for (auto object : pending) h.finalize(object);
+    }
+    for (auto token : h.lifetimes.end_region_since(region, mark))
+        shared_heap().reference_owners.erase(token);
+    while (!h.alloc_log.empty() && h.alloc_log.back().first > mark) {
+        Word pointer = h.alloc_log.back().second;
+        h.alloc_log.pop_back();
+        auto found = h.allocations.find(pointer);
+        if (found == h.allocations.end() || found->second.owner != region) continue;
+        h.release(pointer);
+    }
+    // Log entries older than every outstanding mark can never be claimed by a
+    // future rewind; dropping them only ever degrades coverage to the owning
+    // region's normal exit, never correctness.
+    if (h.mark_stack.empty()) {
+        h.alloc_log.clear();
+    } else {
+        uint64_t horizon = h.mark_stack.front();
+        while (!h.alloc_log.empty() && h.alloc_log.front().first <= horizon) h.alloc_log.pop_front();
+    }
+
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+// Post-loop retirement for a persistent scratch region. Loop-exit paths
+// that cascaded through a real RegionExit (break/return) already retired
+// the instance, so this exits only when the scratch region is still the
+// innermost active one. The lexical check can never match an outer
+// activation's same-lexical instance because exits are strictly LIFO.
+void lymar_aot_region_exit_scratch(uint64_t lexical) {
+    try {
+    RuntimeGuard runtime_guard;
+
+    auto& h = heap();
+    if (!h.active || h.regions.at(h.active).lexical != lexical) return;
+    auto id = h.active;
+    auto parent = h.regions.at(id).parent;
+    h.cleanup(id);
+    h.active = parent;
+    h.regions.erase(id);
+
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
 uint64_t lymar_aot_alloc(uint64_t size) {
     try {
     RuntimeGuard runtime_guard;
@@ -1327,6 +1438,7 @@ uint64_t lymar_aot_alloc(uint64_t size) {
             h.page_map[page].push_back(pointer);
         }
         h.regions.at(h.active).members.insert(pointer);
+        h.note_allocation(pointer);
     } catch (...) {
         h.allocations.erase(pointer);
         h.allocator.deallocate(reinterpret_cast<void*>(pointer));

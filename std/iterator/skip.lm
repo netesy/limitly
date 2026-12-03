@@ -29,12 +29,7 @@ staged frame SkipIter(T: type): Iterator(T) {
     }
 }
 
-pub fn skip_typed(T: type, source: Iterator(T), count: int): Iterator(T) {
+pub fn skip(T: type, source: Iterator(T), count: int): Iterator(T) {
     val s: SkipIter(T) = SkipIter(T)(source, count);
-    return s;
-}
-
-pub fn skip(source: Iterator(any), count: int): Iterator(any) {
-    val s: SkipIter(any) = SkipIter(any)(source, count);
     return s;
 }

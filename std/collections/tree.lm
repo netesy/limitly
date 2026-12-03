@@ -1,12 +1,16 @@
 // Standard Library TreeMap & TreeSet Collection
+//
+// Fully typed: node links are `AVLNode(K,V)?` optional frame fields, which
+// lower to tagged words that physically hold nil — no `any` plumbing and no
+// union-field miscompiles under AOT.
 
-frame AVLNode {
-    pub key: any;
-    pub value: any;
-    pub left: any;
-    pub right: any;
+staged frame AVLNode(K: type, V: type) {
+    pub key: K;
+    pub value: V;
+    pub left: AVLNode(K, V)?;
+    pub right: AVLNode(K, V)?;
 
-    pub init(key: any, value: any) {
+    pub init(key: K, value: V) {
         self.key = key;
         self.value = value;
         self.left = nil;
@@ -14,8 +18,8 @@ frame AVLNode {
     }
 }
 
-frame TreeMap {
-    pub root: any;
+staged frame TreeMap(K: type, V: type) {
+    pub root: AVLNode(K, V)?;
     pub size: int;
 
     pub init() {
@@ -23,29 +27,32 @@ frame TreeMap {
         self.size = 0;
     }
 
-    pub fn put(key: any, value: any) {
+    pub fn put(key: K, value: V) {
         if (self.root == nil) {
-            self.root = AVLNode(key, value);
+            var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+            self.root = node;
             self.size = 1;
             return;
         }
 
-        var curr = self.root;
+        var curr: AVLNode(K, V)? = self.root;
         while (curr != nil) {
-            var n = curr as AVLNode;
+            var n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) {
                 n.value = value;
                 return;
             } elif (key < n.key) {
                 if (n.left == nil) {
-                    n.left = AVLNode(key, value);
+                    var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+                    n.left = node;
                     self.size = self.size + 1;
                     return;
                 }
                 curr = n.left;
             } else {
                 if (n.right == nil) {
-                    n.right = AVLNode(key, value);
+                    var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+                    n.right = node;
                     self.size = self.size + 1;
                     return;
                 }
@@ -54,10 +61,10 @@ frame TreeMap {
         }
     }
 
-    pub fn get(key: any): any {
-        var curr = self.root;
+    pub fn get(key: K): V | nil {
+        var curr: AVLNode(K, V)? = self.root;
         while (curr != nil) {
-            var n = curr as AVLNode;
+            var n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) return n.value;
             if (key < n.key) curr = n.left;
             else curr = n.right;
@@ -65,20 +72,20 @@ frame TreeMap {
         return nil;
     }
 
-    pub fn contains(key: any): bool {
+    pub fn contains(key: K): bool {
         return self.get(key) != nil;
     }
 
-    pub fn remove(key: any): bool {
+    pub fn remove(key: K): bool {
         if (self.root == nil) return false;
 
-        var parent = nil;
-        var curr = self.root;
+        var parent: AVLNode(K, V)? = nil;
+        var curr: AVLNode(K, V)? = self.root;
         var is_left_child = false;
         var found = false;
 
         while (curr != nil and not found) {
-            var n = curr as AVLNode;
+            var n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) {
                 found = true;
             } else {
@@ -95,38 +102,52 @@ frame TreeMap {
 
         if (curr == nil or not found) return false;
 
-        var target = curr as AVLNode;
+        var target: AVLNode(K, V) = curr as AVLNode(K, V);
         // Case 1: Leaf node
         if (target.left == nil and target.right == nil) {
             if (parent == nil) self.root = nil;
-            elif (is_left_child) (parent as AVLNode).left = nil;
-            else (parent as AVLNode).right = nil;
+            else {
+                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                if (is_left_child) p.left = nil;
+                else p.right = nil;
+            }
         }
         // Case 2: One child (right)
         elif (target.left == nil) {
             if (parent == nil) self.root = target.right;
-            elif (is_left_child) (parent as AVLNode).left = target.right;
-            else (parent as AVLNode).right = target.right;
+            else {
+                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                if (is_left_child) p.left = target.right;
+                else p.right = target.right;
+            }
         }
         // Case 2: One child (left)
         elif (target.right == nil) {
             if (parent == nil) self.root = target.left;
-            elif (is_left_child) (parent as AVLNode).left = target.left;
-            else (parent as AVLNode).right = target.left;
+            else {
+                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                if (is_left_child) p.left = target.left;
+                else p.right = target.left;
+            }
         }
         // Case 3: Two children
         else {
-            var succ_parent = curr;
-            var succ = target.right;
-            while ((succ as AVLNode).left != nil) {
+            var succ_parent: AVLNode(K, V)? = curr;
+            var succ: AVLNode(K, V)? = target.right;
+            while ((succ as AVLNode(K, V)).left != nil) {
                 succ_parent = succ;
-                succ = (succ as AVLNode).left;
+                succ = (succ as AVLNode(K, V)).left;
             }
-            var succ_node = succ as AVLNode;
+            var succ_node: AVLNode(K, V) = succ as AVLNode(K, V);
             target.key = succ_node.key;
             target.value = succ_node.value;
-            if (succ_parent == curr) (succ_parent as AVLNode).right = succ_node.right;
-            else (succ_parent as AVLNode).left = succ_node.right;
+            if (succ_parent == curr) {
+                var sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
+                sp.right = succ_node.right;
+            } else {
+                var sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
+                sp.left = succ_node.right;
+            }
         }
 
         self.size = self.size - 1;
@@ -137,22 +158,23 @@ frame TreeMap {
     pub fn length(): int { return self.size; }
 }
 
-frame TreeSet {
-    pub map: TreeMap;
+staged frame TreeSet(K: type) {
+    pub map: TreeMap(K, bool);
 
     pub init() {
-        self.map = TreeMap();
+        var m: TreeMap(K, bool) = TreeMap();
+        self.map = m;
     }
 
-    pub fn add(item: any) {
+    pub fn add(item: K) {
         self.map.put(item, true);
     }
 
-    pub fn contains(item: any): bool {
+    pub fn contains(item: K): bool {
         return self.map.get(item) != nil;
     }
 
-    pub fn remove(item: any): bool {
+    pub fn remove(item: K): bool {
         return self.map.remove(item);
     }
 
@@ -160,18 +182,19 @@ frame TreeSet {
     pub fn length(): int { return self.map.length(); }
 }
 
-frame BTree {
-    pub map: TreeMap;
+staged frame BTree(K: type, V: type) {
+    pub map: TreeMap(K, V);
     pub order: int;
 
     pub init(order: int = 3) {
-        self.map = TreeMap();
+        var m: TreeMap(K, V) = TreeMap();
+        self.map = m;
         self.order = order;
     }
 
-    pub fn put(key: any, value: any) { self.map.put(key, value); }
-    pub fn get(key: any): any { return self.map.get(key); }
-    pub fn remove(key: any): bool { return self.map.remove(key); }
+    pub fn put(key: K, value: V) { self.map.put(key, value); }
+    pub fn get(key: K): V | nil { return self.map.get(key); }
+    pub fn remove(key: K): bool { return self.map.remove(key); }
     pub fn len(): int { return self.map.len(); }
     pub fn length(): int { return self.map.length(); }
 }

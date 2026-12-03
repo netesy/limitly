@@ -2,7 +2,7 @@
 
 import std.traits show Iterator;
 
-frame BitSetIterator : Iterator(any) {
+frame BitSetIterator : Iterator(int) {
     var bitset: BitSet;
     var current: int;
     var yielded: int;
@@ -17,7 +17,7 @@ frame BitSetIterator : Iterator(any) {
         return self.yielded < self.bitset.count();
     }
 
-    pub fn next(): any {
+    pub fn next(): i64 | nil {
         if (self.yielded >= self.bitset.count()) {
             return nil;
         }

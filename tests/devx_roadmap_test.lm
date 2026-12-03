@@ -52,7 +52,7 @@ fn test_json_helpers(): nil {
 
 fn test_deque_and_sorted_map(): nil {
     print("\nTesting Deque ($O(1)$ DoubleEndedQueue)...");
-    var dq = deque.Deque();
+    var dq: deque.Deque(str) = deque.Deque();
     dq.push_back("item2");
     dq.push_front("item1");
     dq.push_back("item3");
@@ -68,7 +68,7 @@ fn test_deque_and_sorted_map(): nil {
     print("Deque test passed.\n");
 
     print("\nTesting SortedMap ($O(log N)$ AVL BTreeMap)...");
-    var sm = btreemap.SortedMap();
+    var sm: btreemap.BTreeMapWrapper(int, str) = btreemap.SortedMap(int, str);
     sm.put(10, "Ten");
     sm.put(5, "Five");
     sm.put(20, "Twenty");

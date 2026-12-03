@@ -5,27 +5,27 @@ fn times_ten(x: int): int { return x * 10; }
 fn sum_acc(acc: int, x: int): int { return acc + x; }
 
 fn main(): int {
-    // 1. RangeIter -> filter_typed -> map_typed -> take_typed -> collect_typed
+    // 1. RangeIter -> filter -> map -> take -> collect
     val r = iter.range_iter(1, 10);
-    val evens = iter.filter_typed(int, r, is_even);
-    val scaled = iter.map_typed(int, int, evens, times_ten);
-    val top3 = iter.take_typed(int, scaled, 3);
-    val out = iter.collect_typed(int, top3);
+    val evens = iter.filter(int, r, is_even);
+    val scaled = iter.map(int, int, evens, times_ten);
+    val top3 = iter.take(int, scaled, 3);
+    val out = iter.collect(int, top3);
     assert(len(out) == 3);
     assert(out[0] == 20);
     assert(out[1] == 40);
     assert(out[2] == 60);
 
-    // 2. ListIter + skip_typed + fold_typed
+    // 2. ListIter + skip + fold
     val nums = [1, 2, 3, 4, 5];
-    val skipped = iter.skip_typed(int, iter.iter_from(int, nums), 2);
-    val total = iter.fold_typed(int, int, skipped, 0, sum_acc);
+    val skipped = iter.skip(int, iter.iter_from(int, nums), 2);
+    val total = iter.fold(int, int, skipped, 0, sum_acc);
     assert(total == 12);
 
     // 3. ZipIter + ChainIter
     val left = iter.iter_from(int, [10, 20]);
     val right = iter.iter_from(str, ["a", "b"]);
-    val zipped = iter.zip_typed(int, str, left, right);
+    val zipped = iter.zip(int, str, left, right);
     assert(zipped.has_next());
     val p0 = zipped.next();
     assert(p0 != nil);
@@ -38,8 +38,19 @@ fn main(): int {
     assert(t1.0 == 20 and t1.1 == "b");
     assert(not zipped.has_next());
 
-    val chained = iter.chain_typed(int, iter.iter_from(int, [1, 2]), iter.iter_from(int, [3, 4]));
-    assert(iter.count_typed(int, chained) == 4);
+    val chained = iter.chain(int, iter.iter_from(int, [1, 2]), iter.iter_from(int, [3, 4]));
+    assert(iter.count(int, chained) == 4);
+
+    // 4. flat_map + flatten preserve element types end-to-end
+    val pairs = iter.flat_map(int, int, iter.iter_from(int, [1, 2]), fn(x: int): [int] { return [x, x * 10]; });
+    val flat_out = iter.collect(int, pairs);
+    assert(len(flat_out) == 4);
+    assert(flat_out[0] == 1 and flat_out[1] == 10 and flat_out[3] == 20);
+
+    val nested = iter.flatten(int, iter.iter_from([int], [[7, 8], [9]]));
+    val flat_out2 = iter.collect(int, nested);
+    assert(len(flat_out2) == 3);
+    assert(flat_out2[0] == 7 and flat_out2[2] == 9);
 
     print("iterator_staged_parity_ok");
     return 0;

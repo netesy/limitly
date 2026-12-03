@@ -2,33 +2,33 @@
 
 import std.collections.traits show Collection, Indexable, Mutable;
 
-frame List : Collection, Indexable, Mutable {
-    pub data: [any];
+staged frame List(T: type) : Collection, Indexable(T), Mutable(T) {
+    pub data: [T];
 
     pub init() {
-        self.data = [] as [any];
+        self.data = [] as [T];
     }
 
     pub fn is_empty(): bool {
         return len(self.data) == 0;
     }
 
-    pub fn append(item: any): nil {
+    pub fn append(item: T): nil {
         self.data.append(item);
     }
 
-    pub fn push(item: any) {
+    pub fn push(item: T) {
         self.data.append(item);
     }
 
-    pub fn pop(): any {
+    pub fn pop(): T | nil {
         var n = len(self.data);
         if (n == 0) {
             return nil;
         }
         var item = self.data[n - 1];
 
-        var new_data = [] as [any];
+        var new_data = [] as [T];
         var i = 0;
         while (i < n - 1) {
             new_data[i] = self.data[i];
@@ -38,12 +38,12 @@ frame List : Collection, Indexable, Mutable {
         return item;
     }
 
-    pub fn remove(index: int): any {
+    pub fn remove(index: int): T | nil {
         if (index < 0 or index >= len(self.data)) {
             return nil;
         }
         var item = self.data[index];
-        var new_data = [] as [any];
+        var new_data = [] as [T];
         var i = 0;
         while (i < len(self.data)) {
             if (i != index) {
@@ -55,14 +55,14 @@ frame List : Collection, Indexable, Mutable {
         return item;
     }
 
-    pub fn get(index: int): any {
+    pub fn get(index: int): T | nil {
         if (index < 0 or index >= len(self.data)) {
             return nil;
         }
         return self.data[index];
     }
 
-    pub fn set(index: int, item: any): bool {
+    pub fn set(index: int, item: T): bool {
         if (index < 0 or index >= len(self.data)) {
             return false;
         }
@@ -79,6 +79,6 @@ frame List : Collection, Indexable, Mutable {
     }
 
     pub fn clear(): nil {
-        self.data = [] as [any];
+        self.data = [] as [T];
     }
 }

@@ -21,12 +21,7 @@ staged frame MapIter(T: type, U: type): Iterator(U) {
     }
 }
 
-pub fn map_typed(T: type, U: type, source: Iterator(T), f: fn(T): U): Iterator(U) {
+pub fn map(T: type, U: type, source: Iterator(T), f: fn(T): U): Iterator(U) {
     val m: MapIter(T, U) = MapIter(T, U)(source, f);
-    return m;
-}
-
-pub fn map(source: Iterator(any), f: fn(any): any): Iterator(any) {
-    val m: MapIter(any, any) = MapIter(any, any)(source, f);
     return m;
 }

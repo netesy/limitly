@@ -70,9 +70,9 @@ fn main(): int {
     var _removed = algorithm.remove_if(unique_values, is_even);
     var _transformed = algorithm.transform(unique_values, double_value);
 
-    var it = iterator.iterator(unique_values);
-    var mapped_it = iterator.map(it, fn(v: any): any { return (v as int) * 2; });
-    var _collected = iterator.collect(mapped_it);
+    var it = iterator.iter_from(int, unique_values);
+    var mapped_it = iterator.map(int, int, it, fn(v: int): int { return v * 2; });
+    var _collected = iterator.collect(int, mapped_it);
     var r = range.inclusive(1, 3).iterator();
     var _first = r.next();
 
@@ -88,9 +88,9 @@ fn main(): int {
     pq.push(1);
     var bitset = collections.BitSet(128);
     bitset.set(4);
-    var tree = collections.BTreeMap();
+    var tree: collections.BTreeMapWrapper(int, int) = collections.BTreeMap(int, int);
     tree.put(1, 2);
-    var set = collections.BTreeSet();
+    var set: collections.BTreeSetWrapper(int) = collections.BTreeSet(int);
     set.add(1);
     var linked: collections.LinkedList(int) = collections.LinkedList();
     linked.push_front(1);

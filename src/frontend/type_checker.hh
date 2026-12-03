@@ -313,6 +313,12 @@ private:
     // Registers `staged frame Name(T: type)` as a template (validates its kind bounds).
     void register_staged_frame_template(const std::string& name,
                                        const std::shared_ptr<LM::Frontend::AST::FrameDeclaration>& decl);
+    // Resolves a staged frame template by the name used at the request site. Registered
+    // (possibly module-qualified) names hit the map directly; a bare name that is not yet
+    // registered falls back to a scan of every loaded module's AST — the same fallback the
+    // staged-trait path performs — so synthesized instantiation bodies, which keep the
+    // original bare spellings of sibling templates declared in other modules, still resolve.
+    std::shared_ptr<LM::Frontend::AST::FrameDeclaration> find_staged_frame_template(const std::string& name);
     // Answers a type-position request `Name(args)` against a registered template: substitutes
     // the type arguments into the captured body tokens, re-parses them into a plain frame
     // declaration, and adopts it (name registration, signature resolution, body check) before

@@ -30,6 +30,10 @@ DEFAULT_TARGETS = [
     ("d3", "tests/d3_gpu_test.lm"),
     ("game", "tests/game/test_showcase_headless.lm"),
     ("strings", "tests/expressions/string_comparison.lm"),
+    ("iterator", "tests/iterator_staged_parity_test.lm"),
+    ("staged", "tests/staged/nested_self_call_test.lm"),
+    ("equatable", "tests/stdlib/equatable_value_test.lm"),
+    ("collections", "tests/collections_typed_iterator_parity_test.lm"),
 ]
 
 

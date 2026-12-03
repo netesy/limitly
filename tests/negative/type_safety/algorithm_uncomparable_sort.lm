@@ -1,0 +1,14 @@
+// @error:type_error
+// std.algorithm.sort requires T: Comparable; a frame without the trait must be rejected at the call site.
+
+import std.algorithm as algo;
+
+frame Blob {
+    pub data: int;
+}
+
+fn main(): int {
+    var blobs = [Blob { data: 1 }, Blob { data: 2 }];
+    algo.sort(blobs);
+    return 0;
+}

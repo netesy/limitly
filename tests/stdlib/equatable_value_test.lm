@@ -1,0 +1,54 @@
+import std.algorithm.search as search;
+import std.algorithm.unique as unique;
+import std.core.comparable show Comparable;
+
+frame Vec2 : Comparable {
+    pub x: int;
+    pub y: int;
+    pub fn compare(other: any): int {
+        val o = other as Vec2;
+        if (self.x != o.x) { return self.x - o.x; }
+        return self.y - o.y;
+    }
+}
+
+frame Box {
+    pub v: int;
+}
+
+fn main(): int {
+    // Two distinct heap instances with equal fields: value equality.
+    val a = Vec2 { x: 1, y: 2 };
+    val b = Vec2 { x: 1, y: 2 };
+    val c = Vec2 { x: 3, y: 4 };
+    assert(a == b);
+    assert(not (a != b));
+    assert(a != c);
+    assert(not (a == c));
+
+    // std.algorithm Equatable-bound consumers see the same value equality.
+    assert(search.contains(Vec2, [a, c], b));
+    assert(not search.contains(Vec2, [a, c], Vec2 { x: 9, y: 9 }));
+    assert(search.count(Vec2, [a, b, c], b) == 2);
+    assert(search.find(Vec2, [c, a], b) == 1);
+    val deduped = unique.unique(Vec2, [a, b, c]);
+    assert(len(deduped) == 2);
+
+    // nil checks on Comparable frames stay nullability tests, not compare() calls.
+    val maybe: Vec2? = nil;
+    assert(maybe == nil);
+    assert(not (maybe != nil));
+    val present: Vec2? = a;
+    assert(present != nil);
+    assert((present as Vec2) == b);
+
+    // Frames without Comparable keep reference identity.
+    val p = Box { v: 7 };
+    val q = Box { v: 7 };
+    assert(p == p);
+    assert(p != q);
+    assert(not (p == q));
+
+    print("equatable_value_ok");
+    return 0;
+}

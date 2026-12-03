@@ -1,4 +1,24 @@
 import std.algorithm as algo;
+import std.core.comparable show Comparable;
+
+enum Shade { Red, Green, Blue }
+
+frame Task : Comparable {
+    pub prio: int;
+    pub init(p: int) { self.prio = p; }
+    pub fn compare(other: any): int {
+        var o = other as Task;
+        if (self.prio < o.prio) { return -1; }
+        if (self.prio > o.prio) { return 1; }
+        return 0;
+    }
+}
+
+fn cmp_task(a: Task, b: Task): int {
+    if (a.prio < b.prio) { return -1; }
+    if (a.prio > b.prio) { return 1; }
+    return 0;
+}
 
 fn main(): int {
     var nums = [5, 1, 4, 2, 3, 2];
@@ -17,6 +37,19 @@ fn main(): int {
 
     algo.reverse(nums);
     assert(nums[0] == 5);
+
+    // Custom Comparable frame: ordering goes through the cmp callback.
+    var tasks = [Task(3), Task(1), Task(2)];
+    algo.sort(Task, tasks, false, cmp_task);
+    assert(tasks[0].prio == 1 and tasks[1].prio == 2 and tasks[2].prio == 3);
+
+    // Enum elements satisfy Equatable: value equality works natively.
+    var shades = [Shade.Green, Shade.Red, Shade.Green];
+    assert(algo.contains(Shade, shades, Shade.Red));
+    assert(algo.count(Shade, shades, Shade.Green) == 2);
+    val u_shades = algo.unique(Shade, shades);
+    assert(len(u_shades) == 2);
+
     print("algorithm_bounds_ok");
     return 0;
 }

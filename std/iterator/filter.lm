@@ -46,12 +46,7 @@ staged frame FilterIter(T: type): Iterator(T) {
     }
 }
 
-pub fn filter_typed(T: type, source: Iterator(T), p: fn(T): bool): Iterator(T) {
+pub fn filter(T: type, source: Iterator(T), p: fn(T): bool): Iterator(T) {
     val f: FilterIter(T) = FilterIter(T)(source, p);
-    return f;
-}
-
-pub fn filter(source: Iterator(any), p: fn(any): bool): Iterator(any) {
-    val f: FilterIter(any) = FilterIter(any)(source, p);
     return f;
 }

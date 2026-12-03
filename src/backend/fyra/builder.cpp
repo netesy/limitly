@@ -2692,6 +2692,11 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     // ir::Function parameters are flattened: scalar params map back to their
     // original LIR register and tuple elements accumulate into vtuples.
     ir::Value* sret_buf_val = nullptr;
+    // By-value flattened `.direct` params whose uses are not all
+    // virtualization-safe must materialize at entry so every control-flow
+    // path observes the heap object; the vtuple slot alone would leave
+    // sibling branches stale. INOUT params are never collected here.
+    std::vector<uint32_t> unsafe_vt_params;
     {
         size_t param_idx = 0;
         size_t np = main_fn->getParameters().size();
@@ -2733,6 +2738,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 if (lt != lir_func.register_language_types.end() && lt->second &&
                     lt->second->tag == ::TypeTag::Frame)
                     vframes.insert(orig);
+                if (!vt_info.safe.count(orig)) unsafe_vt_params.push_back(orig);
                 param_idx++;
                 continue;
             }
@@ -3622,6 +3628,209 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         }
     }
 
+    // === Escape-safe loop scratch regions ===
+    // A natural loop whose body is a per-iteration lexical region pays a full
+    // region instance create/cleanup every iteration. When the loop body's
+    // region is the outermost per-iteration region — every RegionExit for its
+    // lexical id lies inside the back-edge range, the loop has a single entry
+    // edge and a single exit target — the instance can persist for the whole
+    // loop: enter once before the loop, mark the shared creation frontier at
+    // each iteration's body entry, rewind at each body-scope exit, and exit
+    // once after the loop. Escaping values are already promoted to ancestor
+    // regions by the existing RegionMove/edge lowering before the exit point,
+    // so rewind only reclaims allocations that were dead at the scope
+    // boundary — the same set RegionExit cleanup would release.
+    struct ScratchPlan {
+        uint64_t lexical = 0;
+        size_t enter_idx = 0;
+        std::vector<size_t> rewind_sites;
+        ir::Instruction* mark_slot = nullptr;
+    };
+    std::vector<ScratchPlan> scratch_plans;
+    std::unordered_map<size_t, size_t> scratch_mark_site;    // enter idx -> plan
+    std::unordered_map<size_t, size_t> scratch_rewind_site;  // exit idx -> plan
+    std::unordered_map<size_t, std::vector<size_t>> scratch_enter_emit; // anchor -> plans (enter order)
+    std::unordered_map<size_t, std::vector<size_t>> scratch_exit_emit;  // exit idx -> plans (reverse)
+    if (!std::getenv("LYMAR_DISABLE_REGION_REWIND")) {
+        const size_t n_instr = lir_func.instructions.size();
+        auto jump_target = [&](const LIR::LIR_Inst& in) -> long {
+            if (label_to_index.count(in.imm)) return static_cast<long>(label_to_index[in.imm]);
+            if (in.imm < n_instr) return static_cast<long>(in.imm);
+            return -1;
+        };
+        // Back-edges: conditional/unconditional jumps to an earlier index.
+        std::unordered_map<size_t, size_t> loop_latches; // header -> farthest latch
+        for (size_t i = 0; i < n_instr; ++i) {
+            const auto& in = lir_func.instructions[i];
+            if (in.op != LIR::LIR_Op::Jump && in.op != LIR::LIR_Op::JumpIf && in.op != LIR::LIR_Op::JumpIfFalse) continue;
+            long t = jump_target(in);
+            if (t >= 0 && static_cast<size_t>(t) < i)
+                loop_latches[static_cast<size_t>(t)] = std::max(loop_latches[static_cast<size_t>(t)], i);
+        }
+        if (!loop_latches.empty()) {
+            std::unordered_map<uint64_t, std::vector<size_t>> enters_by_lex, exits_by_lex;
+            for (size_t i = 0; i < n_instr; ++i) {
+                const auto& in = lir_func.instructions[i];
+                if (in.op == LIR::LIR_Op::RegionEnter) enters_by_lex[in.imm].push_back(i);
+                else if (in.op == LIR::LIR_Op::RegionExit) exits_by_lex[in.imm].push_back(i);
+            }
+            // Loop headers in reverse order so inner loops claim their body
+            // regions before outer loops consider them.
+            std::vector<size_t> headers;
+            for (auto& [h, l] : loop_latches) headers.push_back(h);
+            std::sort(headers.begin(), headers.end(), std::greater<size_t>());
+            std::unordered_set<size_t> claimed_enters;
+            for (size_t header : headers) {
+                size_t loop_end = loop_latches[header];
+                if (loop_end >= n_instr) continue;
+                // Outermost per-iteration regions inside the back-edge range.
+                struct Cand { size_t enter; uint64_t lex; size_t span_end; };
+                std::vector<Cand> cands;
+                for (size_t i = header + 1; i <= loop_end; ++i) {
+                    const auto& in = lir_func.instructions[i];
+                    if (in.op != LIR::LIR_Op::RegionEnter || region_skip.count(i) || claimed_enters.count(i)) continue;
+                    uint64_t lex = in.imm;
+                    auto eit = enters_by_lex.find(lex);
+                    if (eit == enters_by_lex.end() || eit->second.size() != 1 || eit->second[0] != i) continue;
+                    auto xit = exits_by_lex.find(lex);
+                    if (xit == exits_by_lex.end() || xit->second.empty()) continue;
+                    size_t span_end = 0;
+                    bool ok = true, skipped = false;
+                    for (size_t x : xit->second) {
+                        if (x <= i || x > loop_end || region_skip.count(x)) { ok = false; break; }
+                        span_end = std::max(span_end, x);
+                    }
+                    if (ok) {
+                        for (size_t k = i + 1; k < span_end; ++k) {
+                            if (lir_func.instructions[k].op == LIR::LIR_Op::RegionMove) { ok = false; break; }
+                        }
+                    }
+                    if (!ok) continue;
+                    cands.push_back({i, lex, span_end});
+                }
+                if (cands.empty()) continue;
+                std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.enter < b.enter; });
+                std::vector<Cand> outer;
+                for (const auto& c : cands) {
+                    bool contained = false;
+                    for (const auto& p : outer)
+                        if (p.enter < c.enter && c.span_end <= p.span_end) { contained = true; break; }
+                    if (!contained) outer.push_back(c);
+                }
+                if (outer.empty()) continue;
+                // Entry edges: the header must be reachable only through
+                // unconditional Jump instructions. The instruction before the
+                // header must itself be an unconditional Jump so no
+                // fall-through path enters the loop; every jump into the
+                // header from outside the back-edge range must be an
+                // unconditional Jump (a conditional entry would run the
+                // persistent enter on paths that skip the loop). Back-edges
+                // inside (header, loop_end] are excluded — they re-enter an
+                // already-open instance. Each entry jump gets its own enter
+                // emission, placed immediately before the jump so enclosing
+                // RegionEnter instructions in the same block have already run
+                // (correct parentage) and the enter executes only on paths
+                // that actually enter the loop.
+                if (header == 0) continue;
+                if (lir_func.instructions[header - 1].op != LIR::LIR_Op::Jump) continue;
+                std::vector<size_t> entry_jumps;
+                bool bad_entry = false;
+                for (size_t i = 0; i < n_instr; ++i) {
+                    const auto& in = lir_func.instructions[i];
+                    if (in.op != LIR::LIR_Op::Jump && in.op != LIR::LIR_Op::JumpIf && in.op != LIR::LIR_Op::JumpIfFalse) continue;
+                    if (jump_target(in) != static_cast<long>(header)) continue;
+                    if (i > header && i <= loop_end) continue; // back-edge
+                    if (in.op != LIR::LIR_Op::Jump) { bad_entry = true; break; }
+                    entry_jumps.push_back(i);
+                }
+                if (bad_entry || entry_jumps.empty()) continue;
+                // Single exit target: every jump leaving the back-edge range
+                // must land on the same block (the loop continuation).
+                std::unordered_set<size_t> exit_targets;
+                for (size_t i = header; i <= loop_end; ++i) {
+                    const auto& in = lir_func.instructions[i];
+                    if (in.op != LIR::LIR_Op::Jump && in.op != LIR::LIR_Op::JumpIf && in.op != LIR::LIR_Op::JumpIfFalse) continue;
+                    long t = jump_target(in);
+                    if (t < 0 || static_cast<size_t>(t) < header || static_cast<size_t>(t) > loop_end)
+                        exit_targets.insert(t < 0 ? n_instr : static_cast<size_t>(t));
+                }
+                if (exit_targets.size() != 1) continue;
+                size_t exit_idx = *exit_targets.begin();
+                if (exit_idx >= n_instr || exit_idx <= loop_end || !leaders.count(exit_idx)) continue;
+                // The continuation block may only be reached from inside the
+                // loop: no outside jump may target it, and it may not be
+                // fallen into from outside the back-edge range. Otherwise a
+                // path that never entered the loop would execute the
+                // persistent region_exit and mismatch the active region.
+                bool bad_exit = false;
+                for (size_t i = 0; i < n_instr; ++i) {
+                    const auto& in = lir_func.instructions[i];
+                    if (in.op != LIR::LIR_Op::Jump && in.op != LIR::LIR_Op::JumpIf && in.op != LIR::LIR_Op::JumpIfFalse) continue;
+                    if (jump_target(in) == static_cast<long>(exit_idx) && (i < header || i > loop_end)) { bad_exit = true; break; }
+                }
+                if (!bad_exit && exit_idx > 0 && lir_func.instructions[exit_idx - 1].op != LIR::LIR_Op::Jump) {
+                    if (exit_idx - 1 < header || exit_idx - 1 > loop_end) bad_exit = true;
+                }
+                if (bad_exit) continue;
+                // An exit site may rewind only when control returns to the
+                // loop with the scratch region still innermost: no
+                // outer-region RegionExit/RegionEnter and no return may
+                // intervene before a jump back into the back-edge range.
+                // Anything else (break/return cascades, conditional exits)
+                // keeps the real RegionExit, retiring the persistent
+                // instance early; the post-loop exit_scratch then no-ops.
+                auto is_loop_back_edge_exit = [&](size_t x, uint64_t lex) {
+                    for (size_t j = x + 1; j < n_instr && j < x + 64; ++j) {
+                        const auto& in = lir_func.instructions[j];
+                        if (in.op == LIR::LIR_Op::RegionExit) {
+                            if (in.imm != lex) return false;
+                            continue;
+                        }
+                        if (in.op == LIR::LIR_Op::RegionEnter) return false;
+                        if (in.op == LIR::LIR_Op::RegionMove || in.op == LIR::LIR_Op::Nop) continue;
+                        if (in.op == LIR::LIR_Op::Jump) {
+                            long t = jump_target(in);
+                            return t >= static_cast<long>(header) && t <= static_cast<long>(loop_end);
+                        }
+                        if (in.op == LIR::LIR_Op::JumpIf || in.op == LIR::LIR_Op::JumpIfFalse) return false;
+                        if (in.isReturn()) return false;
+                    }
+                    return false;
+                };
+                for (const auto& c : outer) {
+                    ScratchPlan plan;
+                    plan.lexical = c.lex;
+                    plan.enter_idx = c.enter;
+                    plan.mark_slot = entry_alloc(context_->getIntegerType(64));
+                    plan.mark_slot->setName("scratch_mark_" + std::to_string(scratch_plans.size()));
+                    for (size_t x : exits_by_lex.at(c.lex)) {
+                        if (!is_loop_back_edge_exit(x, c.lex)) continue; // real exit on escape paths
+                        plan.rewind_sites.push_back(x);
+                    }
+                    if (plan.rewind_sites.empty()) continue;
+                    size_t plan_idx = scratch_plans.size();
+                    scratch_plans.push_back(std::move(plan));
+                    claimed_enters.insert(c.enter);
+                    scratch_mark_site[c.enter] = plan_idx;
+                    for (size_t x : scratch_plans.back().rewind_sites) scratch_rewind_site[x] = plan_idx;
+                    for (size_t ej : entry_jumps) scratch_enter_emit[ej].push_back(plan_idx);
+                    scratch_exit_emit[exit_idx].push_back(plan_idx);
+                    if (std::getenv("LYMAR_DEBUG_REGIONS"))
+                        std::cerr << "[SCRATCH] " << lir_func.name << " lex=" << c.lex
+                                  << " enter=" << c.enter << " entries=" << entry_jumps.size()
+                                  << " exits=" << plan.rewind_sites.size() << " exit_idx=" << exit_idx << "\n";
+                }
+            }
+        }
+    }
+
+    // Unsafe by-value flattened params materialize at entry: the heap object
+    // is built once here (dominating every use) instead of lazily inside
+    // whichever branch first needs it, where sibling paths would observe a
+    // stale slot. INOUT params (elem == -2) are excluded: their mem_base
+    // elements must keep aliasing the caller's field buffer for write-back.
+    for (uint32_t pr : unsafe_vt_params) materialize_vtuple(pr);
+
     for (size_t i = 0; i < lir_func.instructions.size(); ++i) {
         const auto& inst = lir_func.instructions[i];
 
@@ -3635,6 +3844,22 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             builder_->setInsertPoint(block_map.at(i));
             terminated = false;
+        }
+
+        // Scratch-region boundary actions ride on block leaders: persistent
+        // exits retire inner scopes first, then persistent enters open the
+        // scratch instances for the loop(s) whose pre-header this is.
+        auto scratch_exit_it = scratch_exit_emit.find(i);
+        if (scratch_exit_it != scratch_exit_emit.end()) {
+            for (auto rit = scratch_exit_it->second.rbegin(); rit != scratch_exit_it->second.rend(); ++rit)
+                builder_->createExternCall("lymar_aot_region_exit_scratch",
+                    {context_->getConstantInt(context_->getIntegerType(64), scratch_plans[*rit].lexical)}, nullptr);
+        }
+        auto scratch_enter_it = scratch_enter_emit.find(i);
+        if (scratch_enter_it != scratch_enter_emit.end()) {
+            for (size_t pi : scratch_enter_it->second)
+                builder_->createExternCall("lymar_aot_region_enter",
+                    {context_->getConstantInt(context_->getIntegerType(64), scratch_plans[pi].lexical)}, nullptr);
         }
 
         if (region_skip.count(i)) continue;
@@ -3663,11 +3888,28 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::OwnershipConsume:
                 builder_->createExternCall(inst.op == LIR::LIR_Op::RefRelease ? (inst.imm & Memory::ReferenceNullable ? "lymar_aot_ref_release_nullable" : "lymar_aot_ref_release") : "lymar_aot_consume",
                     {load_reg(inst.a, inst.type_a)}, nullptr); break;
-            case LIR::LIR_Op::RegionEnter:
-            case LIR::LIR_Op::RegionExit:
-                builder_->createExternCall(inst.op == LIR::LIR_Op::RegionEnter ? "lymar_aot_region_enter" : "lymar_aot_region_exit",
-                    {context_->getConstantInt(context_->getIntegerType(64), inst.imm)}, nullptr);
+            case LIR::LIR_Op::RegionEnter: {
+                auto mark_it = scratch_mark_site.find(i);
+                if (mark_it != scratch_mark_site.end()) {
+                    auto* mark = builder_->createExternCall("lymar_aot_region_mark", {}, context_->getIntegerType(64));
+                    builder_->createStore(mark, scratch_plans[mark_it->second].mark_slot);
+                } else {
+                    builder_->createExternCall("lymar_aot_region_enter",
+                        {context_->getConstantInt(context_->getIntegerType(64), inst.imm)}, nullptr);
+                }
                 break;
+            }
+            case LIR::LIR_Op::RegionExit: {
+                auto rewind_it = scratch_rewind_site.find(i);
+                if (rewind_it != scratch_rewind_site.end()) {
+                    builder_->createExternCall("lymar_aot_region_rewind",
+                        {builder_->createLoad(scratch_plans[rewind_it->second].mark_slot)}, nullptr);
+                } else {
+                    builder_->createExternCall("lymar_aot_region_exit",
+                        {context_->getConstantInt(context_->getIntegerType(64), inst.imm)}, nullptr);
+                }
+                break;
+            }
             case LIR::LIR_Op::RegionMove: {
                 // Skip only under the vt_safe proof: the tuple is guaranteed
                 // to NEVER materialize, so no heap word exists to promote.
@@ -3751,7 +3993,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // tagged word — except record-typed (frame/tuple) ones,
                 // which propagate the virtual container itself.
                 const bool dst_is_record = s_lang_type_is_record(lir_func, inst.dst);
-                if ((!dst_is_erased || dst_is_record) && inst.a != UINT32_MAX && vtuples.count(inst.a)) {
+                if ((!dst_is_erased || dst_is_record) && inst.a != UINT32_MAX && vtuples.count(inst.a) &&
+                    vt_info.safe.count(inst.dst)) {
                     // Frame aliases share backing element slots (canonical
                     // pseudo registers or INOUT buffers) so field writes
                     // through one name are visible through every other —
@@ -4804,6 +5047,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                 vtuples[inst.dst] = std::move(relem);
                             }
                             if (dsig->ret_frame) vframes.insert(inst.dst);
+                            // A register the analysis did not prove
+                            // virtualization-safe must materialize at its
+                            // definition so every control-flow path sees the
+                            // heap object; keeping it virtual would leave
+                            // sibling branches reading a stale spill slot.
+                            if (!vt_info.safe.count(inst.dst)) materialize_vtuple(inst.dst);
                             reg_types[inst.dst] = LIR::Type::Ptr;
                         }
                     } else if (direct_ok) {
@@ -5621,6 +5870,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 } else if (reg_decimal_scales.count(inst.b) && reg_decimal_scales[inst.b] > 0) {
                     value_arg = FyraBuiltinFunctions::emit_decimal_to_str_inline(current_module_.get(), builder_.get(), value_arg, reg_decimal_scales[inst.b]);
                 } else if (b_type == LIR::Type::Bool) {
+                    // Bool registers may hold either a raw 0/1 or a tagged
+                    // LmValue word (erased-boolean call results store
+                    // VAL_TRUE/VAL_FALSE). untag_bool is identity on raw
+                    // values, so normalize before the inline true/false
+                    // select which compares against literal 0.
+                    value_arg = builder_->createExternCall("lymar_aot_untag_bool",
+                        {value_arg}, context_->getIntegerType(64));
                     value_arg = FyraBuiltinFunctions::emit_bool_to_str_inline(current_module_.get(), builder_.get(), value_arg);
                 } else {
                     value_arg = builder_->createExternCall("lymar_aot_format_argument",
@@ -6175,7 +6431,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             if (d == VDOM_INVALID) { ok = false; break; }
                             elems[ei].domain = d;
                         }
-                        if (ok) {
+                        if (ok && vt_info.safe.count(inst.dst)) {
                             if (vt_info.canon_regs.count(inst.dst))
                                 vtuples[inst.dst] = canon_elems(inst.dst);
                             else

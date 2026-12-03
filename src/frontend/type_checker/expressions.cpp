@@ -1167,7 +1167,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 tmpl_name = mod + "." + im->name;
             }
         }
-        if (!tmpl_name.empty() && staged_frame_templates_.count(tmpl_name)) {
+        if (!tmpl_name.empty() && find_staged_frame_template(tmpl_name)) {
             auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
             ann->isStagedCall = true;
             ann->stagedCallName = tmpl_name;
@@ -1201,7 +1201,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         // `var b: Box(int) = Box(42);`, is steered to the instantiation the annotation
         // already produced. The callee is rewritten in place so the checker and the
         // generator both see an ordinary frame constructor for the generated frame.
-        if (!frame_declarations.count(target_name) && staged_frame_templates_.count(target_name)) {
+        if (!frame_declarations.count(target_name) && find_staged_frame_template(target_name)) {
             const std::string tmpl_name = target_name;
             bool steered = false;
             // Prefer the call's expected type; when a construction sits in a `return`
@@ -1234,7 +1234,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         // resolves to nothing, producing a malformed object. Rewrite the callee to
         // the generated frame's real name, the same rewrite the template-name
         // steering above performs.
-        if (staged_frame_templates_.find(target_name) == staged_frame_templates_.end()) {
+        if (find_staged_frame_template(target_name) == nullptr) {
             if (TypePtr aliased = type_system.resolveTypeAlias(target_name)) {
                 if (aliased->tag == TypeTag::Frame) {
                     if (const auto* afd = std::get_if<FrameType>(&aliased->extra)) {
@@ -1301,7 +1301,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                     (frame_it->second.declaration != nullptr ||
                      (!generic_fn_templates_.count(qualified) && !function_signatures.count(qualified)))) {
                     target_name = qualified + ".init";
-                } else if (staged_frame_templates_.count(qualified)) {
+                } else if (find_staged_frame_template(qualified)) {
                     // Qualified construction from a staged frame template, e.g.
                     // `var x: core.Option(int) = core.Option(true, 4);`. Same steering as the
                     // bare-name path: the annotation already requested the instantiation, so

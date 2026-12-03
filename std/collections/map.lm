@@ -1,23 +1,22 @@
 // Standard Library Map Collection
-import std.collections.hashmap as hashmap;
-
 pub import std.collections.hashmap show HashMap, hashmap;
 
-/// Hash map wrapper supporting dynamic key-value pairs.
-frame HashMapWrapper {
-    pub impl: hashmap.HashMap;
+/// Hash map wrapper supporting typed key-value pairs.
+staged frame HashMapWrapper(V: type) {
+    pub impl: HashMap(V);
 
     pub init(initial_cap: int = 16) {
-        self.impl = hashmap.hashmap(initial_cap);
+        var m: HashMap(V) = HashMap(initial_cap);
+        self.impl = m;
     }
 
     /// Stores a key-value mapping.
-    pub fn put(key: str, value: any) {
+    pub fn put(key: str, value: V) {
         self.impl.put(key, value);
     }
 
     /// Retrieves value mapped to key.
-    pub fn get(key: str): any? {
+    pub fn get(key: str): V? {
         return self.impl.get(key);
     }
 
@@ -56,6 +55,7 @@ frame HashMapWrapper {
 ///
 /// @param initial_cap Initial capacity for the underlying hash map table.
 /// @return New Map wrapper instance.
-pub fn Map(initial_cap: int = 16): HashMapWrapper {
-    return HashMapWrapper(initial_cap);
+pub fn Map(V: type, initial_cap: int = 16): HashMapWrapper(V) {
+    var m: HashMapWrapper(V) = HashMapWrapper(initial_cap);
+    return m;
 }

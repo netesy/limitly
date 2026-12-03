@@ -25,31 +25,7 @@ staged frame ZipIter(A: type, B: type): Iterator((A, B)) {
     }
 }
 
-frame ZipAnyIter: Iterator(any) {
-    pub left: Iterator(any);
-    pub right: Iterator(any);
-
-    pub init(left: Iterator(any), right: Iterator(any)) {
-        self.left = left;
-        self.right = right;
-    }
-
-    pub fn has_next(): bool {
-        return self.left.has_next() and self.right.has_next();
-    }
-
-    pub fn next(): any | nil {
-        val a = self.left.next();
-        val b = self.right.next();
-        return (a, b);
-    }
-}
-
-pub fn zip_typed(A: type, B: type, left: Iterator(A), right: Iterator(B)): Iterator((A, B)) {
+pub fn zip(A: type, B: type, left: Iterator(A), right: Iterator(B)): Iterator((A, B)) {
     val z: ZipIter(A, B) = ZipIter(A, B)(left, right);
     return z;
-}
-
-pub fn zip(left: Iterator(any), right: Iterator(any)): Iterator(any) {
-    return ZipAnyIter(left, right);
 }

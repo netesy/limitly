@@ -24,12 +24,7 @@ staged frame TakeIter(T: type): Iterator(T) {
     }
 }
 
-pub fn take_typed(T: type, source: Iterator(T), count: int): Iterator(T) {
+pub fn take(T: type, source: Iterator(T), count: int): Iterator(T) {
     val t: TakeIter(T) = TakeIter(T)(source, count);
-    return t;
-}
-
-pub fn take(source: Iterator(any), count: int): Iterator(any) {
-    val t: TakeIter(any) = TakeIter(any)(source, count);
     return t;
 }

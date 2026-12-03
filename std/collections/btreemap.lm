@@ -1,27 +1,28 @@
 // Standard Library BTreeMap & SortedMap Collections
 
-import std.collections.tree as tree;
+import std.collections.tree show TreeMap;
 
 /// Ordered map data structure backed by an underlying binary search tree.
-frame BTreeMapWrapper {
-    pub impl: tree.TreeMap;
+staged frame BTreeMapWrapper(K: type, V: type) {
+    pub impl: TreeMap(K, V);
 
     pub init() {
-        self.impl = tree.TreeMap();
+        var m: TreeMap(K, V) = TreeMap();
+        self.impl = m;
     }
 
     /// Associates `key` with `value` in sorted order.
-    pub fn put(key: any, value: any) {
+    pub fn put(key: K, value: V) {
         self.impl.put(key, value);
     }
 
     /// Retrieves value associated with `key`.
-    pub fn get(key: any): any {
+    pub fn get(key: K): V | nil {
         return self.impl.get(key);
     }
 
     /// Checks if map contains `key`.
-    pub fn contains(key: any): bool {
+    pub fn contains(key: K): bool {
         return (self.get(key) != nil);
     }
 
@@ -37,21 +38,23 @@ frame BTreeMapWrapper {
 
     /// Removes all mappings.
     pub fn clear(): nil {
-        self.impl = tree.TreeMap();
+        var m: TreeMap(K, V) = TreeMap();
+        self.impl = m;
     }
 }
 
 /// Constructs a new BTreeMap instance backed by BTreeMapWrapper.
 ///
 /// @return New ordered map instance.
-pub fn BTreeMap(): BTreeMapWrapper {
-    return BTreeMapWrapper();
+pub fn BTreeMap(K: type, V: type): BTreeMapWrapper(K, V) {
+    var m: BTreeMapWrapper(K, V) = BTreeMapWrapper();
+    return m;
 }
 
 /// Constructs a new SortedMap instance backed by BTreeMapWrapper.
 ///
 /// @return New sorted map instance.
-pub fn SortedMap(): BTreeMapWrapper {
-    return BTreeMapWrapper();
+pub fn SortedMap(K: type, V: type): BTreeMapWrapper(K, V) {
+    var m: BTreeMapWrapper(K, V) = BTreeMapWrapper();
+    return m;
 }
-

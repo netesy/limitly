@@ -1,18 +1,18 @@
 // HashMap Frame - $O(1)$ amortized bucket hash table
 
 
-frame HashEntry {
+staged frame HashEntry(V: type) {
     pub key: str;
-    pub value: any;
+    pub value: V;
 
-    pub init(k: str, v: any) {
+    pub init(k: str, v: V) {
         self.key = k;
         self.value = v;
     }
 }
 
-frame HashMap {
-    pub buckets: [[HashEntry]];
+staged frame HashMap(V: type) {
+    pub buckets: [[HashEntry(V)]];
     pub capacity: int;
     pub count: int;
 
@@ -20,10 +20,10 @@ frame HashMap {
         self.capacity = initial_cap;
         if (self.capacity < 1) self.capacity = 1;
         self.count = 0;
-        self.buckets = [] as [[HashEntry]];
+        self.buckets = [] as [[HashEntry(V)]];
         var i = 0;
         while (i < self.capacity) {
-            self.buckets.append([] as [HashEntry]);
+            self.buckets.append([] as [HashEntry(V)]);
             i = i + 1;
         }
     }
@@ -38,10 +38,10 @@ frame HashMap {
     pub fn _grow() {
         var old_buckets = self.buckets;
         self.capacity = self.capacity * 2;
-        self.buckets = [] as [[HashEntry]];
+        self.buckets = [] as [[HashEntry(V)]];
         var i = 0;
         while (i < self.capacity) {
-            self.buckets.append([] as [HashEntry]);
+            self.buckets.append([] as [HashEntry(V)]);
             i = i + 1;
         }
         i = 0;
@@ -56,7 +56,7 @@ frame HashMap {
         }
     }
 
-    pub fn put(key: str, value: any): HashMap {
+    pub fn put(key: str, value: V): HashMap(V) {
         var idx = self._hash(key);
         var i = 0;
         while (i < len(self.buckets[idx])) {
@@ -70,12 +70,12 @@ frame HashMap {
             self._grow();
             idx = self._hash(key);
         }
-        self.buckets[idx].append(HashEntry(key, value));
+        self.buckets[idx].append(HashEntry(V)(key, value));
         self.count = self.count + 1;
         return self;
     }
 
-    pub fn get(key: str): any? {
+    pub fn get(key: str): V? {
         var idx = self._hash(key);
         var i = 0;
         while (i < len(self.buckets[idx])) {
@@ -104,10 +104,10 @@ frame HashMap {
         return (self.count == 0);
     }
 
-    pub fn remove(key: str): HashMap {
+    pub fn remove(key: str): HashMap(V) {
         var idx = self._hash(key);
         var i = 0;
-        var new_bucket = [] as [HashEntry];
+        var new_bucket = [] as [HashEntry(V)];
         var found = false;
         while (i < len(self.buckets[idx])) {
             if (self.buckets[idx][i].key == key) {
@@ -124,18 +124,19 @@ frame HashMap {
         return self;
     }
 
-    pub fn clear(): HashMap {
+    pub fn clear(): HashMap(V) {
         self.count = 0;
-        self.buckets = [] as [[HashEntry]];
+        self.buckets = [] as [[HashEntry(V)]];
         var i = 0;
         while (i < self.capacity) {
-            self.buckets.append([] as [HashEntry]);
+            self.buckets.append([] as [HashEntry(V)]);
             i = i + 1;
         }
         return self;
     }
 }
 
-pub fn hashmap(initial_cap: int = 16): HashMap {
-    return HashMap(initial_cap);
+pub fn hashmap(V: type, initial_cap: int = 16): HashMap(V) {
+    var m: HashMap(V) = HashMap(initial_cap);
+    return m;
 }

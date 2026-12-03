@@ -1,19 +1,19 @@
 // Standard Library BloomFilter Collection
 
-import std.collections.bitset as bitset;
+import std.collections.bitset show BitSet;
 
-frame BloomFilter {
-    pub bitset: bitset.BitSet;
+staged frame BloomFilter(T: type) {
+    pub bitset: BitSet;
     pub size: int;
     pub num_hashes: int;
 
     pub init(size: int = 256, num_hashes: int = 3) {
-        self.bitset = bitset.BitSet(size);
+        self.bitset = BitSet(size);
         self.size = size;
         self.num_hashes = num_hashes;
     }
 
-    fn hash(item: any, seed: int): int {
+    fn hash(item: T, seed: int): int {
         var str_val = "{item}";
         var h = seed;
         var i = 0;
@@ -51,7 +51,7 @@ frame BloomFilter {
         return 31;
     }
 
-    pub fn add(item: any) {
+    pub fn add(item: T) {
         var i = 0;
         while (i < self.num_hashes) {
             var idx = self.hash(item, i + 7);
@@ -60,7 +60,7 @@ frame BloomFilter {
         }
     }
 
-    pub fn contains(item: any): bool {
+    pub fn contains(item: T): bool {
         var i = 0;
         while (i < self.num_hashes) {
             var idx = self.hash(item, i + 7);

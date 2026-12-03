@@ -2,28 +2,26 @@
 
 import std.iterator as iter;
 
-fn square(x: any): int {
-    var val_int = x as int;
-    return val_int * val_int;
+fn square(x: int): int {
+    return x * x;
 }
 
-fn is_odd(x: any): bool {
-    var val_int = x as int;
-    return val_int % 2 != 0;
+fn is_odd(x: int): bool {
+    return x % 2 != 0;
 }
 
 fn test_iterator_basics(): int {
     print("Testing Iterator Basics...");
     var items = [1, 2, 3];
-    var it = iter.iterator(items);
+    var it = iter.iter_from(int, items);
 
     assert(it.next() == 1, "next failed");
     assert(it.next() == 2, "next failed");
     assert(it.next() == 3, "next failed");
     assert(not it.has_next(), "next past end failed");
 
-    var it2 = iter.iterator(items);
-    var collected = iter.collect(it2);
+    var it2 = iter.iter_from(int, items);
+    var collected = iter.collect(int, it2);
     assert(len(collected) == 3, "collect length failed");
     assert(collected[0] == 1, "collect element 0 failed");
     return 1;
@@ -32,8 +30,8 @@ fn test_iterator_basics(): int {
 fn test_map(): int {
     print("Testing Map Iterator...");
     var items = [1, 2, 3];
-    var it = iter.iterator(items);
-    var mapped = iter.map(it, square);
+    var it = iter.iter_from(int, items);
+    var mapped = iter.map(int, int, it, square);
 
     assert(mapped.next() == 1, "map 1 failed");
     assert(mapped.next() == 4, "map 2 failed");
@@ -45,8 +43,8 @@ fn test_map(): int {
 fn test_filter(): int {
     print("Testing Filter Iterator...");
     var items = [1, 2, 3, 4, 5];
-    var it = iter.iterator(items);
-    var filtered = iter.filter(it, is_odd);
+    var it = iter.iter_from(int, items);
+    var filtered = iter.filter(int, it, is_odd);
 
     assert(filtered.next() == 1, "filter 1 failed");
     assert(filtered.next() == 3, "filter 3 failed");
@@ -58,8 +56,8 @@ fn test_filter(): int {
 fn test_take(): int {
     print("Testing Take Iterator...");
     var items = [1, 2, 3, 4, 5];
-    var it = iter.iterator(items);
-    var taken = iter.take(it, 3);
+    var it = iter.iter_from(int, items);
+    var taken = iter.take(int, it, 3);
 
     assert(taken.next() == 1, "take 1 failed");
     assert(taken.next() == 2, "take 2 failed");
@@ -71,8 +69,8 @@ fn test_take(): int {
 fn test_skip(): int {
     print("Testing Skip Iterator...");
     var items = [1, 2, 3, 4, 5];
-    var it = iter.iterator(items);
-    var skipped = iter.skip(it, 2);
+    var it = iter.iter_from(int, items);
+    var skipped = iter.skip(int, it, 2);
 
     assert(skipped.next() == 3, "skip 1 failed");
     assert(skipped.next() == 4, "skip 2 failed");
@@ -85,17 +83,17 @@ fn test_zip(): int {
     print("Testing Zip Iterator...");
     var items1 = [1, 2];
     var items2 = ["a", "b"];
-    var it1 = iter.iterator(items1);
-    var it2 = iter.iterator(items2);
-    var zipped = iter.zip(it1, it2);
+    var it1 = iter.iter_from(int, items1);
+    var it2 = iter.iter_from(str, items2);
+    var zipped = iter.zip(int, str, it1, it2);
 
-    var pair1 = zipped.next() as (any, any);
-    assert(pair1[0] == 1, "zip pair 1 left failed");
-    assert(pair1[1] == "a", "zip pair 1 right failed");
+    var pair1 = zipped.next() as (int, str);
+    assert(pair1.0 == 1, "zip pair 1 left failed");
+    assert(pair1.1 == "a", "zip pair 1 right failed");
 
-    var pair2 = zipped.next() as (any, any);
-    assert(pair2[0] == 2, "zip pair 2 left failed");
-    assert(pair2[1] == "b", "zip pair 2 right failed");
+    var pair2 = zipped.next() as (int, str);
+    assert(pair2.0 == 2, "zip pair 2 left failed");
+    assert(pair2.1 == "b", "zip pair 2 right failed");
 
     assert(not zipped.has_next(), "zip past end failed");
     return 1;
@@ -105,9 +103,9 @@ fn test_chain(): int {
     print("Testing Chain Iterator...");
     var items1 = [1, 2];
     var items2 = [3, 4];
-    var it1 = iter.iterator(items1);
-    var it2 = iter.iterator(items2);
-    var chained = iter.chain(it1, it2);
+    var it1 = iter.iter_from(int, items1);
+    var it2 = iter.iter_from(int, items2);
+    var chained = iter.chain(int, it1, it2);
 
     assert(chained.next() == 1, "chain 1 failed");
     assert(chained.next() == 2, "chain 2 failed");
@@ -120,16 +118,16 @@ fn test_chain(): int {
 fn test_enumerate(): int {
     print("Testing Enumerate Iterator...");
     var items = ["a", "b"];
-    var it = iter.iterator(items);
-    var enumerated = iter.enumerate(it);
+    var it = iter.iter_from(str, items);
+    var enumerated = iter.enumerate(str, it);
 
-    var pair1 = enumerated.next() as (any, any);
-    assert(pair1[0] == 0, "enumerate 1 index failed");
-    assert(pair1[1] == "a", "enumerate 1 val failed");
+    var pair1 = enumerated.next() as (int, str);
+    assert(pair1.0 == 0, "enumerate 1 index failed");
+    assert(pair1.1 == "a", "enumerate 1 val failed");
 
-    var pair2 = enumerated.next() as (any, any);
-    assert(pair2[0] == 1, "enumerate 2 index failed");
-    assert(pair2[1] == "b", "enumerate 2 val failed");
+    var pair2 = enumerated.next() as (int, str);
+    assert(pair2.0 == 1, "enumerate 2 index failed");
+    assert(pair2.1 == "b", "enumerate 2 val failed");
 
     assert(not enumerated.has_next(), "enumerate past end failed");
     return 1;

@@ -214,49 +214,6 @@ staged frame ChunkIter(T: type): Iterator([T]) {
     }
 }
 
-frame ChunkAnyIter: Iterator(any) {
-    pub size: int;
-    pub source: Iterator(any);
-    pub ready: bool;
-    pub pending: [any];
-
-    pub init(source: Iterator(any), size: int) {
-        self.source = source;
-        self.size = size;
-        if (self.size < 1) { self.size = 1; }
-        self.ready = false;
-        self.pending = [] as [any];
-    }
-
-    pub fn has_next(): bool {
-        if (self.ready) {
-            return true;
-        }
-        if (not self.source.has_next()) {
-            return false;
-        }
-        var chunk: [any] = [];
-        var i = 0;
-        while (i < self.size and self.source.has_next()) {
-            chunk.append(self.source.next());
-            i = i + 1;
-        }
-        self.pending = chunk;
-        self.ready = true;
-        return true;
-    }
-
-    pub fn next(): any | nil {
-        if (not self.has_next()) {
-            return nil;
-        }
-        val out = self.pending;
-        self.pending = [] as [any];
-        self.ready = false;
-        return out;
-    }
-}
-
 staged frame CycleIter(T: type): Iterator(T) {
     pub index: int;
     pub items: [T];
@@ -319,7 +276,7 @@ pub fn dict_values_iter(K: type, V: type, d: {K: V}): Iterator(V) {
     return it;
 }
 
-pub fn collect_typed(T: type, it: Iterator(T)): [T] {
+pub fn collect(T: type, it: Iterator(T)): [T] {
     var res: [T] = [];
     while (it.has_next()) {
         res.append(it.next() as T);
@@ -327,7 +284,7 @@ pub fn collect_typed(T: type, it: Iterator(T)): [T] {
     return res;
 }
 
-pub fn fold_typed(T: type, U: type, it: Iterator(T), initial: U, f: fn(U, T): U): U {
+pub fn fold(T: type, U: type, it: Iterator(T), initial: U, f: fn(U, T): U): U {
     var acc = initial;
     while (it.has_next()) {
         acc = f(acc, it.next() as T);
@@ -335,13 +292,13 @@ pub fn fold_typed(T: type, U: type, it: Iterator(T), initial: U, f: fn(U, T): U)
     return acc;
 }
 
-pub fn for_each_typed(T: type, it: Iterator(T), f: fn(T): nil) {
+pub fn for_each(T: type, it: Iterator(T), f: fn(T): nil) {
     while (it.has_next()) {
         f(it.next() as T);
     }
 }
 
-pub fn count_typed(T: type, it: Iterator(T)): int {
+pub fn count(T: type, it: Iterator(T)): int {
     var n = 0;
     while (it.has_next()) {
         it.next();
@@ -350,206 +307,21 @@ pub fn count_typed(T: type, it: Iterator(T)): int {
     return n;
 }
 
-pub fn chunk_typed(T: type, it: Iterator(T), size: int): Iterator([T]) {
+pub fn chunk(T: type, it: Iterator(T), size: int): Iterator([T]) {
     val c: ChunkIter(T) = ChunkIter(T)(it, size);
     return c;
 }
 
-pub fn cycle_typed(T: type, items: [T]): Iterator(T) {
+pub fn cycle(T: type, items: [T]): Iterator(T) {
     val c: CycleIter(T) = CycleIter(T)(items);
     return c;
 }
 
-pub fn step_by_typed(T: type, it: Iterator(T), step: int): Iterator(T) {
+pub fn step_by(T: type, it: Iterator(T), step: int): Iterator(T) {
     val s: StepByIter(T) = StepByIter(T)(it, step);
     return s;
 }
 
-pub fn peekable_typed(T: type, it: Iterator(T)): PeekableIter(T) {
+pub fn peekable(T: type, it: Iterator(T)): PeekableIter(T) {
     return PeekableIter(T)(it);
-}
-
-// --- Dynamic (Iterator(any)) compatibility wrappers ---
-
-pub fn iterator(items: [any]): Iterator(any) {
-    val it: ListIter(any) = ListIter(any)(items);
-    return it;
-}
-
-pub fn collect(it: Iterator(any)): [any] {
-    var res: [any] = [];
-    while (it.has_next()) {
-        res.append(it.next());
-    }
-    return res;
-}
-
-pub fn collect_as(T: type, it: Iterator(any)): [T] {
-    var res: [T] = [];
-    while (it.has_next()) {
-        res.append(it.next() as T);
-    }
-    return res;
-}
-
-pub fn collect_dict(it: Iterator(any)): {any: any} {
-    var res: {any: any} = {};
-    while (it.has_next()) {
-        val item = it.next() as (any, any);
-        res[item.0] = item.1;
-    }
-    return res;
-}
-
-pub fn to_dict(it: Iterator(any), key_fn: fn(any): any = nil, val_fn: fn(any): any = nil): {any: any} {
-    var res: {any: any} = {};
-    while (it.has_next()) {
-        val item = it.next();
-        if (key_fn != nil and val_fn != nil) {
-            res[key_fn(item)] = val_fn(item);
-        } elif (key_fn != nil) {
-            val kv = key_fn(item) as (any, any);
-            res[kv.0] = kv.1;
-        } else {
-            val pair = item as (any, any);
-            res[pair.0] = pair.1;
-        }
-    }
-    return res;
-}
-
-pub fn chunk(it: Iterator(any), size: int): Iterator(any) {
-    return ChunkAnyIter(it, size);
-}
-
-pub fn cycle(items: [any]): Iterator(any) {
-    val c: CycleIter(any) = CycleIter(any)(items);
-    return c;
-}
-
-pub fn step_by(it: Iterator(any), step: int): Iterator(any) {
-    val s: StepByIter(any) = StepByIter(any)(it, step);
-    return s;
-}
-
-pub fn peekable(it: Iterator(any)): PeekableIter(any) {
-    return PeekableIter(any)(it);
-}
-
-pub fn dict_values_iter(K: type, V: type, d: {K: V}): Iterator(V) {
-    val it: DictValuesIter(K, V) = DictValuesIter(K, V)(d);
-    return it;
-}
-
-pub fn collect_typed(T: type, it: Iterator(T)): [T] {
-    var res: [T] = [];
-    while (it.has_next()) {
-        res.append(it.next() as T);
-    }
-    return res;
-}
-
-pub fn fold_typed(T: type, U: type, it: Iterator(T), initial: U, f: fn(U, T): U): U {
-    var acc = initial;
-    while (it.has_next()) {
-        acc = f(acc, it.next() as T);
-    }
-    return acc;
-}
-
-pub fn for_each_typed(T: type, it: Iterator(T), f: fn(T): nil) {
-    while (it.has_next()) {
-        f(it.next() as T);
-    }
-}
-
-pub fn count_typed(T: type, it: Iterator(T)): int {
-    var n = 0;
-    while (it.has_next()) {
-        it.next();
-        n = n + 1;
-    }
-    return n;
-}
-
-pub fn chunk_typed(T: type, it: Iterator(T), size: int): Iterator([T]) {
-    val c: ChunkIter(T) = ChunkIter(T)(it, size);
-    return c;
-}
-
-pub fn cycle_typed(T: type, items: [T]): Iterator(T) {
-    val c: CycleIter(T) = CycleIter(T)(items);
-    return c;
-}
-
-pub fn step_by_typed(T: type, it: Iterator(T), step: int): Iterator(T) {
-    val s: StepByIter(T) = StepByIter(T)(it, step);
-    return s;
-}
-
-pub fn peekable_typed(T: type, it: Iterator(T)): PeekableIter(T) {
-    return PeekableIter(T)(it);
-}
-
-// --- Dynamic (Iterator(any)) compatibility wrappers ---
-
-pub fn iterator(items: [any]): Iterator(any) {
-    val it: ListIter(any) = ListIter(any)(items);
-    return it;
-}
-
-pub fn collect(it: Iterator(any)): [any] {
-    return collect_typed(any, it);
-}
-
-pub fn collect_as(T: type, it: Iterator(any)): [T] {
-    var res: [T] = [];
-    while (it.has_next()) {
-        res.append(it.next() as T);
-    }
-    return res;
-}
-
-pub fn collect_dict(it: Iterator(any)): {any: any} {
-    var res: {any: any} = {};
-    while (it.has_next()) {
-        val item = it.next() as (any, any);
-        res[item.0] = item.1;
-    }
-    return res;
-}
-
-pub fn to_dict(it: Iterator(any), key_fn: fn(any): any = nil, val_fn: fn(any): any = nil): {any: any} {
-    var res: {any: any} = {};
-    while (it.has_next()) {
-        val item = it.next();
-        if (key_fn != nil and val_fn != nil) {
-            res[key_fn(item)] = val_fn(item);
-        } elif (key_fn != nil) {
-            val kv = key_fn(item) as (any, any);
-            res[kv.0] = kv.1;
-        } else {
-            val pair = item as (any, any);
-            res[pair.0] = pair.1;
-        }
-    }
-    return res;
-}
-
-pub fn chunk(it: Iterator(any), size: int): Iterator(any) {
-    return ChunkAnyIter(it, size);
-}
-
-pub fn cycle(items: [any]): Iterator(any) {
-    val c: CycleIter(any) = CycleIter(any)(items);
-    return c;
-}
-
-pub fn step_by(it: Iterator(any), step: int): Iterator(any) {
-    val s: StepByIter(any) = StepByIter(any)(it, step);
-    return s;
-}
-
-pub fn peekable(it: Iterator(any)): PeekableIter(any) {
-    return PeekableIter(any)(it);
 }

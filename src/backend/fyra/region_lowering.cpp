@@ -175,6 +175,9 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_region_enter", 1, void_type);
     declare("lymar_aot_region_exit", 1, void_type);
     declare("lymar_aot_region_move", 3, void_type);
+    declare("lymar_aot_region_mark", 0, i64);
+    declare("lymar_aot_region_rewind", 1, void_type);
+    declare("lymar_aot_region_exit_scratch", 1, void_type);
     declare("lymar_aot_finalize", 1, void_type);
     declare("lymar_aot_set_finalizer", 2, void_type);
     declare("lymar_aot_exit", 1, void_type);

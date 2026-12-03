@@ -13,7 +13,7 @@ fn not_nil(x: any): bool { return x != nil; }
 
 fn test_collect_preserves_nil(): int {
     var items: [any] = [1, nil, 3];
-    var collected = iter.collect(iter.iterator(items));
+    var collected = iter.collect(any, iter.iter_from(any, items));
     assert(len(collected) == 3, "collect must yield 3 elements");
     assert(collected[1] == nil, "collect must preserve the nil element");
     assert(collected[2] == 3, "collect must continue past a nil element");
@@ -22,15 +22,15 @@ fn test_collect_preserves_nil(): int {
 
 fn test_map_preserves_nil(): int {
     var items: [any] = [1, nil, 3];
-    var mapped = iter.map(iter.iterator(items), keep);
-    var collected = iter.collect(mapped);
+    var mapped = iter.map(any, any, iter.iter_from(any, items), keep);
+    var collected = iter.collect(any, mapped);
     assert(len(collected) == 3, "map must yield 3 elements");
     return 1;
 }
 
 fn test_filter_keeps_scanning(): int {
     var items: [any] = [1, nil, 2];
-    var filtered = iter.filter(iter.iterator(items), not_nil);
+    var filtered = iter.filter(any, iter.iter_from(any, items), not_nil);
     assert(filtered.has_next(), "filter must find a match");
     assert(filtered.next() == 1, "filter must yield the first non-nil");
     assert(filtered.has_next(), "filter must keep scanning past a nil element");
@@ -42,17 +42,21 @@ fn test_filter_keeps_scanning(): int {
 fn test_zip_pairs_nil(): int {
     var left: [any] = [1, nil];
     var right: [any] = ["a", "b"];
-    var zipped = iter.zip(iter.iterator(left), iter.iterator(right));
-    var pairs = iter.collect(zipped);
-    assert(len(pairs) == 2, "zip must pair 2 elements");
+    var zipped = iter.zip(any, any, iter.iter_from(any, left), iter.iter_from(any, right));
+    var pairs = 0;
+    while (zipped.has_next()) {
+        zipped.next();
+        pairs = pairs + 1;
+    }
+    assert(pairs == 2, "zip must pair 2 elements");
     return 1;
 }
 
 fn test_chain_crosses_nil(): int {
     var left: [any] = [nil];
     var right: [any] = [7];
-    var chained = iter.chain(iter.iterator(left), iter.iterator(right));
-    var collected = iter.collect(chained);
+    var chained = iter.chain(any, iter.iter_from(any, left), iter.iter_from(any, right));
+    var collected = iter.collect(any, chained);
     assert(len(collected) == 2, "chain must keep both sides");
     assert(collected[1] == 7, "chain must not stop at the nil element");
     return 1;
@@ -63,7 +67,7 @@ fn test_range_yields_plain_ints(): int {
     assert(gen.has_next(), "range iterator must not be empty");
     var first = gen.next();
     assert(first == 0, "range iterator must yield a plain int, not an ok() wrapper");
-    var all = iter.collect(range.exclusive(0, 3).iterator());
+    var all = iter.collect(int, range.exclusive(0, 3).iterator());
     assert(len(all) == 3, "range must yield 3 values");
     assert(all[2] == 2, "range tail value wrong");
     return 1;
@@ -74,7 +78,7 @@ fn test_vector_iterator_observes_growth(): int {
     v.push(10);
     var gen = v.iterator();
     v.push(20);
-    var seen = iter.collect(gen);
+    var seen = iter.collect(int, gen);
     assert(len(seen) == 2, "iterator must observe elements appended after creation");
     return 1;
 }

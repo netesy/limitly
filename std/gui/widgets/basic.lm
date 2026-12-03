@@ -1,0 +1,303 @@
+// std/gui/widgets/basic.lm
+// Immediate-mode widget methods (labels, buttons, inputs, plots, tables, windows).
+// Flattened into GUI via `embed`, so `self` sees the full GuiState field set.
+
+import std.gg as gg;
+import std.color as color;
+import std.string as std_string;
+import std.text.controller as text_ctrl;
+import std.focus.manager as focus;
+import std.animation as anim;
+import std.graphics.shadow as shadow;
+import std.gui.types as types;
+import std.gui.draw as draw;
+import std.gui.charts as charts;
+import std.gui.widgets.controls as controls;
+import std.gui.widgets.editor as editor;
+import std.gui.state as state;
+import std.gui.layout as layout;
+import std.gui.window as winmod;
+import std.gui.input as input;
+
+frame BasicWidgets {
+    embed state.GuiState;
+
+    pub fn render_deferred_combo(): nil {
+        if (not self.has_deferred_combo) { return; }
+        val picked = winmod.render_deferred_combo_popup(self.deferred_combo_bx, self.deferred_combo_by, self.deferred_combo_w, self.deferred_combo_h, self.deferred_combo_items, self.deferred_combo_selected, self.mouse_x, self.mouse_y, self.mouse_pressed, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.resolve_popup_shadow(), self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT), self.get_style_color(types.COLOR_FRAME_BG_HOVER), self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_ACCENT), self.theme.font_scale);
+        if (picked >= 0) { self.combo_selected_new = picked; self.combo_selected_changed = true; self.combo_open_id = ""; self.active_popup_id = ""; self.has_deferred_combo = false; }
+    }
+
+    fn _finish_item(bx: float, by: float, w: float, h: float, hovered: bool, adv_w: float = -1.0): nil {
+        self.prev_item_hovered = hovered; self.prev_item_rect = types.rect(bx, by, w, h);
+        var aw = adv_w; if (aw < 0.0) { aw = w; } self.prev_item_w = aw;
+        val res = layout.advance_cursor(self.start_x, self.indent_x, by, self.line_h, h, self.get_style_var(types.VAR_SPACING, self.theme.spacing), self.same_line_flag);
+        self.same_line_flag = false; self.cursor_x = res.0; self.cursor_y = res.1; self.line_h = res.2;
+    }
+
+    pub fn columns(count: int, width: float = -1.0): nil {
+        self.columns_count = count; self.columns_idx = 0; self.columns_start_x = self.cursor_x;
+        self.columns_width = layout.calc_columns_width(width, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), count);
+    }
+    pub fn next_column(): nil {
+        if (self.columns_count <= 1) { return; }
+        val r = layout.step_next_column(self.columns_start_x, self.columns_width, self.columns_idx, self.columns_count, self.cursor_y, self.line_h, self.get_style_var(types.VAR_SPACING, self.theme.spacing));
+        self.columns_idx = r.0; self.cursor_x = r.1; self.cursor_y = r.2;
+    }
+
+    pub fn label(text: str, custom_color: color.Color | nil = nil): nil {
+        var c = self.get_style_color(types.COLOR_TEXT); if (custom_color != nil) { c = custom_color as color.Color; }
+        val w = draw.text_width(text, self.theme.font_scale); val h = draw.line_height(self.theme.font_scale) + 4.0;
+        gg.draw_text(text, self.cursor_x, self.cursor_y + 2.0, c.r, c.g, c.b, c.a, self.theme.font_scale);
+        self._finish_item(self.cursor_x, self.cursor_y, w, h, input.hit_test(self.mouse_x, self.mouse_y, self.cursor_x, self.cursor_y, w, h));
+    }
+
+    pub fn button(text: str, width: float = 0.0, height: float = 0.0): bool {
+        var w = width; if (w <= 0.0) { w = draw.text_width(text, self.theme.font_scale) + 24.0; }
+        var h = height; if (h <= 0.0) { h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); }
+        val is_dis = self.consume_disabled(); val op = self.consume_opacity();
+        val id = self.make_id(text); val bx = self.cursor_x; val by = self.cursor_y;
+        val hovered = input.eval_button_hover(self.mouse_x, self.mouse_y, bx, by, w, h, is_dis, self.is_occluded(bx, by, w, h), self.popup_x, self.popup_y, self.popup_w, self.popup_h);
+        if (hovered) { self.hot_id = id; }
+        val step = input.step_button_click(id, self.active_id, hovered, is_dis, self.mouse_pressed, self.mouse_released, self.mouse_down, self.keys_pressed, self.focus_manager);
+        self.active_id = step.1; val is_focused = (not is_dis) and (self.active_id == id or self.focus_manager.has_focus(id));
+        var h_tgt = 0.0; if (hovered) { h_tgt = 1.0; }
+        val hover_t = self.anim_store.get_or_create(id).animate_property("hover_t", h_tgt, 0.15, anim.Easing.Out, self.dt);
+        val bg = input.resolve_button_bg(is_dis, self.active_id == id, hover_t, op, self.get_style_color(types.COLOR_BUTTON), self.get_style_color(types.COLOR_FRAME_BG), self.get_style_color(types.COLOR_BUTTON_ACTIVE), self.get_style_color(types.COLOR_BUTTON_HOVER));
+        if (not is_dis) {
+            val raw_sh = self.get_active_shadow();
+            if (raw_sh != nil) { self._draw_button_shadow(raw_sh as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }
+            elif (self.theme.button_shadow != nil) { self._draw_button_shadow(self.theme.button_shadow as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }
+        }
+        var tc = self.get_style_color(types.COLOR_TEXT); if (is_dis) { tc = self.get_style_color(types.COLOR_TEXT_MUTED); }
+        if (op < 1.0) { tc.a = tc.a * op; }
+        controls.draw_button(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, self.get_style_color(types.COLOR_ACCENT), tc, hovered, is_focused, is_dis, op, text, self.theme.font_scale);
+        self._finish_item(bx, by, w, h, hovered); return step.0;
+    }
+
+    pub fn button_colored(text: str, bg_color: color.Color, width: float = 0.0, height: float = 0.0): bool {
+        self.push_style_color(types.COLOR_BUTTON, bg_color); val res = self.button(text, width, height); self.pop_style_color(1); return res;
+    }
+
+    pub fn checkbox(label: str, checked: bool): bool {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height);
+        val bx = self.cursor_x; val by = self.cursor_y; val total_w = 18.0 + 8.0 + draw.text_width(label, self.theme.font_scale);
+        val st_res = input.step_toggle_hit(self.mouse_x, self.mouse_y, bx, by, total_w, h, self.is_occluded(bx, by, total_w, h), self.mouse_pressed, checked);
+        if (st_res.0) { self.hot_id = self.make_id(label); }
+        var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding); if (rad > 4.0) { rad = 4.0; }
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (st_res.0 or st_res.1) { border = self.get_style_color(types.COLOR_ACCENT); }
+        var bg = self.get_style_color(types.COLOR_FRAME_BG); if (st_res.1) { bg = self.get_style_color(types.COLOR_ACCENT); }
+        controls.draw_checkbox(bx, by, h, 18.0, rad, bg, border, self.get_style_color(types.COLOR_CHECKBOX_CHECK), st_res.1, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        self._finish_item(bx, by, total_w, h, st_res.0); return st_res.1;
+    }
+
+    pub fn radio_button(label: str, active: bool): bool {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height);
+        val bx = self.cursor_x; val by = self.cursor_y; val total_w = 16.0 + 8.0 + draw.text_width(label, self.theme.font_scale);
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, total_w, h); if (hovered) { self.hot_id = self.make_id(label); }
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (hovered or active) { border = self.get_style_color(types.COLOR_ACCENT); }
+        controls.draw_radio(bx, by, h, 16.0, self.get_style_color(types.COLOR_FRAME_BG), border, self.get_style_color(types.COLOR_ACCENT), active, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        self._finish_item(bx, by, total_w, h, hovered); return hovered and self.mouse_pressed;
+    }
+
+    pub fn toggle(label: str, enabled: bool): bool {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height);
+        val bx = self.cursor_x; val by = self.cursor_y; val total_w = 36.0 + 8.0 + draw.text_width(label, self.theme.font_scale);
+        val st_res = input.step_toggle_hit(self.mouse_x, self.mouse_y, bx, by, total_w, h, self.is_occluded(bx, by, total_w, h), self.mouse_pressed, enabled);
+        if (st_res.0) { self.hot_id = self.make_id(label); }
+        var bg = self.get_style_color(types.COLOR_BUTTON); if (st_res.1) { bg = self.get_style_color(types.COLOR_ACCENT); }
+        controls.draw_toggle(bx, by, h, 36.0, 20.0, bg, st_res.1, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        self._finish_item(bx, by, total_w, h, st_res.0); return st_res.1;
+    }
+
+    pub fn slider(label: str, value: float, min_val: float, max_val: float, width: float = 160.0): float {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val id = self.make_id(label); val bx = self.cursor_x; val by = self.cursor_y;
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, width, h) and not self.is_occluded(bx, by, width, h);
+        if (hovered) { self.hot_id = id; }
+        val step = input.step_slider_drag(id, self.active_id, hovered, self.mouse_pressed, self.mouse_down, self.mouse_x, bx, width, value, min_val, max_val);
+        self.active_id = step.1; var thumb_c = self.get_style_color(types.COLOR_SLIDER_THUMB);
+        if (self.active_id == id or self.hot_id == id) { if (self.theme.slider_thumb_hover != nil) { thumb_c = self.theme.slider_thumb_hover; } else { thumb_c = self.get_style_color(types.COLOR_ACCENT); } }
+        controls.draw_slider(bx, by, width, h, 6.0, 14.0, (step.0 - min_val) / (max_val - min_val), self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_ACCENT), thumb_c, self.get_style_color(types.COLOR_TEXT_MUTED), label, self.theme.font_scale);
+        self._finish_item(bx, by, width, h, hovered, width + 80.0); return step.0;
+    }
+
+    pub fn slider_int(label: str, value: int, min_val: int = 0, max_val: int = 100, w: float = 140.0): int {
+        var dr = max_val - min_val; if (dr <= 0) { dr = 1; } val range = dr * 1.0;
+        return input.scale_slider_int(self.slider(label, ((value - min_val) * 1.0) / range, 0.0, 1.0, w), min_val, max_val, range);
+    }
+
+    fn _stepper_box(label: str, val_str: str, by: float, h: float): nil {
+        val vx = self.cursor_x;
+        layout.draw_stepper_display(vx, by, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.get_style_color(types.COLOR_CHECKBOX_BORDER), self.get_style_color(types.COLOR_TEXT), val_str, self.theme.font_scale);
+        self._finish_item(vx, by, 60.0, h, false); self.same_line();
+    }
+    fn _stepper_lbl(label: str, by: float, h: float): nil {
+        if (label != "") { self.same_line(); val lw = layout.draw_stepper_label(self.cursor_x, by, h, self.get_style_color(types.COLOR_TEXT_MUTED), label, self.theme.font_scale); self._finish_item(self.cursor_x, by, lw, h, false); }
+    }
+    pub fn stepper_int(label: str, value: int, step: int = 1, min_val: int = 0, max_val: int = 100): int {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val by = self.cursor_y; var nv = value;
+        if (self.button(" - ", 24.0, h)) { nv = nv - step; if (nv < min_val) { nv = min_val; } }
+        self.same_line(); self._stepper_box(label, "{nv}", by, h);
+        if (self.button(" + ", 24.0, h)) { nv = nv + step; if (nv > max_val) { nv = max_val; } }
+        self._stepper_lbl(label, by, h); return nv;
+    }
+    pub fn stepper_float(label: str, value: float, step: float = 0.1, min_val: float = 0.0, max_val: float = 1.0): float {
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val by = self.cursor_y; var nv = value;
+        if (self.button(" - ", 24.0, h)) { nv = nv - step; if (nv < min_val) { nv = min_val; } }
+        self.same_line(); self._stepper_box(label, "{nv}", by, h);
+        if (self.button(" + ", 24.0, h)) { nv = nv + step; if (nv > max_val) { nv = max_val; } }
+        self._stepper_lbl(label, by, h); return nv;
+    }
+
+    pub fn input_text_multiline(label: str, text: str, width: float, height: float, show_line_numbers: bool = true): str {
+        val id = self.make_id(label); val bx = self.cursor_x; val by = self.cursor_y;
+        val is_focused = (self.active_id == id or self.focus_manager.has_focus(id));
+        val ctrl = self.get_or_init_editor(id, text, is_focused); val lh = gg.get_line_height(self.theme.font_scale);
+        var cur_scroll = 0.0; if (self.scroll_offsets != nil and self.scroll_offsets[id] != nil) { cur_scroll = self.scroll_offsets[id] as float; }
+        var gutter_w = 0.0; if (show_line_numbers) { gutter_w = 46.0; }
+        val text_area_w = width - gutter_w - 2.0; val text_origin_x = bx + gutter_w + 8.0;
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, width, height) and not self.is_occluded(bx, by, width, height);
+        if (hovered) { self.hot_id = id; }
+        val step = input.step_multiline_editor(ctrl, bx, by, width, height, gutter_w, text_area_w, text_origin_x, cur_scroll, lh, is_focused, hovered, self.active_id == id, self.mouse_x, self.mouse_y, self.mouse_pressed, self.mouse_down, self.mouse_wheel, self.typed_chars, self.keys_pressed, self.active_modifiers, show_line_numbers, self.theme.font_scale);
+        if (step.1) { self.active_id = id; self.focus_manager.request_focus(id); }
+        if (self.scroll_offsets != nil) { self.scroll_offsets[id] = step.0; }
+        var bg = self.get_style_color(types.COLOR_FRAME_BG); if (is_focused) { bg = self.get_style_color(types.COLOR_FRAME_BG_ACTIVE); } elif (hovered) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
+        var border = self.theme.checkbox_border; if (is_focused) { border = self.get_style_color(types.COLOR_ACCENT); }
+        input.render_multiline_editor(ctrl, bx, by, width, height, gutter_w, text_area_w, text_origin_x, step.0, lh, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_SEPARATOR), self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_TEXT_MUTED), self.get_style_color(types.COLOR_ACCENT), show_line_numbers, is_focused, self.theme.font_scale);
+        self._draw_scrollbar(bx + width - 8.0, by, height, step.0, (ctrl.get_line_count() as float) * lh + 12.0);
+        if (label != nil and len(label) > 0) { val ltc = self.get_style_color(types.COLOR_TEXT_MUTED); gg.draw_text(label, bx + width + 8.0, by + 6.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale); }
+        self._finish_item(bx, by, width, height, hovered, width + 80.0); return ctrl.get_text();
+    }
+
+    pub fn input_text(label: str, text: str, max_len: int = 256): str {
+        val w = 160.0; val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val id = self.make_id(label); val bx = self.cursor_x; val by = self.cursor_y;
+        val is_focused = (self.active_id == id);
+        val st_res = input.step_input_text_state(self.mouse_x, self.mouse_y, bx, by, w, h, self.is_occluded(bx, by, w, h), self.mouse_pressed, is_focused, text, self.typed_chars, self.keys_pressed, max_len);
+        if (st_res.0) { self.hot_id = id; } if (st_res.1) { self.active_id = id; }
+        var bg = self.get_style_color(types.COLOR_FRAME_BG); if (is_focused) { bg = self.get_style_color(types.COLOR_FRAME_BG_ACTIVE); } elif (st_res.0) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
+        var border = self.theme.checkbox_border; if (is_focused) { border = self.get_style_color(types.COLOR_ACCENT); }
+        editor.draw_input_text(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_TEXT_MUTED), st_res.3, label, self.theme.font_scale);
+        self._finish_item(bx, by, w, h, st_res.0, w + 80.0); return st_res.2;
+    }
+
+    pub fn combo_box(label: str, items: [str], selected_idx: int): int {
+        val w = 150.0; val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val bx = self.cursor_x; val by = self.cursor_y;
+        var id = self.make_id(label); if (id == "") { val ix = bx as int; val iy = by as int; id = "combo_{ix}_{iy}"; }
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h); if (hovered) { self.hot_id = id; }
+        val is_open = (self.combo_open_id != "" and self.combo_open_id == id);
+        if (hovered and self.mouse_pressed) { if (is_open) { self.combo_open_id = ""; self.active_popup_id = ""; } else { self.combo_open_id = id; } }
+        var bg = self.get_style_color(types.COLOR_FRAME_BG); if (hovered or is_open) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
+        var border = self.theme.checkbox_border; if (is_open) { border = self.get_style_color(types.COLOR_ACCENT); }
+        var cur_t = ""; if (selected_idx >= 0 and selected_idx < len(items)) { cur_t = items[selected_idx]; }
+        controls.draw_combo(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_TEXT), self.theme.text_muted, self.get_style_color(types.COLOR_TEXT_MUTED), cur_t, label, is_open, self.theme.font_scale);
+        var new_idx = selected_idx;
+        if (self.combo_selected_changed and self.combo_open_id == "" and id == self.deferred_combo_id) { new_idx = self.combo_selected_new; self.combo_selected_changed = false; self.combo_selected_new = -1; }
+        if (is_open) { self.set_deferred_combo(bx, by, w, h, items, new_idx, id); }
+        var adv_w = w; if (label != "") { adv_w = w + 80.0; } self._finish_item(bx, by, w, h, hovered, adv_w); return new_idx;
+    }
+
+    pub fn color_button(id: str, col: color.Color, w: float = 24.0, h: float = 24.0): bool {
+        val bx = self.cursor_x; val by = self.cursor_y; val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h);
+        if (hovered) { self.hot_id = self.make_id(id); }
+        var border = self.theme.checkbox_border; if (hovered) { border = self.get_style_color(types.COLOR_ACCENT); }
+        input.draw_color_swatch(bx, by, w, h, border, col); self._finish_item(bx, by, w, h, hovered); return hovered and self.mouse_pressed;
+    }
+    pub fn color_picker(label: str, col: color.Color): color.Color {
+        self.push_id(label); self.color_button("##swatch", col, 28.0, 28.0); self.same_line(); self.label(label); self.indent(12.0);
+        val nr = self.slider("R", col.r, 0.0, 1.0, 120.0); val ng = self.slider("G", col.g, 0.0, 1.0, 120.0); val nb = self.slider("B", col.b, 0.0, 1.0, 120.0);
+        self.unindent(12.0); self.pop_id(); return color.Color(r=nr, g=ng, b=nb, a=col.a);
+    }
+
+    pub fn plot_lines(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
+        val bx = self.cursor_x; val by = self.cursor_y;
+        charts.draw_plot_lines(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.get_style_color(types.COLOR_PLOT_LINES), self.get_style_color(types.COLOR_TEXT_MUTED), self.theme.font_scale, label, values, min_val, max_val);
+        self._finish_item(bx, by, w, h, input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h));
+    }
+    pub fn plot_histogram(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
+        val bx = self.cursor_x; val by = self.cursor_y;
+        charts.draw_plot_histogram(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.get_style_color(types.COLOR_PLOT_HISTOGRAM), self.get_style_color(types.COLOR_TEXT_MUTED), self.theme.font_scale, label, values, min_val, max_val);
+        self._finish_item(bx, by, w, h, input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h));
+    }
+    pub fn progress_bar(fraction: float, width: float = 160.0, height: float = 16.0, overlay_text: str = ""): nil {
+        val bx = self.cursor_x; val by = self.cursor_y; var f = fraction; if (f < 0.0) { f = 0.0; } if (f > 1.0) { f = 1.0; }
+        controls.draw_progress_bar(bx, by, width, height, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_ACCENT), f, overlay_text, self.theme.font_scale);
+        self._finish_item(bx, by, width, height, input.hit_test(self.mouse_x, self.mouse_y, bx, by, width, height));
+    }
+    pub fn separator(): nil {
+        self.cursor_y = layout.draw_separator_line(self.cursor_x, self.cursor_y, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), self.get_style_color(types.COLOR_SEPARATOR));
+    }
+
+    pub fn header(title: str, default_open: bool = true): bool {
+        val id = self.make_id(title); var is_open = self.get_or_init_header(id, default_open);
+        var w = 200.0; if (self.in_window) { w = self.cur_window_w - (self.get_style_var(types.VAR_PADDING, self.theme.padding) * 2.0); }
+        val bx = self.cursor_x; val by = self.cursor_y; val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, 22.0);
+        if (hovered) { self.hot_id = id; if (self.mouse_pressed) { is_open = not is_open; self.headers[id] = is_open; } }
+        var bg = self.get_style_color(types.COLOR_PANEL_BG); if (hovered) { bg = self.get_style_color(types.COLOR_BUTTON_HOVER); }
+        controls.draw_header(bx, by, w, 22.0, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, self.get_style_color(types.COLOR_CHECKBOX_BORDER), self.get_style_color(types.COLOR_ACCENT), is_open, title, self.theme.font_scale);
+        self._finish_item(bx, by, w, 22.0, hovered); return is_open;
+    }
+
+    pub fn tab_item(label: str, is_active: bool): bool {
+        val tw = draw.text_width(label, self.theme.font_scale); val w = tw + 24.0;
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val bx = self.cursor_x; val by = self.cursor_y;
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h); if (hovered) { self.hot_id = self.make_id(self.cur_tab_bar_id + "/" + label); }
+        var bg = self.get_style_color(types.COLOR_TAB); if (is_active) { bg = self.get_style_color(types.COLOR_TAB_ACTIVE); } elif (hovered) { bg = self.get_style_color(types.COLOR_BUTTON_HOVER); }
+        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (is_active) { border = self.get_style_color(types.COLOR_ACCENT); }
+        var tc = self.get_style_color(types.COLOR_TEXT); if (is_active) { tc = color.white; }
+        controls.draw_tab_item(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, tc, tw, label, self.theme.font_scale);
+        self._finish_item(bx, by, w, h, hovered); self.same_line(); return hovered and self.mouse_pressed;
+    }
+
+    pub fn tree_node(label: str): bool {
+        val id = self.make_id(label); var open = self.get_or_init_header(id, false);
+        val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val bx = self.cursor_x; val by = self.cursor_y;
+        val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, 160.0, h); if (hovered) { self.hot_id = id; }
+        if (hovered and self.mouse_pressed) { open = not open; self.headers[id] = open; }
+        controls.draw_tree_node(bx, by, h, self.get_style_color(types.COLOR_ACCENT), self.get_style_color(types.COLOR_TEXT), open, label, self.theme.font_scale);
+        self._finish_item(bx, by, 160.0, h, hovered); if (open) { self.indent(16.0); } return open;
+    }
+
+    pub fn tooltip(text: str): nil {
+        if (self.prev_item_hovered and text != "") { winmod.draw_tooltip_box(text, self.mouse_x, self.mouse_y, self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_SEPARATOR), self.get_style_color(types.COLOR_TEXT), self.theme.font_scale); }
+    }
+
+    pub fn begin_popup(id: str, x: float, y: float, w: float, h: float): bool {
+        if (self.active_popup_id != id) { return false; }
+        self.popup_x = x; self.popup_y = y; self.popup_w = w; self.popup_h = h;
+        winmod.draw_shadow_if_any(self.resolve_popup_shadow(), x, y, w, h);
+        winmod.draw_popup_chrome(x, y, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT));
+        val pad = self.get_style_var(types.VAR_PADDING, 6.0); self.set_origin(x + pad, y + pad); return true;
+    }
+
+    pub fn table(headers: [str], rows_count: int, row_height: float = 24.0): bool {
+        if (len(headers) == 0) { return false; } val by = self.cursor_y;
+        val total_w = layout.draw_table_headers(self.cursor_x, by, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), row_height, headers, self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT), self.theme.font_scale);
+        self.columns(len(headers), total_w); self.cursor_y = by + row_height + 2.0; return true;
+    }
+
+    pub fn begin_scroll_area(w: float, h: float, content_h: float): bool {
+        val bx = self.cursor_x; val by = self.cursor_y; self.save_scroll_bounds(bx, by, w, h);
+        self.scroll_y = winmod.begin_scroll_chrome(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.scroll_y, content_h, self.mouse_x, self.mouse_y, self.mouse_wheel, self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_SLIDER_THUMB));
+        self.set_origin(bx + 6.0, by + 6.0 - self.scroll_y); return true;
+    }
+    pub fn end_scroll_area(): nil {
+        gg.pop_clip(); self.start_x = self.scroll_saved_start_x; self.start_y = self.scroll_saved_start_y;
+        self._finish_item(self.scroll_area_bx, self.scroll_area_by, self.scroll_area_w, self.scroll_area_h, false);
+    }
+
+    pub fn begin_window(title: str, default_x: float, default_y: float, default_w: float, default_h: float): bool {
+        val win = self.get_or_init_window(title, default_x, default_y, default_w, default_h); val titlebar_h = 24.0;
+        self.active_id = winmod.step_window_drag(win, self.make_id(title), self.active_id, self.mouse_x, self.mouse_y, self.mouse_pressed, self.mouse_down, titlebar_h);
+        winmod.render_window_frame(win, title, titlebar_h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_WINDOW_BG), self.get_style_color(types.COLOR_WINDOW_TITLE), self.get_style_color(types.COLOR_TEXT), self.get_style_var(types.VAR_PADDING, self.theme.padding), self.theme.font_scale, self.resolve_window_shadow());
+        self.set_cur_window(title, win); if (win.collapsed) { return false; }
+        val pad = self.get_style_var(types.VAR_PADDING, self.theme.padding); self.set_origin(win.x + pad, win.y + titlebar_h + pad); return true;
+    }
+
+    pub fn show_debug_hud(fps: float, dt: float, entity_count: int = 0): nil {
+        if (self.begin_window("Engine Metrics", 10.0, 10.0, 220.0, 160.0)) {
+            self.label("FPS: {fps as int}"); self.label("Frame: {dt * 1000.0} ms");
+            if (entity_count > 0) { self.label("Entities: {entity_count}"); }
+            self.separator(); self.end_window();
+        }
+    }
+}

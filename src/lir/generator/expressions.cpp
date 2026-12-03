@@ -1463,6 +1463,66 @@ Reg Generator::emit_binary_expr(LM::Frontend::AST::BinaryExpr& expr) {
         return dst;
     }
 
+    // Frame equality for Comparable frames: `==`/`!=` must dispatch to the
+    // frame's `compare()` contract (compare() == 0 / != 0) instead of pointer
+    // identity. The type checker already admits Comparable frames for
+    // `T: Equatable` bounds, so std.algorithm.contains/unique rely on this.
+    // Frames without Comparable keep reference equality, and `x == nil`
+    // never reaches here (the other operand is not a Frame type).
+    if ((op == LIR_Op::CmpEQ || op == LIR_Op::CmpNEQ) && left_type && right_type &&
+        left_type->tag != ::TypeTag::Union && right_type->tag != ::TypeTag::Union &&
+        left_type->tag != ::TypeTag::ErrorUnion && right_type->tag != ::TypeTag::ErrorUnion) {
+        // Union/optional operands are excluded: unwrapping them could dispatch
+        // compare() on a nil payload. `x == nil` never reaches here anyway.
+        TypePtr cmp_left_type = resolve_underlying_type(left_type);
+        TypePtr cmp_right_type = resolve_underlying_type(right_type);
+        auto frame_name_of = [](const TypePtr& t) -> std::string {
+            if (t && t->tag == ::TypeTag::Frame) {
+                if (auto* f = std::get_if<FrameType>(&t->extra)) return f->name;
+            }
+            return std::string();
+        };
+        const std::string left_frame = frame_name_of(cmp_left_type);
+        const std::string right_frame = frame_name_of(cmp_right_type);
+        if (!left_frame.empty() && left_frame == right_frame) {
+            const std::string resolved_frame = resolve_frame_name_for_method(left_frame, "compare");
+            auto frame_it = frame_table_.find(resolved_frame);
+            bool is_comparable = false;
+            if (frame_it != frame_table_.end()) {
+                for (const auto& tr : frame_it->second.implements) {
+                    const std::string& tname = tr;
+                    if (tname == "Comparable" ||
+                        (tname.size() > 10 && tname.compare(tname.size() - 10, 10, ".Comparable") == 0)) {
+                        is_comparable = true;
+                        break;
+                    }
+                }
+            }
+            const std::string compare_method = is_comparable ? find_frame_or_trait_method(resolved_frame, "compare") : std::string();
+            if (!compare_method.empty()) {
+                auto bool_type = std::make_shared<::Type>(::TypeTag::Bool);
+                Reg cmp_res = allocate_register();
+                LIR_Inst call_inst(LIR_Op::Call, cmp_res, compare_method, {left, right});
+                call_inst.func_name = compare_method;
+                for (TypePtr arg_lang : {cmp_left_type, cmp_right_type}) {
+                    call_inst.call_arg_types.push_back(arg_lang ? language_type_to_abi_type(arg_lang) : Type::I64);
+                }
+                call_inst.result_type = Type::I64;
+                set_register_language_type(cmp_res, std::make_shared<::Type>(::TypeTag::Int64));
+                set_register_abi_type(cmp_res, Type::I64);
+                emit_instruction(call_inst);
+
+                Reg zero_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, zero_reg, make_i64(0)));
+                set_register_language_type(zero_reg, std::make_shared<::Type>(::TypeTag::Int64));
+                emit_instruction(LIR_Inst(op, Type::Bool, dst, cmp_res, zero_reg));
+                set_register_type(dst, bool_type);
+                set_register_language_type(dst, bool_type);
+                return dst;
+            }
+        }
+    }
+
     // Set type BEFORE emitting so it's available during emit_instruction
     if (result_type) {
         set_register_type(dst, result_type);
@@ -2475,12 +2535,11 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                             Reg field_reg = allocate_register();
                             emit_instruction(LIR_Inst(LIR_Op::FrameGetField, Type::Ptr, field_reg, object_reg, static_cast<uint32_t>(i)));
                             
-                            // Now call through the function pointer
-                            std::vector<Reg> indirect_args;
-                            indirect_args.reserve(expr.arguments.size());
-                            for (const auto& arg : expr.arguments) {
-                                indirect_args.push_back(emit_argument(*arg, indirect_args.size()));
-                            }
+                            // Now call through the function pointer. The explicit
+                            // arguments were already emitted into arg_regs (after the
+                            // receiver slot) above; reusing them avoids evaluating
+                            // side-effecting argument expressions a second time.
+                            std::vector<Reg> indirect_args(arg_regs.begin() + 1, arg_regs.end());
                             
                             Type abi_type = Type::Void;
                             if (expr.inferred_type) {
@@ -3944,15 +4003,25 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
         
         Reg unwrapped_reg = allocate_register();
         TypePtr fallible_type = get_register_type(result_reg);
-        TypePtr success_type = type_system_->ANY_TYPE;
+        TypePtr success_type = expr.inferred_type ? expr.inferred_type : type_system_->ANY_TYPE;
         if (fallible_type && fallible_type->tag == ::TypeTag::ErrorUnion) {
             if (auto* eu = std::get_if<ErrorUnionType>(&fallible_type->extra)) {
                 if (eu->successType) success_type = eu->successType;
+            }
+        } else if (fallible_type && fallible_type->tag == ::TypeTag::Union) {
+            // Plain optionals (T?) are Union{T, nil}: the unwrapped value has
+            // the non-nil member's type. Leaving it Any would tag the payload
+            // as an erased word (or pointer) at use sites — e.g. `print(x?)`
+            // formats the raw SMI as nil.
+            if (auto* ut = std::get_if<UnionType>(&fallible_type->extra)) {
+                for (auto& member : ut->types)
+                    if (member && member->tag != TypeTag::Nil) { success_type = member; break; }
             }
         }
         set_register_type(unwrapped_reg, success_type);
         Type success_abi = language_type_to_abi_type(success_type);
         emit_instruction(LIR_Inst(LIR_Op::Unwrap, success_abi, unwrapped_reg, result_reg, 0));
+        set_register_type(final_result_reg, success_type);
         
         // Move unwrapped value to final result register
         emit_instruction(LIR_Inst(LIR_Op::Mov, success_abi, final_result_reg, unwrapped_reg, 0));

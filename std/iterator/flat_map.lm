@@ -1,83 +1,89 @@
 // Standard Library FlatMap Iterator
-import std.iterator.iterator show Iterator, iterator;
+import std.iterator.iterator show Iterator;
 
-frame FlatMapIterator: Iterator(any) {
-    pub source: Iterator(any);
-    pub f: fn(any): any;
-    pub inner_iter: any;
-    pub has_inner: bool;
-    pub ready: bool;
-    pub pending: any;
+staged frame FlatMapIter(T: type, U: type): Iterator(U) {
+    pub source: Iterator(T);
+    pub f: fn(T): [U];
+    pub inner: [U];
+    pub inner_index: int;
 
-    pub init(source: Iterator(any), f: fn(any): any) {
+    pub init(source: Iterator(T), f: fn(T): [U]) {
         self.source = source;
         self.f = f;
-        self.inner_iter = nil;
-        self.has_inner = false;
-        self.ready = false;
-        self.pending = nil;
+        self.inner = [];
+        self.inner_index = 0;
     }
 
-    // Walks outer/inner sources until one element is buffered; the buffered
-    // element is what has_next() reports and next() returns.
-    fn _advance(): bool {
-        while (true) {
-            if (self.has_inner) {
-                var inner_it = self.inner_iter as Iterator(any);
-                if (inner_it.has_next()) {
-                    self.pending = inner_it.next();
-                    self.ready = true;
-                    return true;
-                }
-                self.has_inner = false;
-                self.inner_iter = nil;
-            }
-
+    // Refills `inner` from the outer source until an element is available.
+    // Idempotent: once `inner_index < len(inner)` it is a no-op, so has_next()
+    // and next() can both call it safely.
+    fn _fill(): bool {
+        while (self.inner_index >= len(self.inner)) {
             if (not self.source.has_next()) {
-                self.ready = false;
                 return false;
             }
-
-            var outer = self.source.next();
-            var inner_obj = self.f(outer);
-            if (inner_obj == nil) {
-                // An empty mapping contributes nothing.
-                continue;
-            }
-
-            var as_iter = inner_obj as Iterator(any);
-            if (as_iter != nil) {
-                self.inner_iter = as_iter;
-            } else {
-                self.inner_iter = iterator(inner_obj as [any]);
-            }
-            self.has_inner = true;
+            self.inner = self.f(self.source.next() as T);
+            self.inner_index = 0;
         }
-        return false;
+        return true;
     }
 
     pub fn has_next(): bool {
-        if (not self.ready) {
-            self._advance();
-        }
-        return self.ready;
+        return self._fill();
     }
 
-    pub fn next(): any {
-        if (not self.has_next()) {
+    pub fn next(): U | nil {
+        if (not self._fill()) {
             return nil;
         }
-        var out = self.pending;
-        self.pending = nil;
-        self.ready = false;
+        val out = self.inner[self.inner_index];
+        self.inner_index = self.inner_index + 1;
         return out;
     }
 }
 
-pub fn flat_map(source: Iterator(any), f: fn(any): any): Iterator(any) {
-    return FlatMapIterator(source, f);
+staged frame FlattenIter(T: type): Iterator(T) {
+    pub source: Iterator([T]);
+    pub inner: [T];
+    pub inner_index: int;
+
+    pub init(source: Iterator([T])) {
+        self.source = source;
+        self.inner = [];
+        self.inner_index = 0;
+    }
+
+    fn _fill(): bool {
+        while (self.inner_index >= len(self.inner)) {
+            if (not self.source.has_next()) {
+                return false;
+            }
+            self.inner = self.source.next() as [T];
+            self.inner_index = 0;
+        }
+        return true;
+    }
+
+    pub fn has_next(): bool {
+        return self._fill();
+    }
+
+    pub fn next(): T | nil {
+        if (not self._fill()) {
+            return nil;
+        }
+        val out = self.inner[self.inner_index];
+        self.inner_index = self.inner_index + 1;
+        return out;
+    }
 }
 
-pub fn flatten(source: Iterator(any)): Iterator(any) {
-    return FlatMapIterator(source, fn(x: any): any { return x; });
+pub fn flat_map(T: type, U: type, source: Iterator(T), f: fn(T): [U]): Iterator(U) {
+    val it: FlatMapIter(T, U) = FlatMapIter(T, U)(source, f);
+    return it;
+}
+
+pub fn flatten(T: type, source: Iterator([T])): Iterator(T) {
+    val it: FlattenIter(T) = FlattenIter(T)(source);
+    return it;
 }

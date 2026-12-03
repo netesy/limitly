@@ -1,22 +1,23 @@
 // Standard Library BTreeSet Collection
 
-import std.collections.tree as tree;
+import std.collections.tree show TreeSet;
 
 /// Ordered set data structure backed by an underlying binary search tree.
-frame BTreeSetWrapper {
-    pub impl: tree.TreeSet;
+staged frame BTreeSetWrapper(K: type) {
+    pub impl: TreeSet(K);
 
     pub init() {
-        self.impl = tree.TreeSet();
+        var s: TreeSet(K) = TreeSet();
+        self.impl = s;
     }
 
     /// Adds an element to the set.
-    pub fn add(item: any) {
+    pub fn add(item: K) {
         self.impl.add(item);
     }
 
     /// Checks if set contains the element.
-    pub fn contains(item: any): bool {
+    pub fn contains(item: K): bool {
         return self.impl.contains(item);
     }
 
@@ -29,6 +30,7 @@ frame BTreeSetWrapper {
 /// Constructs a new BTreeSet instance backed by BTreeSetWrapper.
 ///
 /// @return New ordered set instance.
-pub fn BTreeSet(): BTreeSetWrapper {
-    return BTreeSetWrapper();
+pub fn BTreeSet(K: type): BTreeSetWrapper(K) {
+    var s: BTreeSetWrapper(K) = BTreeSetWrapper();
+    return s;
 }

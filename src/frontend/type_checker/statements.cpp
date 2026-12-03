@@ -1656,8 +1656,7 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
     // Staged frame templates (roadmaps.md item 1b) claim the request first: `Name(args)` on a
     // registered `staged frame` synthesizes a frame instead of folding to an existing type.
     {
-        auto tf = staged_frame_templates_.find(annotation->stagedCallName);
-        if (tf != staged_frame_templates_.end()) {
+        if (find_staged_frame_template(annotation->stagedCallName)) {
             return instantiate_staged_frame(annotation, annotation->stagedCallName, annotation->line);
         }
         auto tt = staged_trait_templates_.find(annotation->stagedCallName);
@@ -1983,6 +1982,24 @@ void TypeChecker::register_staged_frame_template(const std::string& name,
     staged_frame_templates_[name] = decl;
 }
 
+std::shared_ptr<LM::Frontend::AST::FrameDeclaration> TypeChecker::find_staged_frame_template(const std::string& name) {
+    if (name.empty()) return nullptr;
+    auto it = staged_frame_templates_.find(name);
+    if (it != staged_frame_templates_.end()) return it->second;
+    if (name.find('.') != std::string::npos) return nullptr;
+    for (const auto& [mpath, m] : ModuleManager::getInstance().get_all_modules()) {
+        if (!m || !m->ast) continue;
+        for (const auto& s : m->ast->statements) {
+            if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(s);
+                fr && fr->isStaged && fr->name == name) {
+                register_staged_frame_template(name, fr);
+                return fr;
+            }
+        }
+    }
+    return nullptr;
+}
+
 std::vector<LM::Frontend::Token> TypeChecker::staged_frame_type_tokens(const TypePtr& t) {
     std::vector<Token> out;
     if (!sf_type_tokens_rec(t, out)) return {};
@@ -1998,6 +2015,12 @@ std::string TypeChecker::staged_frame_mangle(const TypePtr& t) {
 TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend::AST::TypeAnnotation>& annotation,
                                               const std::string& template_key, int line) {
     auto tmpl_it = staged_frame_templates_.find(template_key);
+    if (tmpl_it == staged_frame_templates_.end()) {
+        if (auto fb = find_staged_frame_template(template_key)) {
+            tmpl_it = staged_frame_templates_.find(template_key);
+            (void)fb;
+        }
+    }
     if (tmpl_it == staged_frame_templates_.end()) {
         add_error("cannot find staged frame template '" + template_key + "'", line);
         return type_system.NIL_TYPE;
