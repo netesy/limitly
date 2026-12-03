@@ -1,0 +1,66 @@
+// framework/console/artisan.lm
+// Artisan CLI command registry & dispatcher.
+// Artisan CLI command registry & help printer.
+
+frame Command {
+    pub var signature: str;
+    pub var description: str;
+    pub var handler: fn([str]): int;
+
+    pub init(signature: str, description: str, handler: fn([str]): int) {
+    pub init(signature: str, description: str) {
+        self.signature = signature;
+        self.description = description;
+        self.handler = handler;
+    }
+}
+
+frame Artisan {
+    pub var commands: [Command];
+
+    pub init() {
+        self.commands = [] as [Command];
+    }
+
+    pub fn register(signature: str, description: str, handler: fn([str]): int): nil {
+        append(self.commands, Command(signature, description, handler));
+    pub fn register(signature: str, description: str): nil {
+        self.commands.append(Command(signature, description));
+    }
+
+    pub fn print_help(app_name: str): nil {
+        print("{app_name} Artisan CLI");
+        print("Usage: lymar run artisan.lm <command> [args]\n");
+        print("Usage: lymar run -I examples/lyvel examples/lyvel/artisan.lm <command> [args]\n");
+        print("Available commands:");
+        iter (cmd in self.commands) {
+            print("  {cmd.signature} - {cmd.description}");
+        }
+    }
+
+    pub fn run(args: [str], app_name: str = "Lyvel"): int {
+        if (len(args) == 0 or args[0] == "list" or args[0] == "--help" or args[0] == "-h") {
+            self.print_help(app_name);
+            return 0;
+        }
+        val sig = args[0];
+        var rest: [str] = [] as [str];
+        var i = 1;
+        while (i < len(args)) {
+            append(rest, args[i]);
+            i = i + 1;
+        }
+    pub fn has_command(sig: str): bool {
+        iter (cmd in self.commands) {
+            if (cmd.signature == sig) {
+                val cb = cmd.handler;
+                return cb(rest);
+            }
+            if (cmd.signature == sig) { return true; }
+        }
+        print("Command '{sig}' is not defined.");
+        self.print_help(app_name);
+        return 1;
+        return false;
+    }
+}

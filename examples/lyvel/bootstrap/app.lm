@@ -1,0 +1,100 @@
+// bootstrap/app.lm
+// Application bootstrapper (mirrors bootstrap/app.php).
+
+import config.app show AppConfig;
+import framework.container.container show Container;
+import framework.routing.router show Router;
+import framework.database.store show Database;
+import framework.cache.cache show CacheStore;
+import framework.events.dispatcher show Dispatcher;
+import framework.queue.queue show Queue;
+import framework.scheduling.scheduler show Scheduler;
+import app.http.kernel show HttpKernel;
+import app.http.controllers.user_controller show UserController;
+import app.events.user_registered as user_ev;
+import app.console.kernel as console_kernel;
+import database.migrations.create_users_table as mig_users;
+import database.seeders.user_seeder as user_seeder;
+import routes.web as web_routes;
+import routes.api as api_routes;
+
+frame Application {
+    pub var config: AppConfig;
+    pub var container: Container;
+    pub var router: Router;
+    pub var db: Database;
+    pub var cache: CacheStore;
+    pub var events: Dispatcher;
+    pub var queue: Queue;
+    pub var scheduler: Scheduler;
+    pub var http: HttpKernel;
+    pub var users_ctrl: UserController;
+    pub var event_log: [str];
+    pub var email_log: [str];
+    pub var schedule_log: [str];
+
+    pub init() {
+        self.config = AppConfig();
+        self.container = Container();
+        self.router = Router();
+        self.db = Database();
+        self.cache = CacheStore();
+        self.events = Dispatcher();
+        self.queue = Queue(3);
+        self.scheduler = Scheduler();
+        self.event_log = [] as [str];
+        self.email_log = [] as [str];
+        self.schedule_log = [] as [str];
+
+        self.users_ctrl = UserController(
+            self.db,
+            self.cache,
+            self.events,
+            self.queue,
+            self.email_log
+        );
+        self.http = HttpKernel(self.router, self.config, self.users_ctrl);
+
+        self._register_bindings();
+        self._register_events();
+        self._register_routes();
+        self._register_schedule();
+    }
+
+    fn _register_bindings(): nil {
+        val cfg = self.config;
+        val db = self.db;
+        val cache = self.cache;
+        self.container.instance("config", cfg);
+        self.container.instance("db", db);
+        self.container.instance("cache", cache);
+    }
+
+    fn _register_events(): nil {
+        val ev = self.events;
+        val c = self.cache;
+        val el = self.event_log;
+        user_ev.register_listeners(ev, c, el);
+    }
+
+    fn _register_routes(): nil {
+        web_routes.register(self.router);
+        api_routes.register(self.router);
+    }
+
+    fn _register_schedule(): nil {
+        console_kernel.schedule(self.scheduler, self.cache, self.queue, self.schedule_log);
+    }
+
+    pub fn migrate(): nil {
+        mig_users.up(self.db);
+    }
+
+    pub fn seed(): int {
+        return user_seeder.run(self.db);
+    }
+}
+
+pub fn create_app(): Application {
+    return Application();
+}

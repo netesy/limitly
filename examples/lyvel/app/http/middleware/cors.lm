@@ -1,0 +1,25 @@
+// app/http/middleware/cors.lm
+// CORS middleware.
+
+import framework.http.request show Request;
+import framework.http.response show Response;
+import framework.routing.middleware show Middleware;
+
+frame CorsMiddleware: Middleware {
+    pub init() {}
+
+    pub fn before(req: Request): Response | nil {
+        if (req.method == "OPTIONS") {
+            return Response(204, "")
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+                .header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        }
+        return nil;
+    }
+
+    pub fn after(req: Request, res: Response): nil {
+        res.header("Access-Control-Allow-Origin", "*");
+        res.header("X-Powered-By", "Lyvel");
+    }
+}

@@ -1,0 +1,86 @@
+// framework/scheduling/scheduler.lm
+// Task Scheduler (mirrors Illuminate\Console\Scheduling\Schedule).
+
+trait ScheduledAction {
+    fn run(): nil;
+}
+
+frame ScheduledTask {
+    pub var name: str;
+    pub var cron_expr: str;
+    pub var interval_minutes: int;
+    pub var action: fn(): nil;
+    pub var action: ScheduledAction;
+    pub var last_run_minute: int;
+    pub var run_count: int;
+
+    pub init(name: str, action: fn(): nil, interval_minutes: int = 1, cron_expr: str = "* * * * *") {
+    pub init(name: str, action: ScheduledAction, interval_minutes: int = 1, cron_expr: str = "* * * * *") {
+        self.name = name;
+        self.action = action;
+        self.interval_minutes = interval_minutes;
+        self.cron_expr = cron_expr;
+        self.last_run_minute = -1000000;
+        self.run_count = 0;
+    }
+
+    pub fn every_minute(): ScheduledTask {
+        self.interval_minutes = 1;
+        self.cron_expr = "* * * * *";
+        return self;
+    }
+
+    pub fn every_five_minutes(): ScheduledTask {
+        self.interval_minutes = 5;
+        self.cron_expr = "*/5 * * * *";
+        return self;
+    }
+
+    pub fn hourly(): ScheduledTask {
+        self.interval_minutes = 60;
+        self.cron_expr = "0 * * * *";
+        return self;
+    }
+
+    pub fn daily(): ScheduledTask {
+        self.interval_minutes = 1440;
+        self.cron_expr = "0 0 * * *";
+        return self;
+    }
+
+    pub fn is_due(current_minute: int): bool {
+        return (current_minute - self.last_run_minute) >= self.interval_minutes;
+    }
+}
+
+frame Scheduler {
+    pub var tasks: [ScheduledTask];
+
+    pub init() {
+        self.tasks = [] as [ScheduledTask];
+    }
+
+    pub fn call(name: str, action: fn(): nil): ScheduledTask {
+    pub fn schedule_task(name: str, action: ScheduledAction): ScheduledTask {
+        val t = ScheduledTask(name, action);
+        append(self.tasks, t);
+        self.tasks.append(t);
+        return t;
+    }
+
+    pub fn run_due(current_minute: int): [str] {
+        var executed: [str] = [] as [str];
+        iter (t in self.tasks) {
+            if (t.is_due(current_minute)) {
+                val cb = t.action;
+                cb();
+                t.action.run();
+                t.last_run_minute = current_minute;
+                t.run_count = t.run_count + 1;
+                append(executed, t.name);
+                executed.append(t.name);
+            }
+        }
+        return executed;
+    }
+}

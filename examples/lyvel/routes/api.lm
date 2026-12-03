@@ -1,0 +1,57 @@
+// routes/api.lm
+// API route definitions.
+
+import framework.routing.router show Router;
+import framework.routing.middleware show MiddlewareFn;
+import framework.http.request show Request;
+import framework.http.response show Response;
+import config.app show AppConfig;
+import app.http.controllers.home_controller as home;
+import app.http.controllers.user_controller show UserController;
+import app.http.middleware.auth as auth;
+
+pub fn register(router: Router, cfg: AppConfig, users: UserController): nil {
+    val auth_mw = auth.make_auth(cfg.api_token);
+pub fn register(router: Router): nil {
+    val ob = "{";
+    val cb = "}";
+    val user_id_path = "/users/" + ob + "id" + cb;
+
+    router.group("/api", [] as [MiddlewareFn], fn(r: Router): nil {
+        r.get("/health", fn(req: Request): Response {
+            return home.health(req, cfg);
+        }, "api.health");
+    router.push_group("/api", false);
+    router.get("/health", "home.health", "api.health");
+    router.get("/users", "users.index", "api.users.index");
+    router.get(user_id_path, "users.detail", "api.users.show");
+
+        r.get("/users", fn(req: Request): Response {
+            return users.index(req);
+        }, "api.users.index");
+    router.push_group("", true);
+    router.post("/users", "users.store", "api.users.store");
+    router.put(user_id_path, "users.update", "api.users.update");
+    router.delete(user_id_path, "users.destroy", "api.users.destroy");
+    router.pop_group(true);
+
+        r.get("/users/{id}", fn(req: Request): Response {
+            return users.show(req);
+        }, "api.users.show");
+
+        r.group("", [auth_mw], fn(auth_r: Router): nil {
+            auth_r.post("/users", fn(req: Request): Response {
+                return users.store(req);
+            }, "api.users.store");
+
+            auth_r.put("/users/{id}", fn(req: Request): Response {
+                return users.update(req);
+            }, "api.users.update");
+
+            auth_r.delete("/users/{id}", fn(req: Request): Response {
+                return users.destroy(req);
+            }, "api.users.destroy");
+        });
+    });
+    router.pop_group(false);
+}

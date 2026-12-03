@@ -1,0 +1,146 @@
+// framework/validation/validator.lm
+// Laravel-style Request/Data Validator (mirrors Illuminate\Validation\Validator).
+
+import std.string as string;
+import std.validation as std_val;
+
+fn _parse_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        var d = 0;
+        if (ch == "1") { d = 1; }
+        elif (ch == "2") { d = 2; }
+        elif (ch == "3") { d = 3; }
+        elif (ch == "4") { d = 4; }
+        elif (ch == "5") { d = 5; }
+        elif (ch == "6") { d = 6; }
+        elif (ch == "7") { d = 7; }
+        elif (ch == "8") { d = 8; }
+        elif (ch == "9") { d = 9; }
+        acc = acc * 10 + d;
+        i = i + 1;
+    }
+    return acc;
+}
+
+frame Validator {
+    pub var data: {str: str};
+    pub var rules: {str: str};
+    pub var error_bag: {str: [str]};
+    var has_checked: bool;
+
+    pub init(data: {str: str}, rules: {str: str}) {
+        self.data = data;
+        self.rules = rules;
+        self.error_bag = {} as {str: [str]};
+        self.has_checked = false;
+    }
+
+    fn _add_error(field: str, msg: str): nil {
+        if (self.error_bag[field] == nil) {
+            self.error_bag[field] = [] as [str];
+        }
+        var list = self.error_bag[field];
+        list.append(msg);
+        self.error_bag[field] = list;
+    }
+
+    fn _eval_rule(field: str, rule: str, present: bool, raw: str): nil {
+        if (rule == "required") {
+            if (not present or len(_builtin_string_trim(raw)) == 0) {
+                self._add_error(field, "The {field} field is required.");
+            }
+        } elif (rule == "email") {
+            if (present and len(raw) > 0 and not std_val.is_email(raw)) {
+                self._add_error(field, "The {field} must be a valid email address.");
+            }
+        } elif (rule == "numeric") {
+            if (present and len(raw) > 0 and not std_val.is_number(raw)) {
+                self._add_error(field, "The {field} must be a number.");
+            }
+        } elif (len(rule) > 4 and _builtin_substring(rule, 0, 4) == "min:") {
+            val min_s = _builtin_substring(rule, 4, len(rule));
+            val min_n = _parse_int(min_s);
+            if (present and len(raw) < min_n) {
+                self._add_error(field, "The {field} must be at least {min_n} characters.");
+            }
+        } elif (len(rule) > 4 and _builtin_substring(rule, 0, 4) == "max:") {
+            val max_s = _builtin_substring(rule, 4, len(rule));
+            val max_n = _parse_int(max_s);
+            if (present and len(raw) > max_n) {
+                self._add_error(field, "The {field} must not exceed {max_n} characters.");
+            }
+        } elif (len(rule) > 3 and _builtin_substring(rule, 0, 3) == "in:") {
+            val opts_s = _builtin_substring(rule, 3, len(rule));
+            val opts = string.split(opts_s, ",");
+            var matched = false;
+            iter (opt in opts) {
+                if (raw == opt) { matched = true; }
+            }
+            if (present and not matched) {
+                self._add_error(field, "The selected {field} is invalid.");
+            }
+        }
+    }
+
+    pub fn validate(): bool {
+        if (self.has_checked) {
+            return len(self.error_bag) == 0;
+        }
+        self.has_checked = true;
+        iter (field, rule_str in self.rules) {
+            val present = self.data[field] != nil;
+            var raw = "";
+            if (present) { raw = self.data[field]; }
+            val parts = string.split(rule_str, "|");
+            iter (r in parts) {
+                val trimmed = _builtin_string_trim(r);
+                if (len(trimmed) > 0) {
+                    self._eval_rule(field, trimmed, present, raw);
+                }
+            }
+        }
+        return len(self.error_bag) == 0;
+    }
+
+    pub fn fails(): bool {
+        return not self.validate();
+    }
+
+    pub fn validated(): {str: str} {
+        var out: {str: str} = {} as {str: str};
+        iter (field, rule_str in self.rules) {
+            if (self.data[field] != nil) {
+                out[field] = self.data[field];
+            }
+        }
+        return out;
+    }
+
+    pub fn error_json(): str {
+        val ob = "{";
+        val cb = "}";
+        var out = ob + "\"errors\":" + ob;
+        var first_f = true;
+        iter (field, msgs in self.error_bag) {
+            if (not first_f) { out = out + ","; }
+            first_f = false;
+            out = out + "\"" + field + "\":[";
+            var i = 0;
+            while (i < len(msgs)) {
+                if (i > 0) { out = out + ","; }
+                out = out + "\"" + msgs[i] + "\"";
+                i = i + 1;
+            }
+            out = out + "]";
+        }
+        out = out + cb + cb;
+        return out;
+    }
+}
+
+pub fn make(data: {str: str}, rules: {str: str}): Validator {
+    return Validator(data, rules);
+}

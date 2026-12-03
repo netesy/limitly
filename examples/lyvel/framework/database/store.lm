@@ -1,0 +1,157 @@
+// framework/database/store.lm
+// Relational in-memory table store backing Lyvel's Schema Builder and Eloquent ORM.
+
+import framework.database.schema show Blueprint, ColumnDef;
+
+frame WhereClause {
+    pub var column: str;
+    pub var op: str;
+    pub var value: str;
+
+    pub init(column: str, op: str, value: str) {
+        self.column = column;
+        self.op = op;
+        self.value = value;
+    }
+}
+
+frame TableData {
+    pub var name: str;
+    pub var columns: [ColumnDef];
+    pub var rows: [{str: str}];
+    pub var next_id: int;
+
+    pub init(name: str, columns: [ColumnDef]) {
+        self.name = name;
+        self.columns = columns;
+        self.rows = [] as [{str: str}];
+        self.next_id = 1;
+    }
+}
+
+fn row_matches(row: {str: str}, wheres: [WhereClause]): bool {
+    iter (w in wheres) {
+        var actual = "";
+        if (row[w.column] != nil) { actual = row[w.column]; }
+        if (w.op == "=" or w.op == "==") {
+            if (actual != w.value) { return false; }
+        } elif (w.op == "!=" or w.op == "<>") {
+            if (actual == w.value) { return false; }
+        } else {
+            if (actual != w.value) { return false; }
+        }
+    }
+    return true;
+}
+
+frame Database {
+    pub var tables: {str: TableData};
+    pub var executed_migrations: [str];
+
+    pub init() {
+        self.tables = {} as {str: TableData};
+        self.executed_migrations = [] as [str];
+    }
+
+    pub fn create_table(name: str, bp: Blueprint): str {
+        if (self.tables[name] == nil) {
+            self.tables[name] = TableData(name, bp.columns);
+        }
+        return bp.to_sql();
+    }
+
+    pub fn drop_table(name: str): nil {
+        if (self.tables[name] != nil) {
+            var next_tables: {str: TableData} = {} as {str: TableData};
+            iter (k, v in self.tables) {
+                if (k != name) { next_tables[k] = v; }
+            }
+            self.tables = next_tables;
+        }
+    }
+
+    pub fn has_table(name: str): bool {
+        return self.tables[name] != nil;
+    }
+
+    pub fn insert_row(table_name: str, attrs: {str: str}): {str: str} {
+        val tbl_opt = self.tables[table_name];
+        if (tbl_opt == nil) { return {} as {str: str}; }
+        val tbl = tbl_opt as TableData;
+        var row: {str: str} = {} as {str: str};
+        iter (k, v in attrs) {
+            row[k] = v;
+        }
+        if (row["id"] == nil) {
+            row["id"] = "{tbl.next_id}";
+            tbl.next_id = tbl.next_id + 1;
+        }
+        tbl.rows.append(row);
+        return row;
+    }
+
+    pub fn select_rows(table_name: str, wheres: [WhereClause], limit_n: int = -1): [{str: str}] {
+        val tbl_opt = self.tables[table_name];
+        if (tbl_opt == nil) { return [] as [{str: str}]; }
+        val tbl = tbl_opt as TableData;
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                out.append(r);
+                if (limit_n > 0 and len(out) >= limit_n) {
+                    return out;
+                }
+            }
+        }
+        return out;
+    }
+
+    pub fn update_rows(table_name: str, wheres: [WhereClause], attrs: {str: str}): int {
+        val tbl_opt = self.tables[table_name];
+        if (tbl_opt == nil) { return 0; }
+        val tbl = tbl_opt as TableData;
+        var keys: [str] = [] as [str];
+        var vals: [str] = [] as [str];
+        iter (k, v in attrs) {
+            keys.append(k);
+            vals.append(v);
+        }
+        var updated = 0;
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                var i = 0;
+                while (i < len(keys)) {
+                    r[keys[i]] = vals[i];
+                    i = i + 1;
+                }
+                updated = updated + 1;
+            }
+        }
+        return updated;
+    }
+
+    pub fn delete_rows(table_name: str, wheres: [WhereClause]): int {
+        val tbl_opt = self.tables[table_name];
+        if (tbl_opt == nil) { return 0; }
+        val tbl = tbl_opt as TableData;
+        var kept: [{str: str}] = [] as [{str: str}];
+        var deleted = 0;
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                deleted = deleted + 1;
+            } else {
+                kept.append(r);
+            }
+        }
+        tbl.rows = kept;
+        return deleted;
+    }
+
+    pub fn record_migration(name: str): bool {
+        iter (m in self.executed_migrations) {
+            if (m == name) { return false; }
+        }
+        self.executed_migrations.append(name);
+        return true;
+    }
+}

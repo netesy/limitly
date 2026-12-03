@@ -1,0 +1,48 @@
+// public/index.lm
+// HTTP Server entrypoint (mirrors public/index.php).
+
+import std.http as http;
+import bootstrap.app as bootstrap;
+import framework.http.request show Request;
+
+pub fn serve_once(app: bootstrap.Application, raw_method: str, raw_path: str, raw_body: str = "", raw_headers: [str] = [] as [str]): str {
+    val parsed_req = http.ServerRequest(raw_method, raw_path, raw_headers, raw_body);
+    var hdr_map: {str: str} = {} as {str: str};
+    iter (h in parsed_req.headers) {
+        val col = _builtin_string_index_of(h, ":");
+        if (col > 0) {
+            val k = _builtin_string_trim(_builtin_substring(h, 0, col));
+            val v = _builtin_string_trim(_builtin_substring(h, col + 1, len(h)));
+            hdr_map[k] = v;
+        }
+    }
+    val req = Request(parsed_req.method, raw_path, parsed_req.body, hdr_map);
+    val res = app.http.dispatch_request(req);
+    return res.to_http_string();
+}
+
+fn main(): int {
+    val app = bootstrap.create_app();
+    app.migrate();
+    app.seed();
+
+    print("=== Lyvel HTTP Server Ready ({app.config.url}) ===");
+    val srv = http.Server("127.0.0.1", app.config.port);
+    val ok_bind = srv.bind_and_listen();
+    if (not ok_bind) {
+        print("Failed to bind port {app.config.port}; running sample request dispatch instead.");
+        print(serve_once(app, "GET", "/api/health"));
+        return 0;
+    }
+    print("Listening on http://127.0.0.1:{app.config.port} (press Ctrl+C to stop)...");
+    while (true) {
+        val client_fd = srv.accept();
+        if (client_fd < 0) { break; }
+        val raw = srv.read_request(client_fd);
+        val sreq = http.parse_server_request(raw);
+        val out = serve_once(app, sreq.method, sreq.path, sreq.body, sreq.headers);
+        srv.write_response(client_fd, out);
+        srv.close_client(client_fd);
+    }
+    return 0;
+}

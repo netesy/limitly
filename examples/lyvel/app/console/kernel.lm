@@ -1,0 +1,56 @@
+// app/console/kernel.lm
+// Console Scheduler Kernel (mirrors App\Console\Kernel).
+
+import framework.scheduling.scheduler show Scheduler, ScheduledAction, ScheduledTask;
+import framework.cache.cache show CacheStore;
+import framework.queue.queue show Queue;
+
+frame CachePruneAction: ScheduledAction {
+    var cache: CacheStore;
+    var tick_log: [str];
+
+    pub init(cache: CacheStore, tick_log: [str]) {
+        self.cache = cache;
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        self.tick_log.append("cache:prune");
+    }
+}
+
+frame QueueFlushAction: ScheduledAction {
+    var queue: Queue;
+    var tick_log: [str];
+
+    pub init(queue: Queue, tick_log: [str]) {
+        self.queue = queue;
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        val ran = self.queue.work_all();
+        self.tick_log.append("queue:flush:{ran}");
+    }
+}
+
+frame DailyReportAction: ScheduledAction {
+    var tick_log: [str];
+
+    pub init(tick_log: [str]) {
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        self.tick_log.append("report:daily");
+    }
+}
+
+pub fn schedule(scheduler: Scheduler, cache: CacheStore, queue: Queue, tick_log: [str]): nil {
+    val t1 = scheduler.schedule_task("cache:prune", CachePruneAction(cache, tick_log));
+    t1.every_five_minutes();
+    val t2 = scheduler.schedule_task("queue:flush", QueueFlushAction(queue, tick_log));
+    t2.every_minute();
+    val t3 = scheduler.schedule_task("report:daily", DailyReportAction(tick_log));
+    t3.daily();
+}

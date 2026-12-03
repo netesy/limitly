@@ -1,0 +1,67 @@
+// framework/database/schema.lm
+// Schema Builder & Blueprint (mirrors Illuminate\Database\Schema).
+
+frame ColumnDef {
+    pub var name: str;
+    pub var kind: str;
+    pub var nullable: bool;
+    pub var is_primary: bool;
+
+    pub init(name: str, kind: str, nullable: bool = false, is_primary: bool = false) {
+        self.name = name;
+        self.kind = kind;
+        self.nullable = nullable;
+        self.is_primary = is_primary;
+    }
+}
+
+frame Blueprint {
+    pub var table_name: str;
+    pub var columns: [ColumnDef];
+
+    pub init(table_name: str) {
+        self.table_name = table_name;
+        self.columns = [] as [ColumnDef];
+    }
+
+    pub fn id(name: str = "id"): Blueprint {
+        self.columns.append(ColumnDef(name, "INTEGER", false, true));
+        return self;
+    }
+
+    pub fn string(name: str, nullable: bool = false): Blueprint {
+        self.columns.append(ColumnDef(name, "TEXT", nullable, false));
+        return self;
+    }
+
+    pub fn integer(name: str, nullable: bool = false): Blueprint {
+        self.columns.append(ColumnDef(name, "INTEGER", nullable, false));
+        return self;
+    }
+
+    pub fn boolean(name: str, nullable: bool = false): Blueprint {
+        self.columns.append(ColumnDef(name, "BOOLEAN", nullable, false));
+        return self;
+    }
+
+    pub fn timestamps(): Blueprint {
+        self.columns.append(ColumnDef("created_at", "TEXT", true, false));
+        self.columns.append(ColumnDef("updated_at", "TEXT", true, false));
+        return self;
+    }
+
+    pub fn to_sql(): str {
+        var sql = "CREATE TABLE IF NOT EXISTS " + self.table_name + " (";
+        var i = 0;
+        while (i < len(self.columns)) {
+            if (i > 0) { sql = sql + ", "; }
+            val c = self.columns[i];
+            sql = sql + c.name + " " + c.kind;
+            if (c.is_primary) { sql = sql + " PRIMARY KEY AUTOINCREMENT"; }
+            elif (not c.nullable) { sql = sql + " NOT NULL"; }
+            i = i + 1;
+        }
+        sql = sql + ")";
+        return sql;
+    }
+}

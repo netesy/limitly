@@ -1,0 +1,118 @@
+// tests/feature_test.lm
+// Comprehensive Lyvel feature test suite covering:
+// IoC Container, Routing, Middleware, Controllers, Validation,
+// Eloquent ORM, Migrations, Seeders, Cache, Events, Queue, Scheduler, and FeatureTest.
+
+import std.testing show Testing;
+import config.app show AppConfig;
+import framework.container.container show Container;
+import framework.routing.router show Router;
+import framework.cache.cache show CacheStore;
+import framework.queue.queue show Queue;
+import framework.scheduling.scheduler show Scheduler;
+import bootstrap.app as bootstrap;
+import framework.testing.test_case show FeatureTest;
+import framework.database.model as orm;
+import framework.http.response as resp;
+
+pub fn run_suite(): int {
+    val app = bootstrap.create_app();
+    app.migrate();
+    val seeded = app.seed();
+
+    val ft = FeatureTest(app.http, app.db);
+
+    // 1. Container & Config
+    ft.t.check_true(app.container.has("config"), "Container has config");
+    ft.t.check_true(app.container.has("db"), "Container has db");
+    ft.t.check_int(seeded, 2, "UserSeeder inserts 2 initial users");
+
+    // 2. Web & Health Routes + CORS Middleware
+    val home_res = ft.get("/");
+    ft.assert_status(home_res, 200, "GET /");
+    ft.assert_body_contains(home_res, "Welcome to Lyvel", "GET / body");
+    ft.t.check_str(home_res.headers["X-Powered-By"], "Lyvel", "CORS/Global middleware sets X-Powered-By");
+
+    val health_res = ft.get("/api/health");
+    ft.assert_status(health_res, 200, "GET /api/health");
+    ft.assert_body_contains(health_res, "\"status\":\"ok\"", "GET /api/health json");
+
+    // 3. Named Route URL Generation
+    val show_url = app.router.route_url("api.users.show", {"id": "42"});
+    ft.t.check_str(show_url, "/api/users/42", "Named route URL generation");
+
+    // 4. Eloquent QueryBuilder & Cache
+    val sql = orm.table(app.db, "users").where_eq("role", "admin").order_by("id", "DESC").limit(5).to_sql();
+    ft.t.check_str(sql, "SELECT * FROM users WHERE role = 'admin' ORDER BY id DESC LIMIT 5", "QueryBuilder to_sql");
+
+    val list_res1 = ft.get("/api/users");
+    ft.assert_status(list_res1, 200, "GET /api/users (cache miss)");
+    ft.assert_body_contains(list_res1, "Ada Lovelace", "GET /api/users contains Ada");
+    ft.t.check_int(app.cache.misses, 1, "Cache miss recorded");
+
+    val list_res2 = ft.get("/api/users");
+    ft.assert_status(list_res2, 200, "GET /api/users (cache hit)");
+    ft.t.check_int(app.cache.hits, 1, "Cache hit recorded");
+
+    // 5. Auth Middleware
+    val unauth = ft.post("/api/users", resp.json_obj({"name": "Grace", "email": "grace@lyvel.dev"}));
+    ft.assert_status(unauth, 401, "POST /api/users without Bearer token returns 401");
+
+    var auth_hdr: {str: str} = {} as {str: str};
+    auth_hdr["Authorization"] = "Bearer " + app.config.api_token;
+
+    // 6. Validation Errors (422)
+    val bad_val = ft.post("/api/users", resp.json_obj({"name": "A", "email": "not-an-email", "role": "super"}), auth_hdr);
+    ft.assert_status(bad_val, 422, "POST /api/users with invalid data returns 422");
+    ft.assert_body_contains(bad_val, "\"errors\":", "Validation returns errors bag");
+
+    // 7. Create User -> ORM + Event + Cache Invalidation + Queue Job
+    val created = ft.post("/api/users", resp.json_obj({"name": "Grace Hopper", "email": "grace@lyvel.dev", "role": "editor"}), auth_hdr);
+    ft.assert_status(created, 201, "POST /api/users creates user");
+    ft.assert_body_contains(created, "Grace Hopper", "Created user response");
+    ft.assert_database_has("users", "email", "grace@lyvel.dev");
+
+    // Event listener invalidated cache & recorded audit log
+    ft.t.check_int(len(app.event_log), 1, "UserRegistered event listener fired");
+    ft.t.check_false(app.cache.has("users.all"), "UserRegistered listener invalidated users.all cache");
+
+    // Queue job pending -> work_all
+    ft.t.check_int(app.queue.size(), 1, "Welcome email job queued");
+    val worked = app.queue.work_all();
+    ft.t.check_int(worked, 1, "Queue worker processed 1 job");
+    ft.t.check_int(len(app.email_log), 1, "Welcome email log recorded");
+
+    // 8. Show / Update / Destroy
+    val show_res = ft.get("/api/users/3");
+    ft.assert_status(show_res, 200, "GET /api/users/3");
+    ft.assert_body_contains(show_res, "grace@lyvel.dev", "GET /api/users/3 body");
+
+    val upd_res = ft.put("/api/users/3", resp.json_obj({"name": "Admiral Grace", "email": "grace@lyvel.dev", "role": "admin"}), auth_hdr);
+    ft.assert_status(upd_res, 200, "PUT /api/users/3");
+    ft.assert_database_has("users", "name", "Admiral Grace");
+
+    val del_res = ft.delete("/api/users/3", auth_hdr);
+    ft.assert_status(del_res, 200, "DELETE /api/users/3");
+    ft.assert_database_missing("users", "email", "grace@lyvel.dev");
+
+    // 9. Cache TTL expiration
+    app.cache.put("ephemeral", "hello", 10);
+    ft.t.check_true(app.cache.has("ephemeral"), "Cache key exists before TTL");
+    app.cache.advance_time(10);
+    ft.t.check_false(app.cache.has("ephemeral"), "Cache key expires after TTL");
+
+    // 10. Scheduler
+    val ran_t0 = app.scheduler.run_due(0);
+    ft.t.check_int(len(ran_t0), 3, "Scheduler runs all 3 due tasks at t=0");
+    val ran_t1 = app.scheduler.run_due(1);
+    ft.t.check_int(len(ran_t1), 1, "Scheduler runs only every_minute task at t=1");
+
+    if (ft.summary("Lyvel Feature Test Suite")) {
+        return 0;
+    }
+    return 1;
+}
+
+fn main(): int {
+    return run_suite();
+}

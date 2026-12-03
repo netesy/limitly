@@ -1,0 +1,20 @@
+// config/app.lm
+// Application configuration (mirrors config/app.php).
+
+frame AppConfig {
+    pub var name: str;
+    pub var env: str;
+    pub var debug: bool;
+    pub var url: str;
+    pub var port: int;
+    pub var api_token: str;
+
+    pub init() {
+        self.name = "Lyvel";
+        self.env = "local";
+        self.debug = true;
+        self.url = "http://127.0.0.1:8080";
+        self.port = 8080;
+        self.api_token = "lyvel-secret-token";
+    }
+}

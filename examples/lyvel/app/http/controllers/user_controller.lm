@@ -1,0 +1,119 @@
+// app/http/controllers/user_controller.lm
+// Resourceful User CRUD controller with Validation, Cache, Events, and Queue.
+
+import framework.http.request show Request;
+import framework.http.response as resp;
+import framework.http.response show Response;
+import framework.routing.middleware show RouteHandler;
+import framework.database.store show Database;
+import framework.cache.cache show CacheStore;
+import framework.events.dispatcher show Dispatcher;
+import framework.queue.queue show Queue;
+import framework.validation.validator as validator;
+import app.models.user as user_model;
+import app.events.user_registered as user_ev;
+import app.jobs.send_welcome_email as welcome_job;
+
+frame UserController {
+    var db: Database;
+    var cache: CacheStore;
+    var events: Dispatcher;
+    var queue: Queue;
+    var email_log: [str];
+
+    pub init(db: Database, cache: CacheStore, events: Dispatcher, queue: Queue, email_log: [str]) {
+        self.db = db;
+        self.cache = cache;
+        self.events = events;
+        self.queue = queue;
+        self.email_log = email_log;
+    }
+
+    pub fn index(req: Request): resp.Response {
+        var cached = "";
+        if (self.cache.has("users.all")) {
+            cached = self.cache.get("users.all", "[]");
+        } else {
+            self.cache.misses = self.cache.misses + 1;
+            val users = user_model.all(self.db);
+            cached = user_model.to_json_array(users);
+            self.cache.put("users.all", cached, 60);
+        }
+        return resp.json(resp.json_wrap("data", cached));
+    }
+
+    pub fn detail(req: Request): resp.Response {
+        val id = req.param("id", "");
+        val found = user_model.find(self.db, id);
+        if (found == nil) {
+            return resp.not_found("User not found");
+        }
+        val u = found as user_model.User;
+        return resp.json(resp.json_wrap("data", u.to_json()));
+    }
+
+    pub fn store(req: Request): resp.Response {
+        var rules: {str: str} = {} as {str: str};
+        rules["name"] = "required|min:2|max:80";
+        rules["email"] = "required|email";
+        rules["role"] = "in:admin,user,editor";
+
+        var input = req.all_input();
+        if (input["role"] == nil) { input["role"] = "user"; }
+
+        val v = validator.make(input, rules);
+        if (v.fails()) {
+            return resp.json(v.error_json(), 422);
+        }
+
+        val clean = v.validated();
+        val created = user_model.create(self.db, clean["name"], clean["email"], clean["role"]);
+
+        self.events.dispatch(user_ev.EVENT_USER_REGISTERED, created.email);
+
+        welcome_job.dispatch_welcome(self.queue, created.email, created.name, self.email_log);
+        return resp.json(resp.json_wrap("data", created.to_json()), 201);
+    }
+
+    pub fn update(req: Request): resp.Response {
+        val id = req.param("id", "");
+        val existing = user_model.find(self.db, id);
+        if (existing == nil) {
+            return resp.not_found("User not found");
+        }
+        val cur = existing as user_model.User;
+        val name = req.input("name", cur.name);
+        val email = req.input("email", cur.email);
+        val role = req.input("role", cur.role);
+
+        var rules: {str: str} = {} as {str: str};
+        rules["name"] = "required|min:2";
+        rules["email"] = "required|email";
+        rules["role"] = "in:admin,user,editor";
+        var check_data: {str: str} = {} as {str: str};
+        check_data["name"] = name;
+        check_data["email"] = email;
+        check_data["role"] = role;
+
+        val v = validator.make(check_data, rules);
+        if (v.fails()) {
+            return resp.json(v.error_json(), 422);
+        }
+
+        user_model.update_by_id(self.db, id, name, email, role);
+        self.cache.forget("users.all");
+        val updated = user_model.find(self.db, id) as user_model.User;
+        return resp.json(resp.json_wrap("data", updated.to_json()));
+    }
+
+    pub fn destroy(req: Request): resp.Response {
+        val id = req.param("id", "");
+        if (not user_model.delete_by_id(self.db, id)) {
+            return resp.not_found("User not found");
+        }
+        self.cache.forget("users.all");
+        val ob = "{";
+        val cb = "}";
+        return resp.json(ob + "\"deleted\":true" + cb);
+    }
+}
