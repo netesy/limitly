@@ -223,3 +223,15 @@ tests/d3_phase2_test.lm
 
 # d3 GPU vertex-stream pipeline (headless buffer/shader/draw path)
 tests/d3_gpu_test.lm
+
+# AOT ABI: >=4 frame-typed call parameters (stack-arg displacement truncation)
+tests/aot_four_frame_params_test.lm
+# AOT ABI: by-value frame returns must preserve object identity
+# (aliased returns from globals, self fields, parameters, mixed branches)
+tests/aot_frame_return_value_test.lm
+# AOT ABI: nested frame-returning calls in argument position
+# (sret scratch clobbering across inner arg evaluations)
+tests/aot_nested_frame_return_arg_test.lm
+# VM borrow: list literals in call-argument position must end element
+# leases at literal completion like a hoisted `val` binding
+tests/vm_list_literal_arg_borrow_test.lm

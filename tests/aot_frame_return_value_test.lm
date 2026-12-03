@@ -1,0 +1,145 @@
+frame Small {
+    pub var a: int = 0;
+    pub var b: float = 0.0;
+}
+
+frame Big {
+    pub var x0: int = 0;
+    pub var x1: int = 0;
+    pub var x2: int = 0;
+    pub var x3: int = 0;
+    pub var x4: int = 0;
+    pub var x5: int = 0;
+    pub var x6: int = 0;
+    pub var x7: int = 0;
+    pub var x8: int = 0;
+    pub var x9: int = 0;
+}
+
+frame Holder {
+    pub var name: str = "none";
+    pub var count: int = 0;
+    pub var flag: bool = false;
+}
+
+fn make_small(): Small {
+    val s = Small();
+    s.a = 11;
+    s.b = 2.5;
+    return s;
+}
+
+fn make_big(): Big {
+    val b = Big();
+    b.x0 = 10; b.x1 = 20; b.x2 = 30; b.x3 = 40; b.x4 = 50;
+    b.x5 = 60; b.x6 = 70; b.x7 = 80; b.x8 = 90; b.x9 = 100;
+    return b;
+}
+
+fn make_holder(): Holder {
+    val h = Holder();
+    h.name = "made";
+    h.count = 42;
+    h.flag = true;
+    return h;
+}
+
+frame Factory {
+    pub fn make_med(): Big {
+        val b = Big();
+        b.x0 = 1; b.x1 = 2; b.x2 = 3; b.x3 = 4; b.x4 = 5;
+        b.x5 = 6; b.x6 = 7; b.x7 = 8; b.x8 = 9; b.x9 = 10;
+        return b;
+    }
+    pub fn make_small2(): Small {
+        val s = Small();
+        s.a = 99;
+        s.b = 9.5;
+        return s;
+    }
+}
+
+// ---- fresh frame returns: every field must survive ----
+val s1 = make_small();
+assert(s1.a == 11);
+assert(s1.b == 2.5);
+
+val b1 = make_big();
+assert(b1.x0 == 10);
+assert(b1.x5 == 60);
+assert(b1.x9 == 100);
+
+val h1 = make_holder();
+assert(h1.name == "made");
+assert(h1.count == 42);
+assert(h1.flag == true);
+
+val f = Factory();
+val m1 = f.make_med();
+assert(m1.x0 == 1);
+assert(m1.x9 == 10);
+
+val s2 = f.make_small2();
+assert(s2.a == 99);
+assert(s2.b == 9.5);
+
+// field mutation on returned frame must stick
+var bm = make_big();
+bm.x3 = 777;
+assert(bm.x3 == 777);
+
+// ---- aliased frame returns: identity must be preserved ----
+var shared = Small();
+shared.a = 5;
+
+fn get_shared(): Small {
+    return shared;
+}
+
+fn maybe(flag: bool): Small {
+    if (flag) {
+        return shared;
+    }
+    val p = Small();
+    p.a = 1;
+    return p;
+}
+
+fn id_small(p: Small): Small {
+    return p;
+}
+
+// global accessor: mutation through result reaches the global
+val g1 = get_shared();
+g1.a = 55;
+assert(shared.a == 55);
+val g2 = get_shared();
+assert(g2.a == 55);
+
+// mixed return paths: global on one branch, fresh on the other
+val mbranch = maybe(true);
+mbranch.a = 66;
+assert(shared.a == 66);
+val fbranch = maybe(false);
+assert(fbranch.a == 1);
+assert(shared.a == 66);
+
+// param round-trip preserves identity for non-movable sources
+val rt = id_small(shared);
+rt.a = 77;
+assert(shared.a == 77);
+
+// method returning a self field keeps the field's identity
+frame Box {
+    pub var inner: Small = Small();
+    pub fn get_inner(): Small {
+        return self.inner;
+    }
+}
+var boxv = Box();
+boxv.inner.a = 33;
+val bi = boxv.get_inner();
+bi.a = 44;
+assert(boxv.inner.a == 44);
+
+print("aot_frame_return_value_test: all assertions passed");

@@ -1,0 +1,100 @@
+// Regression: list literals in call-argument position must not leave element
+// borrows live past the literal's evaluation. Anonymous literals behave like
+// a hoisted `val` binding: a binding whose last use is inside the literal
+// ends its lease when the literal completes, so the callee can borrow the
+// same objects without a false "Conflicting memory borrow".
+
+frame Color {
+    pub var r: float = 0.0;
+    pub var g: float = 0.0;
+}
+
+frame Theme {
+    pub var bg: Color = Color();
+    pub var ac: Color = Color();
+    pub var tc: Color = Color();
+}
+
+fn skin(cols: [Color]): float {
+    val bg = cols[0];
+    val ac = cols[1];
+    val tc = cols[2];
+    return bg.r + ac.g + tc.r;
+}
+
+fn skin_pair(first: [Color], second: [Color]): float {
+    return skin(first) + skin(second);
+}
+
+frame Widget {
+    pub var th: Theme = Theme();
+
+    pub fn get_style_color(i: int): Color {
+        if (i == 0) { return self.th.bg; }
+        if (i == 1) { return self.th.ac; }
+        return self.th.tc;
+    }
+
+    // Inline literal: element borrows must end at literal completion, before
+    // skin() borrows the same theme-aliased objects.
+    pub fn paint_inline(): float {
+        var bg = self.get_style_color(0);
+        val ac = self.get_style_color(1);
+        var tc = self.get_style_color(2);
+        tc.r = tc.r * 0.5;
+        return skin([bg, ac, tc]);
+    }
+
+    // Hoisted literal: identical lifetime, must produce the same result.
+    pub fn paint_hoisted(): float {
+        var bg = self.get_style_color(0);
+        val ac = self.get_style_color(1);
+        var tc = self.get_style_color(2);
+        tc.r = tc.r * 0.5;
+        val cols = [bg, ac, tc];
+        return skin(cols);
+    }
+
+    // Two list literals in one call.
+    pub fn paint_pair(): float {
+        var bg = self.get_style_color(0);
+        val ac = self.get_style_color(1);
+        var tc = self.get_style_color(2);
+        tc.r = tc.r * 0.5;
+        return skin_pair([bg, ac, tc], [ac, bg, tc]);
+    }
+
+    // Literal passed to a method.
+    pub fn paint_method(): float {
+        var bg = self.get_style_color(0);
+        val ac = self.get_style_color(1);
+        var tc = self.get_style_color(2);
+        tc.r = tc.r * 0.5;
+        return self.measure([bg, ac, tc]);
+    }
+
+    pub fn measure(cols: [Color]): float {
+        return cols[0].r + cols[1].g + cols[2].r;
+    }
+}
+
+var w = Widget();
+w.th.bg.r = 0.5;
+w.th.bg.g = 0.25;
+w.th.ac.r = 0.125;
+w.th.ac.g = 0.75;
+w.th.tc.r = 1.0;
+w.th.tc.g = 0.5;
+
+// paint_inline: tc.r = 1.0 * 0.5 = 0.5 -> 0.5 + 0.75 + 0.5 = 1.75
+assert(w.paint_inline() == 1.75);
+// paint_hoisted: tc.r = 0.5 * 0.5 = 0.25 -> 0.5 + 0.75 + 0.25 = 1.5
+assert(w.paint_hoisted() == 1.5);
+// paint_pair: tc.r = 0.25 * 0.5 = 0.125
+//   first=[bg,ac,tc] -> 0.5 + 0.75 + 0.125 = 1.375
+//   second=[ac,bg,tc] -> 0.125 + 0.25 + 0.125 = 0.5 -> total 1.875
+assert(w.paint_pair() == 1.875);
+// paint_method: tc.r = 0.125 * 0.5 = 0.0625 -> 0.5 + 0.75 + 0.0625 = 1.3125
+assert(w.paint_method() == 1.3125);
+
+print("vm_list_literal_arg_borrow_test: all assertions passed");

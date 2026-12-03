@@ -1,0 +1,85 @@
+// tests/aot_four_frame_params_test.lm
+// Phase 1 repro: functions with >=4 frame-typed by-value params must not
+// corrupt arguments under AOT.
+
+
+
+frame Small {
+    pub x: int;
+    pub y: int;
+    pub fn init(a: int, b: int) { self.x = a; self.y = b; }
+}
+
+frame Wide {
+    pub a: int;
+    pub b: int;
+    pub c: int;
+    pub d: int;
+    pub e: int;
+    pub f: int;
+    pub g: int;
+    pub h: int;
+    pub fn init() { self.a = 0; self.b = 0; self.c = 0; self.d = 0; self.e = 0; self.f = 0; self.g = 0; self.h = 0; }
+}
+
+fn four_small(a: Small, b: Small, c: Small, d: Small): int {
+    return a.x + a.y * 10 + b.x * 100 + b.y * 1000 + c.x * 10000 + c.y * 100000 + d.x * 1000000 + d.y * 10000000;
+}
+
+fn five_small(a: Small, b: Small, c: Small, d: Small, e: Small): int {
+    return a.x + b.y * 10 + c.x * 100 + d.y * 1000 + e.x * 10000 + e.y * 100000;
+}
+
+fn six_wide(a: Wide, b: Wide, c: Wide, d: Wide, e: Wide, f: Wide): int {
+    return a.a + b.b * 10 + c.c * 100 + d.d * 1000 + e.e * 10000 + f.f * 100000;
+}
+
+frame Holder {
+    pub fn init() {}
+    pub fn m4(a: Small, b: Small, c: Small, d: Small): int {
+        return a.x + b.y * 10 + c.x * 100 + d.y * 1000;
+    }
+    pub fn m5(a: Small, b: Small, c: Small, d: Small, e: Small): int {
+        return a.x + b.y * 10 + c.x * 100 + d.y * 1000 + e.x * 10000;
+    }
+}
+
+fn main() {
+    val s1 = Small(1, 2);
+    val s2 = Small(3, 4);
+    val s3 = Small(5, 6);
+    val s4 = Small(7, 8);
+    val s5 = Small(9, 10);
+
+    // 4 frame params: expected 1 + 2*10 + 3*100 + 4*1000 + 5*10000 + 6*100000 + 7*1000000 + 8*10000000
+    val r4 = four_small(s1, s2, s3, s4);
+    print("r4={r4}");
+    assert(r4 == 87654321, "assert failed");
+
+    // 5 frame params
+    val r5 = five_small(s1, s2, s3, s4, s5);
+    print("r5={r5}");
+    assert(r5 == 1098541, "assert failed");
+
+    // 6 wide (multi-field) frame params
+    val w1 = Wide(); w1.a = 1;
+    val w2 = Wide(); w2.b = 2;
+    val w3 = Wide(); w3.c = 3;
+    val w4 = Wide(); w4.d = 4;
+    val w5 = Wide(); w5.e = 5;
+    val w6 = Wide(); w6.f = 6;
+    val r6 = six_wide(w1, w2, w3, w4, w5, w6);
+    print("r6={r6}");
+    assert(r6 == 654321, "assert failed");
+
+    // methods
+    val h = Holder();
+    val m4 = h.m4(s1, s2, s3, s4);
+    print("m4={m4}");
+    assert(m4 == 8541, "assert failed");
+    val m5 = h.m5(s1, s2, s3, s4, s5);
+    print("m5={m5}");
+    assert(m5 == 98541, "assert failed");
+
+    print("aot_four_frame_params_test: all assertions passed");
+}

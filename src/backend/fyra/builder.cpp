@@ -1929,16 +1929,14 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
             }
         }
     }
-    if (ret_lt && (*ret_lt)->tag == ::TypeTag::Frame) {
-        auto* ft = std::get_if<FrameType>(&(*ret_lt)->extra);
-        const FrameFieldInfo* info = ft ? frame_field_info(ft->name) : nullptr;
-        std::vector<int> scratch;
-        const std::vector<int>* fd = frame_flat_domains(info, scratch);
-        if (!fd || fd->empty()) return &out;
-        out.ret_sret = true;
-        out.ret_frame = true;
-        out.ret_domains = *fd;
-    } else if (ret_lt && (*ret_lt)->tag == ::TypeTag::Tuple) {
+    // Frame returns must preserve object identity: the VM (and the boxed
+    // non-direct ABI) return the same heap frame, so aliasing through globals,
+    // `self` fields, parameters, or container elements stays observable. An
+    // sret field-copy would sever that identity, so frame returns always take
+    // the tagged-pointer result; virtual records are materialized to a real
+    // LmFrame by load_reg at the Return site. Only tuples (pure value records
+    // with no identity) may use the sret buffer.
+    if (ret_lt && (*ret_lt)->tag == ::TypeTag::Tuple) {
         std::vector<int> doms;
         if (!tuple_domains(*ret_lt, doms) || doms.empty()) return &out;
         out.ret_sret = true;

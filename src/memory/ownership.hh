@@ -45,6 +45,10 @@ struct SemanticFacts {
     // Compile-time lease ends for nonescaping block-local bindings. The
     // generator emits existing RefRelease operations; this is not an ABI fact.
     std::map<Identity, std::set<Identity>> borrow_ends;
+    // Bindings whose last use sits inside a collection literal. Their leases
+    // end when the literal finishes evaluating, matching a hoisted `val`
+    // binding, so enclosing call arguments cannot observe a stale borrow.
+    std::map<Identity, std::set<Identity>> literal_borrow_ends;
     std::map<std::string, std::set<Identity>> module_initializations;
     std::vector<std::string> errors;
     bool verified = false;

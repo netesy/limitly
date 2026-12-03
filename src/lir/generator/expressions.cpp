@@ -179,6 +179,18 @@ Reg Generator::emit_expr(LM::Frontend::AST::Expression& expr) {
                     return resolved;
                 }
             }
+            // Collection literals end element leases at completion when that
+            // read was the binding's last use, matching hoisted `val` scoping.
+            auto literal_ends = ownership_facts_->literal_borrow_ends.find(expr.memory_info.semantic_id);
+            if (literal_ends != ownership_facts_->literal_borrow_ends.end()) {
+                for (auto binding : literal_ends->second) {
+                    auto handle = checked_references_.find(binding);
+                    if (handle == checked_references_.end()) continue;
+                    emit_instruction(LIR_Inst(LIR_Op::RefRelease, Type::Void, UINT32_MAX, handle->second, UINT32_MAX, Memory::ReferenceNullable));
+                    emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::U64, handle->second, make_u64(0)));
+                    checked_references_.erase(handle);
+                }
+            }
         }
     }
     return result;

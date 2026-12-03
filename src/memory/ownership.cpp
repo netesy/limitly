@@ -86,6 +86,14 @@ class Analyzer {
     std::map<Identity, std::set<Identity>> uses;
     std::map<Identity, std::vector<std::pair<Identity, Identity>>> block_leases;
     std::set<Identity> retained_leases;
+    // Collection literals evaluated in straight-line code: bindings read
+    // inside them may end their lease at literal completion rather than at
+    // the enclosing statement, mirroring a hoisted `val` binding.
+    std::vector<Identity> literal_stack_;
+    std::map<Identity, std::set<Identity>> literal_reads_;
+    std::map<Identity, std::set<Identity>> literal_read_nodes_;
+    std::map<Identity, Identity> last_read_node_;
+    size_t divergent_depth_ = 0;
 
     void retain_lease(const Value& value) {
         if (!recording) return;
@@ -109,7 +117,14 @@ class Analyzer {
     }
     void read(Flow& flow, Identity id, A::Node& where) {
         if (!id) return;
-        if (recording) for (auto* used : statement_uses) used->insert(id);
+        if (recording) {
+            for (auto* used : statement_uses) used->insert(id);
+            last_read_node_[id] = identity(where);
+            for (auto literal : literal_stack_) {
+                literal_reads_[literal].insert(id);
+                literal_read_nodes_[literal].insert(identity(where));
+            }
+        }
         if (!flow.states.count(id) && initialized_globals.count(id)) flow.states[id] = initialized_globals.at(id);
         auto found = flow.states.find(id); if (found == flow.states.end()) return;
         auto& state = found->second;
@@ -255,6 +270,10 @@ class Analyzer {
         auto old_locals = std::move(locals); locals.clear();
         auto old_breaks = std::move(breaks), old_continues = std::move(continues);
         breaks.clear(); continues.clear();
+        // A callable body is a separate control-flow and lexical-literal
+        // context: enclosing literals and branch depth do not apply inside.
+        auto old_literal_stack = std::move(literal_stack_); literal_stack_.clear();
+        auto old_divergent_depth = divergent_depth_; divergent_depth_ = 0;
         SemanticEffects result; result.parameters.assign(f->second.parameters.size(), Read);
         Flow flow = closure_environments.count(id) ? closure_environments.at(id) : environments.at(f->second.owner);
         if (caller && !f->second.captures.empty()) for (const auto& name : f->second.captures) {
@@ -288,6 +307,7 @@ class Analyzer {
         statement(f->second.body, flow);
         effect = old_effect; current_function = old_function; locals = std::move(old_locals);
         breaks = std::move(old_breaks); continues = std::move(old_continues);
+        literal_stack_ = std::move(old_literal_stack); divergent_depth_ = old_divergent_depth;
         active_program = saved_program;
         return result;
     }
@@ -570,7 +590,14 @@ class Analyzer {
                 value.parameters.clear();
             }
         } else if (auto group = std::dynamic_pointer_cast<A::GroupingExpr>(e)) value = expression(group->expression, flow);
-        else if (auto b = std::dynamic_pointer_cast<A::BinaryExpr>(e)) { expression(b->left, flow); expression(b->right, flow); }
+        else if (auto b = std::dynamic_pointer_cast<A::BinaryExpr>(e)) {
+            expression(b->left, flow);
+            // `and`/`or` short-circuit: the right operand only evaluates on
+            // one path, so literal leases inside it cannot end inline.
+            if (b->op == Frontend::TokenType::AND || b->op == Frontend::TokenType::OR) ++divergent_depth_;
+            expression(b->right, flow);
+            if (b->op == Frontend::TokenType::AND || b->op == Frontend::TokenType::OR) --divergent_depth_;
+        }
         else if (auto u = std::dynamic_pointer_cast<A::UnaryExpr>(e)) expression(u->right, flow);
         else if (auto i = std::dynamic_pointer_cast<A::IndexExpr>(e)) {
             auto object = expression(i->object, flow); expression(i->index, flow);
@@ -592,16 +619,28 @@ class Analyzer {
             if (object.source && value.managed) value.references[object.source] = flow.states[object.source].generation;
             }
         } else if (auto list = std::dynamic_pointer_cast<A::ListExpr>(e)) {
+            const bool track_literal = recording && divergent_depth_ == 0;
+            if (track_literal) literal_stack_.push_back(identity(*list));
             for (auto& child : list->elements) { auto v = expression(child, flow); retain_lease(v); if (effect) for (auto p : v.parameters) effect->parameters[p] |= Retain; }
+            if (track_literal) literal_stack_.pop_back();
             value.managed = true; value.allocations.insert(identity(*list));
         } else if (auto tuple = std::dynamic_pointer_cast<A::TupleExpr>(e)) {
+            const bool track_literal = recording && divergent_depth_ == 0;
+            if (track_literal) literal_stack_.push_back(identity(*tuple));
             for (auto& child : tuple->elements) retain_lease(expression(child, flow));
+            if (track_literal) literal_stack_.pop_back();
             value.managed = true; value.allocations.insert(identity(*tuple));
         } else if (auto dict = std::dynamic_pointer_cast<A::DictExpr>(e)) {
+            const bool track_literal = recording && divergent_depth_ == 0;
+            if (track_literal) literal_stack_.push_back(identity(*dict));
             for (auto& [key, child] : dict->entries) { expression(key, flow); retain_lease(expression(child, flow)); }
+            if (track_literal) literal_stack_.pop_back();
             value.managed = true; value.allocations.insert(identity(*dict));
         } else if (auto literal = std::dynamic_pointer_cast<A::ObjectLiteralExpr>(e)) {
+            const bool track_literal = recording && divergent_depth_ == 0;
+            if (track_literal) literal_stack_.push_back(identity(*literal));
             for (auto& [key, child] : literal->properties) retain_lease(expression(child, flow));
+            if (track_literal) literal_stack_.pop_back();
             value.managed = true; value.allocations.insert(identity(*literal));
         } else if (auto lambda = std::dynamic_pointer_cast<A::LambdaExpr>(e)) {
             auto id = identity(*lambda);
@@ -627,7 +666,7 @@ class Analyzer {
         else if (auto some = std::dynamic_pointer_cast<A::SomeConstructExpr>(e)) value = expression(some->value, flow);
         else if (auto fallible = std::dynamic_pointer_cast<A::FallibleExpr>(e)) {
             value = expression(fallible->expression, flow);
-            if (fallible->elseHandler) {auto handled = flow; statement(fallible->elseHandler, handled); flow = join(std::move(flow), handled);}
+            if (fallible->elseHandler) {auto handled = flow; ++divergent_depth_; statement(fallible->elseHandler, handled); --divergent_depth_; flow = join(std::move(flow), handled);}
         } else if (auto text = std::dynamic_pointer_cast<A::InterpolatedStringExpr>(e)) {
             for (auto& part : text->parts) if (auto child = std::get_if<std::shared_ptr<A::Expression>>(&part)) expression(*child, flow);
         } else if (auto range = std::dynamic_pointer_cast<A::RangeExpr>(e)) {
@@ -664,6 +703,7 @@ class Analyzer {
     }
     void loop(const std::shared_ptr<A::Statement>& body, const std::shared_ptr<A::Expression>& condition,
               const std::shared_ptr<A::Expression>& increment, Flow& flow, A::Node& where) {
+        ++divergent_depth_;
         auto outer_breaks = std::move(breaks), outer_continues = std::move(continues);
         breaks.clear(); continues.clear();
         const auto initial = flow;
@@ -683,6 +723,7 @@ class Analyzer {
         flow = std::move(header); expression(condition, flow);
         for (const auto& stopped : breaks) flow = join(std::move(flow), stopped);
         breaks = std::move(outer_breaks); continues = std::move(outer_continues);
+        --divergent_depth_;
     }
     void statement(const std::shared_ptr<A::Statement>& s, Flow& flow) {
         if (!s || !flow.reachable) return;
@@ -725,7 +766,9 @@ class Analyzer {
         else if (auto a = std::dynamic_pointer_cast<A::AssignExpr>(s)) expression(a, flow);
         else if (auto i = std::dynamic_pointer_cast<A::IfStatement>(s)) {
             expression(i->condition, flow); auto left = flow, right = flow;
-            statement(i->thenBranch, left); statement(i->elseBranch, right); flow = join(std::move(left), right);
+            ++divergent_depth_; statement(i->thenBranch, left); --divergent_depth_;
+            ++divergent_depth_; statement(i->elseBranch, right); --divergent_depth_;
+            flow = join(std::move(left), right);
         } else if (auto w = std::dynamic_pointer_cast<A::WhileStatement>(s)) loop(w->body, w->condition, nullptr, flow, *w);
         else if (auto f = std::dynamic_pointer_cast<A::ForStatement>(s)) {
             flow.scopes.push_back({}); statement(f->initializer, flow); loop(f->body, f->condition, f->increment, flow, *f); flow.scopes.pop_back();
@@ -763,12 +806,12 @@ class Analyzer {
                 }
                 if (auto pattern = std::dynamic_pointer_cast<A::ValPatternExpr>(arm.pattern)) define(branch, pattern->variableName, identity(*pattern), value, *pattern);
                 if (auto pattern = std::dynamic_pointer_cast<A::ErrPatternExpr>(arm.pattern)) define(branch, pattern->variableName, identity(*pattern), {}, *pattern);
-                expression(arm.guard, branch); statement(arm.body, branch); branch.scopes.pop_back(); result = join(std::move(result), branch);
+                ++divergent_depth_; expression(arm.guard, branch); statement(arm.body, branch); --divergent_depth_; branch.scopes.pop_back(); result = join(std::move(result), branch);
             }
             flow = join(initial, result); // Unless exhaustiveness is proven, retain the unmatched path.
         } else if (auto c = std::dynamic_pointer_cast<A::ContractStatement>(s)) { expression(c->condition, flow); expression(c->message, flow); }
-        else if (auto parallel = std::dynamic_pointer_cast<A::ParallelStatement>(s)) statement(parallel->body, flow);
-        else if (auto concurrent = std::dynamic_pointer_cast<A::ConcurrentStatement>(s)) statement(concurrent->body, flow);
+        else if (auto parallel = std::dynamic_pointer_cast<A::ParallelStatement>(s)) { ++divergent_depth_; statement(parallel->body, flow); --divergent_depth_; }
+        else if (auto concurrent = std::dynamic_pointer_cast<A::ConcurrentStatement>(s)) { ++divergent_depth_; statement(concurrent->body, flow); --divergent_depth_; }
         else if (auto task = std::dynamic_pointer_cast<A::TaskStatement>(s)) {
             expression(task->iterable, flow);
             auto previous_isolation = flow.concurrent_origins;
@@ -934,6 +977,15 @@ public:
             for (auto [binding, last] : leases)
                 if (!retained_leases.count(binding) && !facts->global_bindings.count(binding))
                     facts->borrow_ends[last].insert(binding);
+        // A binding read inside a straight-line collection literal ends its
+        // lease when the literal completes if that read is its last use. This
+        // gives anonymous literals the same lifetime as a hoisted `val`.
+        for (const auto& [literal, bindings] : literal_reads_)
+            for (auto binding : bindings) {
+                auto last = last_read_node_.find(binding);
+                if (last != last_read_node_.end() && literal_read_nodes_[literal].count(last->second))
+                    facts->literal_borrow_ends[literal].insert(binding);
+            }
         facts->verified = facts->errors.empty();
         program->ownership_facts = facts;
         return facts;

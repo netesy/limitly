@@ -1,0 +1,99 @@
+frame Color {
+    pub var r: float = 0.0;
+    pub var g: float = 0.0;
+    pub var b: float = 0.0;
+    pub var a: float = 1.0;
+}
+
+frame Rect {
+    pub var x: int = 0;
+    pub var y: int = 0;
+    pub var w: int = 0;
+    pub var h: int = 0;
+}
+
+fn get_color(idx: int): Color {
+    val c = Color();
+    c.r = idx as float;
+    c.g = 0.5;
+    c.b = 0.25;
+    c.a = 1.0;
+    return c;
+}
+
+fn get_color2(idx: int): Color {
+    val c = Color();
+    c.r = (idx as float) * 2.0;
+    c.g = 0.75;
+    c.b = 0.125;
+    c.a = 0.5;
+    return c;
+}
+
+fn get_rect(i: int): Rect {
+    val r = Rect();
+    r.x = i;
+    r.y = i * 2;
+    r.w = i * 3;
+    r.h = i * 4;
+    return r;
+}
+
+// consumer taking multiple frame params
+fn blend(c1: Color, c2: Color, c3: Color, c4: Color): float {
+    return c1.r + c2.g + c3.b + c4.a;
+}
+
+fn draw3(bg: Color, fg: Color, border: Color): float {
+    return bg.r + fg.g + border.b;
+}
+
+frame Painter {
+    pub var base: int = 10;
+    pub fn shade(i: int): Color {
+        val c = Color();
+        c.r = ((self.base + i) as float);
+        c.g = 1.0;
+        c.b = 0.0;
+        c.a = 1.0;
+        return c;
+    }
+    pub fn paint3(a: Color, b: Color, cc: Color): float {
+        return a.r + b.g + cc.b;
+    }
+}
+
+val p = Painter();
+
+// nested frame-returning calls directly in argument position
+val v1 = blend(get_color(1), get_color(2), get_color(3), get_color(4));
+assert(v1 == 1.0 + 0.5 + 0.25 + 1.0);
+
+val v2 = draw3(get_color2(1), get_color2(2), get_color(3));
+assert(v2 == 2.0 + 0.75 + 0.25);
+
+// method calls with nested frame-returning args
+val v3 = p.paint3(p.shade(1), p.shade(2), get_color(5));
+assert(v3 == 11.0 + 1.0 + 0.25);
+
+// nested calls mixed with scalar args and >=4 frame params
+fn mix(a: int, c1: Color, b: int, c2: Color, c3: Color, c4: Color): float {
+    return ((a + b) as float) + c1.r + c2.g + c3.b + c4.a;
+}
+val v4 = mix(1, get_color(1), 2, get_color2(2), get_color(3), get_color(4));
+assert(v4 == 3.0 + 1.0 + 0.75 + 0.25 + 1.0);
+
+// nested rect-returning calls
+fn area_sum(r1: Rect, r2: Rect): int {
+    return r1.w * r1.h + r2.w * r2.h;
+}
+val v5 = area_sum(get_rect(1), get_rect(2));
+assert(v5 == 3 * 4 + 6 * 8);
+
+// nested call result field-mutated then passed
+val tmp = get_color(9);
+tmp.r = 9.5;
+val v6 = draw3(tmp, get_color(1), get_color(2));
+assert(v6 == 9.5 + 0.5 + 0.25);
+
+print("aot_nested_frame_return_arg_test: all assertions passed");

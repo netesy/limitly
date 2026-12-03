@@ -36,6 +36,10 @@ DEFAULT_TARGETS = [
     ("collections", "tests/collections_typed_iterator_parity_test.lm"),
     ("ffi", "tests/ffi_typed_buffer_parity_test.lm"),
     ("widget", "tests/widget_skin_parity_test.lm"),
+    ("aot", "tests/aot_four_frame_params_test.lm"),
+    ("aot", "tests/aot_frame_return_value_test.lm"),
+    ("aot", "tests/aot_nested_frame_return_arg_test.lm"),
+    ("vm", "tests/vm_list_literal_arg_borrow_test.lm"),
 ]
 
 
