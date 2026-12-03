@@ -35,6 +35,7 @@ DEFAULT_TARGETS = [
     ("equatable", "tests/stdlib/equatable_value_test.lm"),
     ("collections", "tests/collections_typed_iterator_parity_test.lm"),
     ("ffi", "tests/ffi_typed_buffer_parity_test.lm"),
+    ("widget", "tests/widget_skin_parity_test.lm"),
 ]
 
 

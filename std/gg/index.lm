@@ -935,7 +935,10 @@ pub fn measure_text_px(text_str: str, px: float): float {
         return ggn.measure_text_px(text_str, px);
     }
     if (global_graphics_context.handle != -1) {
-        return measure_text(text_str, px_scale_arg(px));
+        // The software backend's OP_MEASURE_TEXT scales linearly with the
+        // integer scale argument (scale 1 ≈ the 13px atlas tier), so px
+        // metrics are the scale-1 measurement scaled by px/13.
+        return measure_text(text_str, 1) * (px / 13.0);
     }
     return (len(text_str) * px * 0.6) as float;
 }
@@ -959,7 +962,7 @@ pub fn get_line_height_px(px: float): float {
         return ggn.get_line_height_px(px);
     }
     if (global_graphics_context.handle != -1) {
-        return get_line_height(px_scale_arg(px));
+        return get_line_height(1) * (px / 13.0);
     }
     return px * 1.25;
 }

@@ -23,6 +23,7 @@ import std.gui.layout as layout;
 import std.gui.window as winmod;
 import std.gui.input as input;
 import std.gui.widgets.basic as basic;
+import std.widget.skin as wskin;
 
 pub import std.gui.state show WindowState;
 

@@ -1,0 +1,195 @@
+// tests/widget_skin_parity_test.lm
+// Phase-3 parity proof for the std.widget skin layer: the same widget state
+// (bounds, colors, metrics, WidgetVisualState) rendered three ways must
+// produce pixel-identical output under headless std.gg:
+//   1. direct stateless skins  — std.widget.skins into a scratch DrawList
+//   2. immediate mode          — std.gui widgets (hit-test/state + skins)
+//   3. retained mode           — std.ui widgets (tree nodes + skins)
+// Also asserts the two modes' text metrics agree (tm.* vs gui draw.*).
+
+import std.gg as gg;
+import std.color as color;
+import std.ui as ui;
+import std.ui.draw_list as dl;
+import std.ui.tree as tree;
+import std.ui.theme as uitheme;
+import std.ui.text_metrics as tm;
+import std.gui show GUI;
+import std.gui.types as gtypes;
+import std.widget.draw_list as wdl;
+import std.widget.replay as wreplay;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
+
+const VIEW_W: int = 320;
+const VIEW_H: int = 200;
+const X0: int = 16;
+const Y0: int = 16;
+const X1: int = 300;
+const Y1: int = 190;
+
+fn snapshot(): [int] {
+    var out: [int] = [];
+    var yy = Y0;
+    while (yy < Y1) {
+        var xx = X0;
+        while (xx < X1) {
+            val px = gg.readback_pixel(xx, yy);
+            if (px != nil) {
+                out.append(px as int);
+            } else {
+                out.append(-1);
+            }
+            xx = xx + 1;
+        }
+        yy = yy + 1;
+    }
+    return out;
+}
+
+fn count_diffs(a: [int], b: [int]): int {
+    var n = 0;
+    var i = 0;
+    while (i < len(a) and i < len(b)) {
+        if (a[i] != b[i]) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn ink_count(pix: [int]): int {
+    var bg = pix[0];
+    var n = 0;
+    iter (p in pix) {
+        if (p != bg) { n = n + 1; }
+    }
+    return n;
+}
+
+fn main(): int {
+    print("=== Widget Skin Parity ===");
+
+    // ── Shared resolved style: one color set feeds all three paths.
+    // Literal colors keep every mode on identical values; ui widget fields
+    // are pinned to the same constants below.
+    val bg_c = color.hex(0x2c313a, 1.0);   // button + toggle-off track
+    val fg_c = color.hex(0xe8ecf1, 1.0);   // label color
+    val on_c = color.hex(0x61afef, 1.0);   // toggle-on track
+
+    // Immediate-mode theme aligned to the same resolved colors.
+    var th = gtypes.GUITheme();
+    th.btn_normal = bg_c;
+    th.btn_hover = bg_c;
+    th.btn_active = bg_c;
+    th.text = fg_c;
+    th.text_muted = fg_c;
+    th.accent = on_c;
+    th.rounding = 0.0;
+    th.font_scale = 1;
+    th.item_height = 30.0;
+    th.button_shadow = nil;
+
+    // Retained widgets with fields pinned to the same resolved values.
+    var b = ui.button("Go");
+    b.bg = bg_c;
+    b.bg_hover = bg_c;
+    b.bg_pressed = bg_c;
+    b.fg = fg_c;
+    b.font_scale = 1.0;
+
+    var t_off = ui.toggle("Pwr", false);
+    t_off.track_w = 36.0;
+    t_off.track_h = 20.0;
+    t_off.gap = 8.0;
+    t_off.off_color = bg_c;
+    t_off.on_color = on_c;
+    t_off.fg = fg_c;
+    t_off.font_scale = 1.0;
+
+    var t_on = ui.toggle("En", true);
+    t_on.track_w = 36.0;
+    t_on.track_h = 20.0;
+    t_on.gap = 8.0;
+    t_on.off_color = bg_c;
+    t_on.on_color = on_c;
+    t_on.fg = fg_c;
+    t_on.font_scale = 1.0;
+
+    // Shared metrics the modes resolve to (verified equal above).
+    val m_h = gg.get_line_height(1);
+    val tw_go = gg.measure_text("Go", 1);
+    val tw_pwr = gg.measure_text("Pwr", 1);
+    val tw_en = gg.measure_text("En", 1);
+
+    assert(gg.setup(), "gg setup failed");
+
+    // ── Metric parity: retained (tm, px-based) vs immediate (draw, scale-based)
+    // Sampled only after setup: tm falls back to heuristics (and caches) while
+    // no graphics context exists.
+    val tm_w = tm.text_width("Parity", 1.0);
+    val tm_h = tm.line_height(1.0);
+    val gui_w = gg.measure_text("Parity", 1);
+    val gui_h = gg.get_line_height(1);
+    assert(tm_w == gui_w, "text_width mismatch: tm=" + (tm_w as str) + " gui=" + (gui_w as str));
+    assert(tm_h == gui_h, "line_height mismatch: tm=" + (tm_h as str) + " gui=" + (gui_h as str));
+    print("metrics agree: w=" + (tm_w as str) + " h=" + (tm_h as str));
+
+    // ── Pass 1: direct std.widget skins ──
+    gg.begin_pass(VIEW_W, VIEW_H, 0.05, 0.07, 0.12, 1.0);
+    var sdl = wdl.draw_list();
+    var vst = wskin.visual_state(true, false, false, false);
+    val bcols = [bg_c, on_c, fg_c];
+    wskins.button(sdl, 30.0, 30.0, 140.0, 30.0, 0.0, bcols,
+        vst, "Go", 1.0, tw_go, m_h, 0.0, false, 1.0);
+    wskins.toggle(sdl, 30.0, 90.0, 30.0, 36.0, 20.0, bg_c, 32.0,
+        "Pwr", 8.0, fg_c, 1.0, m_h);
+    wskins.toggle(sdl, 30.0, 140.0, 30.0, 36.0, 20.0, on_c, 48.0,
+        "En", 8.0, fg_c, 1.0, m_h);
+    wreplay.replay_to_gg(sdl, wskin.BASE_FONT_PX, 1.0);
+    gg.end_pass();
+    gg.commit();
+    val direct = snapshot();
+
+    // ── Pass 2: std.gui immediate mode (one GUI instance, like real frames)
+    var g = GUI(th);
+    gg.begin_pass(VIEW_W, VIEW_H, 0.05, 0.07, 0.12, 1.0);
+    g.begin(0.0, 0.0, false);
+    g.set_cursor(30.0, 30.0);
+    g.button("Go", 140.0, 30.0);
+    g.set_cursor(30.0, 90.0);
+    g.toggle("Pwr", false);
+    g.set_cursor(30.0, 140.0);
+    g.toggle("En", true);
+    g.end();
+    gg.end_pass();
+    gg.commit();
+    val gui_px = snapshot();
+
+    // ── Pass 3: std.ui retained mode ──
+    gg.begin_pass(VIEW_W, VIEW_H, 0.05, 0.07, 0.12, 1.0);
+    dl.paint_ctx.dl.clear();
+    b.arrange(30.0, 30.0, 140.0, 30.0);
+    b.paint();
+    t_off.arrange(30.0, 90.0, 160.0, 30.0);
+    t_off.paint();
+    t_on.arrange(30.0, 140.0, 160.0, 30.0);
+    t_on.paint();
+    tree.submit();
+    gg.end_pass();
+    gg.commit();
+    val ui_px = snapshot();
+
+    gg.shutdown();
+
+    assert(ink_count(direct) > 100, "direct skin pass should render visible widgets");
+    assert(count_diffs(direct, gui_px) == 0,
+        "gui pixels differ from direct skins: " + (count_diffs(direct, gui_px) as str));
+    assert(count_diffs(direct, ui_px) == 0,
+        "ui pixels differ from direct skins: " + (count_diffs(direct, ui_px) as str));
+
+    print("direct ink=" + (ink_count(direct) as str)
+        + " gui_diff=" + (count_diffs(direct, gui_px) as str)
+        + " ui_diff=" + (count_diffs(direct, ui_px) as str));
+    print("Widget Skin Parity PASSED.");
+    return 0;
+}

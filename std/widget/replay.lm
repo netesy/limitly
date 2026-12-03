@@ -1,0 +1,63 @@
+// std/widget/replay.lm
+// Replays a std.widget.draw_list.DrawList to the GPU via std.gg primitives.
+// Pure linear iteration — zero recursion, zero tree traversal.
+// Shared by std.ui (one retained frame list per frame) and std.gui
+// (a scratch list flushed per widget call), so both modes submit identical
+// primitive streams for identical command lists.
+
+import std.gg as gg;
+import std.widget.draw_list as wdl;
+
+// base_px: em→px constant (BASE_FONT_PX = 13.0 in both modes).
+// root_scale: rem multiplier — std.ui passes its zoom (tm.font_scale()),
+// std.gui passes 1.0. Text px = base_px * cmd.font_scale * root_scale.
+pub fn replay_to_gg(draw_list: wdl.DrawList, base_px: float, root_scale: float): nil {
+    val n = draw_list.cmd_count;
+    if (n <= 0) {
+        return;
+    }
+    gg.begin_batch();
+    iter (i in 0..n) {
+        val cmd = draw_list.cmds[i];
+        match (cmd.kind) {
+            wdl.DrawCmdKind.Rect => {
+                gg.draw_rect_primitive(cmd.x, cmd.y, cmd.w, cmd.h, cmd.r, cmd.g, cmd.b, cmd.a);
+            },
+            wdl.DrawCmdKind.RectRounded => {
+                if (cmd.border_width > 0.0) {
+                    gg.draw_rect_border_primitive(cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius, cmd.border_width, cmd.r, cmd.g, cmd.b, cmd.a);
+                } else {
+                    gg.draw_rect_rounded_primitive(cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius, cmd.r, cmd.g, cmd.b, cmd.a);
+                }
+            },
+            wdl.DrawCmdKind.Text => {
+                gg.draw_text_px(cmd.text, cmd.x, cmd.y, cmd.r, cmd.g, cmd.b, cmd.a,
+                    base_px * cmd.font_scale * root_scale);
+            },
+            wdl.DrawCmdKind.Line => {
+                gg.draw_line_primitive(cmd.x, cmd.y, cmd.x2, cmd.y2, cmd.r, cmd.g, cmd.b, cmd.a, 1.5);
+            },
+            wdl.DrawCmdKind.Triangle => {
+                gg.draw_triangle_primitive(cmd.x, cmd.y, cmd.x2, cmd.y2, cmd.x3, cmd.y3, cmd.r, cmd.g, cmd.b, cmd.a);
+            },
+            wdl.DrawCmdKind.Wedge => {
+                gg.draw_pie_slice(cmd.x, cmd.y, cmd.w, cmd.x2, cmd.y2, cmd.r, cmd.g, cmd.b, cmd.a);
+            },
+            wdl.DrawCmdKind.ClipPush => {
+                gg.push_clip(cmd.x, cmd.y, cmd.w, cmd.h, cmd.clip_shape, cmd.radius);
+            },
+            wdl.DrawCmdKind.Shadow => {
+                gg.draw_shadow_primitive(cmd.x, cmd.y, cmd.w, cmd.h,
+                    cmd.r, cmd.g, cmd.b, cmd.a, cmd.x2, cmd.y2, cmd.x3, cmd.y3, cmd.radius);
+            },
+            wdl.DrawCmdKind.ClipPop => {
+                gg.pop_clip();
+            },
+            wdl.DrawCmdKind.Image => {
+                gg.draw_texture_rect(cmd.tex_id, cmd.x, cmd.y, cmd.w, cmd.h, cmd.a);
+            },
+            _ => { }
+        }
+    }
+    gg.end_batch();
+}

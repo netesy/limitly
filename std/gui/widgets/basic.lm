@@ -18,13 +18,20 @@ import std.gui.state as state;
 import std.gui.layout as layout;
 import std.gui.window as winmod;
 import std.gui.input as input;
+import std.widget.skin as wskin;
 
 frame BasicWidgets {
     embed state.GuiState;
 
     pub fn render_deferred_combo(): nil {
         if (not self.has_deferred_combo) { return; }
-        val picked = winmod.render_deferred_combo_popup(self.deferred_combo_bx, self.deferred_combo_by, self.deferred_combo_w, self.deferred_combo_h, self.deferred_combo_items, self.deferred_combo_selected, self.mouse_x, self.mouse_y, self.mouse_pressed, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.resolve_popup_shadow(), self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT), self.get_style_color(types.COLOR_FRAME_BG_HOVER), self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_ACCENT), self.theme.font_scale);
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val sh = self.resolve_popup_shadow();
+        val c_pbg = self.get_style_color(types.COLOR_PANEL_BG);
+        val c_acc = self.get_style_color(types.COLOR_ACCENT);
+        val c_fbh = self.get_style_color(types.COLOR_FRAME_BG_HOVER);
+        val c_txt = self.get_style_color(types.COLOR_TEXT);
+        val picked = winmod.render_deferred_combo_popup(self.deferred_combo_bx, self.deferred_combo_by, self.deferred_combo_w, self.deferred_combo_h, self.deferred_combo_items, self.deferred_combo_selected, self.mouse_x, self.mouse_y, self.mouse_pressed, rad, sh, c_pbg, c_acc, c_fbh, c_txt, c_acc, self.theme.font_scale);
         if (picked >= 0) { self.combo_selected_new = picked; self.combo_selected_changed = true; self.combo_open_id = ""; self.active_popup_id = ""; self.has_deferred_combo = false; }
     }
 
@@ -63,15 +70,32 @@ frame BasicWidgets {
         self.active_id = step.1; val is_focused = (not is_dis) and (self.active_id == id or self.focus_manager.has_focus(id));
         var h_tgt = 0.0; if (hovered) { h_tgt = 1.0; }
         val hover_t = self.anim_store.get_or_create(id).animate_property("hover_t", h_tgt, 0.15, anim.Easing.Out, self.dt);
-        val bg = input.resolve_button_bg(is_dis, self.active_id == id, hover_t, op, self.get_style_color(types.COLOR_BUTTON), self.get_style_color(types.COLOR_FRAME_BG), self.get_style_color(types.COLOR_BUTTON_ACTIVE), self.get_style_color(types.COLOR_BUTTON_HOVER));
+        val c_btn = self.get_style_color(types.COLOR_BUTTON);
+        val c_frame = self.get_style_color(types.COLOR_FRAME_BG);
+        val c_act = self.get_style_color(types.COLOR_BUTTON_ACTIVE);
+        val c_hov = self.get_style_color(types.COLOR_BUTTON_HOVER);
+        // State→color resolution inlined (was input.resolve_button_bg):
+        // AOT miscompiles module-fn calls returning constructed frames here.
+        var bg = color.Color(r=c_btn.r, g=c_btn.g, b=c_btn.b, a=c_btn.a * op);
+        if (is_dis) { bg = color.Color(r=c_frame.r, g=c_frame.g, b=c_frame.b, a=c_frame.a * 0.5 * op); }
+        elif (self.active_id == id) { bg = color.Color(r=c_act.r, g=c_act.g, b=c_act.b, a=c_act.a * op); }
+        elif (hover_t > 0.0) {
+            bg = color.Color(r=anim.lerp_float(c_btn.r, c_hov.r, hover_t), g=anim.lerp_float(c_btn.g, c_hov.g, hover_t), b=anim.lerp_float(c_btn.b, c_hov.b, hover_t), a=anim.lerp_float(c_btn.a, c_hov.a, hover_t) * op);
+        }
         if (not is_dis) {
             val raw_sh = self.get_active_shadow();
             if (raw_sh != nil) { self._draw_button_shadow(raw_sh as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }
             elif (self.theme.button_shadow != nil) { self._draw_button_shadow(self.theme.button_shadow as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }
         }
         var tc = self.get_style_color(types.COLOR_TEXT); if (is_dis) { tc = self.get_style_color(types.COLOR_TEXT_MUTED); }
-        if (op < 1.0) { tc.a = tc.a * op; }
-        controls.draw_button(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, self.get_style_color(types.COLOR_ACCENT), tc, hovered, is_focused, is_dis, op, text, self.theme.font_scale);
+        if (op < 1.0) { tc = color.Color(r = tc.r, g = tc.g, b = tc.b, a = tc.a * op); }
+        val vst = wskin.visual_state(not is_dis, hovered, self.active_id == id, is_focused);
+        // Style lookups are hoisted out of the call — nested self.* calls as
+        // arguments miscompile under AOT (frame borrow conflict).
+        val rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val acc = self.get_style_color(types.COLOR_ACCENT);
+        val cols = [bg, acc, tc];
+        controls.draw_button(bx, by, w, h, rad, cols, vst, op, text, self.theme.font_scale);
         self._finish_item(bx, by, w, h, hovered); return step.0;
     }
 
@@ -85,9 +109,16 @@ frame BasicWidgets {
         val st_res = input.step_toggle_hit(self.mouse_x, self.mouse_y, bx, by, total_w, h, self.is_occluded(bx, by, total_w, h), self.mouse_pressed, checked);
         if (st_res.0) { self.hot_id = self.make_id(label); }
         var rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding); if (rad > 4.0) { rad = 4.0; }
-        var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (st_res.0 or st_res.1) { border = self.get_style_color(types.COLOR_ACCENT); }
-        var bg = self.get_style_color(types.COLOR_FRAME_BG); if (st_res.1) { bg = self.get_style_color(types.COLOR_ACCENT); }
-        controls.draw_checkbox(bx, by, h, 18.0, rad, bg, border, self.get_style_color(types.COLOR_CHECKBOX_CHECK), st_res.1, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        val cst = wskin.visual_state(true, st_res.0, false, false);
+        val c_fill = self.get_style_color(types.COLOR_FRAME_BG);
+        val c_fill_on = self.get_style_color(types.COLOR_ACCENT);
+        val c_border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        val c_mark = self.get_style_color(types.COLOR_CHECKBOX_CHECK);
+        val c_tc = self.get_style_color(types.COLOR_TEXT);
+        val ccols = [c_fill, c_fill_on, c_border, c_fill_on, c_mark, c_tc];
+        controls.draw_checkbox(bx, by, h, 18.0, 8.0, rad, 1.5,
+            ccols, cst, st_res.1, label,
+            self.theme.font_scale);
         self._finish_item(bx, by, total_w, h, st_res.0); return st_res.1;
     }
 
@@ -96,7 +127,11 @@ frame BasicWidgets {
         val bx = self.cursor_x; val by = self.cursor_y; val total_w = 16.0 + 8.0 + draw.text_width(label, self.theme.font_scale);
         val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, total_w, h); if (hovered) { self.hot_id = self.make_id(label); }
         var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (hovered or active) { border = self.get_style_color(types.COLOR_ACCENT); }
-        controls.draw_radio(bx, by, h, 16.0, self.get_style_color(types.COLOR_FRAME_BG), border, self.get_style_color(types.COLOR_ACCENT), active, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        val c_bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val c_dot = self.get_style_color(types.COLOR_ACCENT);
+        val c_tc = self.get_style_color(types.COLOR_TEXT);
+        val rcols = [c_bg, border, c_dot, c_tc];
+        controls.draw_radio(bx, by, h, 16.0, rcols, active, label, self.theme.font_scale);
         self._finish_item(bx, by, total_w, h, hovered); return hovered and self.mouse_pressed;
     }
 
@@ -106,7 +141,8 @@ frame BasicWidgets {
         val st_res = input.step_toggle_hit(self.mouse_x, self.mouse_y, bx, by, total_w, h, self.is_occluded(bx, by, total_w, h), self.mouse_pressed, enabled);
         if (st_res.0) { self.hot_id = self.make_id(label); }
         var bg = self.get_style_color(types.COLOR_BUTTON); if (st_res.1) { bg = self.get_style_color(types.COLOR_ACCENT); }
-        controls.draw_toggle(bx, by, h, 36.0, 20.0, bg, st_res.1, label, self.get_style_color(types.COLOR_TEXT), self.theme.font_scale);
+        val c_tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_toggle(bx, by, h, 36.0, 20.0, bg, st_res.1, label, c_tc, self.theme.font_scale);
         self._finish_item(bx, by, total_w, h, st_res.0); return st_res.1;
     }
 
@@ -115,9 +151,12 @@ frame BasicWidgets {
         val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, width, h) and not self.is_occluded(bx, by, width, h);
         if (hovered) { self.hot_id = id; }
         val step = input.step_slider_drag(id, self.active_id, hovered, self.mouse_pressed, self.mouse_down, self.mouse_x, bx, width, value, min_val, max_val);
-        self.active_id = step.1; var thumb_c = self.get_style_color(types.COLOR_SLIDER_THUMB);
-        if (self.active_id == id or self.hot_id == id) { if (self.theme.slider_thumb_hover != nil) { thumb_c = self.theme.slider_thumb_hover; } else { thumb_c = self.get_style_color(types.COLOR_ACCENT); } }
-        controls.draw_slider(bx, by, width, h, 6.0, 14.0, (step.0 - min_val) / (max_val - min_val), self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_ACCENT), thumb_c, self.get_style_color(types.COLOR_TEXT_MUTED), label, self.theme.font_scale);
+        self.active_id = step.1;
+        val c_track = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val c_acc = self.get_style_color(types.COLOR_ACCENT);
+        val c_ltc = self.get_style_color(types.COLOR_TEXT_MUTED);
+        val scols = [c_track, c_acc, c_ltc];
+        controls.draw_slider(bx, by, width, h, 6.0, 14.0, (step.0 - min_val) / (max_val - min_val), scols, label, self.theme.font_scale);
         self._finish_item(bx, by, width, h, hovered, width + 80.0); return step.0;
     }
 
@@ -128,11 +167,15 @@ frame BasicWidgets {
 
     fn _stepper_box(label: str, val_str: str, by: float, h: float): nil {
         val vx = self.cursor_x;
-        layout.draw_stepper_display(vx, by, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.get_style_color(types.COLOR_CHECKBOX_BORDER), self.get_style_color(types.COLOR_TEXT), val_str, self.theme.font_scale);
+        val s_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val s_bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val s_bd = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        val s_tc = self.get_style_color(types.COLOR_TEXT);
+        layout.draw_stepper_display(vx, by, h, s_rad, s_bg, s_bd, s_tc, val_str, self.theme.font_scale);
         self._finish_item(vx, by, 60.0, h, false); self.same_line();
     }
     fn _stepper_lbl(label: str, by: float, h: float): nil {
-        if (label != "") { self.same_line(); val lw = layout.draw_stepper_label(self.cursor_x, by, h, self.get_style_color(types.COLOR_TEXT_MUTED), label, self.theme.font_scale); self._finish_item(self.cursor_x, by, lw, h, false); }
+        if (label != "") { self.same_line(); val ltc = self.get_style_color(types.COLOR_TEXT_MUTED); val lw = layout.draw_stepper_label(self.cursor_x, by, h, ltc, label, self.theme.font_scale); self._finish_item(self.cursor_x, by, lw, h, false); }
     }
     pub fn stepper_int(label: str, value: int, step: int = 1, min_val: int = 0, max_val: int = 100): int {
         val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val by = self.cursor_y; var nv = value;
@@ -163,7 +206,12 @@ frame BasicWidgets {
         if (self.scroll_offsets != nil) { self.scroll_offsets[id] = step.0; }
         var bg = self.get_style_color(types.COLOR_FRAME_BG); if (is_focused) { bg = self.get_style_color(types.COLOR_FRAME_BG_ACTIVE); } elif (hovered) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
         var border = self.theme.checkbox_border; if (is_focused) { border = self.get_style_color(types.COLOR_ACCENT); }
-        input.render_multiline_editor(ctrl, bx, by, width, height, gutter_w, text_area_w, text_origin_x, step.0, lh, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_SEPARATOR), self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_TEXT_MUTED), self.get_style_color(types.COLOR_ACCENT), show_line_numbers, is_focused, self.theme.font_scale);
+        val e_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val e_sep = self.get_style_color(types.COLOR_SEPARATOR);
+        val e_txt = self.get_style_color(types.COLOR_TEXT);
+        val e_mut = self.get_style_color(types.COLOR_TEXT_MUTED);
+        val e_acc = self.get_style_color(types.COLOR_ACCENT);
+        input.render_multiline_editor(ctrl, bx, by, width, height, gutter_w, text_area_w, text_origin_x, step.0, lh, e_rad, bg, border, e_sep, e_txt, e_mut, e_acc, show_line_numbers, is_focused, self.theme.font_scale);
         self._draw_scrollbar(bx + width - 8.0, by, height, step.0, (ctrl.get_line_count() as float) * lh + 12.0);
         if (label != nil and len(label) > 0) { val ltc = self.get_style_color(types.COLOR_TEXT_MUTED); gg.draw_text(label, bx + width + 8.0, by + 6.0, ltc.r, ltc.g, ltc.b, ltc.a, self.theme.font_scale); }
         self._finish_item(bx, by, width, height, hovered, width + 80.0); return ctrl.get_text();
@@ -176,7 +224,10 @@ frame BasicWidgets {
         if (st_res.0) { self.hot_id = id; } if (st_res.1) { self.active_id = id; }
         var bg = self.get_style_color(types.COLOR_FRAME_BG); if (is_focused) { bg = self.get_style_color(types.COLOR_FRAME_BG_ACTIVE); } elif (st_res.0) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
         var border = self.theme.checkbox_border; if (is_focused) { border = self.get_style_color(types.COLOR_ACCENT); }
-        editor.draw_input_text(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_TEXT), self.get_style_color(types.COLOR_TEXT_MUTED), st_res.3, label, self.theme.font_scale);
+        val i_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val i_txt = self.get_style_color(types.COLOR_TEXT);
+        val i_mut = self.get_style_color(types.COLOR_TEXT_MUTED);
+        editor.draw_input_text(bx, by, w, h, i_rad, bg, border, i_txt, i_mut, st_res.3, label, self.theme.font_scale);
         self._finish_item(bx, by, w, h, st_res.0, w + 80.0); return st_res.2;
     }
 
@@ -189,7 +240,12 @@ frame BasicWidgets {
         var bg = self.get_style_color(types.COLOR_FRAME_BG); if (hovered or is_open) { bg = self.get_style_color(types.COLOR_FRAME_BG_HOVER); }
         var border = self.theme.checkbox_border; if (is_open) { border = self.get_style_color(types.COLOR_ACCENT); }
         var cur_t = ""; if (selected_idx >= 0 and selected_idx < len(items)) { cur_t = items[selected_idx]; }
-        controls.draw_combo(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, self.get_style_color(types.COLOR_TEXT), self.theme.text_muted, self.get_style_color(types.COLOR_TEXT_MUTED), cur_t, label, is_open, self.theme.font_scale);
+        val c_tc = self.get_style_color(types.COLOR_TEXT);
+        val c_vc = self.theme.text_muted;
+        val c_muted = self.get_style_color(types.COLOR_TEXT_MUTED);
+        val c_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val cbcols = [bg, border, c_tc, c_vc, c_muted];
+        controls.draw_combo(bx, by, w, h, c_rad, cbcols, cur_t, is_open, label, self.theme.font_scale);
         var new_idx = selected_idx;
         if (self.combo_selected_changed and self.combo_open_id == "" and id == self.deferred_combo_id) { new_idx = self.combo_selected_new; self.combo_selected_changed = false; self.combo_selected_new = -1; }
         if (is_open) { self.set_deferred_combo(bx, by, w, h, items, new_idx, id); }
@@ -210,21 +266,33 @@ frame BasicWidgets {
 
     pub fn plot_lines(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
         val bx = self.cursor_x; val by = self.cursor_y;
-        charts.draw_plot_lines(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.get_style_color(types.COLOR_PLOT_LINES), self.get_style_color(types.COLOR_TEXT_MUTED), self.theme.font_scale, label, values, min_val, max_val);
+        val p_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val p_bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val p_lc = self.get_style_color(types.COLOR_PLOT_LINES);
+        val p_mut = self.get_style_color(types.COLOR_TEXT_MUTED);
+        charts.draw_plot_lines(bx, by, w, h, p_rad, p_bg, self.theme.checkbox_border, p_lc, p_mut, self.theme.font_scale, label, values, min_val, max_val);
         self._finish_item(bx, by, w, h, input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h));
     }
     pub fn plot_histogram(label: str, values: [float], min_val: float = 0.0, max_val: float = 1.0, w: float = 180.0, h: float = 50.0): nil {
         val bx = self.cursor_x; val by = self.cursor_y;
-        charts.draw_plot_histogram(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.get_style_color(types.COLOR_PLOT_HISTOGRAM), self.get_style_color(types.COLOR_TEXT_MUTED), self.theme.font_scale, label, values, min_val, max_val);
+        val p_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val p_bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val p_hc = self.get_style_color(types.COLOR_PLOT_HISTOGRAM);
+        val p_mut = self.get_style_color(types.COLOR_TEXT_MUTED);
+        charts.draw_plot_histogram(bx, by, w, h, p_rad, p_bg, self.theme.checkbox_border, p_hc, p_mut, self.theme.font_scale, label, values, min_val, max_val);
         self._finish_item(bx, by, w, h, input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, h));
     }
     pub fn progress_bar(fraction: float, width: float = 160.0, height: float = 16.0, overlay_text: str = ""): nil {
         val bx = self.cursor_x; val by = self.cursor_y; var f = fraction; if (f < 0.0) { f = 0.0; } if (f > 1.0) { f = 1.0; }
-        controls.draw_progress_bar(bx, by, width, height, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_ACCENT), f, overlay_text, self.theme.font_scale);
+        val c_track = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val c_acc = self.get_style_color(types.COLOR_ACCENT);
+        val c_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        controls.draw_progress_bar(bx, by, width, height, c_rad, c_track, c_acc, f, overlay_text, self.theme.font_scale);
         self._finish_item(bx, by, width, height, input.hit_test(self.mouse_x, self.mouse_y, bx, by, width, height));
     }
     pub fn separator(): nil {
-        self.cursor_y = layout.draw_separator_line(self.cursor_x, self.cursor_y, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), self.get_style_color(types.COLOR_SEPARATOR));
+        val sep_col = self.get_style_color(types.COLOR_SEPARATOR);
+        self.cursor_y = layout.draw_separator_line(self.cursor_x, self.cursor_y, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), sep_col);
     }
 
     pub fn header(title: str, default_open: bool = true): bool {
@@ -233,7 +301,11 @@ frame BasicWidgets {
         val bx = self.cursor_x; val by = self.cursor_y; val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, w, 22.0);
         if (hovered) { self.hot_id = id; if (self.mouse_pressed) { is_open = not is_open; self.headers[id] = is_open; } }
         var bg = self.get_style_color(types.COLOR_PANEL_BG); if (hovered) { bg = self.get_style_color(types.COLOR_BUTTON_HOVER); }
-        controls.draw_header(bx, by, w, 22.0, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, self.get_style_color(types.COLOR_CHECKBOX_BORDER), self.get_style_color(types.COLOR_ACCENT), is_open, title, self.theme.font_scale);
+        val c_border = self.get_style_color(types.COLOR_CHECKBOX_BORDER);
+        val c_acc = self.get_style_color(types.COLOR_ACCENT);
+        val c_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val hcols = [bg, c_border, c_acc];
+        controls.draw_header(bx, by, w, 22.0, c_rad, hcols, is_open, title, self.theme.font_scale);
         self._finish_item(bx, by, w, 22.0, hovered); return is_open;
     }
 
@@ -244,7 +316,9 @@ frame BasicWidgets {
         var bg = self.get_style_color(types.COLOR_TAB); if (is_active) { bg = self.get_style_color(types.COLOR_TAB_ACTIVE); } elif (hovered) { bg = self.get_style_color(types.COLOR_BUTTON_HOVER); }
         var border = self.get_style_color(types.COLOR_CHECKBOX_BORDER); if (is_active) { border = self.get_style_color(types.COLOR_ACCENT); }
         var tc = self.get_style_color(types.COLOR_TEXT); if (is_active) { tc = color.white; }
-        controls.draw_tab_item(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), bg, border, tc, tw, label, self.theme.font_scale);
+        val c_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val tcols = [bg, border, tc];
+        controls.draw_tab_item(bx, by, w, h, c_rad, tcols, label, tw, self.theme.font_scale);
         self._finish_item(bx, by, w, h, hovered); self.same_line(); return hovered and self.mouse_pressed;
     }
 
@@ -253,31 +327,44 @@ frame BasicWidgets {
         val h = self.get_style_var(types.VAR_ITEM_HEIGHT, self.theme.item_height); val bx = self.cursor_x; val by = self.cursor_y;
         val hovered = input.hit_test(self.mouse_x, self.mouse_y, bx, by, 160.0, h); if (hovered) { self.hot_id = id; }
         if (hovered and self.mouse_pressed) { open = not open; self.headers[id] = open; }
-        controls.draw_tree_node(bx, by, h, self.get_style_color(types.COLOR_ACCENT), self.get_style_color(types.COLOR_TEXT), open, label, self.theme.font_scale);
+        val c_acc = self.get_style_color(types.COLOR_ACCENT);
+        val c_tc = self.get_style_color(types.COLOR_TEXT);
+        controls.draw_tree_node(bx, by, h, c_acc, c_tc, open, label, self.theme.font_scale);
         self._finish_item(bx, by, 160.0, h, hovered); if (open) { self.indent(16.0); } return open;
     }
 
     pub fn tooltip(text: str): nil {
-        if (self.prev_item_hovered and text != "") { winmod.draw_tooltip_box(text, self.mouse_x, self.mouse_y, self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_SEPARATOR), self.get_style_color(types.COLOR_TEXT), self.theme.font_scale); }
+        if (self.prev_item_hovered and text != "") { val t_pbg = self.get_style_color(types.COLOR_PANEL_BG); val t_sep = self.get_style_color(types.COLOR_SEPARATOR); val t_txt = self.get_style_color(types.COLOR_TEXT); winmod.draw_tooltip_box(text, self.mouse_x, self.mouse_y, t_pbg, t_sep, t_txt, self.theme.font_scale); }
     }
 
     pub fn begin_popup(id: str, x: float, y: float, w: float, h: float): bool {
         if (self.active_popup_id != id) { return false; }
         self.popup_x = x; self.popup_y = y; self.popup_w = w; self.popup_h = h;
-        winmod.draw_shadow_if_any(self.resolve_popup_shadow(), x, y, w, h);
-        winmod.draw_popup_chrome(x, y, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT));
+        val p_sh = self.resolve_popup_shadow();
+        winmod.draw_shadow_if_any(p_sh, x, y, w, h);
+        val p_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val p_pbg = self.get_style_color(types.COLOR_PANEL_BG);
+        val p_acc = self.get_style_color(types.COLOR_ACCENT);
+        winmod.draw_popup_chrome(x, y, w, h, p_rad, p_pbg, p_acc);
         val pad = self.get_style_var(types.VAR_PADDING, 6.0); self.set_origin(x + pad, y + pad); return true;
     }
 
     pub fn table(headers: [str], rows_count: int, row_height: float = 24.0): bool {
         if (len(headers) == 0) { return false; } val by = self.cursor_y;
-        val total_w = layout.draw_table_headers(self.cursor_x, by, self.in_window, self.cur_window_w, self.get_style_var(types.VAR_PADDING, self.theme.padding), row_height, headers, self.get_style_color(types.COLOR_PANEL_BG), self.get_style_color(types.COLOR_ACCENT), self.theme.font_scale);
+        val th_pad = self.get_style_var(types.VAR_PADDING, self.theme.padding);
+        val th_pbg = self.get_style_color(types.COLOR_PANEL_BG);
+        val th_acc = self.get_style_color(types.COLOR_ACCENT);
+        val total_w = layout.draw_table_headers(self.cursor_x, by, self.in_window, self.cur_window_w, th_pad, row_height, headers, th_pbg, th_acc, self.theme.font_scale);
         self.columns(len(headers), total_w); self.cursor_y = by + row_height + 2.0; return true;
     }
 
     pub fn begin_scroll_area(w: float, h: float, content_h: float): bool {
         val bx = self.cursor_x; val by = self.cursor_y; self.save_scroll_bounds(bx, by, w, h);
-        self.scroll_y = winmod.begin_scroll_chrome(bx, by, w, h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_FRAME_BG), self.theme.checkbox_border, self.scroll_y, content_h, self.mouse_x, self.mouse_y, self.mouse_wheel, self.get_style_color(types.COLOR_SLIDER_TRACK), self.get_style_color(types.COLOR_SLIDER_THUMB));
+        val sc_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val sc_bg = self.get_style_color(types.COLOR_FRAME_BG);
+        val sc_trk = self.get_style_color(types.COLOR_SLIDER_TRACK);
+        val sc_thb = self.get_style_color(types.COLOR_SLIDER_THUMB);
+        self.scroll_y = winmod.begin_scroll_chrome(bx, by, w, h, sc_rad, sc_bg, self.theme.checkbox_border, self.scroll_y, content_h, self.mouse_x, self.mouse_y, self.mouse_wheel, sc_trk, sc_thb);
         self.set_origin(bx + 6.0, by + 6.0 - self.scroll_y); return true;
     }
     pub fn end_scroll_area(): nil {
@@ -288,7 +375,13 @@ frame BasicWidgets {
     pub fn begin_window(title: str, default_x: float, default_y: float, default_w: float, default_h: float): bool {
         val win = self.get_or_init_window(title, default_x, default_y, default_w, default_h); val titlebar_h = 24.0;
         self.active_id = winmod.step_window_drag(win, self.make_id(title), self.active_id, self.mouse_x, self.mouse_y, self.mouse_pressed, self.mouse_down, titlebar_h);
-        winmod.render_window_frame(win, title, titlebar_h, self.get_style_var(types.VAR_ROUNDING, self.theme.rounding), self.get_style_color(types.COLOR_WINDOW_BG), self.get_style_color(types.COLOR_WINDOW_TITLE), self.get_style_color(types.COLOR_TEXT), self.get_style_var(types.VAR_PADDING, self.theme.padding), self.theme.font_scale, self.resolve_window_shadow());
+        val wf_rad = self.get_style_var(types.VAR_ROUNDING, self.theme.rounding);
+        val wf_bg = self.get_style_color(types.COLOR_WINDOW_BG);
+        val wf_tb = self.get_style_color(types.COLOR_WINDOW_TITLE);
+        val wf_tc = self.get_style_color(types.COLOR_TEXT);
+        val wf_pad = self.get_style_var(types.VAR_PADDING, self.theme.padding);
+        val wf_sh = self.resolve_window_shadow();
+        winmod.render_window_frame(win, title, titlebar_h, wf_rad, wf_bg, wf_tb, wf_tc, wf_pad, self.theme.font_scale, wf_sh);
         self.set_cur_window(title, win); if (win.collapsed) { return false; }
         val pad = self.get_style_var(types.VAR_PADDING, self.theme.padding); self.set_origin(win.x + pad, win.y + titlebar_h + pad); return true;
     }

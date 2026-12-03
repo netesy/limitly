@@ -16,6 +16,8 @@ import std.ui.motion as motion;
 import std.text.controller as text_ctrl;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
 
 // ── Slider ───────────────────────────────────────────────────────────────────
 // Horizontal value slider backed by a FloatSignal. value_sig is always
@@ -118,18 +120,12 @@ frame Slider {
 
     pub fn paint(): nil {
         self.layout_track();
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self._tx, self._ty, self._tw, self._th, self._th / 2.0,
-            self.track_color.r, self.track_color.g, self.track_color.b, 1.0);
         var cur: float = self.clamp_val(self.value_sig.get());
         var frac: float = 0.0;
         if (self.max_val > self.min_val) {
             frac = (cur - self.min_val) / (self.max_val - self.min_val);
         }
         var fw: float = self._tw * frac;
-        if (fw > 0.0) {
-            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self._tx, self._ty, fw, self._th, self._th / 2.0,
-                self.accent.r, self.accent.g, self.accent.b, 1.0);
-        }
         // Thumb grows while hovered or dragged (motion prop 0 eases 0→1).
         var act: float = 0.0;
         if (self.hovered != 0 or self.dragging != 0) { act = 1.0; }
@@ -138,13 +134,16 @@ frame Slider {
         var kx: float = self._tx + fw - thumb / 2.0;
         if (kx < self._tx - thumb / 2.0) { kx = self._tx - thumb / 2.0; }
         if (kx + thumb > self._tx + self._tw + thumb / 2.0) { kx = self._tx + self._tw - thumb / 2.0; }
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, kx, self._ty - 3.0, thumb, thumb, thumb / 4.0,
-            1.0, 1.0, 1.0, 1.0);
+        var label_txt = "";
         if (len(self.string_val()) > 0) {
-            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.string_val()),
-                self.rect.x, self.rect.y + (self.rect.h - tm.line_height(self.font_scale)) / 2.0,
-                self.fg.r, self.fg.g, self.fg.b, self.fg.a, self.font_scale);
+            label_txt = textshape.prepare_display(self.string_val());
         }
+        val scols = [self.track_color, self.accent, self.fg];
+        wskins.slider(dl.paint_ctx.dl, self._tx, self._ty, self._tw, self._th,
+            frac, scols,
+            kx, self._ty - 3.0, thumb, thumb / 4.0, 0.0,
+            label_txt, self.rect.x, 0.0, self.font_scale,
+            tm.line_height(self.font_scale));
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {

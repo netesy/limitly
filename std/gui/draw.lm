@@ -1,8 +1,34 @@
 // std/gui/draw.lm
-// Shared SDF primitive, text-metric, chevron, and scrollbar helpers for std.gui.
+// Shared SDF primitive, text-metric, chevron, and scrollbar helpers for
+// std.gui. Visual emission delegates to the canonical stateless skins in
+// std.widget.skins through a scratch DrawList flushed per call, so
+// immediate-mode output is primitive-identical to retained-mode output.
 
 import std.gg as gg;
 import std.color as color;
+import std.widget.draw_list as wdl;
+import std.widget.replay as wreplay;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
+
+// Scratch command list — flushed immediately after each widget emits, so
+// draw order matches the original direct gg.*_primitive call order.
+var _skin_dl: wdl.DrawList = wdl.draw_list();
+
+// int font_scale → em multiplier such that BASE_FONT_PX * em equals the
+// atlas pixel size gg.draw_text(scale)/measure_text(scale) use:
+//   scale<=0 → 11px, 1 → 13px, 2 → 22px, >=3 → 28px.
+pub fn skin_em(scale: int): float {
+    if (scale <= 0) { return 11.0 / 13.0; }
+    if (scale == 1) { return 1.0; }
+    if (scale == 2) { return 22.0 / 13.0; }
+    return 28.0 / 13.0;
+}
+
+pub fn flush_skins(): nil {
+    wreplay.replay_to_gg(_skin_dl, wskin.BASE_FONT_PX, 1.0);
+    wdl.dl_clear(_skin_dl);
+}
 
 pub fn line_height(scale: int): float {
     val lh = gg.get_line_height(scale);
@@ -17,41 +43,16 @@ pub fn text_width(txt: str, scale: int): float {
 }
 
 pub fn draw_box(x: float, y: float, w: float, h: float, rad: float, bg: color.Color, border: color.Color, bw: float): nil {
-    gg.draw_rect_rounded_primitive(x, y, w, h, rad, bg.r, bg.g, bg.b, bg.a);
-    if (bw > 0.0 and border.a > 0.0) {
-        gg.draw_rect_border_primitive(x, y, w, h, rad, bw, border.r, border.g, border.b, border.a);
-    }
+    wskins.box(_skin_dl, x, y, w, h, rad, bg, border, bw);
+    flush_skins();
 }
 
 pub fn draw_chevron(cx: float, cy: float, size: float, dir: int, c: color.Color): nil {
-    if (dir == 0) {
-        gg.draw_line_primitive(cx - size, cy - size * 0.4, cx, cy + size * 0.5, c.r, c.g, c.b, c.a, 1.5);
-        gg.draw_line_primitive(cx, cy + size * 0.5, cx + size, cy - size * 0.4, c.r, c.g, c.b, c.a, 1.5);
-    } elif (dir == 1) {
-        gg.draw_line_primitive(cx - size, cy + size * 0.4, cx, cy - size * 0.5, c.r, c.g, c.b, c.a, 1.5);
-        gg.draw_line_primitive(cx, cy - size * 0.5, cx + size, cy + size * 0.4, c.r, c.g, c.b, c.a, 1.5);
-    } else {
-        gg.draw_line_primitive(cx - size * 0.4, cy - size, cx + size * 0.5, cy, c.r, c.g, c.b, c.a, 1.5);
-        gg.draw_line_primitive(cx + size * 0.5, cy, cx - size * 0.4, cy + size, c.r, c.g, c.b, c.a, 1.5);
-    }
+    wskins.chevron(_skin_dl, cx, cy, size, dir, c);
+    flush_skins();
 }
 
 pub fn draw_scrollbar(x: float, y: float, h: float, scroll_y: float, content_h: float, track_c: color.Color, thumb_c: color.Color): nil {
-    if (content_h <= h or h <= 4.0) { return; }
-    val sb_w = 6.0;
-    val sb_rad = sb_w * 0.5;
-    val track_y = y + 2.0;
-    val track_h = h - 4.0;
-    gg.draw_rect_rounded_primitive(x, track_y, sb_w, track_h, sb_rad, track_c.r, track_c.g, track_c.b, track_c.a);
-
-    var thumb_h = (h / content_h) * track_h;
-    if (thumb_h < 16.0) { thumb_h = 16.0; }
-    if (thumb_h > track_h) { thumb_h = track_h; }
-    val max_scroll = content_h - h;
-    var norm = 0.0;
-    if (max_scroll > 0.0) { norm = scroll_y / max_scroll; }
-    if (norm < 0.0) { norm = 0.0; }
-    if (norm > 1.0) { norm = 1.0; }
-    val thumb_y = track_y + norm * (track_h - thumb_h);
-    gg.draw_rect_rounded_primitive(x, thumb_y, sb_w, thumb_h, sb_rad, thumb_c.r, thumb_c.g, thumb_c.b, thumb_c.a);
+    wskins.scrollbar(_skin_dl, x, y, h, scroll_y, content_h, track_c, thumb_c);
+    flush_skins();
 }

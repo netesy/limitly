@@ -10,7 +10,6 @@ import std.focus.manager as focus;
 import std.graphics.text_layout as text_layout;
 import std.ui.viewport as viewport;
 import std.widget as widget;
-import std.animation as anim;
 
 pub fn hit_test(mx: float, my: float, x: float, y: float, w: float, h: float): bool {
     return mx >= x and mx <= (x + w) and my >= y and my <= (y + h);
@@ -182,23 +181,9 @@ pub fn render_multiline_editor(ctrl: text_ctrl.EditorController, bx: float, by: 
     gg.pop_clip();
 }
 
-pub fn resolve_button_bg(is_dis: bool, is_active: bool, hover_t: float, op: float, btn_c: color.Color, frame_c: color.Color, act_c: color.Color, hov_c: color.Color): color.Color {
-    if (is_dis) {
-        return color.Color(r=frame_c.r, g=frame_c.g, b=frame_c.b, a=frame_c.a * 0.5 * op);
-    }
-    if (is_active) {
-        return color.Color(r=act_c.r, g=act_c.g, b=act_c.b, a=act_c.a * op);
-    }
-    if (hover_t > 0.0) {
-        return color.Color(
-            r=anim.lerp_float(btn_c.r, hov_c.r, hover_t),
-            g=anim.lerp_float(btn_c.g, hov_c.g, hover_t),
-            b=anim.lerp_float(btn_c.b, hov_c.b, hover_t),
-            a=anim.lerp_float(btn_c.a, hov_c.a, hover_t) * op
-        );
-    }
-    return color.Color(r=btn_c.r, g=btn_c.g, b=btn_c.b, a=btn_c.a * op);
-}
+// NOTE: the former resolve_button_bg helper was removed — its only caller
+// (GUI.button) inlines the same state→color resolution because AOT
+// miscompiles the call boundary for functions returning constructed frames.
 
 pub fn step_multiline_editor(ctrl: text_ctrl.EditorController, bx: float, by: float, width: float, height: float, gutter_w: float, text_area_w: float, text_origin_x: float, cur_scroll_in: float, lh: float, is_focused: bool, hovered: bool, is_active: bool, mx: float, my: float, pressed: bool, down: bool, wheel: float, typed_chars: [int], keys_pressed: [int], active_mods: int, show_line_numbers: bool, font_scale: int): (float, bool) {
     var want_focus = false;

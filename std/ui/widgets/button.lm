@@ -16,6 +16,8 @@ import std.ui.motion as motion;
 import std.text.controller as text_ctrl;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
 
 // ── Button ───────────────────────────────────────────────────────────────────
 
@@ -76,13 +78,9 @@ frame Button {
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
         var disp = textshape.prepare_display(self.string_val());
-        var w: float = tm.text_width(disp, self.font_scale) + self.pad_x * 2.0;
-        var h: float = tm.line_height(self.font_scale) + self.pad_y * 2.0;
-        if (w < min_w) { w = min_w; }
-        if (w > max_w) { w = max_w; }
-        if (h < min_h) { h = min_h; }
-        if (h > max_h) { h = max_h; }
-        return comp.Size(w=w, h=h);
+        var s = wskin.padded_size(tm.text_width(disp, self.font_scale), tm.line_height(self.font_scale), self.pad_x, self.pad_y);
+        var c = wskin.clamp_to(s.w, s.h, min_w, max_w, min_h, max_h);
+        return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn paint(): nil {
@@ -90,13 +88,13 @@ frame Button {
         var prs: float = motion.value(self.id, 1, self.pressed as float);
         var bgc = color.lerp(self.bg, self.bg_hover, hov);
         bgc = color.lerp(bgc, self.bg_pressed, prs);
-        dl.dl_emit_rect(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-            bgc.r, bgc.g, bgc.b, bgc.a);
         var label_txt = textshape.prepare_display(self.string_val());
-        var tx: float = self.rect.x + (self.rect.w - tm.text_width(label_txt, self.font_scale)) / 2.0;
-        var ty: float = self.rect.y + (self.rect.h - tm.line_height(self.font_scale)) / 2.0;
-        dl.dl_emit_text(dl.paint_ctx.dl, label_txt, tx, ty,
-            self.fg.r, self.fg.g, self.fg.b, self.fg.a, self.font_scale);
+        var vst = wskin.visual_state(true, self.hovered != 0, self.pressed != 0, false);
+        val bcols = [bgc, self.bg_hover, self.fg];
+        wskins.button(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+            0.0, bcols, vst, label_txt, self.font_scale,
+            tm.text_width(label_txt, self.font_scale), tm.line_height(self.font_scale),
+            0.0, false, 1.0);
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {

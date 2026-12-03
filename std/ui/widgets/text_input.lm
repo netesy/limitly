@@ -16,6 +16,8 @@ import std.text.controller as text_ctrl;
 import std.text.cursor as text_cursor;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
 
 // ── TextInput ────────────────────────────────────────────────────────────────
 // Single-line text field backed by std.text.EditorController — real cursor,
@@ -98,13 +100,8 @@ frame TextInput {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var w: float = 120.0 * self.font_scale;
-        var h: float = tm.line_height(self.font_scale) + self.pad_y * 2.0;
-        if (w < min_w) { w = min_w; }
-        if (w > max_w) { w = max_w; }
-        if (h < min_h) { h = min_h; }
-        if (h > max_h) { h = max_h; }
-        return comp.Size(w=w, h=h);
+        var c = wskin.clamp_to(120.0 * self.font_scale, tm.line_height(self.font_scale) + self.pad_y * 2.0, min_w, max_w, min_h, max_h);
+        return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
@@ -153,22 +150,20 @@ frame TextInput {
 
     pub fn paint(): nil {
         self.reconcile();
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-            4.0, self.bg.r, self.bg.g, self.bg.b, self.bg.a);
         var txt = self.ctrl.get_text();
+        var content = txt;
+        var ccol = self.fg;
         if (len(txt) == 0 and len(self._display_hint) > 0) {
-            dl.dl_emit_text(dl.paint_ctx.dl, self._display_hint,
-                self.rect.x + self.pad_x, self.rect.y + self.pad_y,
-                self.text2.r, self.text2.g, self.text2.b, self.text2.a, self.font_scale);
-        } else {
-            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(txt),
-                self.rect.x + self.pad_x, self.rect.y + self.pad_y,
-                self.fg.r, self.fg.g, self.fg.b, self.fg.a, self.font_scale);
+            content = self._display_hint;
+            ccol = self.text2;
         }
+        var vst = wskin.visual_state(true, false, false, self.focused != 0);
+        val icols = [self.bg, self.border, ccol, self.accent];
+        wskins.input_frame(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
+            4.0, icols, 1.0, 0.8, content, vst,
+            self.font_scale, self.pad_x, self.pad_y);
         if (self.focused != 0) {
-            // Focus ring: 1.5px border in accent color + caret indicator.
-            dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-                4.0, 1.5, self.accent.r, self.accent.g, self.accent.b, 0.95);
+            // Caret indicator (focus ring is emitted by the skin).
             var caret_x: float = self.rect.x + self.pad_x;
             if (len(txt) > 0) {
                 var col = self.ctrl.cursor.col;
@@ -182,9 +177,6 @@ frame TextInput {
             var lh: float = tm.line_height(self.font_scale);
             dl.dl_emit_rect(dl.paint_ctx.dl, caret_x, self.rect.y + self.pad_y, 1.5, lh,
                 self.fg.r, self.fg.g, self.fg.b, self.fg.a);
-        } else {
-            dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-                4.0, 1.0, self.border.r, self.border.g, self.border.b, 0.8);
         }
     }
 }

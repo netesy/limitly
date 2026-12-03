@@ -1,0 +1,356 @@
+// std/widget/skins.lm
+// Canonical stateless widget skins. Every function emits draw commands into
+// a std.widget.draw_list.DrawList; std.ui replays its retained frame list and
+// std.gui flushes a scratch list per widget call through std.widget.replay —
+// so both modes produce identical primitive streams for identical inputs.
+//
+// All colors are resolved by the caller (each mode maps its own theme and
+// state→style rules onto these parameters). Text is emitted at caller-
+// supplied measured advances (tw/th) so each mode keeps its own metric
+// pipeline; font_em is stored on the command for replay-time px scaling.
+// WidgetVisualState drives only the generic affordances owned by the skin
+// (focus rings, hover border emphasis).
+
+import std.color as color;
+import std.widget.draw_list as wdl;
+import std.widget.skin as skin;
+
+// ── primitives ──────────────────────────────────────────────────────────────
+
+// Rounded (or square when rad <= 0) filled box with optional border.
+pub fn box(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+           rad: float, fill: color.Color, border: color.Color, bw: float): nil {
+    if (rad > 0.0) {
+        wdl.dl_emit_rect_rounded(dl, x, y, w, h, rad, fill.r, fill.g, fill.b, fill.a);
+    } else {
+        wdl.dl_emit_rect(dl, x, y, w, h, fill.r, fill.g, fill.b, fill.a);
+    }
+    if (bw > 0.0 and border.a > 0.0) {
+        wdl.dl_emit_rect_border(dl, x, y, w, h, rad, bw, border.r, border.g, border.b, border.a);
+    }
+}
+
+// Vector chevron. dir: 0 = down, 1 = up, 2 = right, 3 = left.
+pub fn chevron(dl: wdl.DrawList, cx: float, cy: float, size: float, dir: int, c: color.Color): nil {
+    wdl.dl_emit_chevron(dl, cx, cy, size, dir, c.r, c.g, c.b, c.a);
+}
+
+// Centered label inside a rect.
+pub fn centered_text(dl: wdl.DrawList, text: str, rx: float, ry: float, rw: float, rh: float,
+                     tw: float, th: float, font_em: float, c: color.Color): nil {
+    wdl.dl_emit_text(dl, text, rx + (rw - tw) / 2.0, ry + (rh - th) / 2.0,
+        c.r, c.g, c.b, c.a, font_em);
+}
+
+// Leading label at x, vertically centered within row height h at y.
+pub fn leading_text(dl: wdl.DrawList, text: str, x: float, y: float, h: float,
+                    th: float, font_em: float, c: color.Color): nil {
+    wdl.dl_emit_text(dl, text, x, y + (h - th) / 2.0, c.r, c.g, c.b, c.a, font_em);
+}
+
+// ── button ──────────────────────────────────────────────────────────────────
+// bg is the state-resolved fill; accent drives the hover border and focus
+// ring. border_w = 0 disables the hairline border (retained-mode buttons are
+// flat fills); focus_ring = false disables the focus affordance.
+
+// Color parameters travel as a positional list: AOT miscompiles calls that
+// pass four or more frame values (Color/DrawList/WidgetVisualState) as
+// individual parameters, so multi-color skins take `cols` instead.
+// cols order for button: [bg, accent, tc].
+pub fn button(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+              rad: float, cols: [color.Color],
+              st: skin.WidgetVisualState, label: str, font_em: float,
+              tw: float, th: float,
+              border_w: float = 1.0, focus_ring: bool = true,
+              active_opacity: float = 1.0): nil {
+    val bg = cols[0]; val accent = cols[1]; val tc = cols[2];
+    if (rad > 0.0) {
+        wdl.dl_emit_rect_rounded(dl, x, y, w, h, rad, bg.r, bg.g, bg.b, bg.a);
+    } else {
+        wdl.dl_emit_rect(dl, x, y, w, h, bg.r, bg.g, bg.b, bg.a);
+    }
+    if (rad > 0.0 and border_w > 0.0) {
+        var border = color.Color(r = bg.r + 0.12, g = bg.g + 0.12, b = bg.b + 0.12, a = 0.45);
+        if (st.hovered) {
+            border = color.Color(r = accent.r, g = accent.g, b = accent.b, a = 0.7);
+        }
+        wdl.dl_emit_rect_border(dl, x, y, w, h, rad, border_w, border.r, border.g, border.b, border.a);
+    }
+    if (focus_ring and st.focused and not st.disabled) {
+        wdl.dl_emit_rect_border(dl, x - 1.0, y - 1.0, w + 2.0, h + 2.0, rad + 1.0, 1.5,
+            accent.r, accent.g, accent.b, 0.95 * active_opacity);
+    }
+    centered_text(dl, label, x, y, w, h, tw, th, font_em, tc);
+}
+
+// ── checkbox ────────────────────────────────────────────────────────────────
+// Square/rounded box left of a leading label. Checked draws the resolved
+// `mark` inset; border emphasis is state-driven: on → border_on solid,
+// hovered → border_on at border_a with bw_hover, else border at border_a.
+
+// cols order for checkbox: [fill, fill_on, border, border_on, mark, tc].
+pub fn checkbox(dl: wdl.DrawList, x: float, y: float, h: float, box: float, gap: float,
+                rad_fill: float, rad_border: float, bw: float, bw_hover: float,
+                cols: [color.Color],
+                border_a: float,
+                st: skin.WidgetVisualState, on: bool, label: str,
+                font_em: float, th: float): nil {
+    val fill = cols[0]; val fill_on = cols[1]; val border = cols[2];
+    val border_on = cols[3]; val mark = cols[4]; val tc = cols[5];
+    var by: float = y + (h - box) / 2.0;
+    var face = fill;
+    if (on) { face = fill_on; }
+    if (rad_fill > 0.0) {
+        wdl.dl_emit_rect_rounded(dl, x, by, box, box, rad_fill, face.r, face.g, face.b, face.a);
+    } else {
+        wdl.dl_emit_rect(dl, x, by, box, box, face.r, face.g, face.b, face.a);
+    }
+    var edge = border;
+    var ew: float = bw;
+    var ea: float = border_a;
+    if (on) {
+        edge = border_on; ew = bw; ea = 1.0;
+    } elif (st.hovered) {
+        edge = border_on; ew = bw_hover; ea = border_a;
+    }
+    wdl.dl_emit_rect_border(dl, x, by, box, box, rad_border, ew,
+        edge.r, edge.g, edge.b, ea);
+    if (on) {
+        var pad: float = box * 0.28;
+        wdl.dl_emit_rect(dl, x + pad, by + pad, box - pad * 2.0, box - pad * 2.0,
+            mark.r, mark.g, mark.b, mark.a);
+    }
+    if (label != "") {
+        leading_text(dl, label, x + box + gap, y, h, th, font_em, tc);
+    }
+}
+
+// ── radio ───────────────────────────────────────────────────────────────────
+// Circular indicator + leading label; active draws the resolved `dot` inset.
+
+// cols order for radio: [bg, border, dot, tc].
+pub fn radio(dl: wdl.DrawList, x: float, y: float, h: float, size: float,
+             cols: [color.Color],
+             st: skin.WidgetVisualState, active: bool, label: str,
+             font_em: float, th: float): nil {
+    val bg = cols[0]; val border = cols[1]; val dot = cols[2]; val tc = cols[3];
+    var ry: float = y + (h - size) / 2.0;
+    var rad: float = size * 0.5;
+    wdl.dl_emit_rect_rounded(dl, x, ry, size, size, rad, bg.r, bg.g, bg.b, bg.a);
+    wdl.dl_emit_rect_border(dl, x, ry, size, size, rad, 1.5,
+        border.r, border.g, border.b, border.a);
+    if (active) {
+        var ds: float = size - 8.0;
+        if (ds < 2.0) { ds = 2.0; }
+        wdl.dl_emit_rect_rounded(dl, x + 4.0, ry + 4.0, ds, ds, ds * 0.5,
+            dot.r, dot.g, dot.b, dot.a);
+    }
+    if (label != "") {
+        leading_text(dl, label, x + size + 8.0, y, h, th, font_em, tc);
+    }
+}
+
+// ── toggle ──────────────────────────────────────────────────────────────────
+// Pill track + knob at caller-computed knob_x (modes animate it differently)
+// + optional leading label.
+
+pub fn toggle(dl: wdl.DrawList, x: float, y: float, h: float,
+              track_w: float, track_h: float, track: color.Color,
+              knob_x: float, label: str, gap: float,
+              tc: color.Color, font_em: float, th: float): nil {
+    var ty: float = y + (h - track_h) / 2.0;
+    wdl.dl_emit_rect_rounded(dl, x, ty, track_w, track_h, track_h * 0.5,
+        track.r, track.g, track.b, track.a);
+    var knob: float = track_h - 4.0;
+    wdl.dl_emit_rect_rounded(dl, knob_x, ty + 2.0, knob, knob, knob / 3.0,
+        1.0, 1.0, 1.0, 1.0);
+    if (label != "") {
+        leading_text(dl, label, x + track_w + gap, y, h, th, font_em, tc);
+    }
+}
+
+// ── slider ──────────────────────────────────────────────────────────────────
+// Horizontal track + accent fill to `frac` + knob at caller-computed position
+// + optional label at caller-computed x (leading for retained, trailing for
+// immediate).
+
+// cols order for slider: [track, fill, tc].
+pub fn slider(dl: wdl.DrawList, tx: float, ty: float, tw: float, th: float,
+              frac: float, cols: [color.Color],
+              knob_x: float, knob_y: float, knob_size: float, knob_rad: float,
+              knob_border_w: float, label: str, label_x: float, label_gap: float,
+              font_em: float, label_th: float): nil {
+    val track = cols[0]; val fill = cols[1]; val tc = cols[2];
+    var track_rad: float = th * 0.5;
+    wdl.dl_emit_rect_rounded(dl, tx, ty, tw, th, track_rad,
+        track.r, track.g, track.b, track.a);
+    var fw: float = tw * frac;
+    if (fw > 0.0) {
+        wdl.dl_emit_rect_rounded(dl, tx, ty, fw, th, track_rad,
+            fill.r, fill.g, fill.b, fill.a);
+    }
+    wdl.dl_emit_rect_rounded(dl, knob_x, knob_y,
+        knob_size, knob_size, knob_rad,
+        1.0, 1.0, 1.0, 1.0);
+    if (knob_border_w > 0.0) {
+        wdl.dl_emit_rect_border(dl, knob_x, knob_y,
+            knob_size, knob_size, knob_rad, knob_border_w,
+            1.0, 1.0, 1.0, 0.95);
+    }
+    if (label != "") {
+        leading_text(dl, label, label_x + label_gap, ty, th, label_th, font_em, tc);
+    }
+}
+
+// ── progress bar ────────────────────────────────────────────────────────────
+// Track + accent fill to `frac` + optional label at caller-computed x (right-
+// side for retained, centered overlay for immediate).
+
+// cols order for progress_bar: [track, fill, tc].
+pub fn progress_bar(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+                    rad: float, frac: float, cols: [color.Color],
+                    label: str, label_x: float,
+                    font_em: float, label_th: float): nil {
+    val track = cols[0]; val fill = cols[1]; val tc = cols[2];
+    box(dl, x, y, w, h, rad, track, color.Color(r = 0.0, g = 0.0, b = 0.0, a = 0.0), 0.0);
+    if (frac > 0.0) {
+        wdl.dl_emit_rect_rounded(dl, x, y, w * frac, h, rad,
+            fill.r, fill.g, fill.b, fill.a);
+    }
+    if (label != "") {
+        wdl.dl_emit_text(dl, label, label_x, y + (h - label_th) / 2.0,
+            tc.r, tc.g, tc.b, tc.a, font_em);
+    }
+}
+
+// ── combo / select chrome ───────────────────────────────────────────────────
+// Bordered box + current-value text + dropdown chevron + optional trailing
+// label.
+
+// cols order for combo: [bg, border, value_col, accent, muted].
+pub fn combo(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+             rad: float, cols: [color.Color], value: str,
+             is_open: bool,
+             label: str, label_x: float, label_gap: float,
+             font_em: float, th: float): nil {
+    val bg = cols[0]; val border = cols[1]; val value_col = cols[2];
+    val accent = cols[3]; val muted = cols[4];
+    box(dl, x, y, w, h, rad, bg, border, 1.0);
+    wdl.dl_emit_text(dl, value, x + 8.0, y + (h - th) / 2.0,
+        value_col.r, value_col.g, value_col.b, value_col.a, font_em);
+    var dir: int = 0;
+    if (is_open) { dir = 1; }
+    chevron(dl, x + w - 12.0, y + h * 0.5, 4.0, dir, accent);
+    if (label != "") {
+        leading_text(dl, label, label_x + label_gap, y, h, th, font_em, muted);
+    }
+}
+
+// ── header / disclosure ─────────────────────────────────────────────────────
+// Bordered bar + leading chevron (dir flips with open state) + title.
+
+// cols order for header: [bg, border, accent].
+pub fn header(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+              rad: float, cols: [color.Color],
+              is_open: bool, title: str, font_em: float, th: float): nil {
+    val bg = cols[0]; val border = cols[1]; val accent = cols[2];
+    box(dl, x, y, w, h, rad, bg, border, 1.0);
+    var dir: int = 2;
+    if (is_open) { dir = 0; }
+    chevron(dl, x + 11.0, y + h * 0.5, 4.0, dir, accent);
+    wdl.dl_emit_text(dl, title, x + 22.0, y + (h - th) / 2.0,
+        accent.r, accent.g, accent.b, 1.0, font_em);
+}
+
+// ── tab item ────────────────────────────────────────────────────────────────
+// Bordered box + centered label.
+
+// cols order for tab_item: [bg, border, tc].
+pub fn tab_item(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+                rad: float, cols: [color.Color],
+                label: str, font_em: float, tw: float, th: float): nil {
+    val bg = cols[0]; val border = cols[1]; val tc = cols[2];
+    box(dl, x, y, w, h, rad, bg, border, 1.0);
+    centered_text(dl, label, x, y, w, h, tw, th, font_em, tc);
+}
+
+// ── tree node ───────────────────────────────────────────────────────────────
+// Disclosure chevron + indented label.
+
+pub fn tree_node(dl: wdl.DrawList, x: float, y: float, h: float,
+                 accent: color.Color, tc: color.Color, is_open: bool, label: str,
+                 font_em: float, th: float): nil {
+    var dir: int = 2;
+    if (is_open) { dir = 0; }
+    chevron(dl, x + 6.0, y + h * 0.5, 4.0, dir, accent);
+    wdl.dl_emit_text(dl, label, x + 18.0, y + (h - th) / 2.0,
+        tc.r, tc.g, tc.b, tc.a, font_em);
+}
+
+// ── text input frame ────────────────────────────────────────────────────────
+// Rounded field chrome + content/hint text + border (focused → accent ring,
+// else caller-resolved border). Caret/selection stay with the caller.
+
+// cols order for input_frame: [bg, border, content_col, accent].
+pub fn input_frame(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+                   rad: float, cols: [color.Color],
+                   border_w: float, border_a: float,
+                   content: str,
+                   st: skin.WidgetVisualState,
+                   font_em: float, pad_x: float, pad_y: float): nil {
+    val bg = cols[0]; val border = cols[1]; val content_col = cols[2];
+    val accent = cols[3];
+    wdl.dl_emit_rect_rounded(dl, x, y, w, h, rad, bg.r, bg.g, bg.b, bg.a);
+    wdl.dl_emit_text(dl, content, x + pad_x, y + pad_y,
+        content_col.r, content_col.g, content_col.b, content_col.a, font_em);
+    if (st.focused and not st.disabled) {
+        wdl.dl_emit_rect_border(dl, x, y, w, h, rad, 1.5,
+            accent.r, accent.g, accent.b, 0.95);
+    } else {
+        wdl.dl_emit_rect_border(dl, x, y, w, h, rad, border_w,
+            border.r, border.g, border.b, border_a);
+    }
+}
+
+// ── scrollbar ───────────────────────────────────────────────────────────────
+// Vertical track + thumb for a scrollable region.
+
+pub fn scrollbar(dl: wdl.DrawList, x: float, y: float, h: float,
+                 scroll_y: float, content_h: float,
+                 track_c: color.Color, thumb_c: color.Color): nil {
+    if (content_h <= h or h <= 4.0) { return; }
+    var sb_w: float = 6.0;
+    var sb_rad: float = sb_w * 0.5;
+    var track_y: float = y + 2.0;
+    var track_h: float = h - 4.0;
+    wdl.dl_emit_rect_rounded(dl, x, track_y, sb_w, track_h, sb_rad,
+        track_c.r, track_c.g, track_c.b, track_c.a);
+
+    var thumb_h: float = (h / content_h) * track_h;
+    if (thumb_h < 16.0) { thumb_h = 16.0; }
+    if (thumb_h > track_h) { thumb_h = track_h; }
+    var max_scroll: float = content_h - h;
+    var norm: float = 0.0;
+    if (max_scroll > 0.0) { norm = scroll_y / max_scroll; }
+    if (norm < 0.0) { norm = 0.0; }
+    if (norm > 1.0) { norm = 1.0; }
+    var thumb_y: float = track_y + norm * (track_h - thumb_h);
+    wdl.dl_emit_rect_rounded(dl, x, thumb_y, sb_w, thumb_h, sb_rad,
+        thumb_c.r, thumb_c.g, thumb_c.b, thumb_c.a);
+}
+
+// ── panel / card chrome ─────────────────────────────────────────────────────
+// Filled rounded surface + hairline border; optional title strip.
+
+// cols order for panel: [bg, border, title_col].
+pub fn panel(dl: wdl.DrawList, x: float, y: float, w: float, h: float,
+             rad: float, cols: [color.Color], bw: float,
+             title: str, font_em: float,
+             pad: float, th: float): nil {
+    val bg = cols[0]; val border = cols[1]; val title_col = cols[2];
+    box(dl, x, y, w, h, rad, bg, border, bw);
+    if (title != "") {
+        wdl.dl_emit_text(dl, title, x + pad, y + pad,
+            title_col.r, title_col.g, title_col.b, title_col.a, font_em);
+    }
+}

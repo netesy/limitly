@@ -16,6 +16,8 @@ import std.ui.motion as motion;
 import std.text.controller as text_ctrl;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
 
 // ── Toggle ───────────────────────────────────────────────────────────────────
 // Switch-style boolean — same BoolSignal contract as Checkbox, pill + knob
@@ -67,15 +69,12 @@ frame Toggle {
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
         var text_w: float = tm.text_width(textshape.prepare_display(self.string_val()), self.font_scale);
-        var w: float = self.track_w + self.gap + text_w;
-        var h: float = self.track_h + 0.0;
         var lh: float = tm.line_height(self.font_scale);
+        var h: float = self.track_h;
         if (lh > h) { h = lh; }
-        if (w < min_w) { w = min_w; }
-        if (w > max_w) { w = max_w; }
-        if (h < min_h) { h = min_h; }
-        if (h > max_h) { h = max_h; }
-        return comp.Size(w=w, h=h);
+        var tw = self.track_w + self.gap + text_w;
+        var c = wskin.clamp_to(tw, h, min_w, max_w, min_h, max_h);
+        return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn paint(): nil {
@@ -85,8 +84,6 @@ frame Toggle {
         var track = self.off_color;
         if (on) { track = self.on_color; }
         track = color.lerp(track, color.white, hov * 0.15);
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, ty, self.track_w, self.track_h,
-            self.track_h / 2.0, track.r, track.g, track.b, 1.0);
         // Knob slides between the ends; motion prop 1 carries the 0→1
         // transition so flips animate instead of snapping.
         var knob: float = self.track_h - 4.0;
@@ -94,13 +91,15 @@ frame Toggle {
         if (on) { ktarget = 1.0; }
         var k01: float = motion.value(self.id, 1, ktarget);
         var kx: float = self.rect.x + 2.0 + k01 * (self.track_w - knob - 4.0);
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, kx, ty + 2.0, knob, knob, knob / 3.0,
-            1.0, 1.0, 1.0, 1.0);
+        var label_txt = "";
         if (len(self.string_val()) > 0) {
-            dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.string_val()), self.rect.x + self.track_w + self.gap,
-                self.rect.y + (self.rect.h - tm.line_height(self.font_scale)) / 2.0,
-                self.fg.r, self.fg.g, self.fg.b, self.fg.a, self.font_scale);
+            label_txt = textshape.prepare_display(self.string_val());
         }
+        wskins.toggle(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.h,
+            self.track_w, self.track_h,
+            color.Color(r = track.r, g = track.g, b = track.b, a = 1.0),
+            kx, label_txt, self.gap, self.fg, self.font_scale,
+            tm.line_height(self.font_scale));
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {

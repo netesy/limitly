@@ -86,7 +86,7 @@ RSP_DIR := build/rsp
 # =============================
 # Precompilation configuration
 # =============================
-PRECOMPILE_MODULES ?= std.text std.ui
+PRECOMPILE_MODULES ?= std.text std.widget std.ui
 PRECOMPILE_ARTIFACTS ?= shared static
 PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 PRECOMPILE_PLATFORM := $(if $(filter Windows_NT,$(OS)),windows,$(if $(filter .dylib,$(SO_EXT)),macos,linux))

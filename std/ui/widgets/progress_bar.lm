@@ -15,6 +15,8 @@ import std.ui.theme as uitheme;
 import std.text.controller as text_ctrl;
 import std.text.shaping as textshape;
 import std.ui.text_metrics as tm;
+import std.widget.skin as wskin;
+import std.widget.skins as wskins;
 
 // ── ProgressBar ──────────────────────────────────────────────────────────────
 // Display-only bar. frac is a plain float; bind_frac() attaches a FloatSignal
@@ -58,13 +60,8 @@ frame ProgressBar {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var w: float = 80.0;
-        var h: float = 10.0;
-        if (h < min_h) { h = min_h; }
-        if (h > max_h) { h = max_h; }
-        if (w < min_w) { w = min_w; }
-        if (w > max_w) { w = max_w; }
-        return comp.Size(w=w, h=h);
+        var c = wskin.clamp_to(80.0, 10.0, min_w, max_w, min_h, max_h);
+        return comp.Size(w=c.w, h=c.h);
     }
 
     fn resolved_frac(): float {
@@ -79,21 +76,16 @@ frame ProgressBar {
 
     pub fn paint(): nil {
         var f: float = self.resolved_frac();
-        dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y + (self.rect.h - 10.0) / 2.0,
-            self.rect.w, 10.0, 5.0,
-            self.track_color.r, self.track_color.g, self.track_color.b, 1.0);
-        var fw: float = self.rect.w * f;
-        if (fw > 0.0) {
-            dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y + (self.rect.h - 10.0) / 2.0,
-                fw, 10.0, 5.0,
-                self.fill_color.r, self.fill_color.g, self.fill_color.b, 1.0);
-        }
+        var by: float = self.rect.y + (self.rect.h - 10.0) / 2.0;
+        var label_txt = "";
         if (self.show_pct != 0) {
             var pct = ((f * 100.0) as int) as str;
-            dl.dl_emit_text(dl.paint_ctx.dl, pct + "%", self.rect.x + self.rect.w + 6.0,
-                self.rect.y + (self.rect.h - tm.line_height(1.0)) / 2.0,
-                self.fg.r, self.fg.g, self.fg.b, self.fg.a, 1.0);
+            label_txt = pct + "%";
         }
+        val pcols = [self.track_color, self.fill_color, self.fg];
+        wskins.progress_bar(dl.paint_ctx.dl, self.rect.x, by, self.rect.w, 10.0, 5.0,
+            f, pcols, label_txt,
+            self.rect.x + self.rect.w + 6.0, 1.0, tm.line_height(1.0));
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {

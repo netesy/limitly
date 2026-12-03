@@ -1,7 +1,13 @@
 // std/widget/index.lm
-// Public facade for std.widget. Headless widget primitives, states, geometries, and math.
+// Public facade for std.widget — the canonical stateless visual-skin and
+// geometry/measurement layer shared by std.ui (retained) and std.gui
+// (immediate). One-way DAG: this package imports only std.gg, std.color, and
+// core; it never imports std.ui or std.gui.
 
 pub import std.widget.state show WidgetState, Alignment, Axis, resolve_state;
 pub import std.widget.geometry show Vector2, Insets, Rect;
 pub import std.widget.math show clamp_value, value_to_ratio, ratio_to_value, step_value, calculate_thumb_rect, calculate_progress_rect, hit_test;
-
+pub import std.widget.skin show WidgetVisualState, SkinColors, SkinSize, visual_state, BASE_FONT_PX, em_to_px, text_width, line_height, padded_size, labeled_control_size, clamp_to;
+pub import std.widget.skins show box, chevron, centered_text, leading_text, button, checkbox, radio, toggle, slider, progress_bar, combo, header, tab_item, tree_node, input_frame, scrollbar, panel;
+pub import std.widget.draw_list show DrawCmdKind, DrawCmd, DrawList, dcmd_rect, dcmd_rect_rounded, dcmd_border_rounded, dcmd_text, dcmd_line, dcmd_triangle, dcmd_clip_push, dcmd_clip_pop, dcmd_shadow, dcmd_wedge, draw_list, dl_alloc_cmd, dl_alloc_overlay_cmd, dl_emit_rect, dl_emit_rect_rounded, dl_emit_rect_border, dl_emit_shadow, dl_emit_text, dl_emit_line, dl_emit_image, dl_emit_chevron, dl_add, dl_add_overlay_cmd, dl_flush_overlays, dl_clear, dl_clip_balance, dl_push_clip, dl_pop_clip;
+pub import std.widget.replay show replay_to_gg;
