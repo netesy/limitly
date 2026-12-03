@@ -138,9 +138,8 @@ frame Slider {
         if (len(self.string_val()) > 0) {
             label_txt = textshape.prepare_display(self.string_val());
         }
-        val scols = [self.track_color, self.accent, self.fg];
         wskins.slider(dl.paint_ctx.dl, self._tx, self._ty, self._tw, self._th,
-            frac, scols,
+            frac, self.track_color, self.accent, self.fg,
             kx, self._ty - 3.0, thumb, thumb / 4.0, 0.0,
             label_txt, self.rect.x, 0.0, self.font_scale,
             tm.line_height(self.font_scale));

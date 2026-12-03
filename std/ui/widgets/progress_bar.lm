@@ -82,9 +82,8 @@ frame ProgressBar {
             var pct = ((f * 100.0) as int) as str;
             label_txt = pct + "%";
         }
-        val pcols = [self.track_color, self.fill_color, self.fg];
         wskins.progress_bar(dl.paint_ctx.dl, self.rect.x, by, self.rect.w, 10.0, 5.0,
-            f, pcols, label_txt,
+            f, self.track_color, self.fill_color, self.fg, label_txt,
             self.rect.x + self.rect.w + 6.0, 1.0, tm.line_height(1.0));
     }
 

@@ -138,8 +138,8 @@ fn main(): int {
     gg.begin_pass(VIEW_W, VIEW_H, 0.05, 0.07, 0.12, 1.0);
     var sdl = wdl.draw_list();
     var vst = wskin.visual_state(true, false, false, false);
-    val bcols = [bg_c, on_c, fg_c];
-    wskins.button(sdl, 30.0, 30.0, 140.0, 30.0, 0.0, bcols,
+    wskins.button(sdl, 30.0, 30.0, 140.0, 30.0, 0.0,
+        bg_c, on_c, fg_c,
         vst, "Go", 1.0, tw_go, m_h, 0.0, false, 1.0);
     wskins.toggle(sdl, 30.0, 90.0, 30.0, 36.0, 20.0, bg_c, 32.0,
         "Pwr", 8.0, fg_c, 1.0, m_h);

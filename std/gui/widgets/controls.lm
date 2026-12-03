@@ -4,49 +4,36 @@
 // it is given, constructs a WidgetVisualState, emits through the shared
 // scratch DrawList, and flushes — producing the same primitive stream the
 // retained mode emits for the same widget state.
-//
-// NOTE: font metrics are hoisted into locals before the skin call — nested
-// metric calls as call arguments miscompile under AOT (rt.call boundary).
-// Colors travel as positional lists: AOT miscompiles calls passing four or
-// more frame values as individual parameters.
 
 import std.color as color;
 import std.gui.draw as draw;
-import std.widget.draw_list as wdl;
-import std.widget.replay as wreplay;
 import std.widget.skin as wskin;
 import std.widget.skins as wskins;
 
-// Scratch command list for this module — a module global so emissions mutate
-// the shared instance in place. (Returning the list from an accessor copies
-// the frame under AOT and silently drops every emitted command.)
-var _cdl: wdl.DrawList = wdl.draw_list();
+// Colors are passed through as typed color.Color parameters in the same
+// order as the corresponding std.widget.skins signature.
 
-fn _flush(): nil {
-    wreplay.replay_to_gg(_cdl, wskin.BASE_FONT_PX, 1.0);
-    wdl.dl_clear(_cdl);
-}
-
-// cols orders mirror std.widget.skins (see each skin's doc comment).
 pub fn draw_checkbox(bx: float, by: float, h: float, box_size: float, gap: float,
-                     rad: float, bw: float, cols: [color.Color],
+                     rad: float, bw: float,
+                     fill: color.Color, fill_on: color.Color,
+                     border: color.Color, border_on: color.Color,
+                     mark: color.Color, tc: color.Color,
                      st: wskin.WidgetVisualState, on: bool,
                      label: str, font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.checkbox(_cdl, bx, by, h, box_size, gap, rad, rad, bw, bw,
-        cols, 1.0, st, on, label, em, th);
-    _flush();
+    wskins.checkbox(draw.skin_dl(), bx, by, h, box_size, gap, rad, rad, bw, bw,
+        fill, fill_on, border, border_on, mark, tc, 1.0, st, on, label,
+        draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_radio(bx: float, by: float, h: float, size: float,
-                  cols: [color.Color], active: bool, label: str,
+                  bg: color.Color, border: color.Color, dot: color.Color, tc: color.Color,
+                  active: bool, label: str,
                   font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.radio(_cdl, bx, by, h, size, cols,
-        wskin.WidgetVisualState(), active, label, em, th);
-    _flush();
+    wskins.radio(draw.skin_dl(), bx, by, h, size, bg, border, dot, tc,
+        wskin.WidgetVisualState(), active, label,
+        draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_toggle(bx: float, by: float, h: float, pill_w: float, pill_h: float,
@@ -56,11 +43,9 @@ pub fn draw_toggle(bx: float, by: float, h: float, pill_w: float, pill_h: float,
     if (enabled) {
         knob_x = bx + pill_w - thumb_size - 2.0;
     }
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.toggle(_cdl, bx, by, h, pill_w, pill_h, bg, knob_x,
-        label, 8.0, tc, em, th);
-    _flush();
+    wskins.toggle(draw.skin_dl(), bx, by, h, pill_w, pill_h, bg, knob_x,
+        label, 8.0, tc, draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_progress_bar(bx: float, by: float, w: float, h: float, rad: float,
@@ -71,74 +56,67 @@ pub fn draw_progress_bar(bx: float, by: float, w: float, h: float, rad: float,
         val otw = draw.text_width(overlay_text, font_scale);
         label_x = bx + (w - otw) / 2.0;
     }
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    val pcols = [track, fill_color, color.Color(r = 1.0, g = 1.0, b = 1.0, a = 0.95)];
-    wskins.progress_bar(_cdl, bx, by, w, h, rad, fraction,
-        pcols, overlay_text, label_x, em, th);
-    _flush();
+    val tc = color.Color(r = 1.0, g = 1.0, b = 1.0, a = 0.95);
+    wskins.progress_bar(draw.skin_dl(), bx, by, w, h, rad, fraction,
+        track, fill_color, tc, overlay_text, label_x,
+        draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_header(bx: float, by: float, w: float, h: float, rad: float,
-                   cols: [color.Color], is_open: bool, title: str,
+                   bg: color.Color, border: color.Color, accent: color.Color,
+                   is_open: bool, title: str,
                    font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.header(_cdl, bx, by, w, h, rad, cols,
-        is_open, title, em, th);
-    _flush();
+    wskins.header(draw.skin_dl(), bx, by, w, h, rad, bg, border, accent,
+        is_open, title, draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_tab_item(bx: float, by: float, w: float, h: float, rad: float,
-                     cols: [color.Color], label: str, tw: float,
+                     bg: color.Color, border: color.Color, tc: color.Color,
+                     label: str, tw: float,
                      font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.tab_item(_cdl, bx, by, w, h, rad, cols,
-        label, em, tw, th);
-    _flush();
+    wskins.tab_item(draw.skin_dl(), bx, by, w, h, rad, bg, border, tc,
+        label, draw.skin_em(font_scale), tw, draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_tree_node(bx: float, by: float, h: float, ac: color.Color,
                       tc: color.Color, is_open: bool, label: str, font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.tree_node(_cdl, bx, by, h, ac, tc, is_open, label, em, th);
-    _flush();
+    wskins.tree_node(draw.skin_dl(), bx, by, h, ac, tc, is_open, label,
+        draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_button(bx: float, by: float, w: float, h: float, rad: float,
-                   cols: [color.Color], st: wskin.WidgetVisualState,
+                   bg: color.Color, accent: color.Color, tc: color.Color,
+                   st: wskin.WidgetVisualState,
                    active_opacity: float, text: str, font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val tw = draw.text_width(text, font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.button(_cdl, bx, by, w, h, rad, cols, st, text,
-        em, tw, th, 1.0, true, active_opacity);
-    _flush();
+    wskins.button(draw.skin_dl(), bx, by, w, h, rad, bg, accent, tc, st, text,
+        draw.skin_em(font_scale), draw.text_width(text, font_scale),
+        draw.line_height(font_scale), 1.0, true, active_opacity);
+    draw.flush_skins();
 }
 
 pub fn draw_slider(bx: float, by: float, w: float, h: float, track_h: float,
-                   thumb_size: float, t: float, cols: [color.Color],
+                   thumb_size: float, t: float,
+                   track: color.Color, accent: color.Color, tc: color.Color,
                    label: str, font_scale: int): nil {
-    val acc = cols[1];
-    val fill = color.Color(r = acc.r, g = acc.g, b = acc.b, a = acc.a * 0.85);
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    val scols = [cols[0], fill, cols[2]];
-    wskins.slider(_cdl, bx, by + (h - track_h) / 2.0, w, track_h,
-        t, scols,
+    val fill = color.Color(r = accent.r, g = accent.g, b = accent.b, a = accent.a * 0.85);
+    wskins.slider(draw.skin_dl(), bx, by + (h - track_h) / 2.0, w, track_h,
+        t, track, fill, tc,
         bx + t * (w - thumb_size), by + (h - thumb_size) / 2.0, thumb_size, thumb_size * 0.5, 1.5,
-        label, bx + w, 8.0, em, th);
-    _flush();
+        label, bx + w, 8.0, draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }
 
 pub fn draw_combo(bx: float, by: float, w: float, h: float, rad: float,
-                  cols: [color.Color], current_text: str,
+                  bg: color.Color, border: color.Color, value_col: color.Color,
+                  accent: color.Color, muted: color.Color,
+                  current_text: str,
                   is_open: bool, label: str, font_scale: int): nil {
-    val em = draw.skin_em(font_scale);
-    val th = draw.line_height(font_scale);
-    wskins.combo(_cdl, bx, by, w, h, rad, cols, current_text,
-        is_open, label, bx + w, 8.0, em, th);
-    _flush();
+    wskins.combo(draw.skin_dl(), bx, by, w, h, rad, bg, border, value_col,
+        accent, muted, current_text,
+        is_open, label, bx + w, 8.0, draw.skin_em(font_scale), draw.line_height(font_scale));
+    draw.flush_skins();
 }

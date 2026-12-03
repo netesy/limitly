@@ -20,6 +20,159 @@
 //   var p = nbuf.addr(buf, byte_offset); // raw byte pointer for bulk FFI
 
 import std.ffi as ffi;
+import std.os.environment as osenv;
+
+// ── debug bounds checking ─────────────────────────────────────────────
+// The raw accessors above are intentionally unchecked: callers own the
+// capacity and pay zero overhead. BufferView is the opt-in checked API —
+// it pairs a raw pointer with its byte length and validates every access
+// when `debug_bounds` is enabled (default on; set LYMAR_DEBUG_BUFFER=0 or
+// `nbuf.debug_bounds = false` to disable). A violation prints the byte
+// offset, access width and capacity, then aborts before touching memory.
+
+pub var debug_bounds: bool = osenv.getenv_or("LYMAR_DEBUG_BUFFER", "1") != "0";
+
+// Checked view over a raw buffer: `ptr` is the data pointer, `byte_len` the
+// allocated byte length. Construct with `view(b, byte_len)`.
+frame BufferView {
+    pub var ptr: int;
+    pub var byte_len: int;
+
+    // Pure predicate — always available, never aborts. Reports whether the
+    // byte range [byte_off, byte_off + width) lies inside the buffer.
+    pub fn in_bounds(byte_off: int, width: int): bool {
+        return byte_off >= 0 and byte_off + width <= self.byte_len;
+    }
+
+    fn _guard(op: str, byte_off: int, width: int): nil {
+        if (debug_bounds and not self.in_bounds(byte_off, width)) {
+            print("nbuf." + op + " out of bounds: byte_offset=" + (byte_off as str)
+                + " access_width=" + (width as str) + " byte_len=" + (self.byte_len as str));
+            assert(false, "nbuf bounds check failed");
+        }
+    }
+
+    // ── scalar typed access (element-indexed, same units as raw API) ──
+
+    pub fn read_i8(i: int): int { self._guard("read_i8", i, 1); unsafe { return ffi.load_i8(ffi.ptr_add(self.ptr, i)); } }
+    pub fn read_u8(i: int): int { self._guard("read_u8", i, 1); unsafe { return ffi.load_u8(ffi.ptr_add(self.ptr, i)); } }
+    pub fn read_i16(i: int): int { self._guard("read_i16", i * 2, 2); unsafe { return ffi.load_i16(ffi.ptr_add(self.ptr, i * 2)); } }
+    pub fn read_u16(i: int): int { self._guard("read_u16", i * 2, 2); unsafe { return ffi.load_u16(ffi.ptr_add(self.ptr, i * 2)); } }
+    pub fn read_i32(i: int): int { self._guard("read_i32", i * 4, 4); unsafe { return ffi.load_i32(ffi.ptr_add(self.ptr, i * 4)); } }
+    pub fn read_u32(i: int): int { self._guard("read_u32", i * 4, 4); unsafe { return ffi.load_u32(ffi.ptr_add(self.ptr, i * 4)); } }
+    pub fn read_i64(i: int): int { self._guard("read_i64", i * 8, 8); unsafe { return ffi.load_i64(ffi.ptr_add(self.ptr, i * 8)); } }
+    pub fn read_u64(i: int): int { self._guard("read_u64", i * 8, 8); unsafe { return ffi.load_u64(ffi.ptr_add(self.ptr, i * 8)); } }
+    pub fn read_f32(i: int): float { self._guard("read_f32", i * 4, 4); unsafe { return ffi.load_f32(ffi.ptr_add(self.ptr, i * 4)); } }
+    pub fn read_f64(i: int): float { self._guard("read_f64", i * 8, 8); unsafe { return ffi.load_f64(ffi.ptr_add(self.ptr, i * 8)); } }
+    pub fn read_ptr(i: int): int { self._guard("read_ptr", i * 8, 8); unsafe { return ffi.load_ptr(ffi.ptr_add(self.ptr, i * 8)); } }
+
+    pub fn write_i8(i: int, v: int): nil { self._guard("write_i8", i, 1); unsafe { ffi.store_i8(ffi.ptr_add(self.ptr, i), v); } }
+    pub fn write_u8(i: int, v: int): nil { self._guard("write_u8", i, 1); unsafe { ffi.store_u8(ffi.ptr_add(self.ptr, i), v); } }
+    pub fn write_i16(i: int, v: int): nil { self._guard("write_i16", i * 2, 2); unsafe { ffi.store_i16(ffi.ptr_add(self.ptr, i * 2), v); } }
+    pub fn write_u16(i: int, v: int): nil { self._guard("write_u16", i * 2, 2); unsafe { ffi.store_u16(ffi.ptr_add(self.ptr, i * 2), v); } }
+    pub fn write_i32(i: int, v: int): nil { self._guard("write_i32", i * 4, 4); unsafe { ffi.store_i32(ffi.ptr_add(self.ptr, i * 4), v); } }
+    pub fn write_u32(i: int, v: int): nil { self._guard("write_u32", i * 4, 4); unsafe { ffi.store_u32(ffi.ptr_add(self.ptr, i * 4), v); } }
+    pub fn write_i64(i: int, v: int): nil { self._guard("write_i64", i * 8, 8); unsafe { ffi.store_i64(ffi.ptr_add(self.ptr, i * 8), v); } }
+    pub fn write_u64(i: int, v: int): nil { self._guard("write_u64", i * 8, 8); unsafe { ffi.store_u64(ffi.ptr_add(self.ptr, i * 8), v); } }
+    pub fn write_f32(i: int, v: float): nil { self._guard("write_f32", i * 4, 4); unsafe { ffi.store_f32(ffi.ptr_add(self.ptr, i * 4), v); } }
+    pub fn write_f64(i: int, v: float): nil { self._guard("write_f64", i * 8, 8); unsafe { ffi.store_f64(ffi.ptr_add(self.ptr, i * 8), v); } }
+    pub fn write_ptr(i: int, v: int): nil { self._guard("write_ptr", i * 8, 8); unsafe { ffi.store_ptr(ffi.ptr_add(self.ptr, i * 8), v); } }
+
+    // ── composite access (same packing as the raw writers) ────────────
+
+    pub fn write_vec2(i: int, x: float, y: float): nil {
+        self._guard("write_vec2", i * 4, 8);
+        unsafe {
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4), x);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 4), y);
+        }
+    }
+
+    pub fn write_vec3(i: int, x: float, y: float, z: float): nil {
+        self._guard("write_vec3", i * 4, 12);
+        unsafe {
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4), x);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 4), y);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 8), z);
+        }
+    }
+
+    pub fn write_vec4(i: int, x: float, y: float, z: float, w: float): nil {
+        self._guard("write_vec4", i * 4, 16);
+        unsafe {
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4), x);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 4), y);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 8), z);
+            ffi.store_f32(ffi.ptr_add(self.ptr, i * 4 + 12), w);
+        }
+    }
+
+    pub fn read_vec2(i: int): (float, float) {
+        self._guard("read_vec2", i * 4, 8);
+        unsafe {
+            return (ffi.load_f32(ffi.ptr_add(self.ptr, i * 4)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 4)));
+        }
+    }
+
+    pub fn read_vec3(i: int): (float, float, float) {
+        self._guard("read_vec3", i * 4, 12);
+        unsafe {
+            return (ffi.load_f32(ffi.ptr_add(self.ptr, i * 4)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 4)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 8)));
+        }
+    }
+
+    pub fn read_vec4(i: int): (float, float, float, float) {
+        self._guard("read_vec4", i * 4, 16);
+        unsafe {
+            return (ffi.load_f32(ffi.ptr_add(self.ptr, i * 4)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 4)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 8)),
+                    ffi.load_f32(ffi.ptr_add(self.ptr, i * 4 + 12)));
+        }
+    }
+
+    pub fn read_i64x4(i: int): (int, int, int, int) {
+        self._guard("read_i64x4", i * 8, 32);
+        unsafe {
+            return (ffi.load_i64(ffi.ptr_add(self.ptr, i * 8)),
+                    ffi.load_i64(ffi.ptr_add(self.ptr, i * 8 + 8)),
+                    ffi.load_i64(ffi.ptr_add(self.ptr, i * 8 + 16)),
+                    ffi.load_i64(ffi.ptr_add(self.ptr, i * 8 + 24)));
+        }
+    }
+
+    // 4 x i64 record (e.g. scissor/clip rectangles).
+    pub fn write_i64x4(i: int, a: int, c: int, d: int, e: int): nil {
+        self._guard("write_i64x4", i * 8, 32);
+        unsafe {
+            ffi.store_i64(ffi.ptr_add(self.ptr, i * 8), a);
+            ffi.store_i64(ffi.ptr_add(self.ptr, i * 8 + 8), c);
+            ffi.store_i64(ffi.ptr_add(self.ptr, i * 8 + 16), d);
+            ffi.store_i64(ffi.ptr_add(self.ptr, i * 8 + 24), e);
+        }
+    }
+
+    // Byte-range memset at `byte_off`.
+    pub fn fill(byte_off: int, value: int, size: int): nil {
+        self._guard("fill", byte_off, size);
+        unsafe { ffi.memset(ffi.ptr_add(self.ptr, byte_off), value, size); }
+    }
+
+    // Raw byte pointer `ptr + byte_off` for APIs that take a pointer
+    // directly (bulk uploads, emit-into-buffer callbacks).
+    pub fn addr(byte_off: int): int {
+        self._guard("addr", byte_off, 1);
+        unsafe { return ffi.ptr_add(self.ptr, byte_off); }
+    }
+}
+
+// Checked view over `b` with `size` allocated bytes.
+pub fn view(b: int, size: int): BufferView {
+    return BufferView(ptr = b, byte_len = size);
+}
 
 // ── allocation / bulk helpers ─────────────────────────────────────────
 

@@ -90,9 +90,8 @@ frame Button {
         bgc = color.lerp(bgc, self.bg_pressed, prs);
         var label_txt = textshape.prepare_display(self.string_val());
         var vst = wskin.visual_state(true, self.hovered != 0, self.pressed != 0, false);
-        val bcols = [bgc, self.bg_hover, self.fg];
         wskins.button(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-            0.0, bcols, vst, label_txt, self.font_scale,
+            0.0, bgc, self.bg_hover, self.fg, vst, label_txt, self.font_scale,
             tm.text_width(label_txt, self.font_scale), tm.line_height(self.font_scale),
             0.0, false, 1.0);
     }

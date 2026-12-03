@@ -88,10 +88,9 @@ frame Checkbox {
         var mark = color.lerp(self.accent, self.fg, 0.85);
         var vst = wskin.visual_state(true, self.hovered != 0, false, false);
         var disp = textshape.prepare_display(self.string_val());
-        val ccols = [self.box_fill, self.accent, self.box_border, self.accent, mark, self.fg];
         wskins.checkbox(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.h,
             self.box, self.gap, 0.0, 2.0, 1.0, 1.2,
-            ccols,
+            self.box_fill, self.accent, self.box_border, self.accent, mark, self.fg,
             ba, vst, on, disp, self.font_scale,
             tm.line_height(self.font_scale));
     }

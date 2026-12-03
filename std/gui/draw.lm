@@ -15,6 +15,13 @@ import std.widget.skins as wskins;
 // draw order matches the original direct gg.*_primitive call order.
 var _skin_dl: wdl.DrawList = wdl.draw_list();
 
+// Shared scratch DrawList for skin emission. Returned by value: frame
+// returns alias the same heap object in both VM and AOT, so callers mutate
+// the shared instance and flush_skins() drains it.
+pub fn skin_dl(): wdl.DrawList {
+    return _skin_dl;
+}
+
 // int font_scale → em multiplier such that BASE_FONT_PX * em equals the
 // atlas pixel size gg.draw_text(scale)/measure_text(scale) use:
 //   scale<=0 → 11px, 1 → 13px, 2 → 22px, >=3 → 28px.

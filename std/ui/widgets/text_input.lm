@@ -158,9 +158,8 @@ frame TextInput {
             ccol = self.text2;
         }
         var vst = wskin.visual_state(true, false, false, self.focused != 0);
-        val icols = [self.bg, self.border, ccol, self.accent];
         wskins.input_frame(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
-            4.0, icols, 1.0, 0.8, content, vst,
+            4.0, self.bg, self.border, ccol, self.accent, 1.0, 0.8, content, vst,
             self.font_scale, self.pad_x, self.pad_y);
         if (self.focused != 0) {
             // Caret indicator (focus ring is emitted by the skin).

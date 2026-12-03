@@ -1,0 +1,81 @@
+// tests/stdlib/native_buffer_bounds_test.lm
+// Debug bounds guards for std.native.buffer's checked BufferView API.
+//
+// The raw nbuf.* accessors stay unchecked (zero release overhead); BufferView
+// pairs a pointer with its byte length and validates every access when
+// nbuf.debug_bounds is enabled (default; LYMAR_DEBUG_BUFFER=0 disables).
+// A violation prints byte_offset/access_width/byte_len and aborts before
+// touching memory — verified here through the same in_bounds predicate the
+// guard uses, plus boundary-exact valid accesses.
+
+import std.native.buffer as nbuf;
+
+fn main(): int {
+    print("=== Native Buffer Bounds ===");
+
+    // 256-byte buffer viewed with explicit capacity.
+    var b = nbuf.alloc_zeroed(256);
+    assert(b != 0, "alloc_zeroed failed");
+    var v = nbuf.view(b, 256);
+
+    // ── valid boundary accesses: offset + width == byte_len ──
+    // i64 element 31 -> bytes 248..255 (exactly the last 8 bytes).
+    v.write_i64(31, -5000000000);
+    assert(v.read_i64(31) == -5000000000, "i64 boundary write/read failed");
+    // u8 element 255 -> last byte.
+    v.write_u8(255, 250);
+    assert(v.read_u8(255) == 250, "u8 boundary write/read failed");
+    // vec4 element 60 -> bytes 240..255.
+    v.write_vec4(60, 1.5, -0.25, 3.0, 4.0);
+    val r4 = v.read_vec4(60);
+    assert(r4.0 == 1.5 and r4.1 == -0.25 and r4.2 == 3.0 and r4.3 == 4.0, "vec4 boundary failed");
+    // i64x4 element 28 -> bytes 224..255.
+    v.write_i64x4(28, 11, 22, 33, 44);
+    val rx = v.read_i64x4(28);
+    assert(rx.0 == 11 and rx.1 == 22 and rx.2 == 33 and rx.3 == 44, "i64x4 boundary failed");
+    // fill ending exactly at byte_len.
+    v.fill(200, 0x7F, 56);
+    assert(v.read_u8(255) == 0x7F, "fill boundary failed");
+    // f64 element 31 -> bytes 248..255.
+    v.write_f64(31, 2.5);
+    assert(v.read_f64(31) == 2.5, "f64 boundary failed");
+    // ptr element 31 -> bytes 248..255.
+    v.write_ptr(31, 4096);
+    assert(v.read_ptr(31) == 4096, "ptr boundary failed");
+    // addr at the last valid byte.
+    val p = v.addr(255);
+    assert(p != 0, "addr failed");
+
+    // ── in_bounds predicate (same check _guard applies) ──
+    assert(v.in_bounds(0, 256), "full range should be in bounds");
+    assert(v.in_bounds(248, 8), "exact-fit tail should be in bounds");
+    assert(v.in_bounds(255, 1), "last byte should be in bounds");
+    assert(v.in_bounds(256, 0), "empty range at end should be in bounds");
+    // offset + width > byte_len.
+    assert(not v.in_bounds(0, 257), "257-byte range must be rejected");
+    assert(not v.in_bounds(249, 8), "249+8 > 256 must be rejected");
+    assert(not v.in_bounds(255, 2), "255+2 > 256 must be rejected");
+    // negative indices / offsets.
+    assert(not v.in_bounds(-1, 1), "negative offset must be rejected");
+    assert(not v.in_bounds(-8, 8), "negative i64 element must be rejected");
+    // element-index vs byte-offset confusion: write_i64x4(buf, 60, ...) on a
+    // 256-byte buffer addresses byte 480 — the exact silent-corruption case.
+    assert(not v.in_bounds(60 * 8, 32), "element/byte confusion must be rejected");
+    assert(not v.in_bounds(32 * 8, 32), "i64x4 at element 32 (byte 256) must be rejected");
+
+    // ── debug flag state ──
+    // Enabled by default; the environment may disable it. Either way the
+    // predicate above is the enforcement the guard applies before any access.
+    if (nbuf.debug_bounds) {
+        print("debug_bounds=on (violations abort with diagnostic)");
+    } else {
+        print("debug_bounds=off");
+    }
+
+    // Zero-capacity view rejects everything.
+    var v0 = nbuf.view(b, 0);
+    assert(not v0.in_bounds(0, 1), "zero-length view must reject access");
+
+    print("native_buffer_bounds_test: all assertions passed");
+    return 0;
+}
