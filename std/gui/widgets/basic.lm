@@ -74,14 +74,7 @@ frame BasicWidgets {
         val c_frame = self.get_style_color(types.COLOR_FRAME_BG);
         val c_act = self.get_style_color(types.COLOR_BUTTON_ACTIVE);
         val c_hov = self.get_style_color(types.COLOR_BUTTON_HOVER);
-        // State→color resolution stays inlined: calling input.resolve_button_bg
-        // from this method miscompiles under AOT (residual frame-return edge).
-        var bg = color.Color(r=c_btn.r, g=c_btn.g, b=c_btn.b, a=c_btn.a * op);
-        if (is_dis) { bg = color.Color(r=c_frame.r, g=c_frame.g, b=c_frame.b, a=c_frame.a * 0.5 * op); }
-        elif (self.active_id == id) { bg = color.Color(r=c_act.r, g=c_act.g, b=c_act.b, a=c_act.a * op); }
-        elif (hover_t > 0.0) {
-            bg = color.Color(r=anim.lerp_float(c_btn.r, c_hov.r, hover_t), g=anim.lerp_float(c_btn.g, c_hov.g, hover_t), b=anim.lerp_float(c_btn.b, c_hov.b, hover_t), a=anim.lerp_float(c_btn.a, c_hov.a, hover_t) * op);
-        }
+        var bg = input.resolve_button_bg(is_dis, self.active_id == id, hover_t, op, c_btn, c_frame, c_act, c_hov);
         if (not is_dis) {
             val raw_sh = self.get_active_shadow();
             if (raw_sh != nil) { self._draw_button_shadow(raw_sh as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }

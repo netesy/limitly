@@ -234,6 +234,9 @@ tests/aot_frame_return_value_test.lm
 # AOT ABI: nested frame-returning calls in argument position
 # (sret scratch clobbering across inner arg evaluations)
 tests/aot_nested_frame_return_arg_test.lm
+# AOT ABI: raw scalar params feeding float arithmetic inside
+# frame-returning calls from large-frame methods (tag-word encode)
+tests/aot_large_method_frame_return_test.lm
 # VM borrow: list literals in call-argument position must end element
 # leases at literal completion like a hoisted `val` binding
 tests/vm_list_literal_arg_borrow_test.lm

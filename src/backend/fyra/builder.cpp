@@ -562,9 +562,19 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
                                 case ::TypeTag::Int32: case ::TypeTag::Int64:
                                 case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
                                 case ::TypeTag::UInt32: case ::TypeTag::UInt64:
-                                case ::TypeTag::Bool:
                                 case ::TypeTag::Float32: case ::TypeTag::Float64:
                                 case ::TypeTag::Decimal2: case ::TypeTag::Decimal4: case ::TypeTag::Decimal6:
+                                    break;
+                                case ::TypeTag::Bool:
+                                    // Bool returns on an unproven boundary are
+                                    // tagged LmValue words (the Return lowering
+                                    // emits lymar_aot_tag_bool and call sites
+                                    // store the result as erased_boolean/Ptr).
+                                    // Marking the destination tagged_word lets
+                                    // scalar-param boundaries untag it; raw
+                                    // 0/1 would alias SMI/nil tag patterns.
+                                    if (!Memory::proven_closed_boolean_boundary(*cf))
+                                        tagged_word_regs.insert(inst.dst);
                                     break;
                                 default:
                                     tagged_word_regs.insert(inst.dst);
@@ -3320,7 +3330,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         // numerically typed. Convert the actual value, not just its annotation.
         ir::Value* v = load_reg(r, t);
         if (v && !v->getType()->isFloatingPoint()) {
-            return builder_->createExternCall("lymar_aot_to_float", {v}, context_->getDoubleType());
+            // lymar_aot_to_float decodes a tagged LmValue word, but scalar
+            // registers hold raw domain values (raw ints alias SMI/immediate
+            // tags: raw 1 -> SMI 0, raw 2 -> VAL_NIL-immediate). Encode first,
+            // exactly like the Cast lowering, so raw ints/bools box correctly
+            // while already-tagged registers pass through unchanged.
+            return builder_->createExternCall("lymar_aot_to_float",
+                {tag_word(v, r, t)}, context_->getDoubleType());
         }
         return v;
     };

@@ -1,0 +1,117 @@
+// AOT regression: raw scalar params feeding float arithmetic.
+//
+// In the `.direct` ABI scalar params arrive as raw domain values (raw ints,
+// not tagged LmValue words). Float arithmetic on such a param must encode the
+// value before the tagged-word float decode — small raw ints otherwise alias
+// SMI/immediate tags (raw 1 -> SMI 0, raw 2 -> immediate 0.0). This bit
+// `GUI.button` when a frame-returning resolver was called inside the large
+// GUI frame method; the pattern is reproduced here without std.gui.
+
+frame Rgba {
+    pub var r: float = 0.0;
+    pub var g: float = 0.0;
+    pub var b: float = 0.0;
+    pub var a: float = 0.0;
+}
+
+// int param feeds float arithmetic with no explicit `as float` cast.
+fn make_shade(k: int): Rgba {
+    return Rgba(r=0.25 * k, g=0.5, b=0.75, a=1.0 - 0.25 * k);
+}
+
+// Frame-returning resolver with scalar + four flattened frame params,
+// mirroring input.resolve_button_bg's shape.
+fn resolve_shade(dis: bool, active: bool, t: float, op: float,
+                 btn: Rgba, frm: Rgba, act: Rgba, hov: Rgba): Rgba {
+    if (dis) { return Rgba(r=frm.r, g=frm.g, b=frm.b, a=frm.a * 0.5 * op); }
+    if (active) { return Rgba(r=act.r, g=act.g, b=act.b, a=act.a * op); }
+    if (t > 0.0) {
+        return Rgba(r=btn.r + (hov.r - btn.r) * t,
+                    g=btn.g + (hov.g - btn.g) * t,
+                    b=btn.b + (hov.b - btn.b) * t,
+                    a=(btn.a + (hov.a - btn.a) * t) * op);
+    }
+    return Rgba(r=btn.r, g=btn.g, b=btn.b, a=btn.a * op);
+}
+
+// Large multi-field frame; the method calls frame-returning module
+// functions and uses an int param/field inside float arithmetic.
+frame Dashboard {
+    pub var f0: int = 0;  pub var f1: int = 0;  pub var f2: int = 0;
+    pub var f3: int = 0;  pub var f4: int = 0;  pub var f5: int = 0;
+    pub var f6: int = 0;  pub var f7: int = 0;  pub var f8: int = 0;
+    pub var f9: int = 0;  pub var f10: int = 0; pub var f11: int = 0;
+    pub var f12: float = 0.0; pub var f13: float = 0.0;
+    pub var f14: float = 0.0; pub var f15: float = 0.0;
+    pub var name: str = "";
+    pub var flag: bool = false;
+    pub var d0: bool = false;
+    pub var d1: bool = false;
+    pub var scores: [int] = [0];
+
+    // Mirrors GUI.consume_disabled: returns a frame-field bool, so the
+    // boundary is unproven and the AOT return is a tagged LmValue word.
+    pub fn consume_disabled(): bool {
+        if (self.d0) { return false; }
+        self.d1 = false;
+        self.d0 = true;
+        return self.d1;
+    }
+
+    pub fn render(self_k: int): float {
+        val s = make_shade(self_k);
+        val flat = resolve_shade(false, false, 0.0, 1.0, s, s, s, s);
+        val mid = resolve_shade(false, false, 0.5, 1.0, s, flat, flat, s);
+        // int field and int param both feed float arithmetic here.
+        return flat.r + flat.g + flat.b + flat.a + mid.r + (self.f0 * 0.25) + (self_k * 0.25);
+    }
+}
+
+// Raw int params across the tag-collision range: 0..6 covers SMI and
+// immediate encodings that misdecoded to 0.0 before the fix.
+iter (k in 0..7) {
+    val s = make_shade(k);
+    assert(s.r == k * 0.25);
+    assert(s.g == 0.5);
+    assert(s.b == 0.75);
+    assert(s.a == 1.0 - k * 0.25);
+}
+
+val s2 = make_shade(2);
+assert(s2.r == 0.5);
+assert(s2.a == 0.5);
+
+// Frame-returning call inside a large-frame method.
+var dash = Dashboard();
+dash.f0 = 4;
+val total = dash.render(2);
+// flat = s2 -> r .5 g .5 b .75 a .5 ; mid.r = s2.r + (s2.r - s2.r)*.5 = .5
+// total = .5+.5+.75+.5 + .5 + 4*.25 + 2*.25 = 4.25
+assert(total == 4.25);
+
+// Scalar (raw-domain) bool params: the callee tests them directly, so a
+// tagged-word argument must be untagged at the call boundary.
+fn pick_code(dis: bool, act: bool): int {
+    if (dis) { return 1; }
+    if (act) { return 2; }
+    return 3;
+}
+
+// Disabled/active resolver paths through the same call shape.
+val dis = resolve_shade(true, false, 0.5, 1.0, s2, s2, s2, s2);
+assert(dis.a == 0.25);
+val act = resolve_shade(false, true, 0.5, 0.5, s2, s2, s2, s2);
+assert(act.a == 0.25);
+val hov = resolve_shade(false, false, 1.0, 1.0, s2, s2, s2, make_shade(6));
+assert(hov.r == 0.5 + (1.5 - 0.5) * 1.0);
+
+// Tagged-bool call result passed to a raw-domain bool param inside a
+// method: consume_disabled returns a tagged false word; pick_code must
+// see raw false (code 3), not the nonzero tagged word (code 1).
+var dash2 = Dashboard();
+assert(dash2.consume_disabled() == false);
+assert(pick_code(dash2.consume_disabled(), false) == 3);
+assert(pick_code(true, false) == 1);
+assert(pick_code(false, true) == 2);
+
+print("aot_large_method_frame_return_test: all assertions passed");

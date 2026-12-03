@@ -40,6 +40,7 @@ DEFAULT_TARGETS = [
     ("aot", "tests/aot_four_frame_params_test.lm"),
     ("aot", "tests/aot_frame_return_value_test.lm"),
     ("aot", "tests/aot_nested_frame_return_arg_test.lm"),
+    ("aot", "tests/aot_large_method_frame_return_test.lm"),
     ("vm", "tests/vm_list_literal_arg_borrow_test.lm"),
 ]
 
