@@ -273,6 +273,7 @@ frame Archive {
         contract(len(target_dir) > 0, "Target directory must not be empty");
         var entry_opt = self.get_entry(name);
         match (entry_opt) {
+            nil => return false,
             val entry => {
                 var e = entry as Entry;
                 var dest = target_dir + "/" + e.filename;
@@ -291,8 +292,7 @@ frame Archive {
                     },
                     err err_val => return false
                 }
-            },
-            nil => return false
+            }
         }
     }
 
@@ -740,8 +740,8 @@ pub fn read_zip_from_bytes(path: str, bytes: [int]): Archive {
                     // Try to decompress deflated data
                     var decomp = zlib.decompress(raw_data, uncomp_size);
                     match (decomp) {
-                        val uncomp => data_str = uncomp as str,
-                        nil => data_str = raw_data
+                        nil => data_str = raw_data,
+                        val uncomp => data_str = uncomp as str
                     }
                 } else {
                     data_str = raw_data;
@@ -786,8 +786,8 @@ pub fn extract_tar(archive_path: str, target_dir: str): bool {
     contract(len(target_dir) > 0, "Target directory must not be empty");
     var arch_opt = open_tar(archive_path);
     match (arch_opt) {
-        val arch => return (arch as Archive).extract(target_dir),
-        nil => return false
+        nil => return false,
+        val arch => return (arch as Archive).extract(target_dir)
     }
 }
 
@@ -802,8 +802,8 @@ pub fn extract_zip(archive_path: str, target_dir: str): bool {
     contract(len(target_dir) > 0, "Target directory must not be empty");
     var arch_opt = open_zip(archive_path);
     match (arch_opt) {
-        val arch => return (arch as Archive).extract(target_dir),
-        nil => return false
+        nil => return false,
+        val arch => return (arch as Archive).extract(target_dir)
     }
 }
 

@@ -36,6 +36,7 @@ DEFAULT_TARGETS = [
     ("collections", "tests/collections_typed_iterator_parity_test.lm"),
     ("ffi", "tests/ffi_typed_buffer_parity_test.lm"),
     ("ffi", "tests/stdlib/native_buffer_bounds_test.lm"),
+    ("net", "tests/stdlib/wss_compile_smoke_test.lm"),
     ("widget", "tests/widget_skin_parity_test.lm"),
     ("aot", "tests/aot_four_frame_params_test.lm"),
     ("aot", "tests/aot_frame_return_value_test.lm"),

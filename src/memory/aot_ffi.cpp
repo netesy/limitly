@@ -184,7 +184,8 @@ Word lymar_aot_library_symbol(Word handle,Word name) {
     auto found=libraries.find(library);
     if(found==libraries.end()) return lymar_aot_nil();
     auto* pointer=lymarrt_symbol_lookup(library,lymar_aot_ffi_string(name));
-    if(pointer) found->second->symbols.push_back(pointer);return lymar_aot_ffi_wrap(reinterpret_cast<Word>(pointer));
+    if(pointer) { found->second->symbols.push_back(pointer); }
+    return lymar_aot_ffi_wrap(reinterpret_cast<Word>(pointer));
 }
 void lymar_aot_library_close(Word handle) {
     std::lock_guard guard(mutex);auto* library=reinterpret_cast<void*>(lymar_aot_ffi_pointer(handle));
@@ -399,7 +400,9 @@ Word lymar_aot_gpu_dispatch(Word task,Word gx,Word gy,Word gz,Word args) {
     std::memcpy(saved_group,gpu_group_id,sizeof(saved_group));
     std::memcpy(saved_dims,gpu_thread_dims,sizeof(saved_dims));
     std::memcpy(saved_groups,gpu_num_groups,sizeof(saved_groups));
-    const Word tx=entry.tx?entry.tx:1, ty=entry.ty?entry.ty:1, tz=entry.tz?entry.tz:1;
+    const int64_t tx=static_cast<int64_t>(entry.tx?entry.tx:1);
+    const int64_t ty=static_cast<int64_t>(entry.ty?entry.ty:1);
+    const int64_t tz=static_cast<int64_t>(entry.tz?entry.tz:1);
     gpu_thread_dims[0]=tx;gpu_thread_dims[1]=ty;gpu_thread_dims[2]=tz;
     gpu_num_groups[0]=grid_x;gpu_num_groups[1]=grid_y;gpu_num_groups[2]=grid_z;
     try {

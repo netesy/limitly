@@ -119,14 +119,6 @@ static std::shared_ptr<BinaryExpr> makeBinary(std::shared_ptr<Expression> left, 
     return bin;
 }
 
-static std::shared_ptr<UnaryExpr> makeUnary(TokenType op, std::shared_ptr<Expression> right, int line) {
-    auto un = std::make_shared<UnaryExpr>();
-    un->op = op;
-    un->right = right;
-    un->line = line;
-    return un;
-}
-
 static std::shared_ptr<CallExpr> makeCall(std::shared_ptr<Expression> callee, std::vector<std::shared_ptr<Expression>> args, int line) {
     auto call = std::make_shared<CallExpr>();
     call->callee = callee;

@@ -169,6 +169,8 @@ tests/stdlib/net/net_test.lm
 tests/stdlib/archive_test.lm
 # Stdlib - HTTP
 tests/stdlib/http_test.lm
+# Stdlib - WSS compile smoke (optional-resource match arm order)
+tests/stdlib/wss_compile_smoke_test.lm
 # Stdlib - Native Buffer Bounds
 tests/stdlib/native_buffer_bounds_test.lm
 # Regression - Type Ownership Refactor

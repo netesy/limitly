@@ -255,21 +255,21 @@ frame Server {
         if (not self.running) return false;
 
         match (self.accept_client()) {
+            nil => return false,
             val client => {
                 match (self.read_request(client)) {
+                    nil => {
+                        client.close();
+                        return false;
+                    },
                     val req => {
                         var resp = handler(req as any) as ServerResponse;
                         self.send_response(client, resp);
                         client.close();
                         return true;
-                    },
-                    nil => {
-                        client.close();
-                        return false;
                     }
                 }
-            },
-            nil => return false
+            }
         }
     }
 }

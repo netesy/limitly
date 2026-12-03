@@ -240,8 +240,8 @@ frame Path {
         var base = self.stem();
         var parent_val = self.parent();
         match (parent_val) {
-            val parent_path => return parent_path.join(base + "." + extension),
-            nil => return Path(base + "." + extension)
+            nil => return Path(base + "." + extension),
+            val parent_path => return parent_path.join(base + "." + extension)
         }
     }
 
@@ -252,8 +252,8 @@ frame Path {
     pub fn with_basename(basename: str): Path {
         var parent_val = self.parent();
         match (parent_val) {
-            val parent_path => return parent_path.join(basename),
-            nil => return Path(basename)
+            nil => return Path(basename),
+            val parent_path => return parent_path.join(basename)
         }
     }
 

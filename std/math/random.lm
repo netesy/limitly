@@ -149,12 +149,12 @@ frame SecureRandom {
     /// @return Entropy-backed integer.
     pub fn next_int(): int {
         match (self.reader) {
+            nil => return 0,
             val rd => {
                 var s = rd.read(args=[ []]);
                 if (s != nil) return s as int;
                 return 0;
-            },
-            nil => return 0
+            }
         }
     }
 

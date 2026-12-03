@@ -45,7 +45,7 @@ std::string quote(const std::string &text) {
   }
   return out.str() + '"';
 }
-std::string shell_quote(const std::string &text) {
+[[maybe_unused]] std::string shell_quote(const std::string &text) {
   std::string result = "'";
   for (char c : text)
     result += c == '\'' ? "'\\''" : std::string(1, c);

@@ -1,0 +1,53 @@
+// Smoke test: std.wss umbrella compiles and its frames/constants work.
+// Exercises construction paths that do not require a live socket:
+// Client/Server init + fluent config, Connection with an invalid handle,
+// Room join/leave bookkeeping, and RFC 6455 close-code mapping.
+
+import std.wss as wss;
+
+fn main(): int {
+    // Umbrella re-exports
+    var client = wss.Client();
+    var server = wss.Server();
+    var conn = wss.Connection(handle=0);
+    var room = wss.Room(name="lobby");
+
+    assert(client.resource == nil);
+    assert(not conn.connected);
+    assert(not server.is_running());
+
+    // Fluent server configuration
+    server.set_host("127.0.0.1").set_port(9999);
+    assert(not server.is_running());
+
+    // Room bookkeeping
+    assert(room.join("c1", conn) == 1);
+    assert(room.join("c2", conn) == 2);
+    assert(room.leave("c1") == 1);
+    // broadcast skips disconnected connections without crashing
+    assert(room.broadcast("ping") == 0);
+
+    // Disconnected client paths return safe defaults, not crashes
+    assert(not client.is_connected());
+    assert(not client.has_message());
+    assert(not conn.has_message());
+    assert(not conn.send_ping());
+    assert(not conn.send_pong());
+
+    // RFC 6455 close codes
+    assert(wss.close_code_value(wss.CloseCode.Normal) == 1000);
+    assert(wss.close_code_value(wss.CloseCode.TryAgainLater) == 1013);
+    assert(wss.WS_CLOSE_NORMAL == 1000);
+    assert(wss.WS_CLOSE_INTERNAL_ERROR == 1011);
+
+    // send on a disconnected connection must fail cleanly, not crash
+    var send_failed: bool = false;
+    match (conn.send(message="hi")) {
+        err e => { send_failed = true; },
+        val v => {}
+    }
+    assert(send_failed);
+
+    print("wss_compile_smoke_test: all assertions passed");
+    return 0;
+}

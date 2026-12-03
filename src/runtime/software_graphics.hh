@@ -1759,7 +1759,9 @@ private:
                         }
                     }
                 }
-                if (ir > 1.0) ir = 1.0; if (ig > 1.0) ig = 1.0; if (ib > 1.0) ib = 1.0;
+                if (ir > 1.0) { ir = 1.0; }
+                if (ig > 1.0) { ig = 1.0; }
+                if (ib > 1.0) { ib = 1.0; }
                 out_r = cr * ir; out_g = cg * ig; out_b = cb * ib;
             }
 

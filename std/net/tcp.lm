@@ -77,14 +77,14 @@ frame Socket {
 
     pub fn send(data: str): int?core.Error {
         match (self.writer) {
+            nil => {
+                return err(Error(code="ERR", message="fail"));
+            },
             val w => {
                 var result = w.write(args=[data]);
                 if (result == true) {
                     return ok(len(data));
                 }
-                return err(Error(code="ERR", message="fail"));
-            },
-            nil => {
                 return err(Error(code="ERR", message="fail"));
             }
         }
@@ -92,28 +92,29 @@ frame Socket {
 
     pub fn recv(): str?core.Error {
         match (self.reader) {
+            nil => {
+                return err(Error(code="ERR", message="fail"));
+            },
             val rd => {
                 var data = rd.read(args=[]);
                 if (data == nil) {
                     return err(Error(code="ERR", message="fail"));
                 }
                 return ok(data as str);
-            },
-            nil => {
-                return err(Error(code="ERR", message="fail"));
             }
         }
     }
 
     pub fn has_data(): bool {
         match (self.poller) {
-            val p => return p.poll(),
-            nil => return false
+            nil => return false,
+            val p => return p.poll()
         }
     }
 
     pub fn close(): nil?core.Error {
         match (self.resource) {
+            nil => return ok(nil),
             val r => {
                 r.close();
                 self.resource = nil;
@@ -121,22 +122,21 @@ frame Socket {
                 self.writer = nil;
                 self.poller = nil;
                 return ok(nil);
-            },
-            nil => return ok(nil)
+            }
         }
     }
 
     pub fn is_connected(): bool {
         match (self.resource) {
-            val r => return r.is_open(),
-            nil => return false
+            nil => return false,
+            val r => return r.is_open()
         }
     }
 
     pub fn handle(): int {
         match (self.resource) {
-            val r => return r.handle,
-            nil => return -1
+            nil => return -1,
+            val r => return r.handle
         }
     }
 }
@@ -174,6 +174,9 @@ frame Server {
 
     pub fn listen(backlog: int): int?core.Error {
         match (self.resource) {
+            nil => {
+                return err(Error(code="ERR", message="fail"));
+            },
             val r => {
                 var l = Listener(r=r);
                 if (l.listen(args=[backlog])) {
@@ -182,15 +185,15 @@ frame Server {
                     return ok(r.handle);
                 }
                 return err(Error(code="ERR", message="fail"));
-            },
-            nil => {
-                return err(Error(code="ERR", message="fail"));
             }
         }
     }
 
     pub fn accept(): Socket?core.Error {
         match (self.accepter) {
+            nil => {
+                return err(Error(code="ERR", message="fail"));
+            },
             val acc => {
                 var fd = acc.accept();
                 if (fd == -1) {
@@ -203,15 +206,13 @@ frame Server {
                 client.writer = res.Writer(r=cr);
                 client.poller = res.Pollable(r=cr);
                 return ok(client);
-            },
-            nil => {
-                return err(Error(code="ERR", message="fail"));
             }
         }
     }
 
     pub fn close(): nil?core.Error {
         match (self.resource) {
+            nil => return ok(nil),
             val r => {
                 r.close();
                 self.resource = nil;
@@ -219,8 +220,7 @@ frame Server {
                 self.listener = nil;
                 self.accepter = nil;
                 return ok(nil);
-            },
-            nil => return ok(nil)
+            }
         }
     }
 }

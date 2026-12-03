@@ -407,7 +407,9 @@ int64_t windows_working_set_kb(bool peak) {
         HMODULE module = GetModuleHandleA("kernel32.dll");
         if (!module) module = LoadLibraryA("kernel32.dll");
         if (!module) return nullptr;
-        return reinterpret_cast<MemoryInfoFn>(GetProcAddress(module, "K32GetProcessMemoryInfo"));
+        FARPROC proc = GetProcAddress(module, "K32GetProcessMemoryInfo");
+        if (!proc) return nullptr;
+        return reinterpret_cast<MemoryInfoFn>(reinterpret_cast<void*>(proc));
     }();
     if (!query) return -1;
     WinProcessMemoryCounters counters{};

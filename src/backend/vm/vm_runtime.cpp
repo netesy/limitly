@@ -4,12 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include <pthread.h>
 #include "memory/atomic_field.hh"
 #include "vm_value.hh"
 
 RUNTIME_API void lm_print_int(int64_t val) {
-    printf("%ld\n", val);
+    printf("%" PRId64 "\n", val);
 }
 
 RUNTIME_API void lm_print_string(const char* val) {
@@ -22,7 +23,7 @@ RUNTIME_API void lm_print_box(LmBox* box) {
         return;
     }
     switch (box->type) {
-        case LM_BOX_INT: printf("%ld\n", box->value.as_int); break;
+        case LM_BOX_INT: printf("%" PRId64 "\n", box->value.as_int); break;
         case LM_BOX_FLOAT: printf("%f\n", box->value.as_float); break;
         case LM_BOX_BOOL: printf("%s\n", box->value.as_bool ? "true" : "false"); break;
         case LM_BOX_STRING: printf("%s\n", (char*)box->value.as_ptr); break;

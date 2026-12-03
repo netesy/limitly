@@ -868,8 +868,9 @@ public:
             }
             case ResourceOperation::READ: {
                 if (!ptr_ || sz_ == 0) return VAL_NIL;
-                std::vector<char> b(sz_ + 1, 0);
+                std::vector<char> b(sz_);
                 std::memcpy(b.data(), ptr_, sz_);
+                b.push_back('\0');
                 return make_string_value(b.data());
             }
             case ResourceOperation::CLOSE: {

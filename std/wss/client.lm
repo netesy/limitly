@@ -51,6 +51,9 @@ frame Client {
     // Send a text message
     pub fn send_text(message: str): int?core.Error {
         match (self.writer) {
+            nil => {
+                return err(Error(code="ERR", message="not connected"));
+            },
             val w => {
                 var result = w.write(args=[message]);
                 if (result != true) {
@@ -58,9 +61,6 @@ frame Client {
                     return err(Error(code="ERR", message="send failed"));
                 }
                 return ok(len(message));
-            },
-            nil => {
-                return err(Error(code="ERR", message="not connected"));
             }
         }
     }
@@ -68,6 +68,9 @@ frame Client {
     // Receive a message (blocks until data available)
     pub fn recv(): str?core.Error {
         match (self.reader) {
+            nil => {
+                return err(Error(code="ERR", message="not connected"));
+            },
             val rd => {
                 var result = rd.read(args=[]);
                 if (result == nil) {
@@ -75,9 +78,6 @@ frame Client {
                     return err(Error(code="ERR", message="connection closed"));
                 }
                 return ok(result as str);
-            },
-            nil => {
-                return err(Error(code="ERR", message="not connected"));
             }
         }
     }
@@ -85,14 +85,15 @@ frame Client {
     // Non-blocking check for available messages
     pub fn has_message(): bool {
         match (self.poller) {
-            val p => return p.poll(),
-            nil => return false
+            nil => return false,
+            val p => return p.poll()
         }
     }
 
     // Close the WebSocket connection
     pub fn close(): nil?core.Error {
         match (self.resource) {
+            nil => return ok(nil),
             val r => {
                 r.close();
                 self.resource = nil;
@@ -101,29 +102,28 @@ frame Client {
                 self.reader = nil;
                 self.poller = nil;
                 return ok(nil);
-            },
-            nil => return ok(nil)
+            }
         }
     }
 
     pub fn is_connected(): bool {
         match (self.resource) {
-            val r => return r.is_open(),
-            nil => return false
+            nil => return false,
+            val r => return r.is_open()
         }
     }
 
     pub fn send_ping(payload: str = ""): bool {
         match (self.writer) {
-            val w => return w.write(args=[payload]),
-            nil => return false
+            nil => return false,
+            val w => return w.write(args=[payload]) == true
         }
     }
 
     pub fn send_pong(payload: str = ""): bool {
         match (self.writer) {
-            val w => return w.write(args=[payload]),
-            nil => return false
+            nil => return false,
+            val w => return w.write(args=[payload]) == true
         }
     }
 
