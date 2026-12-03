@@ -1,7 +1,7 @@
 // std/font/tables.lm
 // TrueType and OpenType table directory and core table parsing (cmap, head, hhea, hmtx, loca, maxp).
 
-import std.font.reader as r;
+import std.text.reader as r;
 
 pub const TAG_HEAD: int = 0x68656164;
 pub const TAG_HHEA: int = 0x68686561;

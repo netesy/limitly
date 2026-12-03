@@ -1,7 +1,7 @@
 // tests/test_pure_font_new.lm
 // Test suite for the pure Lymar std.font module (no FFI).
 
-import std.font as font;
+import std.text as font;
 
 fn main(): int {
     print(" === Testing Pure Lymar std.font Module === ");

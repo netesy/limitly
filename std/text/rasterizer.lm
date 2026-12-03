@@ -2,7 +2,7 @@
 // Subpixel supersampled scanline rasterizer for font glyphs.
 // Produces 8-bit alpha coverage bitmaps (0..255) using standard non-zero winding rule.
 
-import std.font.glyph as g;
+import std.text.glyph as g;
 import std.math as math;
 
 frame GlyphBitmap {

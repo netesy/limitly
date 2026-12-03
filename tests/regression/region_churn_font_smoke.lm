@@ -1,6 +1,6 @@
 // Regression: GUI font smoke + sustained region churn.
 //
-// GUI text rendering runs the std.font atlas modules through
+// GUI text rendering runs the std.text atlas modules through
 // precompiled module dispatch; a dense id-indexed region-depth table
 // used to grow without bound under call churn and corrupt the region
 // stack ("Non-stack region retirement" / crashes in list append).
@@ -9,7 +9,7 @@
 // and is too slow for the suite) and then hammers region enter/exit
 // with allocating calls.
 
-import std.font.sdf_atlas as sdfatlas;
+import std.text.sdf_atlas as sdfatlas;
 
 fn mk(v: int): [int] {
     // Allocating call: forces region enter/exit + ownership tracking

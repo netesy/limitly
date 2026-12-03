@@ -1,4 +1,4 @@
-import std.font as font;
+import std.text as font;
 
 var font_path = font.detect_system_font("DejaVu");
 if (font_path == "") {

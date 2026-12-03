@@ -86,7 +86,7 @@ RSP_DIR := build/rsp
 # =============================
 # Precompilation configuration
 # =============================
-PRECOMPILE_MODULES ?= std.font std.ui
+PRECOMPILE_MODULES ?= std.text std.ui
 PRECOMPILE_ARTIFACTS ?= shared static
 PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
 PRECOMPILE_PLATFORM := $(if $(filter Windows_NT,$(OS)),windows,$(if $(filter .dylib,$(SO_EXT)),macos,linux))
@@ -102,9 +102,10 @@ ifeq ($(PLATFORM),windows)
 endif
 
 # =============================
-# Native std.font VM-dispatch artifacts
+# Native std.text font VM-dispatch artifacts
 # =============================
-# Selected std/font leaf modules are compiled with the shared-module emitter
+# Selected std/text leaf modules (the font atlas pipeline, moved from
+# std.font) are compiled with the shared-module emitter
 # (canonical tagged LmValue ABI via the host Api table — the same codegen the
 # .dll artifacts use), the retained C++ is compiled to an object, non-export
 # globals are privatized (scripts/font_obj_privatize.py), and the object is
@@ -114,7 +115,7 @@ endif
 # bin/liblymar_font.a bundles all module objects for the bin/lymar and
 # liblymar_aot.a links.
 #
-# NOTE: no libfont/std.font artifact — the index module's export surface
+# NOTE: no libtext/std.text artifact — the index module's export surface
 # includes frame constructors and frame-returning methods whose values cannot
 # cross the VM/native ABI boundary. Only scalar-API leaf modules are safe for
 # precompiled dispatch.
@@ -123,7 +124,7 @@ FONT_OBJ_DIR := $(OBJ_DIR)/fontmod
 FONT_OBJS := $(addprefix $(FONT_OBJ_DIR)/,$(addsuffix .o,$(FONT_MODULES)))
 FONT_BUNDLE := $(BIN_DIR)/liblymar_font.a
 LYMAR_BOOT := $(BIN_DIR)/lymar_boot$(EXE_EXT)
-FONT_MODULE_SRCS := $(wildcard std/font/*.lm)
+FONT_MODULE_SRCS := $(wildcard std/text/*.lm)
 FONT_MODULE_OUTPUTS := $(BIN_DIR)/libsdf_atlas.a $(BIN_DIR)/libsdf_atlas.a.meta \
                        $(BIN_DIR)/libcov_atlas.a $(BIN_DIR)/libcov_atlas.a.meta
 
@@ -360,9 +361,9 @@ $(LYMAR_BOOT): $(MAIN_RSP) $(OBJ_DIR)/liblymar.a $(LYMAR_SSL_LIB) $(LYRA_LIB) | 
 # std-lib ODR instantiations are weakened so the linker deduplicates them.
 # The object is archived as bin/lib<leaf>.a beside a rewritten
 # artifact_kind=vmstatic .meta sidecar.
-$(FONT_OBJ_DIR)/%.o: std/font/%.lm $(LYMAR_BOOT) $(FONT_MODULE_SRCS) | $(FONT_OBJ_DIR) $(BIN_DIR)
-	@echo "[AOT] Building VM-dispatch object for std.font.$* ..."
-	LYMAR_KEEP_NATIVE_SOURCE=1 $(LYMAR_BOOT) build -target $(PRECOMPILE_PLATFORM) -shared std/font/$*.lm -o $(BIN_DIR)/lib$*.dll
+$(FONT_OBJ_DIR)/%.o: std/text/%.lm $(LYMAR_BOOT) $(FONT_MODULE_SRCS) | $(FONT_OBJ_DIR) $(BIN_DIR)
+	@echo "[AOT] Building VM-dispatch object for std.text.$* ..."
+	LYMAR_KEEP_NATIVE_SOURCE=1 $(LYMAR_BOOT) build -target $(PRECOMPILE_PLATFORM) -shared std/text/$*.lm -o $(BIN_DIR)/lib$*.dll
 	@set -e; cpp=$$(ls $(BIN_DIR)/lib$*.dll.lymar-*.cpp | head -1); mod=$*_lfb; \
 	sed -e 's/\bN\b/N_'"$$mod"'/g' \
 	    -e 's/\bNativeScope\b/NativeScope_'"$$mod"'/g' \
@@ -370,7 +371,7 @@ $(FONT_OBJ_DIR)/%.o: std/font/%.lm $(LYMAR_BOOT) $(FONT_MODULE_SRCS) | $(FONT_OB
 	    $$cpp > $(FONT_OBJ_DIR)/$*.cpp; \
 	$(CXX) -std=c++20 -Os -c $(FONT_OBJ_DIR)/$*.cpp -o $(FONT_OBJ_DIR)/$*.o; \
 	rm -f $$cpp $(FONT_OBJ_DIR)/$*.cpp $(BIN_DIR)/lib$*.dll
-	$(PYTHON) scripts/font_obj_privatize.py $(FONT_OBJ_DIR)/$*.o -- $(NM) $(OBJCOPY)
+	$(PYTHON) scripts/font_obj_privatize.py $(FONT_OBJ_DIR)/$*.o --prefix=std.text.$*. -- $(NM) $(OBJCOPY)
 	$(AR) rcs $(BIN_DIR)/lib$*.a $(FONT_OBJ_DIR)/$*.o
 	@sed -e 's/^artifact_kind=shared/artifact_kind=vmstatic/' \
 	  -e 's|^artifact_path=.*|artifact_path=bin/lib$*.a|' \

@@ -29,8 +29,8 @@ import std.os.identity as osid;
 import std.string.replace as replace;
 import std.native.vulkan as vk;
 import std.native.d3d11 as d3d;
-import std.font.sdf_atlas as sdfatlas;
-import std.font.cov_atlas as covatlas;
+import std.text.sdf_atlas as sdfatlas;
+import std.text.cov_atlas as covatlas;
 import std.text.utf8 as utf8;
 import std.os.environment as osenv;
 

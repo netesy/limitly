@@ -3,7 +3,7 @@
 //
 // Honesty note: widths are CODEPOINT counts times a per-glyph advance —
 // the same 8px/char heuristic std.ui uses until real font metrics
-// (std.font text_width) are wired through. Wide glyphs (CJK) and
+// (std.text.font text_width) are wired through. Wide glyphs (CJK) and
 // proportional fonts will under/over-estimate; that is a documented v1
 // limit, not silent wrongness. Breaks prefer spaces, then hard-break.
 

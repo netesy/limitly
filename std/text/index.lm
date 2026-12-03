@@ -13,3 +13,9 @@ pub import std.text.shaping show shape, prepare_display;
 // M6 completion: cluster boundaries, layout, Unicode-safe editing.
 pub import std.text.grapheme show prev_boundary, next_boundary;
 pub import std.text.layout show char_count, measure_width, wrap_text, wrap_width;
+
+// Font pipeline: loading, glyph metrics, rasterization (canonical home is
+// std.text; the former std.font package has been removed).
+pub import std.text.font show
+    Font, Metrics, TypoMetrics, GlyphMetrics, GlyphBitmap,
+    load_font, load_font_from_bytes, get_num_fonts, get_num_fonts_from_bytes;

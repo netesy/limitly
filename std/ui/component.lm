@@ -184,7 +184,7 @@ pub fn next_widget_id(): int {
 // ── Label ────────────────────────────────────────────────────────────────────
 // Leaf text widget. Text metrics are the honest v1 approximation: 8px advance
 // per codepoint per font_scale (matches std/ui/staged.lm's folded heuristic),
-// line height 1.25×. Real font metrics land when std.font integrates.
+// line height 1.25×. Real font metrics land when std.text.font integrates.
 
 frame Label {
     embed Placed;

@@ -44,7 +44,7 @@ def run_average(cmd, runs=5, env=None, native=False, iterations=50, workload_tim
         validation_env = dict(os.environ if env is None else env, LYMAR_TRACE_PRECOMPILED="1")
         _, out, err = measure_run(cmd, validation_env)
         width_calls = re.findall(r"^PRECOMPILED_CALL: std\.font\.Font\.text_width$", err, re.MULTILINE)
-        if len(width_calls) != iterations or "PRECOMPILED_CALL: std.font.load_font" not in err:
+        if len(width_calls) != iterations or "PRECOMPILED_CALL: std.text.font.load_font" not in err:
             raise RuntimeError(f"Mode B must load the font and execute all {iterations} text_width calls natively")
         validated_value = workload_result(out)
         env = dict(validation_env)
@@ -143,7 +143,7 @@ def main():
         reference = rows["A. Interpreted Lymar"][1]
         print(f"Validated A: total width={reference:.6f}", flush=True)
         shared = ROOT / "bin" / ("libfont" + shared_ext)
-        measure_run([compiler, "build", "-O", args.opt_level, "-shared", "std/font/index.lm", "-o", str(shared)], timeout=600)
+        measure_run([compiler, "build", "-O", args.opt_level, "-shared", "std/text/font.lm", "-o", str(shared)], timeout=600)
         # Cache hits skip module-artifact discovery, which would silently
         # bypass native dispatch after mode A warms the LIR cache.
         native_env = dict(os.environ, LYMAR_DISABLE_INTERPRETER_FALLBACK="1",
@@ -156,7 +156,7 @@ def main():
         if not args.skip_aot:
             print("Building Mode C (static library and standalone AOT)...", flush=True)
             static = ROOT / "bin" / ("libfont" + static_ext)
-            measure_run([compiler, "build", "-O", args.opt_level, "-static", "std/font/index.lm", "-o", str(static)], timeout=600)
+            measure_run([compiler, "build", "-O", args.opt_level, "-static", "std/text/font.lm", "-o", str(static)], timeout=600)
             exe = tmp / ("benchmark.exe" if windows else "benchmark")
             measure_run([compiler, "build", "-O", args.opt_level, workload, "-o", str(exe)], timeout=600)
             measured("C. Native AOT", [str(exe)])

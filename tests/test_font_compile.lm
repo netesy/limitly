@@ -1,7 +1,7 @@
 // tests/test_font_compile.lm
 // Simple compilation test for pure Lymar std.font module.
 
-import std.font as font;
+import std.text as font;
 
 fn main(): int {
     print("Testing std.font module compilation...");

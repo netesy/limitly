@@ -1,7 +1,7 @@
 // std/font/sdf_atlas.lm
 // Resolution-independent SDF glyph atlas, baked on demand in pure Lymar.
 //
-// Each glyph outline (std.font.glyph) is rasterized once into a signed
+// Each glyph outline (std.text.glyph) is rasterized once into a signed
 // distance field at BAKE_PX pixels per em and shelf-packed into a single
 // RGBA atlas. Distance is stored in the alpha channel as
 //   v = 128 +/- dist_bake_px   (clamped 0..255)
@@ -14,14 +14,14 @@
 // glyph(cp) rasterizes on first use and marks the atlas dirty; the renderer
 // uploads once via take_dirty().
 //
-// Holds tables.Info + reader.ByteReader directly (like std.font.vector)
+// Holds tables.Info + reader.ByteReader directly (like std.text.vector)
 // rather than a Font frame — avoids cross-module frame-type resolution.
 
-import std.font as fnt;
-import std.font.tables as tables;
-import std.font.reader as reader;
-import std.font.glyph as glyph;
-import std.font.rasterizer as rast;
+import std.text.font as fnt;
+import std.text.tables as tables;
+import std.text.reader as reader;
+import std.text.glyph as glyph;
+import std.text.rasterizer as rast;
 import std.math as math;
 import std.ffi as ffi;
 import std.os.environment as osenv;

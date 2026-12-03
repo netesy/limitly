@@ -1,13 +1,15 @@
-// std/font/index.lm
+// std/text/font.lm
 // TrueType & OpenType Font Loading, Typography Metrics, and Antialiased Text Rasterization.
+// Canonical home of the font pipeline (consolidated here from the former
+// std.font package).
 
-import std.font.reader as r;
-import std.font.tables as t;
-import std.font.glyph as g;
-import std.font.rasterizer as rast;
+import std.text.reader as r;
+import std.text.tables as t;
+import std.text.glyph as g;
+import std.text.rasterizer as rast;
 import std.io.file as _iof;
 
-pub import std.font.rasterizer show GlyphBitmap;
+pub import std.text.rasterizer show GlyphBitmap;
 
 frame Metrics {
     pub var ascent: float;

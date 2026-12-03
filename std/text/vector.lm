@@ -1,7 +1,7 @@
 // std/font/vector.lm
 // Resolution-independent vector glyph tessellation.
 //
-// TrueType outlines (std.font.glyph) are flattened to polygons in font
+// TrueType outlines (std.text.glyph) are flattened to polygons in font
 // units once per glyph, triangulated with ear clipping (holes bridged into
 // their containing outer contour), and cached as a flat triangle soup.
 // Emitters scale vertices by px / units_per_em — any size, no atlas, no
@@ -12,9 +12,9 @@
 // font space, which becomes CCW in screen space after the Y flip — the
 // winding both D3D11 (CULL_FRONT) and sokol keep.
 
-import std.font.glyph as glyph;
-import std.font.tables as tables;
-import std.font.reader as reader;
+import std.text.glyph as glyph;
+import std.text.tables as tables;
+import std.text.reader as reader;
 
 frame Poly {
     pub var xs: [float];

@@ -14,7 +14,7 @@ class NativeCollectionsTests(unittest.TestCase):
         literal = str(font).replace('\\', '\\\\').replace('"', '\\"')
         source = '''import std.collections as collections;
 import std.collections.vector as vector_module;
-import std.font as font;
+import std.text.font as font;
 var vector = collections.Vector();
 vector.push(1);
 vector.push(2);
@@ -90,7 +90,7 @@ print("COLLECTIONS_AND_FONT_OK");
                              'queue.Queue.dequeue', 'stack.Stack.pop', 'hashmap.HashMap.put',
                              'priority_queue.PriorityQueue.push'):
                     self.assertIn('PRECOMPILED_CALL: std.collections.' + name, trace)
-                self.assertIn('PRECOMPILED_CALL: std.font.Font.text_width', trace)
+                self.assertIn('PRECOMPILED_CALL: std.text.font.Font.text_width', trace)
                 # Importing a leaf directly must also discover the umbrella library.
                 path.write_text('import std.collections.vector as v; var value = v.Vector(); '
                                 'value.push(42); assert(value.get(0) == 42); print("LEAF_OK");')

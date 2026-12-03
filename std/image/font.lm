@@ -1,6 +1,6 @@
 // std/image/font.lm
 // TrueType font loading, metrics, and CPU coverage rasterization —
-// native std.font pipeline (table parsing + glyph outlines + scanline
+// native std.text.font pipeline (table parsing + glyph outlines + scanline
 // rasterizer). No external font library.
 //
 // API-compatible with the previous C-backed implementation:
@@ -10,13 +10,13 @@
 // Differences vs the stb path (intentional improvements):
 //   - Text is decoded as UTF-8, so Vietnamese/CJK/etc. measure and
 //     render correctly (stb iterated raw bytes).
-//   - Kerning uses the font's kern table via std.font, matching
+//   - Kerning uses the font's kern table via std.text.font, matching
 //     sdf_atlas semantics.
 
-import std.font.tables as tables;
-import std.font.reader as reader;
-import std.font.glyph as glyph;
-import std.font.rasterizer as rast;
+import std.text.tables as tables;
+import std.text.reader as reader;
+import std.text.glyph as glyph;
+import std.text.rasterizer as rast;
 import std.image.index as image;
 import std.io.file as _iof;
 import std.ffi as ffi;
@@ -41,7 +41,7 @@ var _uu_mem: int = 0;
 
 fn _utf8_next(text: str, i: int): int {
     // Returns the codepoint at byte offset i; stores the next byte
-    // offset in _uu_mem[1]. Same decode as std.font.sdf_atlas.
+    // offset in _uu_mem[1]. Same decode as std.text.sdf_atlas.
     unsafe {
         if (_uu_mem == 0) { _uu_mem = ffi.alloc(16); }
         var cp = 0;
@@ -282,9 +282,9 @@ pub fn detect_system_font(preferred_name: str = ""): str {
 }
 
 pub fn load_font(filepath: str): Font? {
-    // Same pipeline as std.font.load_font, but resolved through this
+    // Same pipeline as std.text.font.load_font, but resolved through this
     // module's own tables/reader aliases — naming fnt.Font here would
-    // leak std.font's private `t`/`r` import aliases into this scope.
+    // leak std.text.font's private `t`/`r` import aliases into this scope.
     var file = _iof.open(filepath, "rb")? else { return err(); };
     var bytes = file.read_bytes()? else { return err(); };
     file.close()? else { return err(); };

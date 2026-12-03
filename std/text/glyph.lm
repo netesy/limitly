@@ -1,8 +1,8 @@
 // std/font/glyph.lm
 // TrueType glyf contour extraction and quadratic Bézier curve flattening into line segments.
 
-import std.font.reader as r;
-import std.font.tables as t;
+import std.text.reader as r;
+import std.text.tables as t;
 
 frame Point {
     pub var x: float;

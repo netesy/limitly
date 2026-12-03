@@ -11,7 +11,7 @@ import test_benchmark
 class NativeFontPixelTests(unittest.TestCase):
     def test_printable_glyph_buffers_match_source(self):
         font = str(resolve_font()).replace('\\', '\\\\').replace('"', '\\"')
-        source = '''import std.font as font;
+        source = '''import std.text.font as font;
 match (font.load_font(FONT_PATH)) {
     val loaded => {
         var sizes = [16.0, 32.0];
@@ -38,13 +38,13 @@ match (font.load_font(FONT_PATH)) {
             with preserve_artifacts(artifacts):
                 _, expected, _ = measure_run([compiler, 'run', str(check)])
                 self.assertEqual(expected.count('PIXELS:'), 190)
-                measure_run([compiler, 'build', '-O2', '-shared', 'std/font/index.lm',
+                measure_run([compiler, 'build', '-O2', '-shared', 'std/text/font.lm',
                              '-o', str(ROOT / 'bin' / ('libfont' + extension))], timeout=600)
                 env = dict(os.environ, LYMAR_DISABLE_INTERPRETER_FALLBACK='1', LYMAR_TRACE_PRECOMPILED='1')
                 _, actual, trace = measure_run([compiler, 'run', str(check)], env)
                 self.assertEqual(actual, expected)
-                self.assertEqual(trace.count('PRECOMPILED_CALL: std.font.Font.render_glyph\n'), 190)
-                self.assertIn('PRECOMPILED_CALL: std.font.Font.text_width', trace)
+                self.assertEqual(trace.count('PRECOMPILED_CALL: std.text.font.Font.render_glyph\n'), 190)
+                self.assertIn('PRECOMPILED_CALL: std.text.font.Font.text_width', trace)
 
 
 if __name__ == '__main__':

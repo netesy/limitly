@@ -17,10 +17,10 @@
 // Scaling uses hhea ascent-descent pixel height (pixel-height
 // parity, verified in std/image/font.lm).
 
-import std.font.tables as tables;
-import std.font.reader as reader;
-import std.font.glyph as glyph;
-import std.font.rasterizer as rast;
+import std.text.tables as tables;
+import std.text.reader as reader;
+import std.text.glyph as glyph;
+import std.text.rasterizer as rast;
 import std.image.font as imgfont;
 import std.io.file as _iof;
 import std.ffi as ffi;

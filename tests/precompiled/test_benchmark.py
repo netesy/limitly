@@ -13,7 +13,7 @@ SHARED_EXT = ".dll" if os.name == "nt" else (".dylib" if sys.platform == "darwin
 
 class BenchmarkValidationTests(unittest.TestCase):
     def test_native_dispatch_logging_is_not_timed(self):
-        trace = 'PRECOMPILED_CALL: std.font.load_font\nPRECOMPILED_CALL: std.font.Font.text_width\n'
+        trace = 'PRECOMPILED_CALL: std.text.font.load_font\nPRECOMPILED_CALL: std.text.font.Font.text_width\n'
         with patch('run_benchmark.measure_run', side_effect=[
                 (999, 'WORKLOAD_DONE: 42', trace), (5, 'WORKLOAD_DONE: 42', '')]) as run:
             measured, result = run_average(['compiler'], runs=1, native=True, iterations=1,
@@ -219,7 +219,7 @@ print("OBJECTS_OK");
             font = resolve_font()
         except RuntimeError as error:
             self.skipTest(str(error))
-        source = '''import std.font as font;
+        source = '''import std.text.font as font;
 match (font.load_font(FONT_PATH)) {
     val f => {
         assert(f.is_valid);
@@ -272,15 +272,15 @@ print("FONT_NATIVE_OK");
             with preserve_artifacts(artifacts):
                 _, interpreted, _ = measure_run([self.compiler(), "run", str(path)])
                 library = ROOT / "bin" / ("libfont" + SHARED_EXT)
-                measure_run([self.compiler(), "build", "-shared", "std/font/index.lm", "-o", str(library)], timeout=600)
+                measure_run([self.compiler(), "build", "-shared", "std/text/font.lm", "-o", str(library)], timeout=600)
                 env = dict(os.environ, LYMAR_DISABLE_INTERPRETER_FALLBACK="1", LYMAR_TRACE_PRECOMPILED="1", LYMAR_DISABLE_CACHE="1")
                 _, native, trace = measure_run([self.compiler(), "run", str(path)], env)
                 self.assertEqual(native, interpreted)
                 self.assertIn("FONT_NATIVE_OK", native)
                 for method in ("get_metrics", "get_typo_metrics", "get_glyph_metrics", "render_glyph", "render_glyph_subpixel", "render_glyph_sdf", "text_width"):
-                    self.assertIn("PRECOMPILED_CALL: std.font.Font." + method, trace)
+                    self.assertIn("PRECOMPILED_CALL: std.text.font.Font." + method, trace)
                 for function in ("load_font_from_bytes", "get_num_fonts", "get_num_fonts_from_bytes"):
-                    self.assertIn("PRECOMPILED_CALL: std.font." + function, trace)
+                    self.assertIn("PRECOMPILED_CALL: std.text.font." + function, trace)
 
     @staticmethod
     def compiler():

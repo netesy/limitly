@@ -1,7 +1,7 @@
 // tests/test_pure_font_simple.lm
 // Simple test for pure Lymar std.font module using system font.
 
-import std.font as font;
+import std.text as font;
 
 fn main(): int {
     print(" === Testing Pure Lymar std.font Module === ");

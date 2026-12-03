@@ -1,4 +1,4 @@
-import std.font as font;
+import std.text as font;
 
 import std.io as font_file;
 
