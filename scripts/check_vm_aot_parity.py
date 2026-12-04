@@ -49,6 +49,7 @@ DEFAULT_TARGETS = [
     ("vm", "tests/vm_list_literal_arg_borrow_test.lm"),
     ("concurrency", "tests/aot_concurrency_param_r0_parity_test.lm"),
     ("concurrency", "tests/aot_concurrent_channel_stress_parity_test.lm"),
+    ("concurrency", "tests/concurrency/channel_blocking.lm"),
     ("ffi", "tests/aot_loop_foreign_call_global_parity_test.lm"),
 ]
 

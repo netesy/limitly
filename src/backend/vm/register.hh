@@ -412,6 +412,10 @@ private:
     std::vector<std::unique_ptr<TaskContext>> task_contexts;
     std::vector<std::unique_ptr<LM::Backend::Channel>> channels;
     std::unique_ptr<Scheduler> scheduler;
+    // True while SchedulerRun executes tasks sequentially on this VM. Blocking
+    // channel receives cannot be satisfied by later tasks on the same thread,
+    // so recv degrades to a poll in that mode.
+    bool sequential_scheduler_ = false;
     uint64_t current_time;
     struct ConcurrencyExecutionConfig {
         uint32_t cores = 1;

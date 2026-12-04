@@ -3623,6 +3623,40 @@ uint64_t lymar_aot_channel_pop(uint64_t pointer) {
         return 0;
     }
 }
+// Blocking receive: waits on work_available until the channel has data or is
+// closed and drained. Mirrors the VM's Channel::recv semantics; ChannelPoll
+// keeps using the non-blocking lymar_aot_channel_pop.
+uint64_t lymar_aot_channel_recv(uint64_t pointer) {
+    try {
+        for (;;) {
+            {
+                RuntimeGuard guard; checked_queue(pointer);
+                auto length = read_word(pointer,16), data = read_word(pointer,8);
+                if (length) {
+                    auto value = read_word(data);
+                    for (Word index = 1; index < length; ++index) {
+                        auto old_address = data + index * 8, address = old_address - 8;
+                        auto element = read_word(old_address);
+                        *reinterpret_cast<Word*>(address) = element;
+                        lymar_aot_edge(address,element);
+                    }
+                    lymar_aot_edge(data+(length-1)*8,0);
+                    *reinterpret_cast<Word*>(pointer+16) = length-1;
+                    return value;
+                }
+                if (shared_heap().closed_channels.count(pointer)) return 2; // VAL_NIL
+            }
+            std::unique_lock<std::recursive_mutex> lock(shared_heap().mutex);
+            shared_heap().work_available.wait(lock, [&] {
+                return read_word(pointer,16) != 0 || shared_heap().closed_channels.count(pointer);
+            });
+        }
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
+        return 0;
+    }
+}
 uint64_t lymar_aot_channel_has_data(uint64_t pointer) {
     try { RuntimeGuard guard; checked_queue(pointer); return read_word(pointer,16)!=0 ? VAL_TRUE : VAL_FALSE; }
     catch (const std::exception& failure) {

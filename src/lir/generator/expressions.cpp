@@ -2453,6 +2453,14 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                 call_inst.call_args = arg_regs;
                 call_inst.result_type = (expr.inferred_type ? language_type_to_abi_type(expr.inferred_type) : Type::I64);
                 emit_instruction(call_inst);
+                // recv/poll return tagged LmValue words whose representation
+                // is governed by the register's language type, not
+                // result_type. Without this the AOT backend untags them as
+                // raw pointers (Any -> Ptr) and corrupts every payload.
+                if (op == LIR_Op::ChannelRecv || op == LIR_Op::ChannelPoll) {
+                    set_register_language_type(result, expr.inferred_type ? expr.inferred_type
+                        : std::make_shared<::Type>(::TypeTag::Any));
+                }
                 return result;
             }
         }

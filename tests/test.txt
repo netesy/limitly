@@ -66,6 +66,7 @@ tests/oop/prot_visibility_test.lm
 # Concurrency
 tests/concurrency/parallel_blocks.lm
 tests/concurrency/concurrent_blocks.lm
+tests/concurrency/channel_blocking.lm
 # FFI ABI and callback ownership
 tests/ffi/test_trampoline.lm
 tests/ffi/test_hardening.lm

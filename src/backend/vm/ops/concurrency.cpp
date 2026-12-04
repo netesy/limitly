@@ -125,7 +125,14 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
         case LIR::LIR_Op::ChannelPop: {
             if (IS_PTR(registers[pc->a])) {
                 auto* channel = (LM::Backend::Channel*)UNBOX_PTR(registers[pc->a]);
-                registers[pc->dst] = channel->recv(get_current_fiber());
+                if (sequential_scheduler_) {
+                    // A sequential scheduler cannot satisfy a blocking wait:
+                    // degrade to a poll so recv never deadlocks the thread.
+                    RegisterValue out = VAL_NIL;
+                    registers[pc->dst] = channel->poll(out) ? out : VAL_NIL;
+                } else {
+                    registers[pc->dst] = channel->recv(get_current_fiber());
+                }
             } else {
                 registers[pc->dst] = VAL_NIL;
             }
@@ -371,8 +378,15 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                             if (func_name.rfind("worker_", 0) == 0) {
                                 if (data_it != context->fields.end() && IS_PTR(data_it->second)) {
                                     auto* channel = (LM::Backend::Channel*)UNBOX_PTR(data_it->second);
-                                    RegisterValue item = VAL_NIL;
-                                    while (!context->cancelled.load() && !stop_tasks.load() && channel->poll(item)) run_once(item);
+                                    // Block until the source closes: a poll loop
+                                    // exits on the first transient empty read and
+                                    // silently drops messages still in flight.
+                                    for (;;) {
+                                        if (context->cancelled.load() || stop_tasks.load()) break;
+                                        RegisterValue item = channel->recv(nullptr);
+                                        if (IS_NIL(item)) break;
+                                        run_once(item);
+                                    }
                                 } else if (data_it != context->fields.end() && IS_INT(data_it->second)) {
                                     RegisterValue item = VAL_NIL;
                                     do {
@@ -399,6 +413,7 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             } else {
                 std::exception_ptr task_failure;
                 bool stop_tasks = false;
+                sequential_scheduler_ = true;
                 for (auto& context_ptr : task_contexts) {
                 if (stop_tasks) break;
                 if (scheduler_config.timeout_ms != 0) {
@@ -469,6 +484,7 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 }
                 context->state = TaskState::COMPLETED;
             }
+                sequential_scheduler_ = false;
                 if (task_failure) {
                     current_function_ = saved_func;
                     std::rethrow_exception(task_failure);

@@ -7320,7 +7320,15 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::ChannelRecv:
-            case LIR::LIR_Op::ChannelPop:
+            case LIR::LIR_Op::ChannelPop: {
+                auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
+                // recv/pop block until data or close, matching the VM's
+                // Channel::recv; ChannelPoll stays non-blocking below.
+                ir::Value* popped = builder_->createExternCall("lymar_aot_channel_recv",{channel},context_->getIntegerType(64));
+                popped = untag_word(popped, inst.dst, inst.result_type);
+                store_reg(inst.dst, popped, inst.result_type, true);
+                break;
+            }
             case LIR::LIR_Op::ChannelPoll: {
                 auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
                 ir::Value* popped = builder_->createExternCall("lymar_aot_channel_pop",{channel},context_->getIntegerType(64));

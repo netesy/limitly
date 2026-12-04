@@ -1,0 +1,41 @@
+// Channel blocking semantics: sends beyond the old 1024-slot bound must not
+// crash (channels are unbounded, matching the AOT runtime), worker drains
+// must receive every message before the source closes, and recv on a
+// closed+drained channel must yield nil — on both VM and AOT backends.
+
+fn main() {
+    var jobs = channel();
+    var results = channel();
+
+    // 2000 messages exceeds the historical 1024 capacity; pre-seeding also
+    // exercises send-before-any-receiver.
+    iter (i in 0..2000) {
+        jobs.send(i);
+    }
+    jobs.close();
+
+    concurrent(ch = results, cores = 4) {
+        worker(item from jobs) {
+            results.send((item as int) * 2);
+        }
+    }
+
+    var total: int = 0;
+    var count: int = 0;
+    iter (m in results) {
+        total = total + (m as int);
+        count = count + 1;
+    }
+    results.close();
+
+    var after = results.recv();
+    var expected: int = 0;
+    iter (i in 0..2000) {
+        expected = expected + i * 2;
+    }
+
+    assert(count == 2000, "expected 2000 results, got {count}");
+    assert(total == expected, "checksum mismatch: {total} != {expected}");
+    assert(after == nil, "recv on closed+drained channel must return nil");
+    print("channel_blocking OK");
+}
