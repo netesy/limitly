@@ -170,9 +170,13 @@ struct ConcurrentRegions : LM::Memory::RegionInstances<Region> {
     }
 };
 struct ReferenceOwner { std::thread::id thread; Word region; };
+void heap_shutdown();
 struct SchedulerConfiguration { Word cores, timeout, config; };
 struct SharedHeap {
     SharedHeap() {
+        // Main-thread teardown hook: runs while TLS storage is still valid,
+        // before any thread_local destructor can tear down heap()'s backing.
+        std::atexit([] { heap_shutdown(); });
         std::set_terminate([]() {
             try {
                 auto eptr = std::current_exception();
@@ -226,6 +230,8 @@ struct SharedHeap {
 SharedHeap& shared_heap() { static SharedHeap* state = new SharedHeap();
     return *state; }
 thread_local unsigned runtime_lock_depth = 0;
+struct Heap;
+Heap& heap();
 struct RuntimeGuard {
     RuntimeGuard() { shared_heap().mutex.lock(); ++runtime_lock_depth; }
     ~RuntimeGuard() { --runtime_lock_depth; shared_heap().mutex.unlock(); }
@@ -362,7 +368,13 @@ struct Heap {
         lifetimes.end_region(region);
         while (!regions.at(region).members.empty()) release(*regions.at(region).members.begin());
     }
-    ~Heap() {
+    // Explicit teardown, invoked while this thread's TLS storage is still
+    // valid: at the end of every scheduler worker and via std::atexit on the
+    // main thread. It must NOT run from ~Heap: by the time a thread_local
+    // destructor fires, the emutls slot backing heap() can already be torn
+    // down, so any heap() call inside finalizer callbacks would reconstruct
+    // a second phantom Heap and split runtime state across two objects.
+    void shutdown() {
         RuntimeGuard lock;
         try {
             while (active != base) {
@@ -379,15 +391,27 @@ struct Heap {
                 shared_heap().shutdown();
             }
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "[~Heap EXCEPTION]: %s\n", e.what());
+            std::fprintf(stderr, "[Heap shutdown EXCEPTION]: %s active=%llu base=%llu worker=%d tid=%lu\n", e.what(),
+                (unsigned long long)active, (unsigned long long)base, (int)worker,
+#ifdef _WIN32
+                (unsigned long)GetCurrentThreadId());
+#else
+                0UL);
+#endif
             std::fflush(stderr);
         } catch (...) {
-            std::fprintf(stderr, "[~Heap UNKNOWN EXCEPTION]\n");
+            std::fprintf(stderr, "[Heap shutdown UNKNOWN EXCEPTION]\n");
             std::fflush(stderr);
         }
     }
 };
-Heap& heap() { static thread_local Heap value; return value; }
+// Deliberately leaked per-thread heap state. A destroyed-then-reconstructed
+// thread_local Heap during TLS teardown produces a second Heap object whose
+// destructor then double-unwinds the shared region table; leaking keeps
+// heap() stable for the whole thread lifetime and moves teardown to the
+// explicit shutdown() calls above.
+Heap& heap() { static thread_local Heap* value = new Heap(); return *value; }
+void heap_shutdown() { heap().shutdown(); }
 Files& files() { return heap().files; }
 Word read_word(Word address, size_t offset = 0) {
     Word value;
@@ -3716,6 +3740,7 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
             }
         }
         h.cancellation=nullptr;
+        h.shutdown();
     };
     // Join every started worker even if thread creation fails. No detached work
     // may outlive captured regions, borrowed references or the scheduler.

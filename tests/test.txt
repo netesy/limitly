@@ -265,3 +265,7 @@ tests/aot_loop_foreign_call_global_parity_test.lm
 # (already enforced under AOT by scripts/check_vm_aot_parity.py)
 tests/ui_containers.lm
 tests/game/test_showcase_headless.lm
+# AOT stress: concurrent channel send/recv with structured payloads across
+# buffered/unbuffered channels; AOT binary must survive repeated runs
+# (channel expiry / heap-exception regression gate)
+tests/aot_concurrent_channel_stress_parity_test.lm

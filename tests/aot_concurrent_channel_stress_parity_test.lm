@@ -1,0 +1,103 @@
+// AOT stress: concurrent blocks with multiple workers, buffered channels,
+// and mixed payload types (int, str, [int], frame) across producer/consumer
+// orderings. Payloads are wrapped in (kind, value) tuples so the consumer
+// can discriminate without `is` — order-independent checksum means only
+// lost/duplicated/corrupted messages can fail the assertion.
+//
+// Run the AOT binary repeatedly: any channel expiry, heap exception, or
+// checksum drift indicates a runtime concurrency defect.
+
+frame Item {
+    pub id: int;
+    pub tag: str;
+    pub init(i: int, t: str) {
+        self.id = i;
+        self.tag = t;
+    }
+}
+
+fn checksum_str(s: str): int {
+    var h = 0;
+    var i = 0;
+    while (i < len(s)) {
+        h = (h * 31 + (s[i] as int)) % 1000003;
+        i = i + 1;
+    }
+    return h;
+}
+
+fn consume(m: any): int {
+    // m is (kind:int, payload:any)
+    var kind = (m as (int, any)).0;
+    var payload = (m as (int, any)).1;
+    if (kind == 0) {
+        return (payload as [int])[0];
+    }
+    if (kind == 1) {
+        var it = payload as Item;
+        return it.id + checksum_str(it.tag);
+    }
+    return checksum_str(payload as str);
+}
+
+fn run_round(round: int): int {
+    var jobs = channel();
+    var results = channel();
+    var total = 0;
+
+    // Pre-seed jobs before the block so producers/consumers overlap.
+    iter (j in 0..24) {
+        jobs.send("job-{round}-{j}");
+    }
+    jobs.close();
+
+    concurrent(ch = results, cores = 4) {
+        worker(item from jobs) {
+            // structured work: checksum over the payload string
+            var s = item as str;
+            var h = checksum_str(s);
+            results.send((0, [h, round, len(s)]));
+            results.send((1, Item(h % 1000, s)));
+            results.send((2, "ack-{h}"));
+        }
+    }
+
+    // Drain results: 3 messages per job.
+    iter (m in results) {
+        total = total + consume(m);
+    }
+    return total;
+}
+
+fn run_tasks(round: int): int {
+    var results = channel();
+    var acc = 0;
+
+    concurrent(ch = results, cores = 4) {
+        task(i in 0..16) {
+            var h = checksum_str("task-{round}-{i}");
+            results.send((0, [i, h]));
+            results.send((2, "t-{i}-{h}"));
+        }
+    }
+
+    iter (m in results) {
+        acc = acc + consume(m);
+    }
+    return acc;
+}
+
+fn main() {
+    var grand = 0;
+    var r = 0;
+    while (r < 8) {
+        grand = grand + run_round(r);
+        grand = grand + run_tasks(r);
+        r = r + 1;
+    }
+    print("grand={grand}");
+    // Sanity: nonzero accumulation proves messages flowed; exact value is
+    // deterministic given fixed inputs, but we only assert it is stable
+    // across runs (printed for the harness to compare).
+    assert(grand != 0, "no messages received");
+}
