@@ -1,4 +1,4 @@
-import p5e;
+import tests.compiler_bugs.p5e;
 pub staged fn via_other(x: int): int { return p5e.base(x) * 2; }
 pub staged fn local_loop(n: int): int {
     var s = 0;

@@ -67,16 +67,23 @@ var _sdf_on: int = 0;
 var _glyphs_buf: int = 0;
 var _metrics_buf: int = 0;
 var _sizes_buf: int = 0;
+// Checked nbuf.BufferView wrappers — every read/write below goes through
+// these so LYMAR_DEBUG_BUFFER=1 validates offsets and widths.
+var _glyphs_view: nbuf.BufferView = nbuf.view(0, 0);
+var _metrics_view: nbuf.BufferView = nbuf.view(0, 0);
+var _sizes_view: nbuf.BufferView = nbuf.view(0, 0);
 
 
 // persistent vertex scratch: raw ptr (p2i'd) + vert count
 // 48 bytes per vertex (12 floats)
 var _vdata: int = 0;
 var _vdata_cap: int = 0;
+var _vdata_view: nbuf.BufferView = nbuf.view(0, 0);
 var _vcount: int = 0;
 
 // scissor stack: persistent i64 buffer [x0, y0, x1, y1, ...] (up to 64 nested clips)
 var _clip_buf: int = 0;
+var _clip_view: nbuf.BufferView = nbuf.view(0, 0);
 var _clip_cap: int = 256;
 var _clip_n: int = 0;
 var _cr_x0: int = 0;
@@ -220,13 +227,16 @@ fn ensure_font_atlas(): int {
         if (_atlas_rgba == 0 or _glyphs_buf == 0 or _metrics_buf == 0 or _sizes_buf == 0) {
             return 0;
         }
+        _glyphs_view = nbuf.view(_glyphs_buf, 39 * 96 * 36);
+        _metrics_view = nbuf.view(_metrics_buf, 39 * 3 * 4);
+        _sizes_view = nbuf.view(_sizes_buf, 39 * 4);
 
         // One baked tier per integer pixel size 10..48 — near-free
         // font sizing: any requested px snaps to the nearest 1px tier.
         var ti = 0;
         var tpx = 10;
         while (tpx <= 48) {
-            nbuf.write_f32(_sizes_buf, ti, tpx as float);
+            _sizes_view.write_f32(ti, tpx as float);
             ti = ti + 1;
             tpx = tpx + 1;
         }
@@ -256,7 +266,7 @@ fn ensure_white_tex(): int {
     if (_white_tex == 0) {
         var buf = alloc_persist(8 * 8 * 4);
         if (buf == 0) { return 0; }
-        nbuf.fill(buf, 255, 8 * 8 * 4);
+        nbuf.view(buf, 8 * 8 * 4).fill(0, 255, 8 * 8 * 4);
         _white_tex = drv_create_tex_rgba(8, 8, buf);
         if (_atlas_smp == 0) { _atlas_smp = drv_create_sampler(21, 3, 3); }
     }
@@ -295,9 +305,10 @@ var _PS_HLSL: str = brace_src("Texture2D tex : register(t0); SamplerState smp : 
 fn spv_upload(words: [int]): int {
     var n = len(words);
     var p = alloc_persist(n * 4);
+    var pv = nbuf.view(p, n * 4);
     var i = 0;
     while (i < n) {
-        nbuf.write_u32(p, i, words[i]);
+        pv.write_u32(i, words[i]);
         i = i + 1;
     }
     return p;
@@ -381,6 +392,7 @@ fn pipeline_init(): int {
         // vertex scratch: 8192 verts * 48B = 393216 bytes persistent
         _vdata_cap = 393216;
         _vdata = alloc_persist(_vdata_cap);
+        if (_vdata != 0) { _vdata_view = nbuf.view(_vdata, _vdata_cap); }
         _pipe_ready = 1;
         return 1;
 }
@@ -407,10 +419,10 @@ fn vtx(x: float, y: float, u: float, v: float,
     }
     // 48B vertex = vec2 pos + vec2 uv + vec4 color + vec4 params (12 f32).
     var base = _vcount * 12;
-    nbuf.write_vec2(_vdata, base, nx, ny);
-    nbuf.write_vec2(_vdata, base + 2, u, v);
-    nbuf.write_vec4(_vdata, base + 4, r, g, b, a);
-    nbuf.write_vec4(_vdata, base + 8, p0, p1, p2, p3);
+    _vdata_view.write_vec2(base, nx, ny);
+    _vdata_view.write_vec2(base + 2, u, v);
+    _vdata_view.write_vec4(base + 4, r, g, b, a);
+    _vdata_view.write_vec4(base + 8, p0, p1, p2, p3);
     _vcount = _vcount + 1;
 }
 
@@ -441,10 +453,10 @@ fn clip_rect_out(): nil {
         return;
     }
     val base = _clip_n - 4;
-    _cr_x0 = nbuf.read_i64(_clip_buf, base);
-    _cr_y0 = nbuf.read_i64(_clip_buf, base + 1);
-    _cr_x1 = nbuf.read_i64(_clip_buf, base + 2);
-    _cr_y1 = nbuf.read_i64(_clip_buf, base + 3);
+    _cr_x0 = _clip_view.read_i64(base);
+    _cr_y0 = _clip_view.read_i64(base + 1);
+    _cr_x1 = _clip_view.read_i64(base + 2);
+    _cr_y1 = _clip_view.read_i64(base + 3);
 }
 
 fn clip_emit(): nil {
@@ -742,9 +754,10 @@ pub fn push_clip(x: float, y: float, w: float, h: float,
     if (y1 < y0) { y1 = y0; }
     if (_clip_buf == 0) {
         _clip_buf = alloc_persist(_clip_cap * 8);
+        if (_clip_buf != 0) { _clip_view = nbuf.view(_clip_buf, _clip_cap * 8); }
     }
     if (_clip_buf != 0 and _clip_n + 4 <= _clip_cap) {
-        nbuf.write_i64x4(_clip_buf, _clip_n, x0, y0, x1, y1);
+        _clip_view.write_i64x4(_clip_n, x0, y0, x1, y1);
         _clip_n = _clip_n + 4;
     }
     clip_emit();
@@ -789,7 +802,7 @@ fn draw_text_at(text_str: str, x: float, y: float,
 
     // Glyph records: 9 f32 each (36B), 96 per tier; tier stride 3456B = 864 f32.
     // Metrics: 3 f32 per tier (12B); line height at element offset 2 (+8B).
-    var lh = nbuf.read_f32(_metrics_buf, size_idx * 3 + 2);
+    var lh = _metrics_view.read_f32(size_idx * 3 + 2);
 
     var max_v = _vdata_cap / 48;
     if (_vcount + len(text_str) * 6 > max_v) {
@@ -808,15 +821,15 @@ fn draw_text_at(text_str: str, x: float, y: float,
         } elif (ch >= 32 and ch < 128) {
             var idx = ch - 32;
             var rec = size_idx * 864 + idx * 9;
-            var ox0 = nbuf.read_f32(_glyphs_buf, rec);
-            var oy0 = nbuf.read_f32(_glyphs_buf, rec + 1);
-            var ox1 = nbuf.read_f32(_glyphs_buf, rec + 2);
-            var oy1 = nbuf.read_f32(_glyphs_buf, rec + 3);
-            var gu0 = nbuf.read_f32(_glyphs_buf, rec + 4);
-            var gv0 = nbuf.read_f32(_glyphs_buf, rec + 5);
-            var gu1 = nbuf.read_f32(_glyphs_buf, rec + 6);
-            var gv1 = nbuf.read_f32(_glyphs_buf, rec + 7);
-            var xadv = nbuf.read_f32(_glyphs_buf, rec + 8);
+            var ox0 = _glyphs_view.read_f32(rec);
+            var oy0 = _glyphs_view.read_f32(rec + 1);
+            var ox1 = _glyphs_view.read_f32(rec + 2);
+            var oy1 = _glyphs_view.read_f32(rec + 3);
+            var gu0 = _glyphs_view.read_f32(rec + 4);
+            var gv0 = _glyphs_view.read_f32(rec + 5);
+            var gu1 = _glyphs_view.read_f32(rec + 6);
+            var gv1 = _glyphs_view.read_f32(rec + 7);
+            var xadv = _glyphs_view.read_f32(rec + 8);
 
                 // Snap glyph placement to whole physical pixels to eliminate bilinear blur
                 var sx = (cur_x + 0.5) as int as float;
@@ -882,7 +895,9 @@ fn draw_text_sdf_px(text_str: str, x: float, y: float,
     var need = len(text_str) * 6;
     if (_vcount + need > vcap) { flush_verts(); }
     if (_vcount + need <= vcap) {
-        var dst = nbuf.addr(_vdata, _vcount * 48);
+        var dst = _vdata_view.addr(_vcount * 48);
+        // vend is an exclusive end bound, not an accessed offset — the
+        // view guard requires off < byte_len, so keep the raw helper here.
         var vend = nbuf.addr(_vdata, _vdata_cap);
         var nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
                                           _w as float, _h as float, _is_vk,
@@ -953,7 +968,7 @@ fn line_height_at(size_idx: int): float {
     if (ensure_font_atlas() == 0) {
         return atlas_px(size_idx) * 1.25;
     }
-    return nbuf.read_f32(_metrics_buf, size_idx * 3 + 2);
+    return _metrics_view.read_f32(size_idx * 3 + 2);
 }
 
 pub fn get_line_height(scale: int = 1): float {

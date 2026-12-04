@@ -1,4 +1,4 @@
-import p7b;
+import tests.compiler_bugs.p7b;
 fn main() {
     print(p7b.config_name);
     p7b.config_name = "changed";

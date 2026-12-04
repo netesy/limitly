@@ -270,3 +270,320 @@ tests/game/test_showcase_headless.lm
 # buffered/unbuffered channels; AOT binary must survive repeated runs
 # (channel expiry / heap-exception regression gate)
 tests/aot_concurrent_channel_stress_parity_test.lm
+
+# ============================================================
+# Promoted orphan tests (Phase 3 triage: verified passing standalone)
+# ============================================================
+# --- promoted orphans: all_collections_test.lm ---
+tests/all_collections_test.lm
+# --- promoted orphans: bitwise_test_simple.lm ---
+tests/bitwise_test_simple.lm
+# --- promoted orphans: bool_float_decimal_test.lm ---
+tests/bool_float_decimal_test.lm
+# --- promoted orphans: box_test.lm ---
+tests/box_test.lm
+# --- promoted orphans: client_pooling_test.lm ---
+tests/client_pooling_test.lm
+# --- promoted orphans: d3_gui_mix.lm ---
+tests/d3_gui_mix.lm
+# --- promoted orphans: d3_sculpt_test.lm ---
+tests/d3_sculpt_test.lm
+# --- promoted orphans: d3_test.lm ---
+tests/d3_test.lm
+# --- promoted orphans: d3_texture_checker.lm ---
+tests/d3_texture_checker.lm
+# --- promoted orphans: d3_texture_test.lm ---
+tests/d3_texture_test.lm
+# --- promoted orphans: decimal_all_test.lm ---
+tests/decimal_all_test.lm
+# --- promoted orphans: decimal_func_test.lm ---
+tests/decimal_func_test.lm
+# --- promoted orphans: decimal_test.lm ---
+tests/decimal_test.lm
+# --- promoted orphans: decimal_tests.lm ---
+tests/decimal_tests.lm
+# --- promoted orphans: diagnostic_tests.lm ---
+tests/diagnostic_tests.lm
+# --- promoted orphans: dict_int_test.lm ---
+tests/dict_int_test.lm
+# --- promoted orphans: dict_test.lm ---
+tests/dict_test.lm
+# --- promoted orphans: doc_sample_rich.lm ---
+tests/doc_sample_rich.lm
+# --- promoted orphans: draw_list_test.lm ---
+tests/draw_list_test.lm
+# --- promoted orphans: ffi_std_ffi_intrinsics.lm ---
+tests/ffi_std_ffi_intrinsics.lm
+# --- promoted orphans: fn_test.lm ---
+tests/fn_test.lm
+# --- promoted orphans: frame_method_test.lm ---
+tests/frame_method_test.lm
+# --- promoted orphans: frame_test_a_initialization.lm ---
+tests/frame_test_a_initialization.lm
+# --- promoted orphans: frame_test_b_constructor.lm ---
+tests/frame_test_b_constructor.lm
+# --- promoted orphans: frame_test_c_mutation.lm ---
+tests/frame_test_c_mutation.lm
+# --- promoted orphans: frame_test_d_reference.lm ---
+tests/frame_test_d_reference.lm
+# --- promoted orphans: frame_test_single.lm ---
+tests/frame_test_single.lm
+# --- promoted orphans: fs_verification_test.lm ---
+tests/fs_verification_test.lm
+# --- promoted orphans: game_showcase.lm ---
+tests/game_showcase.lm
+# --- promoted orphans: gpu_text_window.lm ---
+tests/gpu_text_window.lm
+# --- promoted orphans: inline_frame_test.lm ---
+tests/inline_frame_test.lm
+# --- promoted orphans: json_modern_test.lm ---
+tests/json_modern_test.lm
+# --- promoted orphans: lint_robustness_test.lm ---
+tests/lint_robustness_test.lm
+# --- promoted orphans: list_test.lm ---
+tests/list_test.lm
+# --- promoted orphans: list_test2.lm ---
+tests/list_test2.lm
+# --- promoted orphans: math_matrix_3d_test.lm ---
+tests/math_matrix_3d_test.lm
+# --- promoted orphans: reproduce_match_bug.lm ---
+tests/reproduce_match_bug.lm
+# --- promoted orphans: std_math_test.lm ---
+tests/std_math_test.lm
+# --- promoted orphans: test_dll.lm ---
+tests/test_dll.lm
+# --- promoted orphans: test_f.lm ---
+tests/test_f.lm
+# --- promoted orphans: test_font_compile.lm ---
+tests/test_font_compile.lm
+# --- promoted orphans: test_pure_font_new.lm ---
+tests/test_pure_font_new.lm
+# --- promoted orphans: test_read_font.lm ---
+tests/test_read_font.lm
+# --- promoted orphans: test_string_contains.lm ---
+tests/test_string_contains.lm
+# --- promoted orphans: test_string_eq.lm ---
+tests/test_string_eq.lm
+# --- promoted orphans: test_string_index.lm ---
+tests/test_string_index.lm
+# --- promoted orphans: test_string_replace.lm ---
+tests/test_string_replace.lm
+# --- promoted orphans: test_string_replace_contains.lm ---
+tests/test_string_replace_contains.lm
+# --- promoted orphans: test_string_to_upper.lm ---
+tests/test_string_to_upper.lm
+# --- promoted orphans: test_string_trim.lm ---
+tests/test_string_trim.lm
+# --- promoted orphans: test_string_utf8_index.lm ---
+tests/test_string_utf8_index.lm
+# --- promoted orphans: test_string_utf8_unified.lm ---
+tests/test_string_utf8_unified.lm
+# --- promoted orphans: test_string_utils_all.lm ---
+tests/test_string_utils_all.lm
+# --- promoted orphans: tests/algorithm ---
+tests/algorithm/algorithm_test.lm
+# --- promoted orphans: tests/aot ---
+tests/aot/float_phi_nested_loop.lm
+tests/aot/nested_loop_list_index.lm
+tests/aot/tag_boundary_test.lm
+tests/aot/tag_channel_stress.lm
+tests/aot/test_control_flow.lm
+# --- promoted orphans: tests/basic ---
+tests/basic/hello.lm
+# --- promoted orphans: tests/compiler_bugs ---
+tests/compiler_bugs/p10b.lm
+tests/compiler_bugs/p10c.lm
+tests/compiler_bugs/p11_trait_default.lm
+tests/compiler_bugs/p11b.lm
+tests/compiler_bugs/p12_fallible.lm
+tests/compiler_bugs/p12c.lm
+tests/compiler_bugs/p12f.lm
+tests/compiler_bugs/p12g.lm
+tests/compiler_bugs/p1_semicolon.lm
+tests/compiler_bugs/p2b.lm
+tests/compiler_bugs/p4_sqrt.lm
+tests/compiler_bugs/p5a.lm
+tests/compiler_bugs/p5d.lm
+tests/compiler_bugs/p5g.lm
+tests/compiler_bugs/p6_trait.lm
+tests/compiler_bugs/p7a.lm
+# --- promoted orphans: tests/concurrency ---
+tests/concurrency/atomic_increment.lm
+tests/concurrency/concurrency_settings.lm
+tests/concurrency/concurrency_smoke.lm
+tests/concurrency/deterministic_task_order.lm
+tests/concurrency/parallel_linear_slices.lm
+tests/concurrency/task_iteration_test.lm
+tests/concurrency/task_worker_test.lm
+# --- promoted orphans: tests/core ---
+tests/core/math_test.lm
+tests/core/string_test.lm
+# --- promoted orphans: tests/error_handling ---
+tests/error_handling/unified_type_system.lm
+# --- promoted orphans: tests/expressions ---
+tests/expressions/promotion_test.lm
+tests/expressions/prompt_examples.lm
+# --- promoted orphans: tests/ffi ---
+tests/ffi/bench_cimport.lm
+tests/ffi/bench_ffi.lm
+tests/ffi/limit_export.lm
+tests/ffi/test_image_fluent.lm
+# --- promoted orphans: tests/game ---
+tests/game/test_scene_state_machine.lm
+# --- promoted orphans: tests/gfx_native ---
+tests/gfx_native/d3d11_pipeline.lm
+# --- promoted orphans: tests/gpu_native ---
+tests/gpu_native/cbtest.lm
+tests/gpu_native/hi.lm
+tests/gpu_native/test_ping.lm
+tests/gpu_native/vk_tri.lm
+tests/gpu_native/vkmin.lm
+tests/gpu_native/vktest3.lm
+tests/gpu_native/vktest_ssbo.lm
+# --- promoted orphans: tests/http ---
+tests/http/http_test.lm
+# --- promoted orphans: tests/integration ---
+tests/integration/benchmark.lm
+tests/integration/comprehensive.lm
+tests/integration/error_infrastructure_test.lm
+tests/integration/error_value_test.lm
+# --- promoted orphans: tests/iterator ---
+tests/iterator/iterator_test.lm
+# --- promoted orphans: tests/loops ---
+tests/loops/match_simple.lm
+# --- promoted orphans: tests/memory ---
+tests/memory/basic_memory_tests.lm
+tests/memory/false_positive_tests.lm
+tests/memory/genuine_error_tests.lm
+tests/memory/memory_safety_tests.lm
+tests/memory/raw_worker_ownership.lm
+tests/memory/region_reclamation_test.lm
+# --- promoted orphans: tests/modules ---
+tests/modules/error_tests_simple.lm
+tests/modules/facade_test.lm
+tests/modules/hide_filter_simple.lm
+tests/modules/import_syntax.lm
+tests/modules/memory_management_tests.lm
+tests/modules/mixin_lib.lm
+tests/modules/nested_import_test.lm
+tests/modules/performance_tests.lm
+tests/modules/reexport/reexport_test.lm
+tests/modules/reexport/shapes/index.lm
+tests/modules/reexport_const_parity_test.lm
+tests/modules/simple_function_test.lm
+tests/modules/type_export_test.lm
+# --- promoted orphans: tests/native ---
+tests/native/enum_test.lm
+tests/native/simd_stream_bench.lm
+tests/native/vkimp.lm
+# --- promoted orphans: tests/oop ---
+tests/oop/debug_composition.lm
+tests/oop/devirtualization_test.lm
+tests/oop/frame_initialization_a.lm
+tests/oop/frame_initialization_b.lm
+tests/oop/frame_initialization_c.lm
+tests/oop/frame_initialization_d.lm
+tests/oop/linkedlist_diagnostic.lm
+tests/oop/minimal_frame.lm
+tests/oop/small_comp.lm
+tests/oop/trait_object.lm
+# --- promoted orphans: tests/optimizer ---
+tests/optimizer/vm_collections_optimization_test.lm
+# --- promoted orphans: tests/precompiled ---
+tests/precompiled/benchmark_workload.lm
+tests/precompiled/benchmark_workload_pure.lm
+tests/precompiled/fixture_reachability.lm
+tests/precompiled/test_pure_font_import.lm
+# --- promoted orphans: tests/range ---
+tests/range/optimizer/constant_folding.lm
+tests/range/optimizer/dead_code_elimination.lm
+tests/range/optimizer/edge_cases.lm
+tests/range/optimizer/instruction_combining.lm
+tests/range/optimizer/optimization_correctness.lm
+tests/range/optimizer/return_value_preservation.lm
+tests/range/range_test.lm
+# --- promoted orphans: tests/regression ---
+tests/regression/callable_field_test.lm
+tests/regression/destructuring_robustness.lm
+tests/regression/dict_bugs_regression_test.lm
+tests/regression/global_name_collision_test.lm
+tests/regression/len_builtin_test.lm
+tests/regression/memory_model_stress_test.lm
+tests/regression/show_import_call_test.lm
+# --- promoted orphans: tests/search ---
+tests/search/search_test.lm
+# --- promoted orphans: tests/staged ---
+tests/staged/generics_extensions_test.lm
+tests/staged/staged_trait_test.lm
+tests/staged/stdlib_transition_test.lm
+# --- promoted orphans: tests/stdlib ---
+tests/stdlib/algorithm/algorithm_test.lm
+tests/stdlib/arraylist_test.lm
+tests/stdlib/bytes_test.lm
+tests/stdlib/cli_test.lm
+tests/stdlib/config_test.lm
+tests/stdlib/csv_test.lm
+tests/stdlib/fs_module_test.lm
+tests/stdlib/hash_test.lm
+tests/stdlib/html_test.lm
+tests/stdlib/io/io_extended_test.lm
+tests/stdlib/io/io_test.lm
+tests/stdlib/io_extended_test.lm
+tests/stdlib/io_module_test.lm
+tests/stdlib/io_test.lm
+tests/stdlib/iterator_test.lm
+tests/stdlib/list_test.lm
+tests/stdlib/math_test.lm
+tests/stdlib/memory_measurement_test.lm
+tests/stdlib/net_test.lm
+tests/stdlib/non_crypto_hash_test.lm
+tests/stdlib/option_result_test.lm
+tests/stdlib/os_module_test.lm
+tests/stdlib/path_module_test.lm
+tests/stdlib/path_test.lm
+tests/stdlib/priority_queue_test.lm
+tests/stdlib/queue_stack_bitset_test.lm
+tests/stdlib/queue_stack_test.lm
+tests/stdlib/random_test.lm
+tests/stdlib/range_test.lm
+tests/stdlib/search_test.lm
+tests/stdlib/string_option_result_test.lm
+tests/stdlib/string_test.lm
+tests/stdlib/testing_module_test.lm
+tests/stdlib/toml_yaml_test.lm
+tests/stdlib/tree_test.lm
+tests/stdlib/validation_test.lm
+tests/stdlib/vector_test.lm
+tests/stdlib/wss_test.lm
+tests/stdlib/xml_test.lm
+# --- promoted orphans: tests/strings ---
+tests/strings/test_string_interpolation.lm
+# --- promoted orphans: tests/types ---
+tests/types/abstract_frame_test.lm
+tests/types/assert_variadic_test.lm
+tests/types/basic_type_tests.lm
+tests/types/contract_edge_cases_test.lm
+tests/types/contract_staged_test.lm
+tests/types/final_frame_error_test.lm
+tests/types/immutability_tests.lm
+tests/types/rigorous_type_tests.lm
+tests/types/safety_boundary_test.lm
+tests/types/staged.lm
+tests/types/strict_mandates.lm
+tests/types/union_type_tests.lm
+tests/types/union_working_tests.lm
+tests/types/verification_policy_test.lm
+# --- promoted orphans: tier1_import_test.lm ---
+tests/tier1_import_test.lm
+# --- promoted orphans: ui_form_widgets.lm ---
+tests/ui_form_widgets.lm
+# --- promoted orphans: ui_gallery.lm ---
+tests/ui_gallery.lm
+# --- promoted orphans: ui_m5_perf.lm ---
+tests/ui_m5_perf.lm
+# --- promoted orphans: ui_more_widgets.lm ---
+tests/ui_more_widgets.lm
+# --- promoted orphans: ui_unicode_scalar_test.lm ---
+tests/ui_unicode_scalar_test.lm
+# --- promoted orphans: ui_widgets.lm ---
+tests/ui_widgets.lm

@@ -455,9 +455,10 @@ fn _ensure_material_texture(material: mtrl.Material): nil {
     val px: [int] = [];
     if (w > 0 and h > 0 and img.pixels != nil) {
         val n = w * h * 4;
+        val pix_view = nbuf.view(img.pixels, n);
         var i = 0;
         while (i < n) {
-            px.append(nbuf.read_u8(img.pixels, i));
+            px.append(pix_view.read_u8(i));
             i = i + 1;
         }
     }

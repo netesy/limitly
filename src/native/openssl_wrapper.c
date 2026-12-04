@@ -824,10 +824,23 @@ EXPORT int lymar_zlib_compress(const unsigned char* in_data, int in_len,
     return (int)dest_len;
 }
 
-EXPORT int lymar_zlib_decompress(const unsigned char* in_data, int in_len,
-                                   unsigned char* out_data, int* out_len,
-                                   int max_limit) {
+// Exact upper bound for lymar_zlib_compress output (zlib compressBound).
+// Callers size destination buffers with this instead of heuristics.
+EXPORT int lymar_zlib_compress_bound(int source_len) {
+    if (source_len < 0) return -1;
+    uLong bound = compressBound((uLong)source_len);
+    if (bound > 0x7fffffffUL) return -1;
+    return (int)bound;
+}
+
+// capacity = allocated bytes in out_data; max_limit = decompression-bomb cap.
+// Returns: >=0 bytes written, -1 corrupt/truncated input, -2 max_limit hit,
+//          -3 output buffer full while under max_limit (caller should grow).
+EXPORT int lymar_zlib_decompress_ex(const unsigned char* in_data, int in_len,
+                                      unsigned char* out_data, int* out_len,
+                                      int capacity, int max_limit) {
     if (!in_data || in_len <= 0 || !out_data || !out_len) return -1;
+    if (capacity <= 0) return -1;
     if (max_limit <= 0) max_limit = 10 * 1024 * 1024; // 10MB default limit
 
     z_stream strm;
@@ -849,9 +862,19 @@ EXPORT int lymar_zlib_decompress(const unsigned char* in_data, int in_len,
             inflateEnd(&strm);
             return -2; // -2: Decompression limit exceeded
         }
+        if (total_decompressed >= capacity) {
+            inflateEnd(&strm);
+            return -3; // -3: output buffer full, under limit — grow and retry
+        }
 
+        int room = capacity - total_decompressed;
         int remaining = max_limit - total_decompressed;
-        int step = (remaining < chunk_size) ? remaining : chunk_size;
+        int step = (room < remaining) ? room : remaining;
+        if (step > chunk_size) step = chunk_size;
+        if (step <= 0) {
+            inflateEnd(&strm);
+            return -1;
+        }
 
         strm.next_out  = out_data + total_decompressed;
         strm.avail_out = (uInt)step;
@@ -870,15 +893,24 @@ EXPORT int lymar_zlib_decompress(const unsigned char* in_data, int in_len,
             return -1; // Corrupted data
         }
 
-        if (strm.avail_out == 0 && total_decompressed >= max_limit) {
+        // No forward progress and no input left: truncated stream.
+        if (written == 0 && strm.avail_in == 0) {
             inflateEnd(&strm);
-            return -2; // Lymar exceeded
+            return -1;
         }
     }
 
     inflateEnd(&strm);
     *out_len = total_decompressed;
     return total_decompressed;
+}
+
+// Legacy signature: out_data is assumed to hold max_limit bytes.
+EXPORT int lymar_zlib_decompress(const unsigned char* in_data, int in_len,
+                                   unsigned char* out_data, int* out_len,
+                                   int max_limit) {
+    return lymar_zlib_decompress_ex(in_data, in_len, out_data, out_len,
+                                    max_limit, max_limit);
 }
 
 EXPORT int lymar_zlib_compress_hex(const char* in_data, int in_len, int level, char* out_hex) {
@@ -899,8 +931,12 @@ EXPORT int lymar_zlib_compress_hex(const char* in_data, int in_len, int level, c
     return out_len;
 }
 
-EXPORT int lymar_zlib_decompress_hex(const char* in_hex, int max_limit, char* out_str, int* out_len) {
-    if (!in_hex || !out_str || !out_len) return -1;
+// capacity = allocated bytes in out_str (must be >= max needed + 1 for NUL);
+// max_limit = decompression-bomb cap. Returns decompress_ex codes:
+// >=0 success, -1 corrupt, -2 limit exceeded, -3 buffer full (grow & retry).
+EXPORT int lymar_zlib_decompress_hex_ex(const char* in_hex, int capacity, int max_limit,
+                                          char* out_str, int* out_len) {
+    if (!in_hex || !out_str || !out_len || capacity <= 0) return -1;
     int hex_len = (int)strlen(in_hex);
     int in_raw_len = hex_len / 2;
     if (in_raw_len <= 0) return -1;
@@ -912,12 +948,18 @@ EXPORT int lymar_zlib_decompress_hex(const char* in_hex, int max_limit, char* ou
         return -1;
     }
 
-    int res = lymar_zlib_decompress(raw_in, in_raw_len, (unsigned char*)out_str, out_len, max_limit);
+    int res = lymar_zlib_decompress_ex(raw_in, in_raw_len, (unsigned char*)out_str,
+                                       out_len, capacity, max_limit);
     free(raw_in);
-    if (res >= 0) {
+    if (res >= 0 && *out_len < capacity) {
         out_str[*out_len] = '\0';
     }
     return res;
+}
+
+// Legacy signature: out_str is assumed to hold max_limit + 1 bytes.
+EXPORT int lymar_zlib_decompress_hex(const char* in_hex, int max_limit, char* out_str, int* out_len) {
+    return lymar_zlib_decompress_hex_ex(in_hex, max_limit, max_limit, out_str, out_len);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,0 @@
-fn main(): int {
-    var _ptr = resource_create(64);
-    return 0;
-}

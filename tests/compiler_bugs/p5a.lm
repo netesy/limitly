@@ -1,4 +1,4 @@
-import p5b;
+import tests.compiler_bugs.p5b;
 staged fn local_helper(x: int): int { return x * 2; }
 fn main() {
     print(local_helper(21));

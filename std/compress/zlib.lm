@@ -3,6 +3,7 @@
 
 import std.ffi as ffi;
 import std.crypto.hash as hash;
+import std.native.buffer as nbuf;
 
 /// Dynamic buffer zlib compression and decompression engine.
 ///
@@ -26,6 +27,31 @@ frame Zlib {
     pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
         return decompress_hex(compressed_hex, max_limit);
     }
+}
+
+// Exact compressBound() upper bound for `source_len` input bytes.
+// Uses the native export when available; falls back to the zlib formula.
+fn _zlib_compress_bound(source_len: int): int {
+    unsafe {
+        var lib = hash._open_lib();
+        if (lib != nil and lib != 0) {
+            var fn_bound = ffi.library_get_symbol(lib, "lymar_zlib_compress_bound");
+            if (fn_bound != nil and fn_bound != 0) {
+                var r = ffi.foreign_call(
+                    fn_bound,
+                    [source_len],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_I32]
+                ) as int;
+                if (r >= 0) {
+                    return r;
+                }
+            }
+        }
+    }
+    // compressBound(): sourceLen + (sourceLen>>12) + (sourceLen>>14)
+    //               + (sourceLen>>25) + 13
+    return source_len + (source_len >> 12) + (source_len >> 14) + (source_len >> 25) + 13;
 }
 
 /// Compresses an input string into raw deflate/zlib bytes encoded as hex.
@@ -61,11 +87,20 @@ frame Zlib {
                 var fn_comp = ffi.library_get_symbol(lib, "lymar_zlib_compress_hex");
                 if (fn_comp != nil and fn_comp != 0) {
                     var cs_data = ffi.string_to_cstring(data);
-                    var out_buf = ffi.alloc(len(data) * 2 + 256);
+                    // Exact upper bound: compressBound(len) bytes of deflate
+                    // output, doubled for hex digits plus NUL terminator.
+                    var bound = _zlib_compress_bound(len(data));
+                    if (bound < 0) {
+                        ffi.cstring_free(cs_data);
+                        return nil;
+                    }
+                    var out_size = bound * 2 + 2;
+                    var out_buf = ffi.alloc(out_size);
+                    var out_view = nbuf.view(out_buf, out_size);
 
                     var out_len = ffi.foreign_call(
                         fn_comp,
-                        [ffi.cstring_as_ptr(cs_data), len(data), level, out_buf],
+                        [ffi.cstring_as_ptr(cs_data), len(data), level, out_view.addr(0)],
                         ffi.TYPE_I32,
                         [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_I32, ffi.TYPE_PTR]
                     ) as int;
@@ -113,28 +148,66 @@ frame Zlib {
             unsafe {
                 var lib = hash._open_lib();
                 if (lib != nil and lib != 0) {
-                    var fn_decomp = ffi.library_get_symbol(lib, "lymar_zlib_decompress_hex");
+                    var fn_ex = ffi.library_get_symbol(lib, "lymar_zlib_decompress_hex_ex");
+                    var use_ex = fn_ex != nil and fn_ex != 0;
+                    var fn_decomp = fn_ex;
+                    if (not use_ex) {
+                        fn_decomp = ffi.library_get_symbol(lib, "lymar_zlib_decompress_hex");
+                    }
                     if (fn_decomp != nil and fn_decomp != 0) {
                         var cs_hex = ffi.string_to_cstring(compressed_hex);
-                        var out_buf = ffi.alloc(buf_size + 4);
-                        var out_len_p = ffi.alloc(4);
-                        ffi.store_i32(out_len_p, buf_size);
-
-                        var code = ffi.foreign_call(
-                            fn_decomp,
-                            [ffi.cstring_as_ptr(cs_hex), buf_size, out_buf, out_len_p],
-                            ffi.TYPE_I32,
-                            [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
-                        ) as int;
-
+                        // Iterative growth: start near the compressed size and
+                        // grow x4 on -3 (buffer full, under limit) instead of
+                        // pre-allocating max_limit bytes up front.
+                        var capacity = len(compressed_hex) / 2;
+                        if (capacity < 4096) { capacity = 4096; }
+                        if (capacity > buf_size) { capacity = buf_size; }
                         var res: str | nil = nil;
-                        if (code >= 0) {
-                            res = (ffi.cstring_to_string(out_buf));
+                        var attempt = 0;
+                        while (attempt < 8) {
+                            attempt = attempt + 1;
+                            var cap = capacity;
+                            if (not use_ex) { cap = buf_size; }
+                            var out_buf = ffi.alloc(cap + 1);
+                            var out_len_p = ffi.alloc(4);
+                            var out_view = nbuf.view(out_buf, cap + 1);
+                            var len_view = nbuf.view(out_len_p, 4);
+                            len_view.write_i32(0, cap);
+
+                            var code: int;
+                            if (use_ex) {
+                                code = ffi.foreign_call(
+                                    fn_decomp,
+                                    [ffi.cstring_as_ptr(cs_hex), cap, buf_size, out_view.addr(0), len_view.addr(0)],
+                                    ffi.TYPE_I32,
+                                    [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
+                                ) as int;
+                            } else {
+                                code = ffi.foreign_call(
+                                    fn_decomp,
+                                    [ffi.cstring_as_ptr(cs_hex), cap, out_view.addr(0), len_view.addr(0)],
+                                    ffi.TYPE_I32,
+                                    [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
+                                ) as int;
+                            }
+
+                            if (code >= 0) {
+                                res = (ffi.cstring_to_string(out_buf));
+                                ffi.free(out_buf);
+                                ffi.free(out_len_p);
+                                break;
+                            }
+                            ffi.free(out_buf);
+                            ffi.free(out_len_p);
+                            if (use_ex and code == -3 and cap < buf_size) {
+                                capacity = cap * 4;
+                                if (capacity > buf_size) { capacity = buf_size; }
+                                continue;
+                            }
+                            break;
                         }
 
                         ffi.cstring_free(cs_hex);
-                        ffi.free(out_buf);
-                        ffi.free(out_len_p);
 
                         if (res != nil) {
                             return res;

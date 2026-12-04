@@ -69,10 +69,84 @@ fn test_empty_string() {
     print("[OK] Empty string round trip passed");
 }
 
+fn test_large_round_trip() {
+    print("=== Testing Large Compressible Round Trip ===");
+    // ~340KB of repetitive text: the decompressed size dwarfs the initial
+    // 4KB native buffer, exercising the iterative -3 growth path.
+    var text = "The quick brown fox jumps over the lazy dog. ";
+    while (len(text) < 262144) {
+        text = text + text;
+    }
+    assert(len(text) > 262144, "Large fixture should exceed 256KB");
+
+    var comp = compress.compress(text, 6)? else {
+        assert(false, "Large compression failed");
+        return;
+    };
+    var decomp = compress.decompress(comp)? else {
+        assert(false, "Large decompression failed");
+        return;
+    };
+    assert(decomp == text, "Large round trip must match exactly");
+    print("[OK] Large round trip passed ({len(text)} bytes)");
+}
+
+fn test_incompressible_round_trip() {
+    print("=== Testing Incompressible Round Trip ===");
+    // Deterministic LCG digit stream — high-entropy content that stays
+    // close to its input size after deflate.
+    var text = "";
+    var state = 987654321;
+    var i = 0;
+    while (i < 1500) {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        text = text + ((state % 1000003) as str) + ";";
+        i = i + 1;
+    }
+    assert(len(text) > 4096, "Incompressible fixture should exceed 4KB");
+
+    var comp = compress.compress(text, 9)? else {
+        assert(false, "Incompressible compression failed");
+        return;
+    };
+    var decomp = compress.decompress(comp)? else {
+        assert(false, "Incompressible decompression failed");
+        return;
+    };
+    assert(decomp == text, "Incompressible round trip must match exactly");
+    print("[OK] Incompressible round trip passed ({len(text)} bytes)");
+}
+
+fn test_corrupt_and_truncated() {
+    print("=== Testing Corrupt and Truncated Input ===");
+    // Non-hex garbage must fail cleanly (nil), never crash or hang.
+    var bad = compress.decompress("0123456789abcdefzz_not_hex!");
+    assert(bad == nil, "Corrupt hex input must return nil");
+
+    var bad2 = compress.decompress("deadbeef");
+    assert(bad2 == nil, "Invalid deflate payload must return nil");
+
+    // A truncated stream (valid prefix, missing tail) must also fail
+    // cleanly — the native side detects the missing Z_STREAM_END.
+    var text = "truncation probe payload 0123456789";
+    var comp = compress.compress(text, 6)? else {
+        assert(false, "Compression for truncation test failed");
+        return;
+    };
+    val keep = len(comp) - 4;
+    var trunc = _builtin_substring(comp, 0, keep);
+    var partial = compress.decompress(trunc);
+    assert(partial == nil, "Truncated stream must return nil");
+    print("[OK] Corrupt/truncated inputs rejected cleanly");
+}
+
 fn main() {
     test_round_trip();
     test_decompression_limits();
     test_empty_string();
+    test_large_round_trip();
+    test_incompressible_round_trip();
+    test_corrupt_and_truncated();
     print("========================================");
     print("All std.compress tests passed successfully!");
     print("========================================");
