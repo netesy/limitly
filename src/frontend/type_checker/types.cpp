@@ -257,8 +257,9 @@ bool TypeChecker::is_type_compatible(TypePtr expected, TypePtr actual) {
     if (expected->tag == TypeTag::Any || actual->tag == TypeTag::Any) return true;
     // Allow nil to be compatible with function types (for optional function parameters)
     if (actual->tag == TypeTag::Nil && expected->tag == TypeTag::Function) return true;
-    // Allow nil to be compatible with fallible types (for optional parameters like str?)
-    if (actual->tag == TypeTag::Nil && type_system.isFallibleType(expected)) return true;
+    // T? / T?Err are pure fallible types (T | Error): nil is not a member.
+    // The pure optional is the explicit union `T | nil`.
+    if (actual->tag == TypeTag::Nil && type_system.isFallibleType(expected)) return false;
     if (is_numeric_type(expected) && is_numeric_type(actual)) {
         if (is_decimal_type(expected) || is_decimal_type(actual)) {
             if (is_decimal_type(expected) && is_numeric_type(actual)) {

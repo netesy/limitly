@@ -9,8 +9,8 @@ frame EditorController {
     pub var document: doc.Document;
     pub var cursor: cursor.Cursor;
     pub var selection: cursor.Selection;
-    pub var get_clipboard: (fn(): str)?;
-    pub var set_clipboard: (fn(str): nil)?;
+    pub var get_clipboard: (fn(): str) | nil;
+    pub var set_clipboard: (fn(str): nil) | nil;
     pub var history: [str];
     pub var history_idx: int;
 

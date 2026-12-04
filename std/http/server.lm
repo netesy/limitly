@@ -13,9 +13,9 @@ frame ServerRequest {
     pub var headers: {str: str};
     pub var body: str;
     pub var remote_addr: str;
-    pub var client_resource: res.Resource?;
+    pub var client_resource: res.Resource | nil;
 
-    pub init(method: str = "GET", path: str = "/", query_string: str = "", version: str = "HTTP/1.1", headers: {str: str}? = nil, body: str = "", remote_addr: str = "", client_resource: res.Resource? = nil) {
+    pub init(method: str = "GET", path: str = "/", query_string: str = "", version: str = "HTTP/1.1", headers: {str: str} | nil = nil, body: str = "", remote_addr: str = "", client_resource: res.Resource | nil = nil) {
         self.method = _builtin_string_to_upper(method);
         self.path = path;
         self.query_string = query_string;
@@ -69,7 +69,7 @@ frame ServerResponse {
     pub var headers: {str: str};
     pub var body: str;
 
-    pub init(status: int = 200, headers: {str: str}? = nil, body: str = "", text: str = "") {
+    pub init(status: int = 200, headers: {str: str} | nil = nil, body: str = "", text: str = "") {
         self.status = status;
         if (text != "") {
             self.status_text = text;
@@ -152,10 +152,10 @@ frame Server {
     pub var port: int;
     pub var handle: int;
     pub var running: bool;
-    pub var resource: res.Resource?;
-    pub var binder: res.Binder?;
-    pub var listener: res.Listener?;
-    pub var accepter: res.Accepter?;
+    pub var resource: res.Resource | nil;
+    pub var binder: res.Binder | nil;
+    pub var listener: res.Listener | nil;
+    pub var accepter: res.Accepter | nil;
 
     pub init() {
         self.host = "127.0.0.1";
@@ -206,7 +206,7 @@ frame Server {
         self.running = false;
     }
 
-    pub fn accept_client(): res.Resource? {
+    pub fn accept_client(): res.Resource | nil {
         if (not self.running or self.accepter == nil) return nil;
         var accepter = self.accepter as res.Accepter;
         var fd = accepter.accept();
@@ -214,13 +214,13 @@ frame Server {
         return res.adopt_socket(fd);
     }
 
-    pub fn read_request(client: res.Resource): ServerRequest? {
+    pub fn read_request(client: res.Resource): ServerRequest | nil {
         var reader = res.Reader(r=client);
         var raw_bytes = reader.read_bytes();
         if (len(raw_bytes) == 0) return nil;
 
         var raw = _builtin_string_from_bytes(raw_bytes);
-        return ok(parse_server_request(raw));
+        return parse_server_request(raw);
     }
 
     pub fn send_response(client: res.Resource, resp: ServerResponse): bool {

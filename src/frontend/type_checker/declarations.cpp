@@ -105,6 +105,46 @@ static bool is_catch_all_pattern(std::shared_ptr<LM::Frontend::AST::Expression> 
     return false;
 }
 
+// A pattern covers the nil/absence state when it is the `nil` literal, an
+// irrefutable binding (`x =>` / `_`), or an or-pattern containing one. `val`
+// and `err` arms deliberately do NOT cover VAL_NIL: on a nullable scrutinee
+// `val` rejects nil and `err` only matches error-union frames.
+static bool pattern_covers_nil(std::shared_ptr<LM::Frontend::AST::Expression> pattern) {
+    if (!pattern) return false;
+
+    if (auto lit = std::dynamic_pointer_cast<LM::Frontend::AST::LiteralExpr>(pattern)) {
+        return std::holds_alternative<std::nullptr_t>(lit->value);
+    }
+    if (std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(pattern)) {
+        return true;
+    }
+    if (auto binding = std::dynamic_pointer_cast<LM::Frontend::AST::BindingPatternExpr>(pattern)) {
+        return binding->typeName == "_" || binding->typeName == "any";
+    }
+    if (auto or_pat = std::dynamic_pointer_cast<LM::Frontend::AST::OrPatternExpr>(pattern)) {
+        for (const auto& p : or_pat->patterns) {
+            if (pattern_covers_nil(p)) return true;
+        }
+    }
+    return false;
+}
+
+// Nullable scrutinees: only the pure optional `T | nil` (a union with a Nil
+// member) carries VAL_NIL as a matchable state. T? / T?Err are T | Error —
+// their failure side is fully covered by `err`/wildcard arms.
+// `any`/unknown are intentionally excluded (dynamic dispatch domain).
+static bool type_requires_nil_arm(TypePtr type) {
+    if (!type) return false;
+    if (type->tag == TypeTag::Union) {
+        if (const auto* unionType = std::get_if<UnionType>(&type->extra)) {
+            for (const auto& variant : unionType->types) {
+                if (variant && variant->tag == TypeTag::Nil) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void collect_matched_variants(std::shared_ptr<LM::Frontend::AST::Expression> pattern, std::unordered_set<std::string>& matched) {
     if (!pattern) return;
     if (auto member = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(pattern)) {
@@ -174,6 +214,23 @@ TypePtr TypeChecker::check_match_statement(std::shared_ptr<LM::Frontend::AST::Ma
         case_ptrs.push_back(std::make_shared<LM::Frontend::AST::MatchCase>(case_item));
     }
     
+    // Nullable scrutinees carry a third runtime state (VAL_NIL) that neither
+    // `val` nor `err` arms match. Require an explicit nil-covering arm so a
+    // missing case is a compile error instead of a silent fallthrough.
+    if (type_requires_nil_arm(matchType)) {
+        bool has_nil_arm = false;
+        for (const auto& case_item : match_stmt->cases) {
+            if (pattern_covers_nil(case_item.pattern)) {
+                has_nil_arm = true;
+                break;
+            }
+        }
+        if (!has_nil_arm) {
+            add_error("pattern_exhaustive: non-exhaustive match on optional type '" +
+                      matchType->toString() + "': missing 'nil' arm", match_stmt->line);
+        }
+    }
+
     // Enhanced exhaustiveness checking for different type categories
     if (is_error_union_type(matchType)) {
         if (!is_exhaustive_error_match(case_ptrs, matchType)) {

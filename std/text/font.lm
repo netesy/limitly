@@ -220,7 +220,7 @@ pub fn load_font_from_bytes(bytes: [int], filepath: str = "", font_index: int = 
 
     reader.seek(font_offset);
     match (t.parse_tables(reader)) {
-        val info => return ok(Font(font_path=filepath, font_info=info, rdr=reader)),
+        val info => return Font(font_path=filepath, font_info=info, rdr=reader),
         err e => return err()
     }
 }

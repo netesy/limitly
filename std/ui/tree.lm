@@ -21,7 +21,7 @@ import std.ui.replay as replay;
 import std.ui.state as state;
 import std.events as events;
 
-pub var focused_component: comp.Component? = nil;
+pub var focused_component: comp.Component | nil = nil;
 
 // Dirty flag: set by signal notifications (state.register_dirty_notifier),
 // by dispatch() on Handled events, and by request_repaint(); cleared by
@@ -130,7 +130,7 @@ pub fn clear_focus(): nil {
     focused_component = nil;
 }
 
-pub fn focused(): comp.Component? {
+pub fn focused(): comp.Component | nil {
     return focused_component;
 }
 

@@ -22,7 +22,7 @@ frame Widget {
 }
 
 // `_app` deliberately collides with std.native.macos._app.
-var _app: Widget? = nil;
+var _app: Widget | nil = nil;
 var _app_ready: int = 0;
 
 fn bump_via_callback(): nil {

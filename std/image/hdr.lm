@@ -60,7 +60,7 @@ pub fn load(path: str): HdrImage? {
         ffi.free(w_p); ffi.free(h_p); ffi.free(c_p);
 
         if (data_ptr == 0) { ffi.library_unload(lib); return err(); }
-        return ok(HdrImage(w=w, h=h, c=c, p=data_ptr, lib=lib));
+        return HdrImage(w=w, h=h, c=c, p=data_ptr, lib=lib);
     }
 }
 
@@ -78,7 +78,7 @@ pub fn save(img: HdrImage, path: str): bool? {
         ) as int;
         ffi.cstring_free(cs);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }
 
@@ -140,7 +140,7 @@ pub fn to_ldr(img: HdrImage, exposure: float = 1.0): image.Image? {
             i = i + 1;
         }
     }
-    return ok(ldr);
+    return ldr;
 }
 
 pub fn get_pixel_hdr(img: HdrImage, x: int, y: int): (float, float, float, float) {

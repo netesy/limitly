@@ -17,7 +17,7 @@ fn maybe_error(flag: bool): int? {
     if (flag) {
         return err(DivisionByZero);
     }
-    return ok(42);
+    return 42;
 }
 
 // Function that narrows from generic to specific
@@ -41,7 +41,7 @@ fn multi_error(x: int): int?DivisionByZero, IndexOutOfBounds {
 fn valid_assignments(): nil {
     var _success: int?DivisionByZero = ok(42);
     var _error: int?DivisionByZero = err(DivisionByZero);
-    var _generic: int? = ok(100);
+    var _generic: int | nil = ok(100);
 }
 
 // Function calls with correct argument types

@@ -272,7 +272,7 @@ pub fn render(text: str, font_size: float = 16.0, color: any = nil): image.Image
                 prev_gid = gid;
             }
 
-            return ok(image.Image(w=total_w, h=total_h, c=4, p=buf));
+            return image.Image(w=total_w, h=total_h, c=4, p=buf);
         }
     }
 }
@@ -294,7 +294,7 @@ pub fn load_font(filepath: str): Font? {
     if (font_offset < 0) { return err(); }
     rdr.seek(font_offset);
     match (tables.parse_tables(rdr)) {
-        val info => { return ok(Font(path=filepath, info=info, rdr=rdr)); },
+        val info => { return Font(path=filepath, info=info, rdr=rdr); },
         err e => { return err(); }
     }
 }

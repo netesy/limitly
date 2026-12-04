@@ -29,7 +29,7 @@
         pub var value: T | nil;
 
         /// Initializes a new Option instance.
-        pub init(p: bool, v: T | nil) {
+        pub init(p: bool, v: T | nil = nil) {
             self.present = p;
             self.value = v;
         }

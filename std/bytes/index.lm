@@ -21,7 +21,7 @@
 frame ByteBuffer {
     pub var data: [int];
 
-    pub init(initial: [int]? = nil) {
+    pub init(initial: [int] | nil = nil) {
         if (initial != nil) {
             self.data = initial as [int];
         } else {

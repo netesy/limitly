@@ -118,7 +118,7 @@ pub fn step_scroll_offset(scroll_y: float, bx: float, by: float, w: float, h: fl
     return next_y;
 }
 
-pub fn render_window_frame(win: st.WindowState, title: str, titlebar_h: float, rad: float, wbg: color.Color, wt: color.Color, tc: color.Color, pad: float, font_scale: int, sh_opt: shadow.Shadow | nil): float {
+pub fn render_window_frame(win: st.WindowState, title: str, titlebar_h: float, rad: float, wbg: color.Color, wt: color.Color, tc: color.Color, pad: float, font_scale: int, sh_opt: shadow.Shadow | nil = nil): float {
     var panel_h = win.h;
     if (win.collapsed) { panel_h = titlebar_h; }
     draw_shadow_if_any(sh_opt, win.x, win.y, win.w, panel_h);

@@ -106,7 +106,7 @@ assert(a2.get() == 2);
 // 7. Recursive staged frame with optional self-reference (Template(T)?)
 staged frame ChainNode(T: type) {
     pub var item: T;
-    pub var next: ChainNode(T)?;
+    pub var next: ChainNode(T) | nil;
 
     pub init(v: T) {
         self.item = v;

@@ -185,7 +185,7 @@
                 var fs = FileSystem(r);
                 var result = fs.mkdir(path);
                 r.close();
-                if (result) return ok(nil);
+                if (result) return nil;
                 return err();
             },
             err e => {
@@ -222,7 +222,7 @@
                         }
                     }
                     if (len(current) > 0) parts.append(current);
-                    return ok(parts);
+                    return parts;
                 }
             },
             err e => {

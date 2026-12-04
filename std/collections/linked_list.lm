@@ -10,7 +10,7 @@ import std.traits show Iterator;
 
 staged frame Node(T: type) {
     pub var value: T;
-    pub var next: Node(T)?;
+    pub var next: Node(T) | nil;
 
     pub init(value: T) {
         self.value = value;
@@ -19,10 +19,10 @@ staged frame Node(T: type) {
 }
 
 staged frame LinkedListIterator(T: type): Iterator(T) {
-    var current: Node(T)?;
+    var current: Node(T) | nil;
     var remaining: int;
 
-    pub init(size: int, head: Node(T)?) {
+    pub init(size: int, head: Node(T) | nil = nil) {
         self.current = head;
         self.remaining = size;
     }
@@ -44,8 +44,8 @@ staged frame LinkedListIterator(T: type): Iterator(T) {
 }
 
 staged frame LinkedList(T: type) {
-    pub var head: Node(T)?;
-    pub var tail: Node(T)?;
+    pub var head: Node(T) | nil;
+    pub var tail: Node(T) | nil;
     pub var size: int;
 
     pub init() {
@@ -90,7 +90,7 @@ staged frame LinkedList(T: type) {
             return item;
         }
 
-        var curr: Node(T)? = self.head;
+        var curr: Node(T) | nil = self.head;
         var steps = self.size - 2;
         while (steps > 0) {
             curr = (curr as Node(T)).next;

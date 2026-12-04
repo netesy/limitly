@@ -21,9 +21,9 @@ import std.ui.text_metrics as tm;
 frame Accordion {
     embed Placed;
     pub var title: str;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var is_open: int;
-    pub var open_sig: state.BoolSignal?;
+    pub var open_sig: state.BoolSignal | nil;
     pub var surface: color.Color;
     pub var text: color.Color;
     pub var accent: color.Color;

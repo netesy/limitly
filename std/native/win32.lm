@@ -310,13 +310,13 @@ fn mouse_buttons(wp: int): int {
     return b;
 }
 
-fn wndproc_cb(): ffi.Callback? {
+fn wndproc_cb(): ffi.Callback | nil {
     var types = [ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64];
     unsafe {
         var c = ffi.create_callback("std.native.win32.wnd_proc", types, ffi.TYPE_I64) ? else {
             return ffi.create_callback("wnd_proc", types, ffi.TYPE_I64);
         };
-        return ok(c);
+        return c;
     }
 }
 
@@ -537,9 +537,9 @@ fn create_window_impl(title: str, width: int, height: int, visible: bool): nt.Wi
             call_void(u32sym("ShowWindow"), [hwnd, SW_SHOW]);
             call_void(u32sym("UpdateWindow"), [hwnd]);
         }
-        return ok(nt.Window(handle=hwnd, id=next_window_id(),
+        return nt.Window(handle=hwnd, id=next_window_id(),
                             width=width, height=height, closed=false,
-                            backend="win32"));
+                            backend="win32");
     }
 }
 

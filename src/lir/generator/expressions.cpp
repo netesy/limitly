@@ -1655,8 +1655,13 @@ Reg Generator::emit_unary_expr(LM::Frontend::AST::UnaryExpr& expr) {
             // === Error Block: propagate error by returning ===
             set_current_block(error_block);
             
-            // For proper error propagation, return the error value directly
-            emit_instruction(LIR_Inst(LIR_Op::Return, Type::Void, operand, 0, 0));
+            // For proper error propagation, return the error value directly.
+            // Return carries the value in `a` (not `dst`), and heap frames
+            // need RegionMove to promote them into the caller's region.
+            emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, operand, 0, 0));
+            LIR_Inst ret_inst(LIR_Op::Return);
+            ret_inst.a = operand;
+            emit_instruction(ret_inst);
             
             // Mark error block as terminated since it has a return
             error_block->terminated = true;
@@ -1695,8 +1700,13 @@ Reg Generator::emit_unary_expr(LM::Frontend::AST::UnaryExpr& expr) {
             // Error propagation block
             place_label(error_label);
             
-            // For proper error propagation, return the error value directly
-            emit_instruction(LIR_Inst(LIR_Op::Return, Type::Void, operand, 0, 0));
+            // For proper error propagation, return the error value directly.
+            // Return carries the value in `a` (not `dst`), and heap frames
+            // need RegionMove to promote them into the caller's region.
+            emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, operand, 0, 0));
+            LIR_Inst ret_inst(LIR_Op::Return);
+            ret_inst.a = operand;
+            emit_instruction(ret_inst);
             
             // Continue execution label
             place_label(continue_label);
@@ -4077,8 +4087,13 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
             add_block_edge(error_block, continue_block);
             
         } else {
-            // Simple ? operator - propagate error by returning
-            emit_instruction(LIR_Inst(LIR_Op::Return, Type::Void, result_reg, 0, 0));
+            // Simple ? operator - propagate error by returning.
+            // Return carries the value in `a` (not `dst`), and heap frames
+            // need RegionMove to promote them into the caller's region.
+            emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, result_reg, 0, 0));
+            LIR_Inst ret_inst(LIR_Op::Return);
+            ret_inst.a = result_reg;
+            emit_instruction(ret_inst);
             // No edge to continue block since we return
         }
         
@@ -4123,8 +4138,13 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
             else_context_.result_register = UINT32_MAX;
             
         } else {
-            // Simple ? operator - propagate error by returning
-            emit_instruction(LIR_Inst(LIR_Op::Return, Type::Void, result_reg, 0, 0));
+            // Simple ? operator - propagate error by returning.
+            // Return carries the value in `a` (not `dst`), and heap frames
+            // need RegionMove to promote them into the caller's region.
+            emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, result_reg, 0, 0));
+            LIR_Inst ret_inst(LIR_Op::Return);
+            ret_inst.a = result_reg;
+            emit_instruction(ret_inst);
         }
         
         // Continue label

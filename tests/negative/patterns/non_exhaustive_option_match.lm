@@ -1,7 +1,7 @@
 // @error:pattern_exhaustive
 // Non-exhaustive match on Option type
 
-var maybe_value: int? = 42;
+var maybe_value: int | nil = 42;
 
 match (maybe_value) {
     val x => { print("Has value: {x}"); }

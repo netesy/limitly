@@ -48,8 +48,8 @@ frame GuiState {
     pub var keys_pressed: [int];
     pub var typed_chars: [int];
     pub var active_modifiers: int;
-    pub var get_clipboard_cb: (fn(): str)?;
-    pub var set_clipboard_cb: (fn(str): nil)?;
+    pub var get_clipboard_cb: (fn(): str) | nil;
+    pub var set_clipboard_cb: (fn(str): nil) | nil;
 
     // Interaction tracking
     pub var hot_id: str;
@@ -265,7 +265,7 @@ frame GuiState {
         if (self.style_var_top < 0) { self.style_var_top = 0; }
     }
 
-    pub fn set_next_shadow(s: shadow.Shadow | nil): nil {
+    pub fn set_next_shadow(s: shadow.Shadow | nil = nil): nil {
         self.next_shadow = s;
         self.has_next_shadow = true;
     }

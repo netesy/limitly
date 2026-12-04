@@ -348,7 +348,7 @@ frame ScrollView {
     pub var scroll_y: float;
     pub var scroll_target: float;
     pub var max_scroll: float;
-    pub var scroll_sig: state.FloatSignal?;
+    pub var scroll_sig: state.FloatSignal | nil;
 
     pub init(c: comp.Component) {
         self.child = c;

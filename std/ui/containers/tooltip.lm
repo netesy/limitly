@@ -21,7 +21,7 @@ import std.graphics.shadow as shadow;
 
 frame Tooltip {
     embed Placed;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var label_text: str;
     pub var hovered: int;
     pub var bg: color.Color;
@@ -31,8 +31,8 @@ frame Tooltip {
     pub var pad_x: float;
     pub var pad_y: float;
     // Theme snapshot + popup shadow — refreshed by on_theme_changed.
-    pub var _pal: uitheme.Palette?;
-    pub var _shadow: shadow.Shadow?;
+    pub var _pal: uitheme.Palette | nil;
+    pub var _shadow: shadow.Shadow | nil;
     // Scratch — AOT float-local clobbering across trait calls.
     pub var _bw: float = 0.0;
     pub var _bh: float = 0.0;

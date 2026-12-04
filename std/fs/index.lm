@@ -54,7 +54,7 @@ frame FS {
         if (!io.delete(p.value)) {
             return err();
         }
-        return ok(nil);
+        return nil;
     }
 
     /// Deletes a file or directory tree recursively at path `p`.
@@ -67,7 +67,7 @@ frame FS {
         if (!io.delete_all(p.value)) {
             return err();
         }
-        return ok(nil);
+        return nil;
     }
 
     /// Alias for remove_all to match std.io naming conventions.
@@ -86,7 +86,7 @@ frame FS {
         if (!io.rename(from_path.value, to_path.value)) {
             return err();
         }
-        return ok(nil);
+        return nil;
     }
 
     /// Lists directory entry names at path `p`.

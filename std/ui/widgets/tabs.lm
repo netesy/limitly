@@ -24,7 +24,7 @@ frame Tabs {
     pub var tab_titles: [str];
     pub var pages: [comp.Component];
     pub var active_tab: int;
-    pub var active_sig: state.IntSignal?;
+    pub var active_sig: state.IntSignal | nil;
     pub var spacing: float;
     pub var surface: color.Color;
     pub var text: color.Color;

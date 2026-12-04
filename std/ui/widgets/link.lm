@@ -22,12 +22,12 @@ frame Link {
     embed Placed;
     embed TextBound;
     pub var url: str;
-    pub var click: (fn(): nil)?;
+    pub var click: (fn(): nil) | nil;
     pub var fg: color.Color;
     pub var font_scale: float;
     pub var hovered: int;
 
-    pub init(txt: str = "", target_url: str = "", on_click: (fn(): nil)? = nil) {
+    pub init(txt: str = "", target_url: str = "", on_click: (fn(): nil) | nil = nil) {
         val pal = uitheme.palette();
         self.text = txt;
         self.url = target_url;
@@ -86,6 +86,6 @@ frame Link {
     }
 }
 
-pub fn link(txt: str, target_url: str = "", on_click: (fn(): nil)? = nil): Link {
+pub fn link(txt: str, target_url: str = "", on_click: (fn(): nil) | nil = nil): Link {
     return Link(txt, target_url, on_click);
 }

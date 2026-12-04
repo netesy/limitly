@@ -5,7 +5,7 @@ print("=== Advanced Function Tests ===");
 
 // Test 1: Optional parameters
 print("\n--- Test 1: Optional Parameters ---");
-fn greet_optional(name: str?) {
+fn greet_optional(name: str | nil = nil) {
     if (name) {
         print("Hello, {name}!");
     } else {

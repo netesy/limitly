@@ -6,11 +6,11 @@ import std.url.index as url;
 import std.resource as res;
 
 frame Client {
-    pub var resource: res.Resource?;
-    pub var connector: res.Connector?;
-    pub var writer: res.Writer?;
-    pub var reader: res.Reader?;
-    pub var poller: res.Poller?;
+    pub var resource: res.Resource | nil;
+    pub var connector: res.Connector | nil;
+    pub var writer: res.Writer | nil;
+    pub var reader: res.Reader | nil;
+    pub var poller: res.Poller | nil;
 
     pub fn init() {
         self.resource = nil;

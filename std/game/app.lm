@@ -309,7 +309,7 @@ frame Game {
 // Attached game instance — populated by Game.attach(). Module fn hooks
 // (not closures) are the codebase's callback convention; the moved Game
 // lives here for the process lifetime.
-var _active: Game? = nil;
+var _active: Game | nil = nil;
 
 fn _game_update(dt: float): nil {
     if (_active != nil) {

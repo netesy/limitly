@@ -3,6 +3,6 @@
 
 import std.time.datetime as datetime;
 
-pub fn parse_datetime(value: str): datetime.DateTime? {
+pub fn parse_datetime(value: str): datetime.DateTime | nil {
     return datetime.DateTime.from_string(value);
 }

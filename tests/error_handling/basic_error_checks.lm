@@ -36,7 +36,7 @@ fn generic_error(flag: bool): int? {
     if (flag) {
         return err(DivisionByZero);
     }
-    return ok(42);
+    return 42;
 }
 
 // Test 7: Function that can propagate from generic error

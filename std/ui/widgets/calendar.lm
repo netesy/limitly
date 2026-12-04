@@ -72,7 +72,7 @@ frame Calendar {
     pub var selected_day: int;
     pub var year: int;
     pub var month: int;
-    pub var on_select: (fn(str): nil)?;
+    pub var on_select: (fn(str): nil) | nil;
     pub var surface: color.Color;
     pub var border: color.Color;
     pub var text: color.Color;
@@ -102,9 +102,9 @@ frame Calendar {
     pub var _title_x: float = 0.0;
     pub var _month_w: float = 0.0;
     pub var _year_w: float = 0.0;
-    pub var _shadow: shadow.Shadow?;
+    pub var _shadow: shadow.Shadow | nil;
 
-    pub init(date_str: str = "2025-01-01", on_pick: (fn(str): nil)? = nil) {
+    pub init(date_str: str = "2025-01-01", on_pick: (fn(str): nil) | nil = nil) {
         val pal = uitheme.palette();
         self.selected_date = date_str;
         self.selected_year = 2025;
@@ -663,6 +663,6 @@ frame Calendar {
     }
 }
 
-pub fn calendar(date_str: str = "2025-01-01", on_pick: (fn(str): nil)? = nil): Calendar {
+pub fn calendar(date_str: str = "2025-01-01", on_pick: (fn(str): nil) | nil = nil): Calendar {
     return Calendar(date_str, on_pick);
 }

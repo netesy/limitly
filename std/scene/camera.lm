@@ -7,7 +7,7 @@ frame Camera {
     pub var projection: matrix.Matrix;
     pub var view: matrix.Matrix;
 
-    pub init(proj: matrix.Matrix? = nil, v: matrix.Matrix? = nil) {
+    pub init(proj: matrix.Matrix | nil = nil, v: matrix.Matrix | nil = nil) {
         if (proj != nil) {
             self.projection = proj as matrix.Matrix;
         } else {

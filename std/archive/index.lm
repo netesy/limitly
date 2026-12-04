@@ -170,12 +170,12 @@ frame Archive {
     /// @pre len(name) > 0
     /// @param name Relative path to look up.
     /// @return Returns ok(Entry) on match, or nil if absent.
-    pub fn get_entry(name: str): Entry? {
+    pub fn get_entry(name: str): Entry | nil {
         contract(len(name) > 0, "Entry name must not be empty");
         var i = 0;
         while (i < len(self.entries)) {
             if (self.entries[i].filename == name) {
-                return ok(self.entries[i]);
+                return self.entries[i];
             }
             i = i + 1;
         }
@@ -187,15 +187,15 @@ frame Archive {
     /// @pre len(name) > 0
     /// @param name Relative path of the entry to read.
     /// @return Returns ok(content_str) on success, or nil if not found.
-    pub fn read_text(name: str): str? {
+    pub fn read_text(name: str): str | nil {
         contract(len(name) > 0, "Entry name must not be empty");
         var entry_opt = self.get_entry(name);
         if (entry_opt == nil) {
-            var missing: str? = nil;
+            var missing: str | nil = nil;
             return missing;
         }
         var entry = entry_opt as Entry;
-        return ok(entry.data);
+        return entry.data;
     }
 
     /// Checks whether an entry with the given relative path exists in the archive.
@@ -573,9 +573,9 @@ frame Archive {
 /// @pre len(path) > 0
 /// @param path Filesystem path to the TAR archive.
 /// @return Returns ok(Archive) on success, or nil if file not found or invalid.
-pub fn open_tar(path: str): Archive? {
+pub fn open_tar(path: str): Archive | nil {
     contract(len(path) > 0, "TAR path must not be empty");
-    var missing: Archive? = nil;
+    var missing: Archive | nil = nil;
     if (!io.exists(path)) return missing;
     var f_res = io.open(path, "r");
     if (f_res == nil) return missing;
@@ -584,7 +584,7 @@ pub fn open_tar(path: str): Archive? {
     file_obj.close();
     if (r == nil) return missing;
     var bytes = r as [int];
-    return ok(read_tar_from_bytes(path, bytes));
+    return read_tar_from_bytes(path, bytes);
 }
 
 /// Parses a byte array containing USTAR TAR formatted data into an Archive.
@@ -681,9 +681,9 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
 /// @pre len(path) > 0
 /// @param path Filesystem path to the ZIP archive.
 /// @return Returns ok(Archive) on success, or nil if file not found or invalid.
-pub fn open_zip(path: str): Archive? {
+pub fn open_zip(path: str): Archive | nil {
     contract(len(path) > 0, "ZIP path must not be empty");
-    var missing: Archive? = nil;
+    var missing: Archive | nil = nil;
     if (!io.exists(path)) return missing;
     var f_res = io.open(path, "r");
     if (f_res == nil) return missing;
@@ -692,7 +692,7 @@ pub fn open_zip(path: str): Archive? {
     file_obj.close();
     if (r == nil) return missing;
     var bytes = r as [int];
-    return ok(read_zip_from_bytes(path, bytes));
+    return read_zip_from_bytes(path, bytes);
 }
 
 /// Parses an in-memory byte array containing PKZip formatted data into an Archive.

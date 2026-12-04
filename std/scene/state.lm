@@ -25,15 +25,15 @@ frame Scene: gtraits.Updatable {
     pub var is_visible: bool;
 
     // Optional functional callback delegates with type-safe signatures
-    pub var on_enter_cb: (fn(): nil)?;
-    pub var on_exit_cb: (fn(): nil)?;
-    pub var on_pause_cb: (fn(): nil)?;
-    pub var on_resume_cb: (fn(): nil)?;
-    pub var update_cb: (fn(float): nil)?;
-    pub var fixed_update_cb: (fn(float): nil)?;
-    pub var draw_cb: (fn(): nil)?;
-    pub var draw_gui_cb: (fn(): nil)?;
-    pub var on_event_cb: (fn(int, int, int): bool)?;
+    pub var on_enter_cb: (fn(): nil) | nil;
+    pub var on_exit_cb: (fn(): nil) | nil;
+    pub var on_pause_cb: (fn(): nil) | nil;
+    pub var on_resume_cb: (fn(): nil) | nil;
+    pub var update_cb: (fn(float): nil) | nil;
+    pub var fixed_update_cb: (fn(float): nil) | nil;
+    pub var draw_cb: (fn(): nil) | nil;
+    pub var draw_gui_cb: (fn(): nil) | nil;
+    pub var on_event_cb: (fn(int, int, int): bool) | nil;
 
     pub init(name: str = "Scene") {
         self.name = name;

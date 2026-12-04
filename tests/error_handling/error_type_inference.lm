@@ -15,7 +15,7 @@ fn should_infer_error(x: int): int?TestError {
 
 // 2. Function that uses ? but doesn't declare error types (should cause compile error)
 fn missing_error_declaration(x: int): int {
-    return may_fail(x)?; // Should cause error: function uses ? but doesn't declare error types
+    return may_fail(x)?; // Should cause error: function uses | nil but doesn't declare error types
 }
 
 // 3. Function that declares error types but body can't produce them (should cause error)

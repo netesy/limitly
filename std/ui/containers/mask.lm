@@ -23,7 +23,7 @@ import std.color as color;
 
 frame Mask {
     embed Placed;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var shape: str;
 
     pub init(c: any = nil, shape_name: str = "rounded") {

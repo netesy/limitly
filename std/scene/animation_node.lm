@@ -9,7 +9,7 @@ frame AnimationNode : node.NodeTrait {
     embed node.Node;
     pub var anim: animation.Animation;
 
-    pub init(b: node.Node? = nil, a: animation.Animation? = nil) {
+    pub init(b: node.Node | nil = nil, a: animation.Animation | nil = nil) {
         self.apply_base(b);
         if (a != nil) {
             self.anim = a as animation.Animation;

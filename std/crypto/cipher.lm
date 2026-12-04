@@ -18,22 +18,22 @@ frame GcmCipher {
 /// AES encryption and decryption operations helper namespace.
 frame AES {
     /// Encrypts plaintext with AES-GCM.
-    pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher? {
+    pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher | nil {
         return encrypt_gcm(key, iv, plaintext, aad);
     }
 
     /// Decrypts ciphertext with AES-GCM.
-    pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str? {
+    pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str | nil {
         return decrypt_gcm(key, iv, ciphertext, tag, aad);
     }
 
     /// Encrypts plaintext with AES-CBC.
-    pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
+    pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str | nil {
         return encrypt_cbc(key, iv, plaintext);
     }
 
     /// Decrypts ciphertext with AES-CBC.
-    pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str? {
+    pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str | nil {
         return decrypt_cbc(key, iv, ciphertext);
     }
 }
@@ -45,7 +45,7 @@ frame AES {
 /// @param plaintext Plain text data to encrypt.
 /// @param aad Optional additional authenticated data.
 /// @return Fallible `GcmCipher` holding ciphertext and authentication tag.
-pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher? {
+pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     unsafe {
@@ -80,11 +80,11 @@ pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher?
                     ]
                 );
 
-                var ok_result: GcmCipher? = nil;
+                var ok_result: GcmCipher | nil = nil;
                 if (res >= 0) {
                     var ct_str  = ffi.cstring_to_string(ct_buf);
                     var tag_str = ffi.cstring_to_string(tag_buf);
-                    ok_result = ok(GcmCipher(ciphertext=ct_str, tag=tag_str));
+                    ok_result = (GcmCipher(ciphertext=ct_str, tag=tag_str));
                 }
 
                 ffi.cstring_free(cs_key);
@@ -100,7 +100,7 @@ pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher?
             }
         }
     }
-    return err();
+    return nil;
 }
 
 /// Decrypts AES-GCM authenticated ciphertext.
@@ -111,7 +111,7 @@ pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): GcmCipher?
 /// @param tag Hex-encoded authentication tag.
 /// @param aad Optional additional authenticated data.
 /// @return Fallible decrypted plaintext string.
-pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str? {
+pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     contract(len(tag) > 0, "tag cannot be empty");
@@ -146,9 +146,9 @@ pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""):
                     ]
                 );
 
-                var pt_res: str? = nil;
+                var pt_res: str | nil = nil;
                 if (dec_len >= 0) {
-                    pt_res = ok(ffi.cstring_to_string(pt_buf));
+                    pt_res = (ffi.cstring_to_string(pt_buf));
                 }
 
                 ffi.cstring_free(cs_key);
@@ -164,7 +164,7 @@ pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""):
             }
         }
     }
-    return err();
+    return nil;
 }
 
 /// Encrypts plaintext using AES-CBC mode with PKCS#7 padding.
@@ -173,7 +173,7 @@ pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""):
 /// @param iv Hex-encoded 16-byte initialization vector.
 /// @param plaintext Plain text data to encrypt.
 /// @return Fallible hex-encoded ciphertext string.
-pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
+pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     unsafe {
@@ -203,9 +203,9 @@ pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
                     ]
                 );
 
-                var ok_res: str? = nil;
+                var ok_res: str | nil = nil;
                 if (res >= 0) {
-                    ok_res = ok(ffi.cstring_to_string(ct_buf));
+                    ok_res = (ffi.cstring_to_string(ct_buf));
                 }
 
                 ffi.cstring_free(cs_key);
@@ -219,7 +219,7 @@ pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
             }
         }
     }
-    return err();
+    return nil;
 }
 
 /// Decrypts hex-encoded AES-CBC ciphertext with PKCS#7 unpadding.
@@ -228,7 +228,7 @@ pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
 /// @param iv Hex-encoded 16-byte initialization vector.
 /// @param ciphertext Hex-encoded ciphertext string.
 /// @return Fallible decrypted plaintext string.
-pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str? {
+pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     unsafe {
@@ -257,9 +257,9 @@ pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str? {
                     ]
                 );
 
-                var ok_res: str? = nil;
+                var ok_res: str | nil = nil;
                 if (res >= 0) {
-                    ok_res = ok(ffi.cstring_to_string(pt_buf));
+                    ok_res = (ffi.cstring_to_string(pt_buf));
                 }
 
                 ffi.cstring_free(cs_key);
@@ -273,5 +273,5 @@ pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str? {
             }
         }
     }
-    return err();
+    return nil;
 }

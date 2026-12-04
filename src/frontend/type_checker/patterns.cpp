@@ -6,6 +6,30 @@ using namespace LM::Frontend;
 namespace LM {
 namespace Frontend {
 
+// The pure optional is a union with a Nil member (T | nil). Returns the
+// non-nil payload type: the single remaining member, or a union of them.
+static TypePtr non_nil_union_payload(TypeSystem& ts, TypePtr union_type) {
+    if (const auto* u = std::get_if<UnionType>(&union_type->extra)) {
+        std::vector<TypePtr> members;
+        for (const auto& v : u->types) {
+            if (v && v->tag != TypeTag::Nil) members.push_back(v);
+        }
+        if (members.size() == 1) return members[0];
+        if (!members.empty()) return ts.createUnionType(members);
+    }
+    return ts.ANY_TYPE;
+}
+
+static bool union_has_nil_member(TypePtr type) {
+    if (!type || type->tag != TypeTag::Union) return false;
+    if (const auto* u = std::get_if<UnionType>(&type->extra)) {
+        for (const auto& v : u->types) {
+            if (v && v->tag == TypeTag::Nil) return true;
+        }
+    }
+    return false;
+}
+
 void TypeChecker::validate_pattern_compatibility(std::shared_ptr<LM::Frontend::AST::Expression> pattern_node, TypePtr match_type, int line) {
     if (!pattern_node) return;
     if (!match_type) match_type = type_system.ANY_TYPE;
@@ -17,6 +41,11 @@ void TypeChecker::validate_pattern_compatibility(std::shared_ptr<LM::Frontend::A
                 auto* errorUnionPtr = std::get_if<ErrorUnionType>(&match_type->extra);
                 if (errorUnionPtr && !bindingPattern->patterns.empty()) {
                     validate_pattern_compatibility(bindingPattern->patterns[0], errorUnionPtr->successType, line);
+                }
+            } else if (union_has_nil_member(match_type)) {
+                if (!bindingPattern->patterns.empty()) {
+                    validate_pattern_compatibility(bindingPattern->patterns[0],
+                                                   non_nil_union_payload(type_system, match_type), line);
                 }
             } else if (match_type->tag == TypeTag::Any) {
                  if (!bindingPattern->patterns.empty()) {
@@ -230,6 +259,12 @@ void TypeChecker::validate_pattern_compatibility(std::shared_ptr<LM::Frontend::A
                 valPattern->inferred_type = errorUnionPtr->successType;
                 declare_variable(valPattern->variableName, errorUnionPtr->successType);
             }
+        } else if (union_has_nil_member(match_type)) {
+            // Pure optional `T | nil`: `val x` unwraps the non-nil payload and
+            // never binds VAL_NIL regardless of arm order.
+            TypePtr payload = non_nil_union_payload(type_system, match_type);
+            valPattern->inferred_type = payload;
+            declare_variable(valPattern->variableName, payload);
         } else if (match_type->tag == TypeTag::Any) {
             valPattern->inferred_type = type_system.ANY_TYPE;
             declare_variable(valPattern->variableName, type_system.ANY_TYPE);

@@ -62,10 +62,10 @@ pub import std.ui.tree show enable_reactive, request_repaint, on_state_dirty, fi
 pub import std.ui.event show EventKind, EventResult;
 
 // Native file dialogs (std.ui.file_dialog) — Win32-backed pick_file/pick_save.
-pub fn pick_file(owner: int = 0, title: str = "Open File"): str? {
+pub fn pick_file(owner: int = 0, title: str = "Open File"): str | nil {
     return filedlg.pick_file(owner, title);
 }
-pub fn pick_save(owner: int = 0, title: str = "Save File"): str? {
+pub fn pick_save(owner: int = 0, title: str = "Save File"): str | nil {
     return filedlg.pick_save(owner, title);
 }
 pub fn file_dialog_owner(hwnd: int): nil {

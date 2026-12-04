@@ -4,7 +4,7 @@
 
 frame Node {
     pub value: int;
-    pub next: Node?;
+    pub next: Node | nil;
 }
 
 fn make_adder(base: int): fn(int): int {
@@ -21,7 +21,7 @@ fn make_counter(): fn(): int {
     };
 }
 
-fn describe(node: Node?): str {
+fn describe(node: Node | nil = nil): str {
     match (node) {
         nil => { return "nil"; },
         val n => { return "node:{n.value}"; }
@@ -45,10 +45,10 @@ fn main(): int {
     assert(c1() == 3, "counter1 third");
 
     // --- Frames with optional Frame? fields ---
-    var head: Node? = Node { value: 1, next: nil };
+    var head: Node | nil = Node { value: 1, next: nil };
     assert(describe(head) == "node:1", "non-nil optional frame describes");
 
-    var tail: Node? = Node { value: 2, next: nil };
+    var tail: Node | nil = Node { value: 2, next: nil };
     // Link head -> tail through the optional field.
     var h = head as Node;
     h.next = tail;
@@ -63,7 +63,7 @@ fn main(): int {
     assert(h2.next == nil, "optional field cleared to nil");
     assert(describe(h2.next) == "nil", "cleared optional describes nil");
 
-    var empty: Node? = nil;
+    var empty: Node | nil = nil;
     assert(describe(empty) == "nil", "nil optional frame describes nil");
     assert(empty == nil, "nil optional compares equal to nil");
 

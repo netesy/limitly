@@ -32,8 +32,8 @@ fn unhandled_fallible(x: int, y: int): nil {
 }
 
 // Test 6: [x] SHOULD WORK - Generic error type
-fn generic_error_function(flag: bool): int? {
-    return ok(42);
+fn generic_error_function(flag: bool): int | nil {
+    return 42;
 }
 
 // Test 7: [x] SHOULD WORK - Propagating from generic to specific

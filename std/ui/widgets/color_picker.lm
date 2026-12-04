@@ -89,7 +89,7 @@ frame ColorPicker {
     pub var picked: color.Color;
     pub var border: color.Color;
     pub var text: color.Color;
-    pub var click: (fn(): nil)?;
+    pub var click: (fn(): nil) | nil;
     pub var font_scale: float;
     pub var hovered: int;
     pub var is_open: int;
@@ -112,9 +112,9 @@ frame ColorPicker {
     pub var _custom_picked: int;
     pub var panel_surface: color.Color;
     // Popup elevation shadow — refreshed by theme changes (same as Select).
-    pub var _shadow: shadow.Shadow?;
+    pub var _shadow: shadow.Shadow | nil;
 
-    pub init(lbl: str = "", c: color.Color? = nil, on_change: (fn(): nil)? = nil) {
+    pub init(lbl: str = "", c: color.Color | nil = nil, on_change: (fn(): nil) | nil = nil) {
         val pal = uitheme.palette();
         self.label = lbl;
         self._custom_picked = 0;
@@ -451,6 +451,6 @@ frame ColorPicker {
     }
 }
 
-pub fn color_picker(lbl: str = "", c: color.Color? = nil, on_change: (fn(): nil)? = nil): ColorPicker {
+pub fn color_picker(lbl: str = "", c: color.Color | nil = nil, on_change: (fn(): nil) | nil = nil): ColorPicker {
     return ColorPicker(lbl, c, on_change);
 }

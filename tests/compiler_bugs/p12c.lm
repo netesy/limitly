@@ -1,6 +1,6 @@
 fn main() {
-    var a: int? = 10;
-    var b: int? = nil;
+    var a: int | nil = 10;
+    var b: int | nil = nil;
     var v = a ? else { 0 };
     var w = b ? else { -1 };
     print(v);

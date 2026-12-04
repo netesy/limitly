@@ -40,7 +40,7 @@ staged trait UnusedShape(T: type) {
 }
 
 // A second uninstantiated generic function using tuple/list/optional types.
-fn unused_generic2(T: type, items: [T]): T? {
+fn unused_generic2(T: type, items: [T]): T | nil {
     if (len(items) == 0) {
         return nil;
     }

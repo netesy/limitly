@@ -482,9 +482,9 @@ pub fn create_window(title: str, width: int, height: int): nt.Window? {
         call_void(xsym("XMapWindow"), [dpy, xwin]);
         call_void(xsym("XFlush"), [dpy]);
         add_window_block(xwin, width, height);
-        return ok(nt.Window(handle=xwin, id=next_window_id(),
+        return nt.Window(handle=xwin, id=next_window_id(),
                             width=width, height=height, closed=false,
-                            backend="linux-x11"));
+                            backend="linux-x11");
     }
 }
 

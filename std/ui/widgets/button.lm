@@ -31,12 +31,12 @@ frame Button {
     pub var font_scale: float;
     pub var pad_x: float;
     pub var pad_y: float;
-    pub var on_click: (fn(): nil)?;
+    pub var on_click: (fn(): nil) | nil;
     pub var pressed: int;
     pub var hovered: int;
     pub var _custom_bg: int;
 
-    pub init(txt: str = "", c: color.Color? = nil, click: (fn(): nil)? = nil) {
+    pub init(txt: str = "", c: color.Color | nil = nil, click: (fn(): nil) | nil = nil) {
         val pal = uitheme.palette();
         self.text = txt;
         self._custom_bg = 0;
@@ -134,7 +134,7 @@ frame Button {
     }
 }
 
-pub fn button(txt: str, c: color.Color? = nil, click: (fn(): nil)? = nil): Button {
+pub fn button(txt: str, c: color.Color | nil = nil, click: (fn(): nil) | nil = nil): Button {
     return Button(txt, c, click);
 }
 

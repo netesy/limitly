@@ -23,7 +23,7 @@ import std.ui.text_metrics as tm;
 frame Card {
     embed Placed;
     pub var title: str;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var surface: color.Color;
     pub var border: color.Color;
     pub var text: color.Color;
@@ -31,8 +31,8 @@ frame Card {
     pub var pad: float;
     pub var elevation: int;
     // Theme snapshot + resolved shadow — refreshed by on_theme_changed.
-    pub var _pal: uitheme.Palette?;
-    pub var _shadow: shadow.Shadow?;
+    pub var _pal: uitheme.Palette | nil;
+    pub var _shadow: shadow.Shadow | nil;
     pub var header_h: float;
     // Scratch — AOT float-local clobbering across trait calls.
     pub var _cw: float = 0.0;

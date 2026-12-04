@@ -215,7 +215,7 @@ pub fn parse(s: str): Version? {
     var patch = to_int(patch_str);
     if (patch == -1) return err();
 
-    return ok(Version(major, minor, patch, prerelease, build));
+    return Version(major, minor, patch, prerelease, build);
 }
 
 /// Compares two Version instances.

@@ -11,19 +11,19 @@ import std.crypto.hash as hash;
 ///
 /// @note Thread-safe and allocation-safe.
 frame Zlib {
-    pub fn compress(data: str, level: int = 6): str? {
+    pub fn compress(data: str, level: int = 6): str | nil {
         return compress(data, level);
     }
 
-    pub fn decompress(compressed_hex: str, max_limit: int = 10485760): str? {
+    pub fn decompress(compressed_hex: str, max_limit: int = 10485760): str | nil {
         return decompress(compressed_hex, max_limit);
     }
 
-    pub fn compress_hex(data: str, level: int = 6): str? {
+    pub fn compress_hex(data: str, level: int = 6): str | nil {
         return compress_hex(data, level);
     }
 
-    pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str? {
+    pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
         return decompress_hex(compressed_hex, max_limit);
     }
 }
@@ -50,10 +50,10 @@ frame Zlib {
     ///     return;
     /// };
     /// print("Compressed size: {len(compressed)}");
-    pub fn compress_hex(data: str, level: int = 6): str? {
+    pub fn compress_hex(data: str, level: int = 6): str | nil {
         contract(level >= 0 and level <= 9, "Compression level must be between 0 and 9");
         if (len(data) == 0) {
-            return ok("");
+            return "";
         }
         unsafe {
             var lib = hash._open_lib();
@@ -70,9 +70,9 @@ frame Zlib {
                         [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_I32, ffi.TYPE_PTR]
                     ) as int;
 
-                    var res: str? = nil;
+                    var res: str | nil = nil;
                     if (out_len >= 0) {
-                        res = ok(ffi.cstring_to_string(out_buf));
+                        res = (ffi.cstring_to_string(out_buf));
                     }
 
                     ffi.cstring_free(cs_data);
@@ -84,7 +84,7 @@ frame Zlib {
                 }
             }
         }
-        return err();
+        return nil;
     }
 
     /// Decompresses a hex-encoded deflate payload into plain text.
@@ -102,10 +102,10 @@ frame Zlib {
         ///     print("Decompression failed");
         ///     return;
         /// };
-        pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str? {
+        pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
             contract(max_limit > 0, "Decompression limit must be positive");
             if (len(compressed_hex) == 0) {
-                return ok("");
+                return "";
             }
             var buf_size = max_limit;
             if (buf_size <= 0) { buf_size = 10485760; }
@@ -127,9 +127,9 @@ frame Zlib {
                             [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
                         ) as int;
 
-                        var res: str? = nil;
+                        var res: str | nil = nil;
                         if (code >= 0) {
-                            res = ok(ffi.cstring_to_string(out_buf));
+                            res = (ffi.cstring_to_string(out_buf));
                         }
 
                         ffi.cstring_free(cs_hex);
@@ -142,7 +142,7 @@ frame Zlib {
                     }
                 }
             }
-            return err();
+            return nil;
         }
 
         /// Compresses an input string using zlib deflate algorithm.
@@ -151,7 +151,7 @@ frame Zlib {
         /// @param data String data to compress.
         /// @param level Compression level between 0 and 9.
         /// @return Fallible compressed hex string.
-        pub fn compress(data: str, level: int = 6): str? {
+        pub fn compress(data: str, level: int = 6): str | nil {
             return compress_hex(data, level);
         }
 
@@ -161,6 +161,6 @@ frame Zlib {
         /// @param compressed Hex-encoded compressed payload.
         /// @param max_limit Maximum decompressed bytes allowed.
         /// @return Fallible decompressed string.
-        pub fn decompress(compressed: str, max_limit: int = 10485760): str? {
+        pub fn decompress(compressed: str, max_limit: int = 10485760): str | nil {
             return decompress_hex(compressed, max_limit);
         }

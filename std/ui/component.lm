@@ -125,7 +125,7 @@ frame Placed {
 
 frame TextBound {
     pub var text: str = "";
-    pub var text_sig: state.StrSignal? = nil;
+    pub var text_sig: state.StrSignal | nil = nil;
 
     pub fn string_val(): str {
         if (self.text_sig != nil) {
@@ -194,7 +194,7 @@ frame Label {
     pub var pad_x: float;
     pub var pad_y: float;
 
-    pub init(txt: str = "", c: color.Color? = nil, scale: float = 1.0) {
+    pub init(txt: str = "", c: color.Color | nil = nil, scale: float = 1.0) {
         self.text = txt;
         if (c == nil) {
             self.fg = color.white;
@@ -236,6 +236,6 @@ frame Label {
     }
 }
 
-pub fn label(txt: str, c: color.Color? = nil): Label {
+pub fn label(txt: str, c: color.Color | nil = nil): Label {
     return Label(txt, c);
 }

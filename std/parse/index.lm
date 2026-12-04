@@ -13,7 +13,7 @@ frame Parse {
     pub fn parse_bool(value: str): bool { return b.parse_bool(value); }
     pub fn parse_int(value: str): int? { return n.parse_int(value); }
     pub fn parse_float(value: str): str? { return n.parse_float(value); }
-    pub fn parse_datetime(value: str): datetime.DateTime? { return dt.parse_datetime(value); }
+    pub fn parse_datetime(value: str): datetime.DateTime | nil { return dt.parse_datetime(value); }
 }
 
 /// Parses a boolean literal ("true", "false", "1", "0").
@@ -32,6 +32,6 @@ pub fn parse_float(value: str): str? {
 }
 
 /// Parses a date-time string in ISO format.
-pub fn parse_datetime(value: str): datetime.DateTime? {
+pub fn parse_datetime(value: str): datetime.DateTime | nil {
     return dt.parse_datetime(value);
 }

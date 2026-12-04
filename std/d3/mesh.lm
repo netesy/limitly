@@ -19,7 +19,7 @@ frame Mesh {
     // composed as parent.world_matrix * local_matrix by update_world().
     // The mesh must still be added to the scene's flat mesh list — parenting
     // affects transforms only, not scene membership.
-    pub parent: Mesh?;
+    pub parent: Mesh | nil;
 
     pub init(geo: geom.Geometry, m: mtrl.Material, name: str = "") {
         self.init_transform();

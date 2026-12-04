@@ -27,6 +27,6 @@ frame StreamReader : Reader {
     pub fn read(args: [any] = [] as [any]): str? {
         var res_data = self.r.read(args);
         if (res_data == nil) return err();
-        return ok(res_data as str);
+        return res_data as str;
     }
 }

@@ -10,7 +10,7 @@ enum Ordering {
 // Common error types for standard library
 type StdError = {
     message: str,
-    source: str?,
+    source: str | nil,
     debug_info: {str: str}
 };
 

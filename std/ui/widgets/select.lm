@@ -26,7 +26,7 @@ frame Select {
     embed Placed;
     pub var options: [str];
     pub var selected_idx: int;
-    pub var selected_sig: state.IntSignal?;
+    pub var selected_sig: state.IntSignal | nil;
     pub var is_open: int;
     pub var hovered: int;
     pub var hover_idx: int;
@@ -49,8 +49,8 @@ frame Select {
     pub var _mh: float = 0.0;
     // Theme snapshot + popup shadow for the open menu — refreshed by
     // on_theme_changed.
-    pub var _pal: uitheme.Palette?;
-    pub var _shadow: shadow.Shadow?;
+    pub var _pal: uitheme.Palette | nil;
+    pub var _shadow: shadow.Shadow | nil;
 
     pub init(opts: [str], idx: int = 0, multi: bool = false) {
         val pal = uitheme.palette();

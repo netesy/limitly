@@ -209,9 +209,9 @@ frame Theme {
     pub var exit_duration: float;
 
     // Elevation shadows
-    pub var button_shadow: shadow.Shadow?;
-    pub var window_shadow: shadow.Shadow?;
-    pub var popup_shadow: shadow.Shadow?;
+    pub var button_shadow: shadow.Shadow | nil;
+    pub var window_shadow: shadow.Shadow | nil;
+    pub var popup_shadow: shadow.Shadow | nil;
 
     // Token bundles
     pub var spacing_tokens: SpacingTokens;

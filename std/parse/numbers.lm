@@ -61,7 +61,7 @@ pub fn parse_int(value: str): int? {
         return err();
     }
 
-    return ok(sign * result);
+    return sign * result;
 }
 
 /// Parses a string representation of a float.
@@ -70,6 +70,6 @@ pub fn parse_int(value: str): int? {
 /// @return Fallible string representation.
 pub fn parse_float(value: str): str? {
     if (value == "") return err();
-    return ok(value);
+    return value;
 }
 

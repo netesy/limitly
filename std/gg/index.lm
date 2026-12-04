@@ -987,7 +987,7 @@ pub fn apply_pipeline(pip_id: int): nil {
 
 // img_id/sampler_id bind a texture for shaders that sample one (e.g. the
 // d3 vertex-stream pipeline). Pass 0 to leave the texture slot unbound.
-pub fn apply_bindings(v_id: int, i_id: int, uniforms: [float]? = nil, img_id: int = 0, sampler_id: int = 0): nil {
+pub fn apply_bindings(v_id: int, i_id: int, uniforms: [float] | nil = nil, img_id: int = 0, sampler_id: int = 0): nil {
     if (global_graphics_context.handle != -1) {
         if (img_id != 0 or sampler_id != 0 or uniforms != nil) {
             rt.call(global_graphics_context.handle, rt.OP_APPLY_BINDINGS, [v_id, i_id, uniforms, img_id, sampler_id]);

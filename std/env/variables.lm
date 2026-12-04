@@ -9,7 +9,7 @@ import std.io as io;
 /// @pre len(key) > 0
 /// @param key Environment variable name.
 /// @return Fallible string value or nil.
-pub fn get(key: str): str? {
+pub fn get(key: str): str | nil {
     contract(len(key) > 0, "Environment variable key must not be empty");
     return os.getenv(key);
 }
@@ -274,7 +274,7 @@ frame Env {
     pub init() {}
 
     /// Retrieves an environment variable or nil if absent.
-    pub fn get(key: str): str? { return get(key); }
+    pub fn get(key: str): str | nil { return get(key); }
 
     /// Retrieves an environment variable with a fallback default.
     pub fn get_or(key: str, fallback: str): str { return get_or(key, fallback); }

@@ -211,7 +211,7 @@ pub fn connect(host: str, port: int, config: TLSConfig = nil): TLSSocket? {
                 ffi.cstring_free(cs_key);
 
                 if (raw_sock != nil and raw_sock != 0) {
-                    return ok(TLSSocket(raw_sock, host, port));
+                    return TLSSocket(raw_sock, host, port);
                 }
             }
         }

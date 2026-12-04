@@ -3272,17 +3272,60 @@ TypePtr TypeChecker::check_fallible_expr(std::shared_ptr<LM::Frontend::AST::Fall
         return nullptr;
     }
     
-    // The expression should be a fallible type (Type?)
-    if (!type_system.isFallibleType(expr_type)) {
-        add_error("? operator can only be used on fallible types (Type?)", expr->line);
+    // The expression should be a fallible type (T?) or the pure optional
+    // `T | nil` (a union with a Nil member).
+    bool is_optional_union = false;
+    if (expr_type->tag == TypeTag::Union) {
+        if (const auto* u = std::get_if<UnionType>(&expr_type->extra)) {
+            for (const auto& v : u->types) {
+                if (v && v->tag == TypeTag::Nil) { is_optional_union = true; break; }
+            }
+        }
+    }
+    if (!type_system.isFallibleType(expr_type) && !is_optional_union) {
+        add_error("? operator can only be used on fallible types (T?) or optionals (T | nil)", expr->line);
         return nullptr;
     }
-    
-    // The ? operator unwraps the fallible type, returning the success type
-    TypePtr success_type = type_system.getFallibleSuccessType(expr_type);
+
+    // The ? operator unwraps to the success/payload type
+    TypePtr success_type = nullptr;
+    if (type_system.isFallibleType(expr_type)) {
+        success_type = type_system.getFallibleSuccessType(expr_type);
+    } else {
+        // Pure optional: the payload is the union minus Nil.
+        if (const auto* u = std::get_if<UnionType>(&expr_type->extra)) {
+            std::vector<TypePtr> members;
+            for (const auto& v : u->types) {
+                if (v && v->tag != TypeTag::Nil) members.push_back(v);
+            }
+            if (members.size() == 1) success_type = members[0];
+            else if (!members.empty()) success_type = type_system.createUnionType(members);
+        }
+    }
     if (!success_type) {
-        add_error("Failed to extract success type from fallible type", expr->line);
+        add_error("Failed to extract payload type", expr->line);
         return type_system.NIL_TYPE;
+    }
+
+    // Bare `?` propagation of an optional returns nil, so the enclosing
+    // function's return type must admit nil. Fallible returns (T?/T?Err)
+    // reject nil — use `? else { return err(...); }` to bridge explicitly.
+    if (is_optional_union && !expr->elseHandler && current_return_type) {
+        bool admits_nil = false;
+        if (current_return_type->tag == TypeTag::Nil || current_return_type->tag == TypeTag::Any) {
+            admits_nil = true;
+        } else if (current_return_type->tag == TypeTag::Union) {
+            if (const auto* u = std::get_if<UnionType>(&current_return_type->extra)) {
+                for (const auto& v : u->types) {
+                    if (v && v->tag == TypeTag::Nil) { admits_nil = true; break; }
+                }
+            }
+        }
+        if (!admits_nil) {
+            add_error("? cannot propagate nil through return type '" + current_return_type->toString() +
+                      "': handle absence with `? else { ... }` or match", expr->line);
+            return nullptr;
+        }
     }
 
     // A `? else` block that can complete without producing a value leaves the

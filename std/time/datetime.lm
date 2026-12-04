@@ -117,7 +117,7 @@ frame DateTime {
         return DateTime(timestamp, 0, tz.TimeZone.utc());
     }
 
-    pub fn from_string(datetime: str): DateTime? {
+    pub fn from_string(datetime: str): DateTime | nil {
         if (len(datetime) < 19) return nil;
 
         var year_str: str = _builtin_substring(datetime, 0, 4);
@@ -407,6 +407,6 @@ pub fn sleep_duration(duration: dur.Duration): nil {
     sleep_ms(duration.to_milliseconds());
 }
 
-pub fn parse_datetime(value: str): DateTime? {
+pub fn parse_datetime(value: str): DateTime | nil {
     return DateTime.from_string(value);
 }

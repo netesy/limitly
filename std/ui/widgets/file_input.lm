@@ -25,8 +25,8 @@ frame FileInput {
     embed Placed;
     pub var label: str;
     pub var selected_path: str;
-    pub var path_sig: state.StrSignal?;
-    pub var click: (fn(): nil)?;
+    pub var path_sig: state.StrSignal | nil;
+    pub var click: (fn(): nil) | nil;
     pub var surface: color.Color;
     pub var surface_hover: color.Color;
     pub var border: color.Color;
@@ -44,7 +44,7 @@ frame FileInput {
     pub var _bx: float = 0.0;
     pub var _bw: float = 0.0;
 
-    pub init(lbl: str = "Choose File...", on_select: (fn(): nil)? = nil) {
+    pub init(lbl: str = "Choose File...", on_select: (fn(): nil) | nil = nil) {
         val pal = uitheme.palette();
         self.label = lbl;
         self.selected_path = "";
@@ -203,6 +203,6 @@ frame FileInput {
     }
 }
 
-pub fn file_input(lbl: str = "Choose File...", on_select: (fn(): nil)? = nil): FileInput {
+pub fn file_input(lbl: str = "Choose File...", on_select: (fn(): nil) | nil = nil): FileInput {
     return FileInput(lbl, on_select);
 }

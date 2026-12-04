@@ -331,7 +331,7 @@ pub fn cstring_to_string_bounded(p: pubptr, max_length: int): str? {
         var i: int = 0;
         while (i < max_length) {
             var b: int = _ffi_load_u8(_ffi_ptr_add(p, i));
-            if (b == 0) { return ok(_builtin_string_from_bytes(bytes)); }
+            if (b == 0) { return _builtin_string_from_bytes(bytes); }
             bytes.append(b);
             i = i + 1;
         }
@@ -529,6 +529,6 @@ pub fn create_callback(func_name: str, arg_types: [any], ret_type: int): Callbac
             _ffi_callback_destroy(h);
             return err();
         }
-        return ok(Callback(handle=h, pointer=p, is_open=true));
+        return Callback(handle=h, pointer=p, is_open=true);
     }
 }

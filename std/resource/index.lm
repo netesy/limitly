@@ -19,7 +19,7 @@ frame Resource {
             rt.destroy(self.handle);
             self.is_open_val = false;
         }
-        return ok(nil);
+        return nil;
     }
 
     pub fn is_open(): bool {
@@ -188,13 +188,13 @@ pub var stderr: Resource = Resource(h=1, k=rt.RT_STDERR);
 pub fn create_hash_engine(): Resource? {
     var h = rt.create(rt.RT_HASH_ENGINE, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_HASH_ENGINE));
+    return Resource(h=h, k=rt.RT_HASH_ENGINE);
 }
 
 pub fn create_dns_resolver(): Resource? {
     var h = rt.create(rt.RT_DNS_RESOLVER, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_DNS_RESOLVER));
+    return Resource(h=h, k=rt.RT_DNS_RESOLVER);
 }
 
 pub fn open_file(path: str, mode: str): Resource? {
@@ -205,49 +205,49 @@ pub fn open_file(path: str, mode: str): Resource? {
         rt.destroy(h);
         return err();
     }
-    return ok(Resource(h=h, k=rt.RT_FILE));
+    return Resource(h=h, k=rt.RT_FILE);
 }
 
 pub fn create_fs_resource(): Resource? {
     var h = rt.create(rt.RT_FILE, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_FILE));
+    return Resource(h=h, k=rt.RT_FILE);
 }
 
 pub fn create_socket(): Resource? {
     var h = rt.create(rt.RT_SOCKET, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_SOCKET));
+    return Resource(h=h, k=rt.RT_SOCKET);
 }
 
 pub fn create_udp_socket(): Resource? {
     var h = rt.create(rt.RT_UDP_SOCKET, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_UDP_SOCKET));
+    return Resource(h=h, k=rt.RT_UDP_SOCKET);
 }
 
 pub fn create_websocket(): Resource? {
     var h = rt.create(rt.RT_WEBSOCKET, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_WEBSOCKET));
+    return Resource(h=h, k=rt.RT_WEBSOCKET);
 }
 
 pub fn create_entropy(): Resource? {
     var h = rt.create(rt.RT_ENTROPY, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_ENTROPY));
+    return Resource(h=h, k=rt.RT_ENTROPY);
 }
 
 pub fn create_os_resource(): Resource? {
     var h = rt.create(rt.RT_OS, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_OS));
+    return Resource(h=h, k=rt.RT_OS);
 }
 
 pub fn create_process_resource(): Resource? {
     var h = rt.create(rt.RT_PROCESS, []);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=rt.RT_PROCESS));
+    return Resource(h=h, k=rt.RT_PROCESS);
 }
 
 // Create a byte-buffer memory resource with memory measurement support.
@@ -262,13 +262,13 @@ pub fn create_memory(size: int): Memory? {
             return err();
         }
     }
-    return ok(mem);
+    return mem;
 }
 
 pub fn create(type_id: int, args: [any]): Resource? {
     var h = rt.create(type_id, args);
     if (h == -1) return err();
-    return ok(Resource(h=h, k=type_id));
+    return Resource(h=h, k=type_id);
 }
 
 pub fn adopt_socket(fd: int): Resource {

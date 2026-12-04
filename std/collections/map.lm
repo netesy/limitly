@@ -16,8 +16,13 @@ staged frame HashMapWrapper(V: type) {
     }
 
     /// Retrieves value mapped to key.
-    pub fn get(key: str): V? {
-        return self.impl.get(key);
+    pub fn get(key: str): V | nil {
+        var res = self.impl.get(key);
+        match (res) {
+            val v => { return v; },
+            _ => { return nil; }
+        }
+        return nil;
     }
 
     /// Removes a key and its value.

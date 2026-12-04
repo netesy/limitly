@@ -27,6 +27,6 @@ frame StreamWriter : Writer {
     pub fn write(args: [any]): nil? {
         var success = self.w.write(args);
         if (success == nil) return err();
-        return ok(nil);
+        return nil;
     }
 }

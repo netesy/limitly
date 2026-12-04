@@ -17,10 +17,10 @@ frame Datagram {
 }
 
 frame UDP {
-    var resource: res.Resource?;
-    var binder: res.Binder?;
-    var datagram: Datagram?;
-    var poller: res.Pollable?;
+    var resource: res.Resource | nil;
+    var binder: res.Binder | nil;
+    var datagram: Datagram | nil;
+    var poller: res.Pollable | nil;
 
     pub fn init() {
         self.resource = nil;

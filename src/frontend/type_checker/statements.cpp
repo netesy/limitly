@@ -911,7 +911,22 @@ TypePtr TypeChecker::check_return_statement(std::shared_ptr<LM::Frontend::AST::R
     if (return_stmt->value) {
         return_type = check_expression(return_stmt->value);
         if (!return_type) return nullptr;
-        
+
+        // The pure optional `T | nil` is constructed directly: return the
+        // payload or nil. ok()/err() belong to fallible types only.
+        if (current_return_type && current_return_type->tag == TypeTag::Union) {
+            if (const auto* u = std::get_if<UnionType>(&current_return_type->extra);
+                u && std::any_of(u->types.begin(), u->types.end(),
+                                 [](TypePtr t) { return t && t->tag == TypeTag::Nil; })) {
+                if (std::dynamic_pointer_cast<LM::Frontend::AST::ErrorConstructExpr>(return_stmt->value) ||
+                    std::dynamic_pointer_cast<LM::Frontend::AST::OkConstructExpr>(return_stmt->value)) {
+                    add_error("cannot return ok()/err() from '" + current_return_type->toString() +
+                              "' function: T | nil is a pure optional - return the value or nil directly",
+                              return_stmt->line);
+                }
+            }
+        }
+
         // Auto-wrap in ok() if function returns error union type and value is not already wrapped
         if (current_return_type && type_system.isFallibleType(current_return_type)) {
             // Check if the return value is already an error construct or ok construct
@@ -921,8 +936,6 @@ TypePtr TypeChecker::check_return_statement(std::shared_ptr<LM::Frontend::AST::R
             } else if (auto ok_construct = std::dynamic_pointer_cast<LM::Frontend::AST::OkConstructExpr>(return_stmt->value)) {
                 is_already_wrapped = true;
             } else if (type_system.isFallibleType(return_type)) {
-                is_already_wrapped = true;
-            } else if (return_type->tag == TypeTag::Nil) {
                 is_already_wrapped = true;
             }
             

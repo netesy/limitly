@@ -9,14 +9,14 @@ import std.internal.runtime as rt;
 /// @pre len(key) > 0
 /// @param key Variable name.
 /// @return Fallible string value, or nil/error when absent.
-pub fn getenv(key: str): str? {
+pub fn getenv(key: str): str | nil {
     contract(len(key) > 0, "Environment key must not be empty");
     var result = service.request_with(rt.OP_ENV_GET, [key]);
     if (result == nil) {
-        var missing: str? = nil;
+        var missing: str | nil = nil;
         return missing;
     }
-    return ok(result as str);
+    return result as str;
 }
 
 /// Looks up an environment variable with a fallback default value.

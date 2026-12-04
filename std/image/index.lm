@@ -355,7 +355,7 @@ pub fn load(path: str): Image? {
         ffi.free(w_p); ffi.free(h_p); ffi.free(c_p);
 
         if (data_ptr == nil) { ffi.library_unload(lib); return err(); }
-        return ok(Image(w=w, h=h, c=c, p=data_ptr, lib=lib, lib_pixels=true));
+        return Image(w=w, h=h, c=c, p=data_ptr, lib=lib, lib_pixels=true);
     }
 }
 
@@ -389,7 +389,7 @@ pub fn load_forced(path: str, channels: int): Image? {
         ffi.free(w_p); ffi.free(h_p); ffi.free(c_p);
 
         if (data_ptr == nil) { ffi.library_unload(lib); return err(); }
-        return ok(Image(w=w, h=h, c=channels, p=data_ptr, lib=lib, lib_pixels=true));
+        return Image(w=w, h=h, c=channels, p=data_ptr, lib=lib, lib_pixels=true);
     }
 }
 
@@ -423,7 +423,7 @@ pub fn query(path: str): Info? {
         ffi.library_unload(lib);
 
         if (ok_flag == 0) { return err(); }
-        return ok(Info(w=w, h=h, c=c));
+        return Info(w=w, h=h, c=c);
     }
 }
 
@@ -437,7 +437,7 @@ pub fn create(w: int, h: int, channels: int = 4): Image? {
         if (p == nil) { return err(); }
         ffi.memset(p, 0, byte_count);
         var lib: int = _open_lib();
-        return ok(Image(w=w, h=h, c=channels, p=p, lib=lib));
+        return Image(w=w, h=h, c=channels, p=p, lib=lib);
     }
 }
 
@@ -528,7 +528,7 @@ pub fn clone(img: Image): Image? {
         if (p == nil) { return err(); }
         ffi.memcpy(p, img.pixels, bs);
         var lib: int = _open_lib();
-        return ok(Image(w=img.width, h=img.height, c=img.channels, p=p, lib=lib));
+        return Image(w=img.width, h=img.height, c=img.channels, p=p, lib=lib);
     }
 }
 
@@ -560,7 +560,7 @@ pub fn resize(img: Image, new_width: int, new_height: int): Image? {
             return err();
         }
 
-        return ok(Image(w=new_width, h=new_height, c=img.channels, p=out_p, lib=lib));
+        return Image(w=new_width, h=new_height, c=img.channels, p=out_p, lib=lib);
     }
 }
 
@@ -592,7 +592,7 @@ pub fn crop(img: Image, x: int, y: int, width: int, height: int): Image? {
             return err();
         }
 
-        return ok(Image(w=width, h=height, c=img.channels, p=out_p, lib=lib));
+        return Image(w=width, h=height, c=img.channels, p=out_p, lib=lib);
     }
 }
 
@@ -666,7 +666,7 @@ pub fn rotate_90(img: Image): Image? {
             return err();
         }
 
-        return ok(Image(w=new_w, h=new_h, c=img.channels, p=out_p, lib=lib));
+        return Image(w=new_w, h=new_h, c=img.channels, p=out_p, lib=lib);
     }
 }
 
@@ -822,7 +822,7 @@ pub fn save_png(img: Image, path: str): bool? {
         ffi.cstring_free(cs);
         ffi.library_unload(lib);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }
 
@@ -848,7 +848,7 @@ pub fn save_jpg(img: Image, path: str, quality: int = 90): bool? {
         ffi.cstring_free(cs);
         ffi.library_unload(lib);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }
 
@@ -871,7 +871,7 @@ pub fn save_bmp(img: Image, path: str): bool? {
         ffi.cstring_free(cs);
         ffi.library_unload(lib);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }
 
@@ -897,7 +897,7 @@ pub fn save_tga(img: Image, path: str, rle: bool = false): bool? {
         ffi.cstring_free(cs);
         ffi.library_unload(lib);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }
 

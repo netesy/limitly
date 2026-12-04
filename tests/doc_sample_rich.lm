@@ -23,11 +23,11 @@
     ///     return;
     /// };
     /// print("Compressed hex: {compressed}");
-    pub fn compress_hex(data: str, level: int = 6): str? {
+    pub fn compress_hex(data: str, level: int = 6): str | nil {
         if (len(data) == 0) {
-            return ok("");
+            return "";
         }
-        return ok("789c...");
+        return "789c...";
     }
 
     /// Dynamic buffer decompressor frame.
@@ -50,7 +50,7 @@
         ///
         /// @param hex_data The hex-encoded deflate string.
         /// @return The uncompressed string payload.
-        pub fn decompress(hex_data: str): str? {
-            return ok("uncompressed");
+        pub fn decompress(hex_data: str): str | nil {
+            return "uncompressed";
         }
     }

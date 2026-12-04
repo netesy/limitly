@@ -43,10 +43,10 @@ frame Accepter {
 }
 
 frame Socket {
-    pub var resource: res.Resource?;
-    pub var reader: res.Reader?;
-    pub var writer: res.Writer?;
-    pub var poller: res.Pollable?;
+    pub var resource: res.Resource | nil;
+    pub var reader: res.Reader | nil;
+    pub var writer: res.Writer | nil;
+    pub var poller: res.Pollable | nil;
 
     pub fn init() {
         self.resource = nil;
@@ -142,10 +142,10 @@ frame Socket {
 }
 
 frame Server {
-    pub var resource: res.Resource?;
-    pub var binder: Binder?;
-    pub var listener: Listener?;
-    pub var accepter: Accepter?;
+    pub var resource: res.Resource | nil;
+    pub var binder: Binder | nil;
+    pub var listener: Listener | nil;
+    pub var accepter: Accepter | nil;
 
     pub fn init() {
         self.resource = nil;

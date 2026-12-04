@@ -109,7 +109,7 @@ frame ComputePipeline {
     pub kernel: any;
     pub threads: Extent3D;
 
-    pub init(kernel: any = nil, threads: Extent3D? = nil) {
+    pub init(kernel: any = nil, threads: Extent3D | nil = nil) {
         self.kernel = kernel;
         if (threads != nil) {
             self.threads = threads as Extent3D;

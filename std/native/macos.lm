@@ -457,9 +457,9 @@ pub fn create_window(title: str, width: int, height: int): nt.Window? {
         _active_block = add_window_block(nswin, width, height);
         msg1i(nswin, sel("makeKeyAndOrderFront:"), 0);
         msg0(_app, sel("finishLaunching"));
-        return ok(nt.Window(handle=nswin, id=next_window_id(),
+        return nt.Window(handle=nswin, id=next_window_id(),
                             width=width, height=height, closed=false,
-                            backend="macos"));
+                            backend="macos");
     }
 }
 

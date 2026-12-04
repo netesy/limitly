@@ -348,9 +348,9 @@ pub fn create_window(title: str, width: int, height: int): nt.Window? {
         cb_store(block, OFF_JNIENV, env);
         cb_store(block, OFF_NEXT, _win_list);
         _win_list = p2i(block);
-        return ok(nt.Window(handle=anw, id=next_window_id(),
+        return nt.Window(handle=anw, id=next_window_id(),
                             width=width, height=height, closed=false,
-                            backend="android"));
+                            backend="android");
     }
 }
 

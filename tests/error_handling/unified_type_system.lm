@@ -6,14 +6,14 @@ fn divide(a: int, b: int): int? {
     if (b == 0) {
         return err(); // Generic error for division by zero
     }
-    return ok(a / b); // Success value
+    return a / b; // Success value
 }
 
 // Function that uses the ? operator for error propagation
-fn calculate(x: int, y: int, z: int): int? {
+fn calculate(x: int, y: int, z: int): int | nil {
     var step1: int = divide(x, y)?; // If divide returns err(), self function returns err()
     var step2: int = divide(step1, z)?; // Chain operations with error propagation
-    return ok(step2); // Return success value
+    return step2; // Return success value
 }
 
 // Function demonstrating ? else construct for inline error handling
@@ -29,14 +29,14 @@ fn safe_calculate(a: int, b: int): int {
 fn to_int(s: str): int? {
     // This would normally parse the string and return err() on failure
     // For now, we'll simulate success
-    return ok(42);
+    return 42;
 }
 
 // Chained operations with error propagation
-fn get_number_from_string(s: str): int? {
+fn get_number_from_string(s: str): int | nil {
     var number: int = to_int(s)?; // If to_int returns err(), self function returns err()
     print("Parsing was successful!");
-    return ok(number * 2); // Any value that fits the correct type becomes ok()
+    return number * 2; // Any value that fits the correct type becomes ok()
 }
 
 // Test function to demonstrate the unified system

@@ -80,7 +80,7 @@ staged frame HashMap(V: type) {
         var i = 0;
         while (i < len(self.buckets[idx])) {
             if (self.buckets[idx][i].key == key) {
-                return ok(self.buckets[idx][i].value);
+                return self.buckets[idx][i].value;
             }
             i = i + 1;
         }

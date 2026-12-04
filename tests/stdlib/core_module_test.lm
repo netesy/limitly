@@ -156,9 +156,9 @@ fn checked_fetch(should_fail: bool): int?Error {
     return ok(100);
 }
 
-fn propagate_fetch(): int? {
+fn propagate_fetch(): int | nil {
     var v = checked_fetch(false)?;
-    return ok(v + 1);
+    return v + 1;
 }
 
 fn test_result(): int {

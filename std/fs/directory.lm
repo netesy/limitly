@@ -33,7 +33,7 @@ pub fn remove_all(path_str: str): nil? {
     if (!io.delete_all(path_str)) {
         return err();
     }
-    return ok(nil);
+    return nil;
 }
 
 /// Alias for remove_all to match std.io naming conventions.

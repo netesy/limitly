@@ -35,10 +35,10 @@ fn main(): int {
     assert(len(deduped) == 2);
 
     // nil checks on Comparable frames stay nullability tests, not compare() calls.
-    val maybe: Vec2? = nil;
+    val maybe: Vec2 | nil = nil;
     assert(maybe == nil);
     assert(not (maybe != nil));
-    val present: Vec2? = a;
+    val present: Vec2 | nil = a;
     assert(present != nil);
     assert((present as Vec2) == b);
 

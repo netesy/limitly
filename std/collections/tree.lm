@@ -7,8 +7,8 @@
 staged frame AVLNode(K: type, V: type) {
     pub key: K;
     pub value: V;
-    pub left: AVLNode(K, V)?;
-    pub right: AVLNode(K, V)?;
+    pub left: AVLNode(K, V) | nil;
+    pub right: AVLNode(K, V) | nil;
 
     pub init(key: K, value: V) {
         self.key = key;
@@ -19,7 +19,7 @@ staged frame AVLNode(K: type, V: type) {
 }
 
 staged frame TreeMap(K: type, V: type) {
-    pub root: AVLNode(K, V)?;
+    pub root: AVLNode(K, V) | nil;
     pub size: int;
 
     pub init() {
@@ -35,7 +35,7 @@ staged frame TreeMap(K: type, V: type) {
             return;
         }
 
-        var curr: AVLNode(K, V)? = self.root;
+        var curr: AVLNode(K, V) | nil = self.root;
         while (curr != nil) {
             var n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) {
@@ -62,7 +62,7 @@ staged frame TreeMap(K: type, V: type) {
     }
 
     pub fn get(key: K): V | nil {
-        var curr: AVLNode(K, V)? = self.root;
+        var curr: AVLNode(K, V) | nil = self.root;
         while (curr != nil) {
             var n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) return n.value;
@@ -79,8 +79,8 @@ staged frame TreeMap(K: type, V: type) {
     pub fn remove(key: K): bool {
         if (self.root == nil) return false;
 
-        var parent: AVLNode(K, V)? = nil;
-        var curr: AVLNode(K, V)? = self.root;
+        var parent: AVLNode(K, V) | nil = nil;
+        var curr: AVLNode(K, V) | nil = self.root;
         var is_left_child = false;
         var found = false;
 
@@ -132,8 +132,8 @@ staged frame TreeMap(K: type, V: type) {
         }
         // Case 3: Two children
         else {
-            var succ_parent: AVLNode(K, V)? = curr;
-            var succ: AVLNode(K, V)? = target.right;
+            var succ_parent: AVLNode(K, V) | nil = curr;
+            var succ: AVLNode(K, V) | nil = target.right;
             while ((succ as AVLNode(K, V)).left != nil) {
                 succ_parent = succ;
                 succ = (succ as AVLNode(K, V)).left;

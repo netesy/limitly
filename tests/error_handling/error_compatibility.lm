@@ -35,7 +35,7 @@ fn superset_caller(): int?ErrorA, ErrorB, ErrorC {
 }
 
 // 4. Generic error compatibility: caller with generic errors can handle any specific errors
-fn generic_caller(): int? {
+fn generic_caller(): int | nil {
     var result1 = can_fail_with_a()?;    // OK: generic error can handle ErrorA
     var result2 = can_fail_with_both()?; // OK: generic error can handle ErrorA, ErrorB
     return result1 + result2;

@@ -43,7 +43,7 @@ frame GUI {
         if (self.mouse_released) { self.active_id = ""; }
     }
 
-    pub fn shadow(s: shadow.Shadow | nil): GUI { self.set_next_shadow(s); return self; }
+    pub fn shadow(s: shadow.Shadow | nil = nil): GUI { self.set_next_shadow(s); return self; }
     pub fn opacity(o: float): GUI { self.next_opacity = o; self.has_next_opacity = true; return self; }
     pub fn disabled(d: bool = true): GUI { self.next_disabled = d; self.has_next_disabled = true; return self; }
 }

@@ -129,7 +129,7 @@ frame Random {
 
 /// Cryptographically secure entropy-backed random number generator.
 frame SecureRandom {
-    var reader: res.Reader?;
+    var reader: res.Reader | nil;
 
     pub init() {
         match (res.create_entropy()) {

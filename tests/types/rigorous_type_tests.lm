@@ -41,7 +41,7 @@ var inferred_bool = false;
     var no_int: OptionalInt = nil;
 
     // Test 8: Optional parameters disabled - fn system is faulty
-    // fn greet(name: string, title: string?) {
+    // fn greet(name: string, title: string | nil = nil) {
         //     if (title) {
             //         print("Hello " + title + " " + name);
             //     } else {

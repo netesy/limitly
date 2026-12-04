@@ -38,6 +38,6 @@ pub fn save_with_stride(img: image.Image, path: str, stride: int): bool? {
         ffi.cstring_free(cs);
         ffi.library_unload(lib);
         if (res == 0) { return err(); }
-        return ok(true);
+        return true;
     }
 }

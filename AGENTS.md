@@ -17,7 +17,7 @@ This document provides essential guidelines for AI agents generating code for th
 - [x] **Use `staged frame` and `(T: type)` parameters instead**:
   * Generic frames: `staged frame Box(T: type) { ... }` — instantiate via annotation (`var b: Box(int) = Box(42);`) or directly (`val b = Box(int)(42);`).
   * Generic functions & methods: `fn sort(T: type, items: [T]): [T]` or `pub fn map_to(U: type, f: fn(T): U): Option(U)` — pass the type explicitly at call sites (`sort(int, nums)`, `opt.map_to(str, f)`).
-  * For plain absence/errors, prefer native `T?` and `T?ErrorType`.
+  * For plain absence prefer `T | nil`; for failures prefer `T?` / `T?ErrorType`.
 
 ### **List Concatenation**
 - [ ] `list1 + list2` - List concatenation using the `+` operator is NOT supported.
@@ -54,7 +54,7 @@ This document provides essential guidelines for AI agents generating code for th
 
 ### **C-Style Sentinel Error Return Values**
 - [ ] **DO NOT return `-1`, `nil`, or integer error codes to signify failure** (e.g. `fn find(): int` returning `-1`).
-- [x] **Use Lymar fallible types**: Annotate functions with `T?` or `T?ErrorType`, construct return values with `ok(value)` or `err(ErrorType(...))`, and propagate errors using `?` or handle them inline using `? else { ... }`.
+- [x] **Use Lymar fallible types**: Annotate functions with `T | nil` for plain absence or `T?` / `T?ErrorType` for failures, construct return values with the value, `nil`, `ok(value)` or `err(ErrorType(...))` as appropriate, and propagate errors using `?` or handle them inline using `? else { ... }`.
 
 ### **Untyped Dictionaries / Parallel Arrays for Domain Models**
 - [ ] **DO NOT use `{str: any}` or parallel lists (`keys: [str]`, `vals: [str]`) to model structured domain data**. Loose string dictionaries lack schema validation, degrade performance, and lose static type safety.
@@ -130,9 +130,9 @@ No implicit type conversions. You must explicitly cast types using `as` (e.g. `x
 - **Union Types**: `Type1 | Type2` (e.g., `int | str`, `(fn(): nil) | nil`). There is **no** `union(...)` staged type constructor — `union(int, str)` fails with `cannot find staged type constructor 'union'`. Use the pipe syntax.
 - **Intersection Types**: `TraitA & TraitB`
 - **Refined Types**: `int where value > 0` or `str where length(value) > 10`
-- **Optional Types**: `Type?` — syntactic sugar for `Type | nil`; prefer `T?` over `T | nil` for readability. Narrow with `as` (`x as T`) after a `!= nil` check.
+- **Optional Types**: `Type | nil` — first-class optional; construct with the value or `nil` directly (`ok()`/`err()` are rejected, `return nil` is legal). `match` requires a `nil` or `_` arm. Narrow with `as` (`x as T`) after a `!= nil` check.
 - **Union-held function values**: Functions (including module-qualified `mod.fn` and closures) can be stored in union/optional fn-typed bindings and called after `as` narrowing. Module-qualified fn values lower to callable name references — passing `mod.callback` to a `(fn(...): T)?` parameter or variable is supported.
-- **Fallible Types**: `Type?Error1,Error2` (defines specific error types that can be returned) — distinct from optional `Type?`; fallible unions carry `ok`/`err` payloads and propagate with `?`.
+- **Fallible Types**: `Type?` (unnamed error) and `Type?Error1,Error2` (named errors) — distinct from optional `Type | nil`; fallible unions reject `nil`, carry `ok`/`err` payloads, and propagate with `?`.
 
 ---
 
@@ -228,7 +228,7 @@ c.rpm = 3000;             // promoted field, same storage the method reads
 ### **4. Error Handling Style**
 
 #### **Fallible Types & Error Propagation**
-Lymar does not use generic `Result` types. Instead, it uses fallible annotations like `int?` (generic error) or `int?DivisionByZero` (specific error).
+Lymar does not use generic `Result` types. Instead, it uses fallible annotations like `int?` (generic/unnamed error) or `int?DivisionByZero` (specific error). For plain absence without an error, use the optional union `int | nil` instead — it rejects `ok()`/`err()` and is constructed with the value or `nil` directly.
 
 - **Success/Error constructors**: Values must be returned using `ok(value)` or `err(...)`.
 - **Error construction syntax** — four shapes parse:
@@ -385,7 +385,7 @@ These guidelines apply when working on the `std/ui` and `std/game` libraries, fo
 
 #### **Fallible Types (T?Error) for Event Handling**
 - [ ] **DO NOT use nullable `any` action callbacks** (e.g., `on_click_action: any = nil`) that require runtime nil checks.
-- [x] **Use typed optional functions**: `on_click_action: (fn(): nil)?` for type-safe event handling.
+- [x] **Use typed optional functions**: `on_click_action: (fn(): nil) | nil` for type-safe event handling.
 - Event handling should use fallible streams/results: `Event?Handled` eliminates dynamic `any` boxing and nil-check ladders.
 - Invocations should route through fallible types: `var result = button.click()? else { return EventResult.Unhandled; }`.
 

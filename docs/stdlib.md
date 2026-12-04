@@ -97,7 +97,7 @@ var doubled = found.map(fn(x: int): int { return x * 2; });
 - `pub fn map(f: fn(T): T): Option(T)`
 - `pub fn filter(predicate: fn(T): bool): Option(T)`
 
-Plain absence prefers `T?` / `T | nil`; reach for `Option(T)` when you want the
+Plain absence prefers `T | nil`; reach for `Option(T)` when you want the
 typed combinators. (Known defect: `map`/`filter` mis-behave under AOT because of a
 pre-existing indirect-call backend bug — see `docs/roadmaps.md` item 1b notes.)
 

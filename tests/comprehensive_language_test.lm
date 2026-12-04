@@ -330,7 +330,7 @@ iter (x in 0..4) {
                 print("\n=== 9. FUNCTIONS - OPTIONAL PARAMETERS ===");
 
                 // Function with optional parameter
-                fn greet_optional(name: str?): str {
+                fn greet_optional(name: str | nil = nil): str {
                     if (name) {
                         print("Hello, {name}!");
                         return "greeted {name}";
@@ -345,7 +345,7 @@ iter (x in 0..4) {
                 greet_optional(); // Should print "Hello, stranger!"
 
                 // Function with multiple optional parameters
-                fn create_user(username: str, email: str?, age: int?): str {
+                fn create_user(username: str, email: str | nil = nil, age: int | nil = nil): str {
                     print("Creating user: {username}");
                     if (email) {
                         print("Email: {email}");

@@ -72,9 +72,9 @@ frame Palette {
     pub var body_size: float;
     pub var label_size: float;
     // Elevation shadows (nil when the theme disables them)
-    pub var button_shadow: shadow.Shadow?;
-    pub var window_shadow: shadow.Shadow?;
-    pub var popup_shadow: shadow.Shadow?;
+    pub var button_shadow: shadow.Shadow | nil;
+    pub var window_shadow: shadow.Shadow | nil;
+    pub var popup_shadow: shadow.Shadow | nil;
 }
 
 // Snapshot the active theme into a UI palette. Called per-widget init
@@ -144,7 +144,7 @@ pub fn set_nord(): nil { set_theme(presets.nord_theme()); }
 // call this from on_theme_changed(); fields the user overrode keep their
 // values only if the widget chose to preserve them — the convention is
 // that on_theme_changed re-applies theme-derived fields.
-pub fn elevation_shadow(pal: Palette, elev: int): shadow.Shadow? {
+pub fn elevation_shadow(pal: Palette, elev: int): shadow.Shadow | nil {
     if (elev <= 0) { return nil; }
     if (elev == 1) { return pal.button_shadow; }
     if (elev == 2) { return pal.window_shadow; }

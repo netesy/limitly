@@ -57,13 +57,13 @@ import std.parse.numbers as parse_num;
 // backend attached to it, OS events flow through std.events' native
 // drain and presentation runs on the VM thread. _native_mode == 0 means
 // the legacy sokol_app-owned window path (or headless).
-var _native_win: native.Window? = nil;
+var _native_win: native.Window | nil = nil;
 var _native_mode: int = 0;
 var _pending_show: int = 0;
 
 // Retained-component UI root. When set via App.ui(), event dispatch and
 // present route through std.ui.tree.
-var _ui_root: ui_component.Component? = nil;
+var _ui_root: ui_component.Component | nil = nil;
 var _ui_active: int = 0;
 
 // Per-frame hooks (module fn values — the codebase's callback convention).

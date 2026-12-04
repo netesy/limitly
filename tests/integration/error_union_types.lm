@@ -23,7 +23,7 @@ print("=== Test 1: Fallible Function Declaration ===")
             return a / b
         }
 
-        // Test 2: Error propagation with ? operator
+        // Test 2: Error propagation with | nil operator
         print("=== Test 2: Error Propagation Simulation ===")
 
         // This syntax will be supported:

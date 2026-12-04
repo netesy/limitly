@@ -16,7 +16,7 @@ staged frame ResultBox(T: type, E: type) {
     pub ok_flag: bool;
     pub val_t: T | nil;
     pub val_e: E | nil;
-    pub init(ok_v: bool, t: T | nil, e: E | nil) {
+    pub init(ok_v: bool, t: T | nil = nil, e: E | nil = nil) {
         self.ok_flag = ok_v;
         self.val_t = t;
         self.val_e = e;

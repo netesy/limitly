@@ -554,5 +554,5 @@ if (kern_offset >= 0) {
 }
 
 info.is_valid = true;
-return ok(info);
+return info;
 }

@@ -24,7 +24,7 @@ frame TreeNode {
     pub var label: str;
     pub var children: [comp.Component];
     pub var is_open: int;
-    pub var open_sig: state.BoolSignal?;
+    pub var open_sig: state.BoolSignal | nil;
     pub var text: color.Color;
     pub var text2: color.Color;
     pub var accent: color.Color;

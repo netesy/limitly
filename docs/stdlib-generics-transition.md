@@ -14,7 +14,7 @@ Choose the abstraction based on whether the code needs **homogeneous static spec
 | Generic algorithm (`sort`, `filter`, `reduce`, `binary_search`) | `fn algo(T: type, items: [T])` | `any` lists or per-type copy-paste (`sort_int`, `sort_str`) |
 | Cross-type method (`Option(T).map_to`, `Vector(T).map_to`) | `pub fn map_to(U: type, f: fn(T): U)` | Restricting to `T -> T` or returning `any` |
 | Polymorphic behavior (widgets, comparators, renderables, serializers) | `trait Contract` | `{str: any}` bags or untyped `any` callbacks |
-| Plain absence or error return | `T?` / `T?ErrorType` | Sentinel `-1` / `nil` or custom `Result` frames |
+| Plain absence or error return | `T \| nil` / `T?` / `T?ErrorType` | Sentinel `-1` / `nil` or custom `Result` frames |
 
 ---
 

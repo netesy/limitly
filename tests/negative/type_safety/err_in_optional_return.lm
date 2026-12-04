@@ -1,0 +1,7 @@
+// @error:T | nil is a pure optional
+// T | nil is a pure optional: ok()/err() are rejected in its return position.
+// Absence is `nil`; failures belong to T? / T?Err return types.
+
+fn failing(): int | nil {
+    return err();
+}

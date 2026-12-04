@@ -16,7 +16,7 @@ import std.color as color;
 
 frame Overlay {
     embed Placed;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var ox: float;
     pub var oy: float;
     pub var ow: float;

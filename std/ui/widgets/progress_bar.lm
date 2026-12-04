@@ -25,7 +25,7 @@ import std.widget.skins as wskins;
 frame ProgressBar {
     embed Placed;
     pub var frac: float;
-    pub var frac_sig: state.FloatSignal?;
+    pub var frac_sig: state.FloatSignal | nil;
     pub var track_color: color.Color;
     pub var fill_color: color.Color;
     pub var show_pct: int;

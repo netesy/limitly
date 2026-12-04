@@ -12,7 +12,7 @@ pub import std.compress.zlib show Zlib;
 /// @param data Plain text or binary string to compress.
 /// @param level Compression level between 0 and 9 (default: 6).
 /// @return Fallible compressed hex string.
-pub fn compress(data: str, level: int = 6): str? {
+pub fn compress(data: str, level: int = 6): str | nil {
     contract(level >= 0 and level <= 9, "Compression level must be between 0 and 9");
     return zlib.compress(data, level);
 }
@@ -24,7 +24,7 @@ pub fn compress(data: str, level: int = 6): str? {
 /// @param compressed Hex-encoded compressed payload.
 /// @param max_limit Maximum decompressed bytes allowed (default: 10MB).
 /// @return Fallible decompressed string.
-pub fn decompress(compressed: str, max_limit: int = 10485760): str? {
+pub fn decompress(compressed: str, max_limit: int = 10485760): str | nil {
     contract(max_limit > 0, "Decompression limit must be positive");
     return zlib.decompress(compressed, max_limit);
 }
@@ -35,7 +35,7 @@ pub fn decompress(compressed: str, max_limit: int = 10485760): str? {
 /// @param data String data to compress.
 /// @param level Compression level (0..9).
 /// @return Fallible compressed hex string.
-pub fn compress_hex(data: str, level: int = 6): str? {
+pub fn compress_hex(data: str, level: int = 6): str | nil {
     contract(level >= 0 and level <= 9, "Compression level must be between 0 and 9");
     return zlib.compress_hex(data, level);
 }
@@ -46,7 +46,7 @@ pub fn compress_hex(data: str, level: int = 6): str? {
 /// @param compressed_hex Hex-encoded compressed payload.
 /// @param max_limit Maximum decompressed bytes allowed.
 /// @return Fallible decompressed string.
-pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str? {
+pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
     contract(max_limit > 0, "Decompression limit must be positive");
     return zlib.decompress_hex(compressed_hex, max_limit);
 }

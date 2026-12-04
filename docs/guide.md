@@ -576,10 +576,10 @@ print(sum); // Output: 15
 
 ### Optional Parameters
 
-You can make a parameter optional by adding a `?` to its type. Inside the function, you can check if the parameter was provided.
+You can make a parameter optional by giving it a `T | nil` type with a `nil` default. Inside the function, you can check if the parameter was provided.
 
 ```
-fn greet_optional(name: str?) {
+fn greet_optional(name: str | nil = nil) {
  if (name) {
  print("Hello, {name}!");
  } else {
@@ -1222,9 +1222,12 @@ match (result) {
 ### The Unified `Type?` System
 
 Lymar provides the native `Type?` syntax as a zero-cost compiler-level error union for fallible operations. Rather than generic `Result<T, E>` or `Option<T>` wrappers, `Type?` is built directly into the type system:
-- **`Type?`**: A type that can either hold a value of `Type` or a runtime error condition.
+- **`Type?`**: A type that can either hold a value of `Type` or an unnamed runtime error. `nil` is not a legal value — absence is modeled separately.
+- **`Type?Error1,Error2`**: A fallible union naming the specific error types the function may return.
 - **`ok(value)`**: Constructs a success value.
 - **`err()`**: Constructs a generic error value (or `err(SpecificError)`).
+
+For plain absence without an error, use the optional union `Type | nil`: construct it with the value or `nil` directly (`ok()`/`err()` are rejected), and `match` must cover the `nil` case (or a wildcard). `?` propagates both disciplines — errors through `T?`, absence through `T | nil` — but cannot turn absence into an error.
 
 ### The `?` Operator for Propagating Errors
 

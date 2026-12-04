@@ -23,7 +23,7 @@ frame Steps {
     embed Placed;
     pub var step_titles: [str];
     pub var active_step: int;
-    pub var active_sig: state.IntSignal?;
+    pub var active_sig: state.IntSignal | nil;
     pub var is_vertical: bool;
     pub var surface: color.Color;
     pub var border: color.Color;

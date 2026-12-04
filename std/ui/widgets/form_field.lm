@@ -23,13 +23,13 @@ frame FormField {
     pub var label_text: str;
     pub var help_text: str;
     pub var error_text: str;
-    pub var child: comp.Component?;
+    pub var child: comp.Component | nil;
     pub var text: color.Color;
     pub var text2: color.Color;
     pub var error_color: color.Color;
     pub var font_scale: float;
-    pub var error_sig: state.StrSignal? = nil;
-    pub var validator: (fn(str): str)? = nil;
+    pub var error_sig: state.StrSignal | nil = nil;
+    pub var validator: (fn(str): str) | nil = nil;
     // Scratch — AOT float-local clobbering across trait calls.
     pub var _ch: float = 0.0;
     pub var _lh: float = 0.0;

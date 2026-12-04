@@ -116,7 +116,7 @@ fn my_join(base: str, other: str): str {
     // To verify, we test individual components:
     //   my_basename, my_extension, my_stem, my_parent work correctly
     //   join logic: if base ends with "/" or other starts with "/", skip the slash
-    //   The join operation is: (trailing_slash ? "" : "/") + other
+    //   The join operation is: (trailing_slash | nil "" : "/") + other
     // Since we can't concat 3 strings in a function, we test the logic:
     assert(base == "" or other == "" or base[0] == "/" or other[0] == "/", "join logic");
     return base;

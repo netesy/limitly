@@ -1370,6 +1370,9 @@ std::shared_ptr<::Type> Generator::convert_ast_type_to_lir_type(const std::share
         if (auto alias = type_system_->resolveTypeAlias(typeName)) return alias;
     }
     // Convert AST type to LIR type
+    if (typeName == "nil") {
+        return std::make_shared<::Type>(::TypeTag::Nil);
+    }
     if (ast_type->isPrimitive || typeName == "int" || typeName == "uint" ||
         typeName == "float" || typeName == "bool" || typeName == "str" ||
         typeName == "string" || typeName == "void") {

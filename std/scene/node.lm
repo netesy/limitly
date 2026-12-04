@@ -17,7 +17,7 @@ mixin NodeState {
 frame Node : NodeTrait {
     mixin NodeState;
 
-    pub init(id: int = 0, ch: [Node]? = nil, t: transform.Transform? = nil, vis: bool = true) {
+    pub init(id: int = 0, ch: [Node] | nil = nil, t: transform.Transform | nil = nil, vis: bool = true) {
         self.id = id;
         if (ch != nil) {
             self.children = ch as [Node];
@@ -38,7 +38,7 @@ frame Node : NodeTrait {
 
     // Shared base-field initializer, promoted to frames that `embed node.Node`.
     // Copies id/children/transform/visible from `b`, or applies Node defaults.
-    pub fn apply_base(b: Node?): nil {
+    pub fn apply_base(b: Node | nil = nil): nil {
         if (b != nil) {
             var bn = b as Node;
             self.id = bn.id;

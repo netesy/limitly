@@ -83,9 +83,9 @@ frame Path {
     /// Returns the parent directory path, or nil if at filesystem root or empty.
     ///
     /// @return Optional parent Path, or nil.
-    pub fn parent(): Path? {
+    pub fn parent(): Path | nil {
         if (len(self.value) == 0 or is_root_text(self.value)) {
-            var fallback: Path? = nil;
+            var fallback: Path | nil = nil;
             return fallback;
         }
 

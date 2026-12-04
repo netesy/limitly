@@ -6,7 +6,7 @@ frame Box {
     pub v: int;
 }
 
-fn int_val_first(o: int?): str {
+fn int_val_first(o: int | nil = nil): str {
     match (o) {
         val x => { return "val:{x}"; },
         nil => { return "nil"; }
@@ -14,7 +14,7 @@ fn int_val_first(o: int?): str {
     return "fallthrough";
 }
 
-fn int_nil_first(o: int?): str {
+fn int_nil_first(o: int | nil = nil): str {
     match (o) {
         nil => { return "nil"; },
         val x => { return "val:{x}"; }
@@ -22,7 +22,7 @@ fn int_nil_first(o: int?): str {
     return "fallthrough";
 }
 
-fn str_val_first(o: str?): str {
+fn str_val_first(o: str | nil = nil): str {
     match (o) {
         val x => { return "val:{x}"; },
         nil => { return "nil"; }
@@ -30,7 +30,7 @@ fn str_val_first(o: str?): str {
     return "fallthrough";
 }
 
-fn str_nil_first(o: str?): str {
+fn str_nil_first(o: str | nil = nil): str {
     match (o) {
         nil => { return "nil"; },
         val x => { return "val:{x}"; }
@@ -38,7 +38,7 @@ fn str_nil_first(o: str?): str {
     return "fallthrough";
 }
 
-fn box_val_first(o: Box?): int {
+fn box_val_first(o: Box | nil = nil): int {
     match (o) {
         val x => { return x.v; },
         nil => { return -1; }
@@ -46,7 +46,7 @@ fn box_val_first(o: Box?): int {
     return -2;
 }
 
-fn box_nil_first(o: Box?): int {
+fn box_nil_first(o: Box | nil = nil): int {
     match (o) {
         nil => { return -1; },
         val x => { return x.v; }
@@ -54,12 +54,12 @@ fn box_nil_first(o: Box?): int {
     return -2;
 }
 
-var i_some: int? = 42;
-var i_none: int? = nil;
-var s_some: str? = "hi";
-var s_none: str? = nil;
-var b_some: Box? = Box { v: 7 };
-var b_none: Box? = nil;
+var i_some: int | nil = 42;
+var i_none: int | nil = nil;
+var s_some: str | nil = "hi";
+var s_none: str | nil = nil;
+var b_some: Box | nil = Box { v: 7 };
+var b_none: Box | nil = nil;
 
 // int?: both arm orders agree
 assert(int_val_first(i_some) == "val:42", "int val-first some");
@@ -80,8 +80,8 @@ assert(box_nil_first(b_some) == 7, "frame nil-first some");
 assert(box_nil_first(b_none) == -1, "frame nil-first none");
 
 // nil produced by a function return is also absence
-fn ret_nil_int(): int? { return nil; }
-fn ret_ok_int(): int? { return ok(9); }
+fn ret_nil_int(): int | nil { return nil; }
+fn ret_ok_int(): int | nil { return 9; }
 assert(int_val_first(ret_nil_int()) == "nil", "returned nil is absence");
 assert(int_val_first(ret_ok_int()) == "val:9", "returned ok is value");
 assert(int_nil_first(ret_nil_int()) == "nil", "returned nil nil-first");

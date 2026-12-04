@@ -62,5 +62,5 @@ pub fn load_obj(path: str): geom.Geometry? {
     if (res == nil) {
         return err();
     }
-    return ok(parse_obj(res as str));
+    return parse_obj(res as str);
 }

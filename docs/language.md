@@ -94,7 +94,9 @@ So `flags & READ == READ` parses as `(flags & READ) == READ`, and `flags << 1 ==
 - **Dictionary**: `{KeyType: ValueType}` — Key-value map.
 - **Tuple**: `(Type1, Type2, ...)` — Fixed-size collection of heterogeneous types.
 - **Union**: `Type1 | Type2` — Value that is either Type1 or Type2.
-- **Option/Result (Fallible)**: `Type?` — Shorthand for a value that might be absent or an error.
+- **Optional**: `Type | nil` — Union with `nil`; absence is a first-class value. Construct with the value or `nil` directly (`ok()`/`err()` are rejected). `match` must cover `nil` (or a wildcard) — `val` does not match absence. `?`/`? else` propagate absence.
+- **Fallible (generic)**: `Type?` — `Type` or an unnamed error. Construct with `ok(value)` / `err()` / `err(payload)`; `nil` is rejected. `?`/`? else` propagate; `match` uses `val`/`err` (or `_`) arms.
+- **Fallible (named)**: `Type?Error1,Error2` — `Type` or one of the declared error types; same `ok`/`err` discipline as `Type?`.
 - **Function**: `fn(ParamTypes): ReturnType` — First-class function type.
 - **Channel**: `channel` — Communication primitive for structured concurrency.
 - **Atomic**: `atomic` — Atomic wrapper for thread-safe access.
@@ -309,7 +311,7 @@ if (states[key] != nil) { ... }
 
 A function declared `T?Error` must produce that error from its own body: propagating a callee's error with `?` is currently rejected with `Function 'f' declares error type 'Error' but function body cannot produce this error type`, so intermediate layers unwrap with `? else { return ...; }` or `match` and re-throw explicitly.
 
-`T?` does not model absence, it models failure. `ok(5)` matches `val x`; a fallible holding `nil` also matches `val x` and binds `nil`, because `nil` is a payload, not a missing value — a bare `return nil` is therefore a success carrying nil, and failures must use `err()`. Because a payload-less `err()` also matches a `nil` pattern, `err e` has to be written before `nil` in a `match`, or the nil arm swallows real errors. Test presence with equality (`v == nil`) rather than a `nil` arm.
+`T?` is a pure fallible — `T` or an unnamed error — and `return nil` is rejected in its return position. `T | nil` is the pure optional: return the value or `nil` directly, `ok()`/`err()` are rejected there, and `match` must cover `nil` (or a wildcard) because `val` does not match absence. `?` propagates both disciplines — an error through `T?`, absence through `T | nil` — but it cannot turn absence into an error: `x?` on a `T | nil` value inside a `T?` function is a compile error (`? cannot propagate nil ...`); handle it with `? else { ... }` or `match` instead.
 
 ## 5. Modules and Imports
 

@@ -27,7 +27,7 @@ pub fn parse(text: str): value.Value? {
     if (res == nil) {
         return err();
     }
-    return ok(res);
+    return res;
 }
 
 /// Serializes a JSON `Value` node into a JSON string.

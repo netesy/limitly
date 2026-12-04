@@ -64,7 +64,7 @@ frame Device {
     // VM path: they produce immutable descriptor records that a GPU backend
     // lowers to shader bytecode. Marked `staged` once bytecode constants are
     // emitted at compile time.
-    pub fn create_compute_pipeline(kernel: any, threads: Extent3D? = nil): ComputePipeline?Error {
+    pub fn create_compute_pipeline(kernel: any, threads: Extent3D | nil = nil): ComputePipeline?Error {
         if (kernel == nil) {
             return err(Error("InvalidArgument", "compute pipeline requires a gpu task"));
         }

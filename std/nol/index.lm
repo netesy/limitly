@@ -23,7 +23,7 @@ pub fn parse(text: str): document.Document? {
     if (res == nil) {
         return err();
     }
-    return ok(res);
+    return res;
 }
 
 /// Serializes a NOL value or root document to NOL text format.

@@ -202,7 +202,7 @@ frame DNSRecord {
             }
 
             /// Parses an IPv4 dotted string into a list of 4 integer octets.
-            pub fn parse_ipv4(address: str): [int]? {
+            pub fn parse_ipv4(address: str): [int] | nil {
                 return parse_ipv4(address);
             }
 
@@ -384,7 +384,7 @@ frame DNSRecord {
                     ///     var o = octets as [int];
                     ///     print("First octet: {o[0]}"); // 192
                     /// }
-                    pub fn parse_ipv4(address: str): [int]? {
+                    pub fn parse_ipv4(address: str): [int] | nil {
                         if (!is_ipv4(address)) return nil;
                         var parts: [str] = split_string(address, ".");
                         var octets: [int] = [];

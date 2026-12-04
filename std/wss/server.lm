@@ -7,10 +7,10 @@ import std.core show Error;
 import std.resource as res;
 
 frame Connection {
-    pub var resource: res.Resource?;
-    pub var writer: res.Writer?;
-    pub var reader: res.Reader?;
-    pub var poller: res.Poller?;
+    pub var resource: res.Resource | nil;
+    pub var writer: res.Writer | nil;
+    pub var reader: res.Reader | nil;
+    pub var poller: res.Poller | nil;
     pub var remote_addr: str;
     pub var connected: bool;
     pub var id: str;
@@ -100,9 +100,9 @@ frame Server {
     var on_connect: str;
     var on_message: str;
     var on_disconnect: str;
-    pub var resource: res.Resource?;
-    pub var binder: res.Binder?;
-    pub var listener: res.Listener?;
+    pub var resource: res.Resource | nil;
+    pub var binder: res.Binder | nil;
+    pub var listener: res.Listener | nil;
 
     pub fn init() {
         self.host = "0.0.0.0";

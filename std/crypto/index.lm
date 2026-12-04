@@ -115,7 +115,7 @@ pub fn hmac_sha512(key: str, data: str): str {
 /// @param plaintext Plain text data to encrypt.
 /// @param aad Optional additional authenticated data.
 /// @return Fallible `GcmCipher` structure containing ciphertext and authentication tag.
-pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): cipher.GcmCipher? {
+pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): cipher.GcmCipher | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     return cipher.encrypt_gcm(key, iv, plaintext, aad);
@@ -129,7 +129,7 @@ pub fn encrypt_gcm(key: str, iv: str, plaintext: str, aad: str = ""): cipher.Gcm
 /// @param tag Hex-encoded 16-byte authentication tag.
 /// @param aad Optional additional authenticated data matching encryption.
 /// @return Fallible decrypted plaintext string.
-pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str? {
+pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     contract(len(tag) > 0, "tag cannot be empty");
@@ -142,7 +142,7 @@ pub fn decrypt_gcm(key: str, iv: str, ciphertext: str, tag: str, aad: str = ""):
 /// @param iv Hex-encoded 16-byte initialization vector.
 /// @param plaintext Plain text data to encrypt.
 /// @return Fallible hex-encoded ciphertext.
-pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
+pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     return cipher.encrypt_cbc(key, iv, plaintext);
@@ -154,7 +154,7 @@ pub fn encrypt_cbc(key: str, iv: str, plaintext: str): str? {
 /// @param iv Hex-encoded 16-byte initialization vector.
 /// @param ciphertext Hex-encoded ciphertext to decrypt.
 /// @return Fallible decrypted plaintext string.
-pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str? {
+pub fn decrypt_cbc(key: str, iv: str, ciphertext: str): str | nil {
     contract(len(key) > 0, "key cannot be empty");
     contract(len(iv) > 0, "iv cannot be empty");
     return cipher.decrypt_cbc(key, iv, ciphertext);

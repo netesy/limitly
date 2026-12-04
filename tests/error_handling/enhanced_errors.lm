@@ -8,7 +8,7 @@ fn validate_input(value: int): int? {
     if (value > 100) {
         return err("RangeError", "Value exceeds maximum limit of 100");
     }
-    return ok(value);
+    return value;
 }
 
 // Test simple error messages without custom types
@@ -16,14 +16,14 @@ fn check_even(value: int): int? {
     if (value % 2 != 0) {
         return err("Value must be even");
     }
-    return ok(value);
+    return value;
 }
 
 // Test error propagation with custom errors
-fn process_value(value: int): int? {
+fn process_value(value: int): int | nil {
     var validated = validate_input(value)?;
     var checked = check_even(validated)?;
-    return ok(checked * 2);
+    return checked * 2;
 }
 
 
@@ -64,7 +64,7 @@ print("\n7. Success propagation:");
 var result7 = process_value(20);
 print("Result7: {result7}");
 
-// Test 8: Error handling with ? else {}
+// Test 8: Error handling with | nil else {}
 print("\n8. Error handling with ? else {}:");
 var handled_result = validate_input(-5)? else {
     print("Caught validation error!");

@@ -135,7 +135,7 @@ fn desktop_hwnd(): int {
 // OPENFILENAMEW. lStructSize must be 152 — the size Windows validates
 // against ends at lpTemplateName; larger tails return CDERR_STRUCTSIZE.
 // lpstrFile buffer: 1024 WCHARs.
-fn pick_open(owner: int, title: str, save_mode: int): str? {
+fn pick_open(owner: int, title: str, save_mode: int): str | nil {
     var lib: int = 0;
     var proc: int = 0;
     var res: int = 0;
@@ -216,7 +216,7 @@ fn pick_open(owner: int, title: str, save_mode: int): str? {
         }
         ffi.library_unload(lib);
 
-        var out: str? = nil;
+        var out: str | nil = nil;
         if (res != 0) {
             unsafe {
                 utf16_to_utf8(filebuf, 1024, utf8buf);
@@ -231,14 +231,14 @@ fn pick_open(owner: int, title: str, save_mode: int): str? {
 }
 
 // Open-file dialog. Returns the chosen path, or nil on cancel/failure.
-pub fn pick_file(owner: int = 0, title: str = "Open File"): str? {
+pub fn pick_file(owner: int = 0, title: str = "Open File"): str | nil {
     var own = owner;
     if (own == 0) { own = owner_hwnd; }
     return pick_open(own, title, 0);
 }
 
 // Save-file dialog. Returns the chosen path, or nil on cancel/failure.
-pub fn pick_save(owner: int = 0, title: str = "Save File"): str? {
+pub fn pick_save(owner: int = 0, title: str = "Save File"): str | nil {
     var own = owner;
     if (own == 0) { own = owner_hwnd; }
     return pick_open(own, title, 1);

@@ -44,7 +44,7 @@ var y: string = 42;  // ERROR: Type mismatch
         var union_var: StringOrInt = true;  // ERROR: bool not in union
 
         // Test 12: Optional parameter type mismatch disabled - fn system is faulty
-        // fn optional_param(name: string, age: int?) {
+        // fn optional_param(name: string, age: int | nil = nil) {
             //     print(name);
             // }
 

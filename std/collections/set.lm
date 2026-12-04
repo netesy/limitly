@@ -190,7 +190,7 @@ frame Set {
         return self.fold(fn(acc: int, x: int): int { return acc * x; }, 1);
     }
 
-    pub fn min(): int? {
+    pub fn min(): int | nil {
         if (len(self.elements) == 0) return nil;
         var min_val = self.elements[0];
         var i: int = 1;
@@ -201,7 +201,7 @@ frame Set {
         return min_val;
     }
 
-    pub fn max(): int? {
+    pub fn max(): int | nil {
         if (len(self.elements) == 0) return nil;
         var max_val = self.elements[0];
         var i: int = 1;
@@ -213,7 +213,7 @@ frame Set {
     }
 
     // Utility methods
-    fn find_index(value: int): int? {
+    fn find_index(value: int): int | nil {
         var i: int = 0;
         while (i < len(self.elements)) {
             if (self.elements[i] == value) return i;

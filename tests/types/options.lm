@@ -30,7 +30,7 @@ print("None representation: {none_value}");
 
 // Test 3: Optional parameter simulation
 print("\n--- Test 3: Optional Parameter Simulation ---");
-fn greet_optional(name: str?) {
+fn greet_optional(name: str | nil = nil) {
     if (name) {
         print("Hello, {name}!");
     } else {
