@@ -3,7 +3,6 @@
 #include "../vm_list.hh"
 #include "../vm_value.hh"
 #include "../../channel.hh"
-#include "../../scheduler.hh"
 #include "../../../lir/function_registry.hh"
 #include "../resource_manager.hh"
 #include <string>
@@ -281,7 +280,6 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             break;
         }
         case LIR::LIR_Op::SchedulerInit:
-            scheduler = std::make_unique<Scheduler>();
             current_time = 0;
             scheduler_config.cores = std::max<uint32_t>(1, pc->a);
             scheduler_config.timeout_ms = pc->b;

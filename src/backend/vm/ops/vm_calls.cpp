@@ -314,7 +314,7 @@ void RegisterVM::execute_calls(const LIR::LIR_Inst* pc) {
                     handled = true;
                 } else if (fname == "_builtin_string_to_cstr" && pc->call_args.size() >= 1) {
                     LmStringHeader* str = get_hdr(pc->call_args[0]);
-                    if (!str || !str->data) {
+                    if (!str || str->len == 0) {
                         auto result = allocate_raw_memory(1);
                         if (IS_PTR(result)) {
                             auto* raw = static_cast<ObjForeignPtr*>(UNBOX_PTR(result));

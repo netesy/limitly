@@ -36,6 +36,21 @@ is authoritative. Removing unused includes may reduce compile work, but that is
 a separate cleanup, not a memory-safety fix. No files in `src/memory` were edited
 or deleted by this audit.
 
+### Resolution status (post-audit cleanup)
+
+- `analyzer.hh` (1113 lines), `compiler.hh`, and `runtime.hh` have been
+  **deleted** — they had zero production call sites.
+- `model.hh` is **live**: it now contains only the `Ownership` enum,
+  `FunctionEffects`, and three `constexpr` helpers used by the type checker,
+  LIR generator, `contracts.hh`, and `ownership.hh`.
+- `memory.hh` is **live but trimmed**: it retains only
+  `MemoryManager<>::Unsafe::{allocate,deallocate,resize}`, the pooled
+  allocator backing the `memory.alloc`/`memory.free`/`memory.resize` LIR ops
+  (`src/backend/vm/ops/memory.cpp`). The dormant `Region<T>`, `Linear<T>`,
+  `Ref`, and analyzer plumbing described above was removed.
+- The dormant-defect findings (1–6) applied to the deleted code and no longer
+  exist in the tree; they remain documented here for history.
+
 ## Dormant implementation defects
 
 These findings concern `src/memory`, which the production execution paths do not

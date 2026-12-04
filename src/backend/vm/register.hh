@@ -7,7 +7,6 @@
 #include "../../frontend/type_checker.hh"
 #include "../register_value.hh"
 #include "../task.hh"
-#include "../scheduler.hh"
 #include "../channel.hh"
 #include "vm_runtime.hh"
 #include "vm_value.hh"
@@ -411,7 +410,6 @@ private:
     
     std::vector<std::unique_ptr<TaskContext>> task_contexts;
     std::vector<std::unique_ptr<LM::Backend::Channel>> channels;
-    std::unique_ptr<Scheduler> scheduler;
     // True while SchedulerRun executes tasks sequentially on this VM. Blocking
     // channel receives cannot be satisfied by later tasks on the same thread,
     // so recv degrades to a poll in that mode.

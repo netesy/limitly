@@ -46,7 +46,6 @@ RegisterVM::RegisterVM() : type_system(std::make_unique<TypeSystem>()) {
     register_stack_.resize(262144, VAL_NIL);
     frame_pointer_ = 0;
     registers = RegisterSpan(register_stack_.data(), 1024);
-    scheduler = std::make_unique<Scheduler>();
     slice_capabilities.clear();
     current_time = 0;
     current_function_ = nullptr;
@@ -137,7 +136,6 @@ void RegisterVM::reset() {
     argument_stack.clear();
     task_contexts.clear();
     channels.clear();
-    scheduler = std::make_unique<Scheduler>();
     slice_capabilities.clear();
     current_time = 0;
     current_function_ = nullptr;
@@ -173,6 +171,10 @@ bool RegisterVM::isErrorValue(LIR::Reg reg) const {
     return false;
 }
 
+// The fiber substrate is intentionally unwired: concurrent tasks execute on
+// real OS threads, so there is never an active fiber. All consumers treat the
+// result as an opaque token (Resource::call ignores it; Channel::send/recv
+// block via their own mutex/condition variable), so nullptr is correct.
 Fiber* RegisterVM::get_current_fiber() { return nullptr; }
 
 void* box_register_value(const RegisterValue& value) {

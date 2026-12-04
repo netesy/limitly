@@ -22,9 +22,17 @@ In traditional `async`/`await` models (Node.js, C#, Python), declaring a functio
 Lymar employs a **deterministic, region-based memory model** where allocations are scope-bound and destroyed in reverse declaration order upon scope exit.
 Function-level `async` tasks return handle objects (`Promise`/`Future`) that can escape their enclosing lexical scope. If an escaping `async` task outlives its spawning region, it retains dangling pointers to destroyed scope variables. This directly violates Lymar's region safety invariants.
 
-### 3. Redundancy with Fiber & Channel Architecture
-Lymar's Register VM executes concurrent tasks as lightweight, cooperative **fibers**. Channel operations (`ch.send()`, `ch.recv()`) yield execution at the fiber level without blocking OS threads.
-Because cooperative yielding is built natively into channels, adding `async` and `await` keywords provides zero additional execution power while adding syntactic overhead, function coloring, and region safety hazards.
+### 3. Redundancy with the Channel Architecture
+Concurrent tasks execute on real OS threads (one worker thread per task when
+`cores > 1`), not on a fiber substrate. Channel operations are the
+synchronization primitive: `ch.send()`/`ch.push()` never block (channels are
+unbounded on both the VM and AOT backends), `ch.recv()`/`ch.pop()` block the
+calling thread on a condition variable until a message arrives or the channel
+is closed and drained (returning `nil`), `ch.poll()` and `iter (x in ch)` are
+non-blocking drains that exit on the first empty read, and `ch.close()` wakes
+all blocked receivers. A `worker(item from ch)` therefore requires `ch` to be
+closed for the worker to terminate — closing is the join signal, exactly like
+ranging over a closed Go channel.
 
 ### Conclusion: Rejection of Unstructured `async`/`await`
 Lymar rejects function-level `async`/`await`. Asynchronous execution remains strictly **structured, scope-bound, and block-based** via `concurrent` and `parallel` blocks communicating through typed `channel` instances.
