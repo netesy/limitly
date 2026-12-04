@@ -239,6 +239,22 @@ tests/aot_nested_frame_return_arg_test.lm
 # AOT ABI: raw scalar params feeding float arithmetic inside
 # frame-returning calls from large-frame methods (tag-word encode)
 tests/aot_large_method_frame_return_test.lm
+# Optional (T?) match: `val x` rejects nil, `nil` is a real pattern,
+# arm order independent (int?/str?/Frame?, VM+AOT parity)
+tests/optional_match_order_parity_test.lm
+# AOT ABI: `iter` over a dictionary function parameter (operand in LIR
+# register r0 must not be treated as "no register" — was a null dict ptr)
+tests/aot_dict_param_iter_parity_test.lm
+# AOT parity: staged-generic collections (Vector/HashMap/BTreeMap)
+# insert, lookup, mutation, removal, and typed-iterator round-trips
+tests/aot_collections_roundtrip_parity_test.lm
+# AOT parity: capturing closures (by-value + mutating state) and frames
+# with optional Frame? fields (read/update/match nil vs non-nil)
+tests/aot_closures_and_optional_fields_parity_test.lm
 # VM borrow: list literals in call-argument position must end element
 # leases at literal completion like a hoisted `val` binding
 tests/vm_list_literal_arg_borrow_test.lm
+# Parity-gated tests that were missing from the VM suite manifest
+# (already enforced under AOT by scripts/check_vm_aot_parity.py)
+tests/ui_containers.lm
+tests/game/test_showcase_headless.lm

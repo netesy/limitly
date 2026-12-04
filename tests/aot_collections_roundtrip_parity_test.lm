@@ -1,0 +1,84 @@
+// AOT parity: staged-generic collections round-trip — Vector(T),
+// HashMap(V) (str keys), and BTreeMapWrapper(K, V): insertion, lookup,
+// mutation, removal, and iteration must behave identically under VM and AOT.
+
+import std.collections as collections;
+import std.collections.hashmap as hashmap_col;
+import std.collections.btreemap as btreemap_col;
+import std.iterator as iter;
+
+fn main(): int {
+    // --- Vector(int): insert, lookup, mutate, remove, iterate ---
+    var v: collections.Vector(int) = collections.Vector();
+    v.push(10);
+    v.append(20);
+    v.push(30);
+    v.insert(1, 15);
+    assert(v.len() == 4, "vector len after inserts");
+    assert(v.get(0) == 10, "vector get(0)");
+    assert(v.get(1) == 15, "vector get(1) after insert");
+    assert(v.get(3) == 30, "vector get(3)");
+
+    v.set(2, 25);
+    assert(v.get(2) == 25, "vector set mutation");
+
+    val removed = v.remove(0);
+    assert(removed == 10, "vector remove returns element");
+    assert(v.len() == 3, "vector len after remove");
+    assert(v.get(0) == 15, "vector shifted after remove");
+
+    // Iteration via the typed iterator protocol.
+    val vit = v.iterator();
+    val out = iter.collect(int, vit);
+    assert(len(out) == 3, "vector iterator count");
+    assert(out[0] == 15 and out[1] == 25 and out[2] == 30, "vector iterator order");
+
+    var popped = v.pop();
+    assert(popped == 30, "vector pop");
+    assert(v.len() == 2, "vector len after pop");
+
+    // --- HashMap(int): str keys, V? lookup ---
+    var hm: hashmap_col.HashMap(int) = hashmap_col.hashmap(int);
+    hm = hm.put("alpha", 1);
+    hm = hm.put("beta", 2);
+    hm = hm.put("gamma", 3);
+    assert(hm.size() == 3, "hashmap size");
+    assert(hm.contains_key("beta"), "hashmap contains_key");
+    assert(not hm.contains_key("delta"), "hashmap missing key");
+
+    var got = hm.get("gamma")? else {
+        assert(false, "hashmap get gamma");
+        return 1;
+    };
+    assert(got == 3, "hashmap get value");
+
+    // Mutation through put on existing key.
+    hm = hm.put("beta", 22);
+    var got2 = hm.get("beta")? else {
+        assert(false, "hashmap get beta");
+        return 1;
+    };
+    assert(got2 == 22, "hashmap put overwrites");
+    assert(hm.size() == 3, "hashmap size stable after overwrite");
+
+    hm = hm.remove("alpha");
+    assert(hm.size() == 2, "hashmap size after remove");
+    assert(not hm.contains_key("alpha"), "hashmap removed key gone");
+
+    // --- BTreeMapWrapper(str, str): sorted map put/get/contains ---
+    var bt: btreemap_col.BTreeMapWrapper(str, str) = btreemap_col.BTreeMap(str, str);
+    bt.put("one", "1");
+    bt.put("two", "2");
+    bt.put("three", "3");
+    assert(bt.length() == 3, "btreemap length");
+    assert(bt.get("two") == "2", "btreemap get");
+    assert(bt.contains("three"), "btreemap contains");
+    assert(not bt.contains("four"), "btreemap missing key");
+
+    bt.put("two", "2b");
+    assert(bt.get("two") == "2b", "btreemap put overwrites");
+    assert(bt.length() == 3, "btreemap length stable after overwrite");
+
+    print("aot_collections_roundtrip_parity_test: all assertions passed");
+    return 0;
+}

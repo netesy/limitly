@@ -42,6 +42,10 @@ DEFAULT_TARGETS = [
     ("aot", "tests/aot_frame_return_value_test.lm"),
     ("aot", "tests/aot_nested_frame_return_arg_test.lm"),
     ("aot", "tests/aot_large_method_frame_return_test.lm"),
+    ("match", "tests/optional_match_order_parity_test.lm"),
+    ("aot", "tests/aot_dict_param_iter_parity_test.lm"),
+    ("collections", "tests/aot_collections_roundtrip_parity_test.lm"),
+    ("closures", "tests/aot_closures_and_optional_fields_parity_test.lm"),
     ("vm", "tests/vm_list_literal_arg_borrow_test.lm"),
 ]
 

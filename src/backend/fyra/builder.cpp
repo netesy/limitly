@@ -6595,7 +6595,11 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::DictItems: {
                 used_builtins_.insert("lm_dict_items");
-                uint32_t dict_reg = (inst.a != UINT32_MAX && inst.a != 0) ? inst.a : (!inst.call_args.empty() ? inst.call_args[0] : UINT32_MAX);
+                // Register 0 is a valid operand (first parameter); only
+                // UINT32_MAX means "no register". Treating 0 as unset passed
+                // a null dict pointer to lm_dict_items for `iter` over a
+                // dictionary parameter.
+                uint32_t dict_reg = (inst.a != UINT32_MAX) ? inst.a : (!inst.call_args.empty() ? inst.call_args[0] : UINT32_MAX);
                 ir::Function* fn = current_module_->getFunction("lm_dict_items");
                 if (!fn) fn = builder_->createFunction("lm_dict_items", context_->getIntegerType(64), {context_->getIntegerType(64)});
                 store_reg(inst.dst, builder_->createCall(fn, {load_reg(dict_reg, LIR::Type::Ptr)}, lir_type_to_fyra_type(inst.result_type)), inst.result_type);
@@ -7308,7 +7312,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ChannelSend:
             case LIR::LIR_Op::ChannelOffer:
             case LIR::LIR_Op::ChannelPush: {
-                auto* channel = (inst.a != UINT32_MAX && inst.a != 0) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
+                auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
                 auto* value = (inst.b != UINT32_MAX) ? tag_word(load_reg(inst.b,inst.type_b), inst.b, inst.type_b) : tag_word(load_reg(inst.a,inst.type_a), inst.a, inst.type_a);
                 builder_->createExternCall("lymar_aot_channel_push",{channel,value},nullptr);
                 if(inst.dst != UINT32_MAX && inst.dst != inst.a) store_reg(inst.dst,context_->getConstantInt(context_->getIntegerType(64),1),inst.result_type);
@@ -7317,14 +7321,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ChannelRecv:
             case LIR::LIR_Op::ChannelPop:
             case LIR::LIR_Op::ChannelPoll: {
-                auto* channel = (inst.a != UINT32_MAX && inst.a != 0) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
+                auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
                 ir::Value* popped = builder_->createExternCall("lymar_aot_channel_pop",{channel},context_->getIntegerType(64));
                 popped = untag_word(popped, inst.dst, inst.result_type);
                 store_reg(inst.dst, popped, inst.result_type, true);
                 break;
             }
             case LIR::LIR_Op::ChannelHasData: {
-                auto* channel = (inst.a != UINT32_MAX && inst.a != 0) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
+                auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
                 store_reg(inst.dst,builder_->createExternCall("lymar_aot_channel_has_data",{channel},context_->getIntegerType(64)),inst.result_type);
                 break;
             }

@@ -3031,9 +3031,53 @@ void Generator::emit_match_kind_guard(Reg val_reg, int64_t expected_kind, LIR_Ba
 void Generator::emit_pattern_match(std::shared_ptr<LM::Frontend::AST::Expression> pattern, Reg val_reg, LIR_BasicBlock* failure_target, uint32_t failure_label) {
     auto i64_type = std::make_shared<::Type>(::TypeTag::Int64);
 
+    // Optional (T?) / fallible (T?E) scrutinees can hold VAL_NIL or an
+    // error-union frame in addition to a plain value. `val x` must reject
+    // both (it binds the unwrapped success payload), and a `nil` literal
+    // pattern matches the failure side rather than acting as a wildcard.
+    // When the scrutinee type is unknown, assume nullable: the extra nil
+    // check is cheap and always correct for non-nil values.
+    TypePtr ps_type = get_register_language_type(val_reg);
+    if (!ps_type) ps_type = get_register_type(val_reg);
+    auto type_may_be_nil = [](const TypePtr& t) -> bool {
+        if (!t) return true;
+        if (t->tag == TypeTag::Nil || t->tag == TypeTag::Any || t->tag == TypeTag::ErrorUnion) return true;
+        if (t->tag == TypeTag::Union) {
+            if (auto* ut = std::get_if<UnionType>(&t->extra)) {
+                for (auto& m : ut->types)
+                    if (m && m->tag == TypeTag::Nil) return true;
+            }
+        }
+        return false;
+    };
+    bool ps_nullable = type_may_be_nil(ps_type);
+    auto emit_nil_check = [&](Reg v) {
+        Reg nil_reg = allocate_register();
+        auto nil_type = std::make_shared<::Type>(::TypeTag::Nil);
+        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, nil_reg, VAL_NIL));
+        set_register_type(nil_reg, nil_type);
+        Reg is_nil = allocate_register();
+        emit_instruction(LIR_Inst(LIR_Op::CmpEQ, LIR::Type::Bool, is_nil, v, nil_reg));
+        set_register_type(is_nil, std::make_shared<::Type>(::TypeTag::Bool));
+        return is_nil;
+    };
+
     if (auto literal = dynamic_cast<LM::Frontend::AST::LiteralExpr*>(pattern.get())) {
         if (std::holds_alternative<std::nullptr_t>(literal->value)) {
-            // Wildcard _ or nil pattern that matches anything - do nothing
+            TypePtr lt = ps_type ? ps_type : pattern->inferred_type;
+            if (type_may_be_nil(lt)) {
+                // `nil` on a nullable scrutinee matches the failure side:
+                // VAL_NIL or an error-union frame. (Or of two 0/1 bools is
+                // a logical or here, same idiom as safe-access lowering.)
+                Reg is_err = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::IsError, Type::Bool, is_err, val_reg));
+                Reg is_nil = emit_nil_check(val_reg);
+                Reg either = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::Or, LIR::Type::Bool, either, is_err, is_nil));
+                set_register_type(either, std::make_shared<::Type>(::TypeTag::Bool));
+                emit_pattern_match_jump(LIR_Op::JumpIfFalse, either, failure_target, failure_label);
+            }
+            // Non-nullable scrutinee: nil pattern remains a wildcard.
         } else {
             Reg literal_reg = emit_expr(*literal);
             Reg cmp = allocate_register();
@@ -3049,6 +3093,10 @@ void Generator::emit_pattern_match(std::shared_ptr<LM::Frontend::AST::Expression
          Reg is_err = allocate_register();
          emit_instruction(LIR_Inst(LIR_Op::IsError, Type::Bool, is_err, val_reg));
          emit_pattern_match_jump(LIR_Op::JumpIf, is_err, failure_target, failure_label);
+         if (ps_nullable) {
+             Reg is_nil = emit_nil_check(val_reg);
+             emit_pattern_match_jump(LIR_Op::JumpIf, is_nil, failure_target, failure_label);
+         }
     } else if (auto err_p = dynamic_cast<LM::Frontend::AST::ErrPatternExpr*>(pattern.get())) {
          Reg is_err = allocate_register();
          emit_instruction(LIR_Inst(LIR_Op::IsError, Type::Bool, is_err, val_reg));
@@ -3062,6 +3110,10 @@ void Generator::emit_pattern_match(std::shared_ptr<LM::Frontend::AST::Expression
              Reg is_err = allocate_register();
              emit_instruction(LIR_Inst(LIR_Op::IsError, Type::Bool, is_err, val_reg));
              emit_pattern_match_jump(LIR_Op::JumpIf, is_err, failure_target, failure_label);
+             if (ps_nullable) {
+                 Reg is_nil = emit_nil_check(val_reg);
+                 emit_pattern_match_jump(LIR_Op::JumpIf, is_nil, failure_target, failure_label);
+             }
              if (!binding->patterns.empty()) {
                  Reg payload = allocate_register();
                  emit_instruction(LIR_Inst(LIR_Op::Unwrap, Type::Ptr, payload, val_reg, 0, 1));

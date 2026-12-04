@@ -1,0 +1,72 @@
+// AOT parity: capturing closures (by-value capture and mutating captured
+// state) plus frames with optional `Frame?` fields — reading, updating,
+// and matching nil vs non-nil.
+
+frame Node {
+    pub value: int;
+    pub next: Node?;
+}
+
+fn make_adder(base: int): fn(int): int {
+    return fn(x: int): int {
+        return base + x;
+    };
+}
+
+fn make_counter(): fn(): int {
+    var count: int = 0;
+    return fn(): int {
+        count = count + 1;
+        return count;
+    };
+}
+
+fn describe(node: Node?): str {
+    match (node) {
+        nil => { return "nil"; },
+        val n => { return "node:{n.value}"; }
+    }
+    return "unreachable";
+}
+
+fn main(): int {
+    // --- Closures: by-value capture ---
+    val add5 = make_adder(5);
+    val add10 = make_adder(10);
+    assert(add5(3) == 8, "closure captures base=5");
+    assert(add10(3) == 13, "closure captures base=10 independently");
+
+    // --- Closures: mutating captured state ---
+    val c1 = make_counter();
+    val c2 = make_counter();
+    assert(c1() == 1, "counter1 first");
+    assert(c1() == 2, "counter1 second");
+    assert(c2() == 1, "counter2 independent");
+    assert(c1() == 3, "counter1 third");
+
+    // --- Frames with optional Frame? fields ---
+    var head: Node? = Node { value: 1, next: nil };
+    assert(describe(head) == "node:1", "non-nil optional frame describes");
+
+    var tail: Node? = Node { value: 2, next: nil };
+    // Link head -> tail through the optional field.
+    var h = head as Node;
+    h.next = tail;
+    var h2 = head as Node;
+    assert(h2.next != nil, "optional field updated to non-nil");
+    var t = h2.next as Node;
+    assert(t.value == 2, "optional field reads linked node");
+    assert(describe(h2.next) == "node:2", "nested optional describes");
+
+    // Clearing the field back to nil.
+    h2.next = nil;
+    assert(h2.next == nil, "optional field cleared to nil");
+    assert(describe(h2.next) == "nil", "cleared optional describes nil");
+
+    var empty: Node? = nil;
+    assert(describe(empty) == "nil", "nil optional frame describes nil");
+    assert(empty == nil, "nil optional compares equal to nil");
+
+    print("aot_closures_and_optional_fields_parity_test: all assertions passed");
+    return 0;
+}

@@ -1,0 +1,90 @@
+// Optional (T?) match pattern precedence: `val x` must reject nil and `nil`
+// must be a real pattern (not a wildcard) regardless of arm order.
+// Covers int?, str?, and Frame? scrutinees with Some and nil values.
+
+frame Box {
+    pub v: int;
+}
+
+fn int_val_first(o: int?): str {
+    match (o) {
+        val x => { return "val:{x}"; },
+        nil => { return "nil"; }
+    }
+    return "fallthrough";
+}
+
+fn int_nil_first(o: int?): str {
+    match (o) {
+        nil => { return "nil"; },
+        val x => { return "val:{x}"; }
+    }
+    return "fallthrough";
+}
+
+fn str_val_first(o: str?): str {
+    match (o) {
+        val x => { return "val:{x}"; },
+        nil => { return "nil"; }
+    }
+    return "fallthrough";
+}
+
+fn str_nil_first(o: str?): str {
+    match (o) {
+        nil => { return "nil"; },
+        val x => { return "val:{x}"; }
+    }
+    return "fallthrough";
+}
+
+fn box_val_first(o: Box?): int {
+    match (o) {
+        val x => { return x.v; },
+        nil => { return -1; }
+    }
+    return -2;
+}
+
+fn box_nil_first(o: Box?): int {
+    match (o) {
+        nil => { return -1; },
+        val x => { return x.v; }
+    }
+    return -2;
+}
+
+var i_some: int? = 42;
+var i_none: int? = nil;
+var s_some: str? = "hi";
+var s_none: str? = nil;
+var b_some: Box? = Box { v: 7 };
+var b_none: Box? = nil;
+
+// int?: both arm orders agree
+assert(int_val_first(i_some) == "val:42", "int val-first some");
+assert(int_val_first(i_none) == "nil", "int val-first none");
+assert(int_nil_first(i_some) == "val:42", "int nil-first some");
+assert(int_nil_first(i_none) == "nil", "int nil-first none");
+
+// str?: both arm orders agree
+assert(str_val_first(s_some) == "val:hi", "str val-first some");
+assert(str_val_first(s_none) == "nil", "str val-first none");
+assert(str_nil_first(s_some) == "val:hi", "str nil-first some");
+assert(str_nil_first(s_none) == "nil", "str nil-first none");
+
+// Frame?: val must never bind nil into x (no Invalid frame receiver)
+assert(box_val_first(b_some) == 7, "frame val-first some");
+assert(box_val_first(b_none) == -1, "frame val-first none");
+assert(box_nil_first(b_some) == 7, "frame nil-first some");
+assert(box_nil_first(b_none) == -1, "frame nil-first none");
+
+// nil produced by a function return is also absence
+fn ret_nil_int(): int? { return nil; }
+fn ret_ok_int(): int? { return ok(9); }
+assert(int_val_first(ret_nil_int()) == "nil", "returned nil is absence");
+assert(int_val_first(ret_ok_int()) == "val:9", "returned ok is value");
+assert(int_nil_first(ret_nil_int()) == "nil", "returned nil nil-first");
+assert(int_nil_first(ret_ok_int()) == "val:9", "returned ok nil-first");
+
+print("optional_match_order_parity_test: all assertions passed");

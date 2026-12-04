@@ -1,0 +1,53 @@
+// AOT: `iter` over a dictionary passed as a function parameter.
+// The dict operand lands in LIR register r0 (first parameter); the AOT
+// backend must not treat register 0 as "no register" (it passed a null
+// dict pointer to lm_dict_items and segfaulted).
+
+frame Item {
+    pub n: int;
+}
+
+fn sum_values(d: {str: int}): int {
+    var total = 0;
+    iter (k, v in d) {
+        total = total + v;
+    }
+    return total;
+}
+
+fn count_keys(d: {str: int}): int {
+    var n = 0;
+    iter (k in d) {
+        n = n + 1;
+    }
+    return n;
+}
+
+fn sum_frames(d: {str: Item}): int {
+    var total = 0;
+    iter (k, v in d) {
+        total = total + v.n;
+    }
+    return total;
+}
+
+fn passthrough(d: {str: int}): {str: int} {
+    return d;
+}
+
+var d = {"a": 1, "b": 2, "c": 3};
+var fd = {"x": Item { n: 10 }, "y": Item { n: 20 }};
+
+assert(sum_values(d) == 6, "two-var iter over dict param sums values");
+assert(count_keys(d) == 3, "one-var iter over dict param counts keys");
+assert(sum_frames(fd) == 30, "two-var iter over frame-valued dict param");
+assert(sum_values(passthrough(d)) == 6, "iter over returned dict param");
+
+// Single-entry dicts and empty dicts must not crash either.
+var one = {"only": 5};
+var empty: {str: int} = {};
+assert(sum_values(one) == 5, "single-entry dict param");
+assert(sum_values(empty) == 0, "empty dict param");
+assert(count_keys(empty) == 0, "empty dict param key count");
+
+print("aot_dict_param_iter_parity_test: all assertions passed");
