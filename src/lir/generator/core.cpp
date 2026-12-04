@@ -731,7 +731,7 @@ void Generator::emit_instruction(const LIR_Inst& inst) {
         }
         if (inst.op == LIR_Op::TaskContextAlloc) {
             for (auto reg : task_captures)
-                emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, reg, inst.dst, 0, reg < 3 ? 5 + reg : 8 + reg));
+                emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, inst.dst, reg, reg < 3 ? 5 + reg : 8 + reg));
         }
     }
 }

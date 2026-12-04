@@ -2299,7 +2299,10 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                         emit_instruction(inst);
                         return result;
                     }
-                    LIR_Inst inst(intrinsic->opcode, abi_res_type, result, 0, 0, 0);
+                    // Unused operand slots must be UINT32_MAX, not 0: register
+                    // 0 is a valid operand (first parameter) and backends treat
+                    // UINT32_MAX as "no register".
+                    LIR_Inst inst(intrinsic->opcode, abi_res_type, result, UINT32_MAX, UINT32_MAX, 0);
                     inst.imm = intrinsic->type_id;
                     inst.func_name = qualified_name;
                     if (arg_regs.size() > 0) inst.a = arg_regs[0];

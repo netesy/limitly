@@ -261,7 +261,7 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
        // std::cout << "[DEBUG] No channel param, allocating new channel" << std::endl;
         // Original behavior: allocate new channel
         channel_reg = allocate_register();
-        LIR_Inst ch_inst(LIR_Op::ResourceCreate, Type::Ptr, channel_reg, 0, 0, (uint32_t)ResourceType::CHANNEL);
+        LIR_Inst ch_inst(LIR_Op::ResourceCreate, Type::Ptr, channel_reg, UINT32_MAX, UINT32_MAX, (uint32_t)ResourceType::CHANNEL);
         emit_instruction(ch_inst);
         bind_variable(stmt.channel, channel_reg);
         set_register_type(channel_reg, int_type);
@@ -319,28 +319,28 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
                                     auto int_type = std::make_shared<::Type>(::TypeTag::Int64);
                                     Backend::Value task_id_val = make_i64(i);
                                     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, task_id_reg, task_id_val));
-                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, task_id_reg, context_id_reg, 0, 0));
+                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, task_id_reg, 0));
                                     
                                     // Set loop variable value in field 1
                                     Reg loop_var_reg = allocate_register();
                                     Backend::Value loop_var_val = make_i64(i);
                                     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, loop_var_reg, loop_var_val));
-                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, loop_var_reg, context_id_reg, 0, 1));
+                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, loop_var_reg, 1));
                                     
                                     // Set channel register (use a fresh register to avoid overwriting channel_reg)
                                     Reg channel_copy_reg = allocate_register();
                                     emit_instruction(LIR_Inst(LIR_Op::Mov, channel_copy_reg, channel_reg, 0));
-                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, channel_copy_reg, context_id_reg, 0, 2));
+                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, channel_copy_reg, 2));
                                     
                                     // Set task function name in field 4
                                     Reg task_name_reg = allocate_register();
                                     auto string_type = std::make_shared<::Type>(::TypeTag::String);
                                     Backend::Value task_name_val = BOX_PTR(lm_box_string(task_name.c_str()));
                                     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, task_name_reg, task_name_val));
-                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, task_name_reg, context_id_reg, 0, 4));
+                                    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, task_name_reg, 4));
                                     
                                     // Add task to scheduler
-                                    emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, scheduler_reg, task_context_reg, 0));
+                                    emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, task_context_reg, 0));
                                 }
                             }
                         }
@@ -383,36 +383,36 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
                         auto int_type = std::make_shared<::Type>(::TypeTag::Int64);
                         Backend::Value worker_id_val = make_i64(0);
                         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, worker_id_reg, worker_id_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, worker_id_reg, context_id_reg, 0, 0));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_id_reg, 0));
                        // std::cout << "[DEBUG] Worker ID set" << std::endl;
                         
                         // Set iterable (channel/array) in field 1 - evaluate iterable expression
                        // std::cout << "[DEBUG] About to evaluate iterable expression" << std::endl;
                         Reg iterable_reg = emit_expr(*worker_stmt->iterable);
                        // std::cout << "[DEBUG] Iterable expression evaluated to register: " << iterable_reg << std::endl;
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, iterable_reg, context_id_reg, 0, 1));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, iterable_reg, 1));
                        // std::cout << "[DEBUG] Iterable field set" << std::endl;
                         
                         // Set channel register (use a fresh register to avoid overwriting channel_reg)
                         Reg channel_copy_reg = allocate_register();
                         emit_instruction(LIR_Inst(LIR_Op::Mov, channel_copy_reg, channel_reg, 0));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, channel_copy_reg, context_id_reg, 0, 2));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, channel_copy_reg, 2));
                        // std::cout << "[DEBUG] Channel field set" << std::endl;
                         
                         Reg mode_reg = allocate_register();
                         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, mode_reg, make_i64(1)));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, mode_reg, context_id_reg, 0, 3));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, mode_reg, 3));
 
                         // Set worker function name in field 4
                         Reg worker_name_reg = allocate_register();
                         auto string_type = std::make_shared<::Type>(::TypeTag::String);
                         Backend::Value worker_name_val = BOX_PTR(lm_box_string(worker_name.c_str()));
                         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, worker_name_reg, worker_name_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, worker_name_reg, context_id_reg, 0, 4));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_name_reg, 4));
                        // std::cout << "[DEBUG] Worker function name field set" << std::endl;
                         
                         // Add worker to scheduler
-                        emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, scheduler_reg, worker_context_reg, 0));
+                        emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, worker_context_reg, 0));
                        // std::cout << "[DEBUG] Worker added to scheduler" << std::endl;
                     } else {
                        // std::cout << "[DEBUG] Worker has no iterable, creating single worker" << std::endl;
@@ -430,19 +430,19 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
                         auto int_type = std::make_shared<::Type>(::TypeTag::Int64);
                         Backend::Value worker_id_val = make_i64(0);
                         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, worker_id_reg, worker_id_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, worker_id_reg, context_id_reg, 0, 0));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_id_reg, 0));
                         
                         Reg channel_copy_reg = allocate_register();
                         emit_instruction(LIR_Inst(LIR_Op::Mov, channel_copy_reg, channel_reg, 0));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, channel_copy_reg, context_id_reg, 0, 2));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, channel_copy_reg, 2));
                         
                         Reg worker_name_reg = allocate_register();
                         auto string_type = std::make_shared<::Type>(::TypeTag::String);
                         Backend::Value worker_name_val = BOX_PTR(lm_box_string(worker_name.c_str()));
                         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, worker_name_reg, worker_name_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, worker_name_reg, context_id_reg, 0, 4));
+                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_name_reg, 4));
                         
-                        emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, scheduler_reg, worker_context_reg, 0));
+                        emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, worker_context_reg, 0));
                        // std::cout << "[DEBUG] Single worker added to scheduler" << std::endl;
                     }
                    // std::cout << "[DEBUG] Worker processing completed" << std::endl;
@@ -456,7 +456,7 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
     
     // Run scheduler to execute all tasks
    // std::cout << "[DEBUG] Running scheduler for concurrent block: " << current_concurrent_block_id_ << std::endl;
-    emit_instruction(LIR_Inst(LIR_Op::SchedulerRun, scheduler_reg, 0, 0));
+    emit_instruction(LIR_Inst(LIR_Op::SchedulerRun, UINT32_MAX, scheduler_reg, UINT32_MAX));
     
     exit_concurrency_context();
     current_concurrent_block_id_.clear();
@@ -805,20 +805,20 @@ void Generator::emit_task_init_and_step(LM::Frontend::AST::TaskStatement& task, 
     set_register_type(task_context_reg, int_type);
     
     // Initialize task context
-    emit_instruction(LIR_Inst(LIR_Op::TaskContextInit, task_context_reg, task_context_reg, 0));
+    emit_instruction(LIR_Inst(LIR_Op::TaskContextInit, UINT32_MAX, task_context_reg, UINT32_MAX));
     
     // Set task ID in context (field 0)
     Reg task_id_reg = allocate_register();
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, task_id_reg, task_id_val));
     set_register_type(task_id_reg, int_type);
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, task_id_reg, task_context_reg, 0, 0));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, task_context_reg, task_id_reg, 0));
     
     // Set loop variable value in context (field 1)
     Backend::Value loop_var_val = make_i64(loop_var_value);
     Reg loop_var_reg = allocate_register();
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, loop_var_reg, loop_var_val));
     set_register_type(loop_var_reg, int_type);
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, loop_var_reg, task_context_reg, 0, 1));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, task_context_reg, loop_var_reg, 1));
     
     // Bind the loop variable in the current scope
     if (!task.loopVar.empty()) {
@@ -826,14 +826,14 @@ void Generator::emit_task_init_and_step(LM::Frontend::AST::TaskStatement& task, 
     }
     
     // Set channel index in context (field 2)
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, channel_reg, task_context_reg, 0, 2));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, task_context_reg, channel_reg, 2));
     
     // Load current shared counter value and set it in context (field 3)
     Reg current_counter_reg = allocate_register();
     // Load current shared counter from global storage
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, current_counter_reg, 
                               make_i64(0)));
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, current_counter_reg, task_context_reg, 0, 3));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, task_context_reg, current_counter_reg, 3));
     
     // Instead of copying task function instructions, store the task function name
     // The scheduler will call the task function directly from the FunctionRegistry
@@ -849,7 +849,7 @@ void Generator::emit_task_init_and_step(LM::Frontend::AST::TaskStatement& task, 
             set_register_type(func_name_reg, string_type);
             
             // Store the function name in task context field 4 (after task_id, loop_var, channel, shared_counter)
-            emit_instruction(LIR_Inst(LIR_Op::TaskSetField, 0, task_context_reg, func_name_reg, 4));
+            emit_instruction(LIR_Inst(LIR_Op::TaskSetField, UINT32_MAX, task_context_reg, func_name_reg, 4));
             
         } else {
            // std::cout << "[ERROR] Task function '" << task.task_function_name << "' not found in FunctionRegistry" << std::endl;
@@ -1236,21 +1236,21 @@ void Generator::emit_concurrent_worker_init(LM::Frontend::AST::WorkerStatement& 
     Reg worker_id_reg = allocate_register();
     Backend::Value worker_id_val = make_i64(worker_id);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, worker_id_reg, worker_id_val));
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, 0, worker_context_reg, worker_id_reg, 0));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, worker_context_reg, worker_id_reg, 0));
     
     // Set parameter name if specified
     if (!worker.paramName.empty()) {
         Reg param_reg = allocate_register();
         Backend::Value param_val = make_i64(0);
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, param_reg, param_val));
-        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, 0, worker_context_reg, param_reg, 1));
+        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, worker_context_reg, param_reg, 1));
     }
     
     // Set channel register
-    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, 0, worker_context_reg, channel_reg, 2));
+    emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, worker_context_reg, channel_reg, 2));
     
     // Add worker to scheduler
-    emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, scheduler_reg, worker_context_reg, 0));
+    emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, worker_context_reg, 0));
     
 }
 

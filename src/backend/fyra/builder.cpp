@@ -7172,8 +7172,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::TaskSetField: {
-                uint32_t ctx_reg = (inst.b != UINT32_MAX && inst.b != 0) ? inst.b : inst.a;
-                uint32_t val_reg = (inst.a != UINT32_MAX && inst.a != ctx_reg) ? inst.a : (inst.dst != UINT32_MAX && inst.dst != ctx_reg ? inst.dst : inst.b);
+                // Canonical encoding: a = task context, b = value, imm = field.
+                // Register 0 is a valid operand; only UINT32_MAX is unset.
+                uint32_t ctx_reg = inst.a;
+                uint32_t val_reg = inst.b;
                 ir::Value* ctx_ptr = load_reg(ctx_reg, LIR::Type::Ptr);
                 ir::Value* val = erased_word(load_reg(val_reg, LIR::Type::I64));
                 uint32_t field_idx = inst.imm;
@@ -7243,21 +7245,20 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::SchedulerAddTask: {
                 auto* word=context_->getIntegerType(64);
-                uint32_t scheduler = (inst.dst != UINT32_MAX && inst.dst != 0) ? inst.dst : inst.a;
-                uint32_t task = (inst.a != UINT32_MAX && inst.a != scheduler) ? inst.a : inst.b;
-                builder_->createExternCall("lymar_aot_channel_push",{load_reg(scheduler,LIR::Type::Ptr),load_reg(task,LIR::Type::Ptr)},nullptr);
+                // Canonical encoding: a = scheduler, b = task.
+                builder_->createExternCall("lymar_aot_channel_push",{load_reg(inst.a,LIR::Type::Ptr),load_reg(inst.b,LIR::Type::Ptr)},nullptr);
                 break;
             }
             case LIR::LIR_Op::SchedulerRun: {
-                uint32_t scheduler = (inst.a != UINT32_MAX && inst.a != 0) ? inst.a : inst.dst;
-                builder_->createExternCall("lymar_aot_scheduler_run",{load_reg(scheduler,LIR::Type::Ptr)},nullptr);
+                // Canonical encoding: a = scheduler.
+                builder_->createExternCall("lymar_aot_scheduler_run",{load_reg(inst.a,LIR::Type::Ptr)},nullptr);
                 break;
             }
             case LIR::LIR_Op::ParallelSync: break;
             case LIR::LIR_Op::ResourceCreate: {
                 // Concurrency lowering encodes a channel constructor in imm,
                 // unlike the generic resource_create intrinsic's register args.
-                if (inst.imm == 5 && inst.a == 0 && inst.b == 0) {
+                if (inst.imm == static_cast<uint32_t>(LIR::ResourceType::CHANNEL) && inst.a == UINT32_MAX && inst.b == UINT32_MAX) {
                     store_reg(inst.dst,builder_->createExternCall("lymar_aot_channel_new",{},context_->getIntegerType(64)),LIR::Type::Ptr);
                     break;
                 }

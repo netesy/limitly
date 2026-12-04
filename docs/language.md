@@ -121,7 +121,7 @@ fn name([params])[: ReturnType] { body }
 - Supports optional parameters: `name: Type = default`
 - Function-level modifiers (parallel to visibility, not interchangeable): `static`.
 
-A function body reads module-level variables, but a store to one from inside a function does not land: the write is silently dropped and the global keeps its previous value, on every path. Only entry-scope code may assign a module-level variable. Pass the value in and return it, or hold the state in a frame.
+Module-level bindings are **mutable module state**: a module-level `var` can be read and assigned from any function, method, init/deinit, or closure body in the program (the store lands — there is no scoping restriction), while module-level `val`/`const` bindings are immutable everywhere. This is the mechanism behind deliberate module singletons such as lazily-loaded FFI handles and shared caches. Prefer frame-held state (`var _state = State()` with methods mutating `self`) for state that should stay encapsulated — module globals are process-wide and bypass encapsulation, so concurrent tasks should not race on them unsynchronized.
 
 ### 3.3 Frames (Objects)
 

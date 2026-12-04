@@ -254,6 +254,13 @@ tests/aot_closures_and_optional_fields_parity_test.lm
 # VM borrow: list literals in call-argument position must end element
 # leases at literal completion like a hoisted `val` binding
 tests/vm_list_literal_arg_borrow_test.lm
+# AOT parity: concurrency ops (TaskSetField/SchedulerAddTask/SchedulerRun/
+# channel ResourceCreate) with operands in LIR register r0 — register 0 is
+# valid, only UINT32_MAX means unset
+tests/aot_concurrency_param_r0_parity_test.lm
+# AOT parity: foreign_call reading module-global fnptr/pointer/count args
+# inside while loops (std/native/vulkan.lm swapchain pattern)
+tests/aot_loop_foreign_call_global_parity_test.lm
 # Parity-gated tests that were missing from the VM suite manifest
 # (already enforced under AOT by scripts/check_vm_aot_parity.py)
 tests/ui_containers.lm

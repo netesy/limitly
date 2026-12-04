@@ -1271,9 +1271,7 @@ fn swapchain_destroy(): nil {
 }
 
 // swapchain_make_view creates one VkImageView (80B) for a swapchain image.
-// Takes device as a parameter: the AOT backend miscompiles foreign_call
-// sites that read module-global data inside a caller's loop.
-fn swapchain_make_view(imgs_p: int, idx: int, fmt: int, dev: int): int {
+fn swapchain_make_view(imgs_p: int, idx: int, fmt: int): int {
     unsafe {
         var image = ffi.load_i64(ffi.ptr_add(imgs_p, idx * 8));
         var iv = ffi.alloc(80);
@@ -1291,7 +1289,7 @@ fn swapchain_make_view(imgs_p: int, idx: int, fmt: int, dev: int): int {
         st_u32(iv, 72, 1);  // layerCount
         var vslot = ffi.alloc(8);
         var vres = ffi.foreign_call(_vk_create_image_view,
-            [dev, iv, 0, vslot], ffi.TYPE_I32,
+            [_device, iv, 0, vslot], ffi.TYPE_I32,
             [ffi.TYPE_U64, ffi.TYPE_U64, ffi.TYPE_PTR, ffi.TYPE_PTR]) as int;
         ffi.free(iv);
         if (vres != 0) { ffi.free(vslot); return 0; }
@@ -1302,7 +1300,7 @@ fn swapchain_make_view(imgs_p: int, idx: int, fmt: int, dev: int): int {
 }
 
 // swapchain_make_framebuffer creates one VkFramebuffer (64B) for a view.
-fn swapchain_make_framebuffer(views_p: int, idx: int, dev: int, rp: int, w: int, h: int): int {
+fn swapchain_make_framebuffer(views_p: int, idx: int): int {
     unsafe {
         var view = ffi.load_i64(ffi.ptr_add(views_p, idx * 8));
         var vptr = ffi.alloc(8);
@@ -1310,15 +1308,15 @@ fn swapchain_make_framebuffer(views_p: int, idx: int, dev: int, rp: int, w: int,
         var fbci = ffi.alloc(64);
         ffi.memset(fbci, 0, 64);
         st_u32(fbci, 0, VKS_FRAMEBUFFER_CREATE_INFO);
-        st_u64(fbci, 24, rp);
+        st_u64(fbci, 24, _render_pass);
         st_u32(fbci, 32, 1);
         st_ptr(fbci, 40, vptr);         // pAttachments -> single VkImageView
-        st_u32(fbci, 48, w);
-        st_u32(fbci, 52, h);
+        st_u32(fbci, 48, _swap_w);
+        st_u32(fbci, 52, _swap_h);
         st_u32(fbci, 56, 1);
         var fbslot = ffi.alloc(8);
         var fbres = ffi.foreign_call(_vk_create_framebuffer,
-            [dev, fbci, 0, fbslot], ffi.TYPE_I32,
+            [_device, fbci, 0, fbslot], ffi.TYPE_I32,
             [ffi.TYPE_U64, ffi.TYPE_U64, ffi.TYPE_PTR, ffi.TYPE_PTR]) as int;
         ffi.free(fbci); ffi.free(vptr);
         if (fbres != 0) { ffi.free(fbslot); return 0; }
@@ -1494,10 +1492,9 @@ fn swapchain_images_views(w: int, h: int): int {
         _views = ffi.alloc(ni * 8);
         ffi.memset(_views, 0, ni * 8);
         var imgs_p = _swap_images;
-        var dev = _device;
         var vi = 0;
         while (vi < ni) {
-            var view = swapchain_make_view(imgs_p, vi, fmt, dev);
+            var view = swapchain_make_view(imgs_p, vi, fmt);
             if (view == 0) { return 0; }
             st_u64(_views, vi * 8, view);
             vi = vi + 1;
@@ -1513,13 +1510,9 @@ fn swapchain_framebuffers(): int {
         _framebuffers = ffi.alloc(_swap_count * 8);
         ffi.memset(_framebuffers, 0, _swap_count * 8);
         var views_p = _views;
-        var dev = _device;
-        var rp = _render_pass;
-        var sw = _swap_w;
-        var sh = _swap_h;
         var fi = 0;
         while (fi < _swap_count) {
-            var fb = swapchain_make_framebuffer(views_p, fi, dev, rp, sw, sh);
+            var fb = swapchain_make_framebuffer(views_p, fi);
             if (fb == 0) { return 0; }
             st_u64(_framebuffers, fi * 8, fb);
             fi = fi + 1;

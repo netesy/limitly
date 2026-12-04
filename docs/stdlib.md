@@ -200,6 +200,30 @@ Struct-by-value arguments are supported: a `param_types` entry that is itself a 
 
 Tests: `tests/native_win32.lm` (Windows desktop), `tests/native_linux.lm` (needs `DISPLAY` + `libX11`; self-skips otherwise).
 
+## 8b. Graphics & UI Architecture
+
+The graphics/UI packages form a strict five-layer stack. Dependencies flow downward only — each layer consumes the layers below and never imports upward:
+
+```
+std.ui (retained widgets)   std.gui (immediate-mode)
+        \                     /
+         \                   /
+          v                 v
+        std.widget  — stateless skins + draw lists
+              |
+        std.gg / std.text / std.color   (2D canvas, text, color)
+              |
+        std.d3 — 3D scene graph, meshes, materials, cameras, GPU pipelines
+```
+
+- **Layer 1 — Rendering & scene engines:** `std.gg` (2D vector graphics: paths, fills, strokes, text rendering, software/GPU canvas primitives) and `std.d3` (3D scene graph: meshes, materials, cameras, lighting, GPU render pipelines).
+- **Layer 2 — Stateless visual skins (`std/widget`):** pure draw emitters (`draw_list.lm`, `skins.lm`, `replay.lm`) and intrinsic size calculators (`skin.lm`, `math.lm`) built solely on `std.gg`, `std.text`, and `std.color` — zero UI state or mode coupling. `std.widget` never imports `std.ui` or `std.gui`.
+- **Layer 3 — Stateful UI paradigms (both backed by `std/widget`):**
+  - `std/ui` — retained-mode widget tree (`Node`, layout solver, event bubbling, stateful controls in `widgets/`, `containers/`) for application layouts.
+  - `std/gui` — immediate-mode UI (`GuiState`, hot/active ID tracking, frame-by-frame layout cursor in `layout.lm`/`state.lm`, `widgets/`) for tool overlays, inspectors, and game HUDs.
+
+Choose `std/ui` for retained application UI and `std/gui` for immediate-mode overlays; both render through the same `std.widget` skins so visuals stay consistent.
+
 ## 9. Other Modules
 
 The standard library also includes: `math`, `random`, `time`, `collections` (with submodules `vector`, `list`, `stack`, `queue`, `hashmap`, `set`, `tree`), `data_structures`, `parsers` (`json`, `toml`, `yaml`), `net` (`tcp`, `udp`, `dns`), `http` (`client`, `server`), `crypto` (`hash`, `hmac`, `random`), `fs`, `log`, `path`, `format`, `regex`, `bytes`, `color`, `cli`, `env`, `process`, `validation`, `statistics`, `geometry`, `sort`, `search`, `algorithm`, `functional`, `iter`, `debug`, `url`, `serialization`, `app`, `archive`, `image`, `config`.

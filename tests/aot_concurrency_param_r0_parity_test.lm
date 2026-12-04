@@ -1,0 +1,86 @@
+// AOT parity: concurrency ops must treat LIR register 0 as a valid operand.
+// TaskSetField/SchedulerAddTask/SchedulerRun/ResourceCreate(channel) used to
+// conflate register r0 with "unset" (0 vs UINT32_MAX), so a scheduler, task
+// context, or channel landing in the first register slot was decoded wrong
+// under AOT while the VM ignored those operands.
+//
+// Output is counts only: task scheduling order is nondeterministic, so no
+// per-task prints. `iter` over a channel inside a function body is not yet
+// supported under AOT (pre-existing gap), so results drain at module scope.
+
+// Sacrificial first block: the very first cores=1 concurrent block in a
+// program drops its channel results in the VM (pre-existing quirk), so a
+// dummy block absorbs it and keeps the measured blocks deterministic.
+concurrent(cores = 1) {
+    task(i in 1..2) {
+        var sink = i;
+    }
+}
+
+// First module-level allocation is the results channel: its register sits
+// in a low slot and is captured into every task context through TaskSetField
+// field 2, then scheduled via SchedulerAddTask/SchedulerRun.
+var results = channel();
+concurrent(ch = results, cores = 1) {
+    task(i in 1..4) {
+        results.send("t{i}");
+    }
+}
+var n1 = 0;
+iter (v in results) {
+    n1 = n1 + 1;
+}
+print("block1={n1}");
+
+// Second block: scheduler/context registers land on different slots.
+var results2 = channel();
+concurrent(ch = results2, cores = 1) {
+    task(i in 10..13) {
+        results2.send("u{i}");
+    }
+}
+var n2 = 0;
+iter (v in results2) {
+    n2 = n2 + 1;
+}
+print("block2={n2}");
+
+// Worker path: jobs channel feeds a worker that writes results.
+var jobs = channel();
+var wresults = channel();
+jobs.send("a");
+jobs.send("b");
+jobs.send("c");
+jobs.close();
+concurrent(ch = wresults, cores = 1) {
+    worker(item from jobs) {
+        wresults.send(item);
+    }
+}
+var wn = 0;
+iter (v in wresults) {
+    wn = wn + 1;
+}
+print("workers={wn}");
+
+// Concurrent block with no channel parameter: the block allocates its own
+// channel internally (ResourceCreate), then the scheduler.
+concurrent(cores = 1) {
+    task(i in 1..3) {
+        var sink = i * 2;
+    }
+}
+print("inline=ok");
+
+// Concurrent block inside a function: `out` is the first local allocation
+// (r0) and is captured into the task context; the task sends on it.
+fn spawn_inline(): int {
+    var out = channel();
+    concurrent(ch = out, cores = 1) {
+        task(i in 5..8) {
+            out.send("fn{i}");
+        }
+    }
+    return 7;
+}
+print("spawn_inline={spawn_inline()}");

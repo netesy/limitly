@@ -1,0 +1,75 @@
+// AOT parity: foreign_call inside a loop must correctly read module-level
+// globals (fnptr, pointer args, counts) — the pattern std/native/vulkan.lm
+// relies on for swapchain view/framebuffer creation. The AOT backend
+// previously miscompiled foreign_call sites reading module-global data
+// inside a caller's loop, forcing callers to hoist globals into locals.
+import std.ffi as ffi;
+
+var _sum: int = 0;
+var _add: int = 0;
+var _buf: int = 0;
+var _n: int = 8;
+var _bias: int = 100;
+
+fn setup() {
+    unsafe {
+        var lib = ffi.library_load("tests/ffi/bench_fixture.dll");
+        _sum = ffi.library_get_symbol(lib, "bench_sum_i64");
+        var lib2 = ffi.library_load("tests/ffi/libnative_fixture.dll");
+        _add = ffi.library_get_symbol(lib2, "add_i32");
+        _buf = ffi.alloc(64);
+        var i = 0;
+        while (i < 8) {
+            ffi.store_i64(ffi.ptr_add(_buf, i * 8), i + 1);
+            i = i + 1;
+        }
+    }
+}
+
+// Helper called in a loop: reads module-global fnptr, pointer, and count
+// directly inside foreign_call arguments (no hoisting).
+fn sum_buf(): int {
+    unsafe {
+        return ffi.foreign_call(_sum, [_buf, _n], ffi.TYPE_I64,
+                                [ffi.TYPE_PTR, ffi.TYPE_I64]) as int;
+    }
+}
+
+// Second helper: scalar foreign_call reading two module globals.
+fn add_bias(i: int): int {
+    unsafe {
+        return ffi.foreign_call(_add, [i, _bias], ffi.TYPE_I32,
+                                [ffi.TYPE_I32, ffi.TYPE_I32]) as int;
+    }
+}
+
+fn main() {
+    setup();
+    var acc = 0;
+    var i = 0;
+    unsafe {
+        // foreign_call directly in the loop body, globals in arg list
+        while (i < 4) {
+            var r = ffi.foreign_call(_sum, [_buf, _n], ffi.TYPE_I64,
+                                     [ffi.TYPE_PTR, ffi.TYPE_I64]) as int;
+            acc = acc + r;
+            i = i + 1;
+        }
+        // same via helper function
+        i = 0;
+        while (i < 4) {
+            acc = acc + sum_buf();
+            i = i + 1;
+        }
+        // scalar variant accumulating i + _bias
+        i = 0;
+        while (i < 10) {
+            acc = acc + add_bias(i);
+            i = i + 1;
+        }
+    }
+    // 36 per bench_sum_i64 call x 8 calls = 288, plus
+    // sum(i+100 for i in 0..9) = 45 + 1000 = 1045; total = 1333
+    print("acc={acc}");
+    assert(acc == 1333, "foreign_call global-in-loop mismatch");
+}
