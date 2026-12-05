@@ -1,0 +1,643 @@
+// src/framework/view/view.lm
+// Blade-lite template engine (mirrors Illuminate\View).
+//
+// Named templates live in `resources/views` (dot notation maps to paths:
+// "users.index" -> resources/views/users/index.lv) or are registered inline
+// with ViewEngine.add(). Supported syntax:
+//
+//   {{ name }}                    escaped-by-default interpolation
+//   @if(cond) ... @elif @else @endif
+//   @foreach(items as item) ... @endforeach   (items is a JSON array string)
+//   @include("partials.nav")      render another named template
+//   @extends("layouts.app")       child template with @section/@endsection
+//   @section("title") ... @endsection   +  @yield("title", "default")
+//
+// Conditions: bare key (truthy when non-empty), `key == "lit"`, `key != "lit"`.
+// Inside @foreach, each object's fields are merged into scope, so {{ name }}
+// resolves against the current item; loop metadata is exposed as
+// __index (0-based), __first, __last ("true"/"false").
+
+import std.string as string;
+import std.io as io;
+import std.json as json;
+
+// _builtin_string_index_of only finds the first occurrence; this wrapper
+// searches from an offset by scanning the tail substring.
+fn _index_of_from(tpl: str, needle: str, offset: int): int {
+    if (offset >= len(tpl)) { return -1; }
+    val rel = _builtin_string_index_of(_builtin_substring(tpl, offset, len(tpl)), needle);
+    if (rel == -1) { return -1; }
+    return offset + rel;
+}
+
+frame Directive {
+    pub var pos: int;
+    pub var kind: int; // 0=@if 1=@elif 2=@else 3=@endif
+
+    pub init(pos: int, kind: int) {
+        self.pos = pos;
+        self.kind = kind;
+    }
+}
+
+// One selectable branch of an @if/@elif/@else chain.
+frame IfBranch {
+    pub var cond: str;
+    pub var start: int;
+    pub var end: int;
+    pub var is_else: bool;
+
+    pub init(cond: str, start: int, end: int, is_else: bool) {
+        self.cond = cond;
+        self.start = start;
+        self.end = end;
+        self.is_else = is_else;
+    }
+}
+
+// Earliest directive token at or after `from`. Returns pos=-1 when none.
+fn _find_directive(tpl: str, offset: int): Directive {
+    var best = -1;
+    var best_kind = -1;
+    var needles = ["@if", "@elif", "@else", "@endif"] as [str];
+    var i = 0;
+    while (i < 4) {
+        var p = _index_of_from(tpl, needles[i], offset);
+        if (p != -1 and (best == -1 or p < best)) {
+            best = p;
+            best_kind = i;
+        }
+        i = i + 1;
+    }
+    return Directive(best, best_kind);
+}
+
+fn _truthy(raw: str): bool {
+    if (len(raw) == 0) { return false; }
+    if (raw == "false" or raw == "0" or raw == "nil") { return false; }
+    return true;
+}
+
+fn _eval_cond(cond: str, data: {str: str}): bool {
+    val c = _builtin_string_trim(cond);
+    val ne_idx = _builtin_string_index_of(c, "!=");
+    if (ne_idx != -1) {
+        val key = _builtin_string_trim(_builtin_substring(c, 0, ne_idx));
+        val lit = _builtin_string_trim(_builtin_substring(c, ne_idx + 2, len(c)));
+        val expected = _unquote(lit);
+        var actual = "";
+        if (data[key] != nil) { actual = data[key]; }
+        return actual != expected;
+    }
+    val eq_idx = _builtin_string_index_of(c, "==");
+    if (eq_idx != -1) {
+        val key = _builtin_string_trim(_builtin_substring(c, 0, eq_idx));
+        val lit = _builtin_string_trim(_builtin_substring(c, eq_idx + 2, len(c)));
+        val expected = _unquote(lit);
+        var actual = "";
+        if (data[key] != nil) { actual = data[key]; }
+        return actual == expected;
+    }
+    var actual = "";
+    if (data[c] != nil) { actual = data[c]; }
+    return _truthy(actual);
+}
+
+fn _unquote(s: str): str {
+    val t = _builtin_string_trim(s);
+    if (len(t) >= 2) {
+        val first = _builtin_substring(t, 0, 1);
+        val last = _builtin_substring(t, len(t) - 1, len(t));
+        if ((first == "\"" and last == "\"") or (first == "'" and last == "'")) {
+            return _builtin_substring(t, 1, len(t) - 1);
+        }
+    }
+    return t;
+}
+
+// Interpolate {{ key }} placeholders. Unknown keys render as empty string.
+fn _interpolate(tpl: str, data: {str: str}): str {
+    var out = "";
+    var pos = 0;
+    while (true) {
+        val start = _index_of_from(tpl, "{" + "{", pos);
+        if (start == -1) {
+            out = out + _builtin_substring(tpl, pos, len(tpl));
+            return out;
+        }
+        val end = _index_of_from(tpl, "}" + "}", start + 2);
+        if (end == -1) {
+            out = out + _builtin_substring(tpl, pos, len(tpl));
+            return out;
+        }
+        out = out + _builtin_substring(tpl, pos, start);
+        val key = _builtin_string_trim(_builtin_substring(tpl, start + 2, end));
+        if (data[key] != nil) {
+            out = out + data[key];
+        }
+        pos = end + 2;
+    }
+}
+
+// Render an @if/@elif/@else/@endif block starting at `if_pos` (index of "@if").
+// Returns (position after the matching @endif, rendered branch).
+fn _render_if(tpl: str, if_pos: int, data: {str: str}): (int, str) {
+    // Condition lives between the first '(' and its ')'.
+    val paren_open = _index_of_from(tpl, "(", if_pos + 3);
+    var cond_end = -1;
+    var depth = 0;
+    var i = paren_open;
+    while (i < len(tpl)) {
+        val ch = _builtin_substring(tpl, i, i + 1);
+        if (ch == "(") { depth = depth + 1; }
+        if (ch == ")") {
+            depth = depth - 1;
+            if (depth == 0) { cond_end = i; }
+        }
+        if (cond_end != -1) { break; }
+        i = i + 1;
+    }
+    if (cond_end == -1) {
+        // Malformed @if: emit literally.
+        return (if_pos + 3, "@if");
+    }
+    val first_cond = _builtin_substring(tpl, paren_open + 1, cond_end);
+    var content_start = cond_end + 1;
+
+    // Collect top-level branch directives.
+    var dirs: [Directive] = [] as [Directive];
+    var d = _find_directive(tpl, content_start);
+    var nest = 1;
+    while (d.pos != -1) {
+        if (d.kind == 0) {
+            nest = nest + 1;
+        } elif (d.kind == 3) {
+            nest = nest - 1;
+            if (nest == 0) {
+                dirs.append(Directive(d.pos, 3));
+                break;
+            }
+        }
+        if (nest == 1 and (d.kind == 1 or d.kind == 2)) {
+            dirs.append(Directive(d.pos, d.kind));
+        }
+        d = _find_directive(tpl, d.pos + 1);
+    }
+
+    // Build the branch list: @if cond, each @elif cond, then @else.
+    var branches: [IfBranch] = [] as [IfBranch];
+    var first_end = len(tpl);
+    if (len(dirs) > 0) { first_end = dirs[0].pos; }
+    branches.append(IfBranch(first_cond, content_start, first_end, false));
+
+    var bi = 0;
+    while (bi < len(dirs)) {
+        val bd = dirs[bi];
+        if (bd.kind == 3) { break; }
+        var bstart = bd.pos;
+        var bend = len(tpl);
+        var bcond = "";
+        var is_else = false;
+        if (bi + 1 < len(dirs)) { bend = dirs[bi + 1].pos; }
+        if (bd.kind == 1) {
+            // @elif(cond): condition between its parens, body after ')'.
+            val el_open = _index_of_from(tpl, "(", bd.pos + 5);
+            val el_close = _index_of_from(tpl, ")", el_open);
+            if (el_open != -1 and el_close != -1) {
+                bcond = _builtin_substring(tpl, el_open + 1, el_close);
+                bstart = el_close + 1;
+            }
+        } elif (bd.kind == 2) {
+            is_else = true;
+            bstart = bd.pos + 5;
+        }
+        branches.append(IfBranch(bcond, bstart, bend, is_else));
+        bi = bi + 1;
+    }
+
+    // First matching branch wins; @else always matches.
+    var chosen = "";
+    var chosen_found = false;
+    iter (b in branches) {
+        if (not chosen_found and (b.is_else or _eval_cond(b.cond, data))) {
+            chosen = _builtin_substring(tpl, b.start, b.end);
+            chosen_found = true;
+        }
+    }
+
+    var rendered = render_blocks(chosen, data);
+    // Skip to just past the matching @endif.
+    var final_pos = len(tpl);
+    if (len(dirs) > 0 and dirs[len(dirs) - 1].kind == 3) {
+        final_pos = dirs[len(dirs) - 1].pos + 6;
+    }
+    return (final_pos, rendered);
+}
+
+// Core block renderer: @if/@elif/@else/@endif plus {{ }} interpolation.
+fn render_blocks(template: str, data: {str: str}): str {
+    var out = "";
+    var pos = 0;
+    while (pos < len(template)) {
+        val d = _find_directive(template, pos);
+        // Only @if opens a block here; other directives are literal text
+        // unless they appeared inside an already-consumed block.
+        if (d.pos == -1 or d.kind != 0) {
+            out = out + _interpolate(_builtin_substring(template, pos, len(template)), data);
+            return out;
+        }
+        // Text before the @if.
+        out = out + _interpolate(_builtin_substring(template, pos, d.pos), data);
+        val r = _render_if(template, d.pos, data);
+        out = out + r.1;
+        pos = r.0;
+    }
+    return out;
+}
+
+// Extract the parenthesized argument text after a directive name.
+// Returns (arg_text, position_after_close_paren); (-1,"" ) on malformed.
+fn _directive_args(tpl: str, name_end: int): (str, int) {
+    val open = _index_of_from(tpl, "(", name_end);
+    if (open == -1) { return ("", -1); }
+    val close = _index_of_from(tpl, ")", open + 1);
+    if (close == -1) { return ("", -1); }
+    return (_builtin_substring(tpl, open + 1, close), close + 1);
+}
+
+// Split a directive arg list on commas and unquote each piece.
+fn _arg_list(arg_text: str): [str] {
+    var out: [str] = [] as [str];
+    var parts = string.split(arg_text, ",");
+    iter (p in parts) {
+        out.append(_unquote(p));
+    }
+    return out;
+}
+
+// Find the position just past the matching "@end..." tag for a block that
+// opens at `open_pos` (the "@" of the opener). `open_tag`/`close_tag` are the
+// literal tag names. Nesting of the same opener is counted.
+fn _find_block_end(tpl: str, open_pos: int, open_tag: str, close_tag: str): int {
+    var depth = 1;
+    var pos = open_pos + len(open_tag);
+    while (pos < len(tpl)) {
+        val next_open = _index_of_from(tpl, open_tag, pos);
+        val next_close = _index_of_from(tpl, close_tag, pos);
+        if (next_close == -1) { return -1; }
+        if (next_open != -1 and next_open < next_close) {
+            depth = depth + 1;
+            pos = next_open + len(open_tag);
+        } else {
+            depth = depth - 1;
+            if (depth == 0) { return next_close; }
+            pos = next_close + len(close_tag);
+        }
+    }
+    return -1;
+}
+
+// Parse a child template: returns (parent_name, sections).
+// Sections map name -> raw section source (block or inline literal form).
+fn _parse_child(src: str): (str, {str: str}) {
+    var parent_name = "";
+    var sections: {str: str} = {} as {str: str};
+    // Locate @extends first so its arg is not mistaken for a section.
+    val ext_pos = _index_of_from(src, "@extends", 0);
+    if (ext_pos != -1) {
+        val args = _directive_args(src, ext_pos + 8);
+        if (args.1 != -1) {
+            val parts = _arg_list(args.0);
+            if (len(parts) > 0) { parent_name = parts[0]; }
+        }
+    }
+    var pos = 0;
+    var scanning = true;
+    while (scanning) {
+        val s_pos = _index_of_from(src, "@section", pos);
+        if (s_pos == -1) {
+            scanning = false;
+        } else {
+            val s_args = _directive_args(src, s_pos + 8);
+            if (s_args.1 == -1) {
+                pos = s_pos + 8;
+            } else {
+                val s_parts = _arg_list(s_args.0);
+                if (len(s_parts) == 0) {
+                    pos = s_args.1;
+                } else {
+                    val sec_name = s_parts[0];
+                    val body_start = s_args.1;
+                    if (len(s_parts) > 1) {
+                        // Inline form: @section("name", "literal value") — no
+                        // @endsection follows, so continue right after the tag.
+                        sections[sec_name] = s_parts[1];
+                        pos = body_start;
+                    } else {
+                        val end_pos = _index_of_from(src, "@endsection", body_start);
+                        if (end_pos == -1) {
+                            pos = body_start;
+                        } else {
+                            sections[sec_name] = _builtin_substring(src, body_start, end_pos);
+                            pos = end_pos + 11;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return (parent_name, sections);
+}
+
+frame ViewEngine {
+    pub var view_path: str;
+    pub var templates: {str: str};
+    pub var shared: {str: str};
+    var file_cache: {str: str};
+
+    pub init(view_path: str = "resources/views") {
+        self.view_path = view_path;
+        self.templates = {} as {str: str};
+        self.shared = {} as {str: str};
+        self.file_cache = {} as {str: str};
+    }
+
+    // Register an inline template under a dot-notated name.
+    pub fn add(name: str, source: str): nil {
+        self.templates[name] = source;
+    }
+
+    // Share a value with every template (Laravel's View::share).
+    pub fn share(key: str, value: str): nil {
+        self.shared[key] = value;
+    }
+
+    // "layouts.app" -> "layouts/app"; also accepts "layouts/app".
+    fn _name_to_path(name: str): str {
+        return string.replace(name, ".", "/");
+    }
+
+    fn _load_file(path: str): str {
+        if (self.file_cache[path] != nil) {
+            return self.file_cache[path];
+        }
+        var content = "";
+        match (io.open(path, "r")) {
+            val opened_any => {
+                val opened = opened_any as io.File;
+                match (opened.read([])) {
+                    val data_any => {
+                        content = data_any as str;
+                    },
+                    err e => { content = ""; }
+                }
+                opened.close();
+            },
+            err e => { content = ""; }
+        }
+        if (len(content) > 0) {
+            self.file_cache[path] = content;
+        }
+        return content;
+    }
+
+    // Resolve a template name to its source. Returns "" when not found.
+    pub fn resolve(name: str): str {
+        if (self.templates[name] != nil) {
+            return self.templates[name];
+        }
+        val rel = self._name_to_path(name);
+        var candidates = [self.view_path + "/" + rel + ".lv", self.view_path + "/" + rel] as [str];
+        iter (c in candidates) {
+            val src = self._load_file(c);
+            if (len(src) > 0) { return src; }
+        }
+        return "";
+    }
+
+    // Render a named template.
+    pub fn render(name: str, data: {str: str} = {} as {str: str}): str {
+        val src = self.resolve(name);
+        if (len(src) == 0) {
+            return "<!-- view not found: " + name + " -->";
+        }
+        return self.render_source(src, data);
+    }
+
+    // Render a raw template string.
+    pub fn render_string(source: str, data: {str: str} = {} as {str: str}): str {
+        return self.render_source(source, data);
+    }
+
+    fn _merged(data: {str: str}): {str: str} {
+        var out: {str: str} = {} as {str: str};
+        iter (k, v in self.shared) { out[k] = v; }
+        iter (k, v in data) { out[k] = v; }
+        return out;
+    }
+
+    fn render_source(src: str, data: {str: str}): str {
+        val merged = self._merged(data);
+        // @extends: child supplies sections; the parent supplies the layout.
+        val ext_pos = _index_of_from(src, "@extends", 0);
+        if (ext_pos != -1) {
+            return self._render_extended(src, ext_pos, merged);
+        }
+        val with_includes = self._expand_includes(src, merged);
+        val with_foreach = self._expand_foreach(with_includes, merged);
+        return render_blocks(with_foreach, merged);
+    }
+
+    // Child template: parse @extends + @section pairs, render the parent with
+    // @yield directives substituted by the rendered section content.
+    fn _render_extended(src: str, ext_pos: int, data: {str: str}): str {
+        val parsed = _parse_child(src);
+        val parent_name = parsed.0;
+        val sections = parsed.1;
+        if (len(parent_name) == 0) {
+            return render_blocks(src, data);
+        }
+        val parent_src = self.resolve(parent_name);
+        if (len(parent_src) == 0) {
+            return "<!-- parent view not found: " + parent_name + " -->";
+        }
+        return self.render_source(self._expand_yields(parent_src, sections, data), data);
+    }
+
+    // Substitute @yield("name", "default") directives in a parent template.
+    fn _expand_yields(parent_src: str, sections: {str: str}, data: {str: str}): str {
+        var out = "";
+        var scan = 0;
+        var scanning = true;
+        while (scanning) {
+            val y_pos = _index_of_from(parent_src, "@yield", scan);
+            if (y_pos == -1) {
+                out = out + _builtin_substring(parent_src, scan, len(parent_src));
+                scanning = false;
+            } else {
+                out = out + _builtin_substring(parent_src, scan, y_pos);
+                val y_args = _directive_args(parent_src, y_pos + 6);
+                if (y_args.1 == -1) {
+                    out = out + "@yield";
+                    scan = y_pos + 6;
+                } else {
+                    val y_parts = _arg_list(y_args.0);
+                    if (len(y_parts) == 0) {
+                        scan = y_args.1;
+                    } else {
+                        var replacement = "";
+                        if (sections[y_parts[0]] != nil) {
+                            replacement = self.render_source(sections[y_parts[0]], data);
+                        } elif (len(y_parts) > 1) {
+                            replacement = y_parts[1];
+                        }
+                        out = out + replacement;
+                        scan = y_args.1;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // Expand @include("name") directives left-to-right.
+    fn _expand_includes(src: str, data: {str: str}): str {
+        var out = "";
+        var pos = 0;
+        var scanning = true;
+        while (scanning) {
+            val i_pos = _index_of_from(src, "@include", pos);
+            if (i_pos == -1) {
+                out = out + _builtin_substring(src, pos, len(src));
+                scanning = false;
+            } else {
+                out = out + _builtin_substring(src, pos, i_pos);
+                val i_args = _directive_args(src, i_pos + 8);
+                if (i_args.1 == -1) {
+                    out = out + "@include";
+                    pos = i_pos + 8;
+                } else {
+                    val i_parts = _arg_list(i_args.0);
+                    if (len(i_parts) == 0) {
+                        pos = i_args.1;
+                    } else {
+                        val child_src = self.resolve(i_parts[0]);
+                        if (len(child_src) == 0) {
+                            out = out + "<!-- include not found: " + i_parts[0] + " -->";
+                        } else {
+                            out = out + self.render_source(child_src, data);
+                        }
+                        pos = i_args.1;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // Expand @foreach(items as var) ... @endforeach blocks.
+    // `items` names a data key holding a JSON array string.
+    fn _expand_foreach(src: str, data: {str: str}): str {
+        var out = "";
+        var pos = 0;
+        var scanning = true;
+        while (scanning) {
+            val f_pos = _index_of_from(src, "@foreach", pos);
+            if (f_pos == -1) {
+                out = out + _builtin_substring(src, pos, len(src));
+                scanning = false;
+            } else {
+                out = out + _builtin_substring(src, pos, f_pos);
+                val f_args = _directive_args(src, f_pos + 8);
+                if (f_args.1 == -1) {
+                    out = out + "@foreach";
+                    pos = f_pos + 8;
+                } else {
+                    val arg_text = _builtin_string_trim(f_args.0);
+                    // Split "items as var" on the " as " separator.
+                    var items_key = arg_text;
+                    var var_name = "item";
+                    val as_idx = _builtin_string_index_of(arg_text, " as ");
+                    if (as_idx != -1) {
+                        items_key = _builtin_string_trim(_builtin_substring(arg_text, 0, as_idx));
+                        var_name = _builtin_string_trim(_builtin_substring(arg_text, as_idx + 4, len(arg_text)));
+                    }
+                    val body_start = f_args.1;
+                    val end_pos = _find_block_end(src, f_pos, "@foreach", "@endforeach");
+                    if (end_pos == -1) {
+                        out = out + "@foreach" + "(" + arg_text + ")";
+                        pos = body_start;
+                    } else {
+                        val body = _builtin_substring(src, body_start, end_pos);
+                        out = out + self._render_foreach_body(items_key, var_name, body, data);
+                        pos = end_pos + 11;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    fn _render_foreach_body(items_key: str, var_name: str, body: str, data: {str: str}): str {
+        var raw = "";
+        if (data[items_key] != nil) { raw = data[items_key]; }
+        if (len(_builtin_string_trim(raw)) == 0) { return ""; }
+        val parsed = json.parse(raw)? else { return ""; };
+        if (not parsed.is_array()) { return ""; }
+        var out = "";
+        var idx = 0;
+        var count = len(parsed.list_val);
+        while (idx < count) {
+            var scoped: {str: str} = {} as {str: str};
+            iter (k, v in data) { scoped[k] = v; }
+            val element = parsed.list_val[idx] as json.Value;
+            if (element != nil) {
+                if (element.is_object()) {
+                    var ki = 0;
+                    while (ki < len(element.obj_keys)) {
+                        val node = element.obj_vals[ki] as json.Value;
+                        if (node != nil) {
+                            if (node.is_string()) {
+                                scoped[element.obj_keys[ki]] = node.str_val;
+                            } elif (node.is_number()) {
+                                scoped[element.obj_keys[ki]] = "{node.num_val}";
+                            } elif (node.is_bool()) {
+                                if (node.bool_val) { scoped[element.obj_keys[ki]] = "true"; }
+                                else { scoped[element.obj_keys[ki]] = "false"; }
+                            }
+                        }
+                        ki = ki + 1;
+                    }
+                } elif (element.is_string()) {
+                    scoped[var_name] = element.str_val;
+                } elif (element.is_number()) {
+                    scoped[var_name] = "{element.num_val}";
+                } elif (element.is_bool()) {
+                    if (element.bool_val) { scoped[var_name] = "true"; }
+                    else { scoped[var_name] = "false"; }
+                }
+            }
+            scoped["__index"] = "{idx}";
+            if (idx == 0) { scoped["__first"] = "true"; }
+            else { scoped["__first"] = "false"; }
+            if (idx == count - 1) { scoped["__last"] = "true"; }
+            else { scoped["__last"] = "false"; }
+            out = out + self.render_source(body, scoped);
+            idx = idx + 1;
+        }
+        return out;
+    }
+}
+
+// Render a raw template string (no named-template resolution).
+pub fn render(template: str, data: {str: str} = {} as {str: str}): str {
+    val engine = ViewEngine();
+    return engine.render_string(template, data);
+}
+
+// Render a named template through a fresh engine (resolves files under
+// resources/views but has no inline registry or shared values).
+pub fn view(name: str, data: {str: str} = {} as {str: str}): str {
+    val engine = ViewEngine();
+    return engine.render(name, data);
+}

@@ -1,0 +1,4 @@
+// CLI Tool Starter
+fn main() {
+    print("Hello from bolt CLI!");
+}

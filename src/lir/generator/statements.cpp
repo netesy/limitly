@@ -306,6 +306,33 @@ void Generator::emit_stmt(LM::Frontend::AST::Statement& stmt) {
     }
     emit_stmt_impl(stmt);
     if (ownership_facts_ && current_function_) {
+        // End a proven nonescaping block-local lease at its last source use.
+        // The release must precede this statement's tail effects: a consume
+        // or a new checked borrow on the same allocation conflicts with a
+        // still-live borrow. Objects retain their normal region
+        // ownership/destruction. Keep a nullable zero in the handle register
+        // for later reassignment cleanup.
+        if (!dynamic_cast<LM::Frontend::AST::ReturnStatement*>(&stmt) &&
+            !dynamic_cast<LM::Frontend::AST::BreakStatement*>(&stmt) &&
+            !dynamic_cast<LM::Frontend::AST::ContinueStatement*>(&stmt)) {
+            auto ends = ownership_facts_->borrow_ends.find(stmt.memory_info.semantic_id);
+            if (std::getenv("LYMAR_DEBUG_BORROWS")) {
+                std::cerr << "[borrow_ends] stmt " << current_function_->name
+                          << " id=" << stmt.memory_info.semantic_id
+                          << " found=" << (ends != ownership_facts_->borrow_ends.end())
+                          << " checked_refs=" << checked_references_.size() << std::endl;
+                if (ends != ownership_facts_->borrow_ends.end())
+                    for (auto b : ends->second)
+                        std::cerr << "    end binding=" << b
+                                  << " handle=" << (checked_references_.count(b) ? checked_references_[b] : UINT32_MAX) << std::endl;
+            }
+            if (ends != ownership_facts_->borrow_ends.end()) for (auto binding : ends->second) {
+                auto handle = checked_references_.find(binding);
+                if (handle == checked_references_.end()) continue;
+                emit_instruction(LIR_Inst(LIR_Op::RefRelease, Type::Void, UINT32_MAX, handle->second, UINT32_MAX, Memory::ReferenceNullable));
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::U64, handle->second, make_u64(0)));
+            }
+        }
         auto found = ownership_facts_->nodes.find(stmt.memory_info.semantic_id);
         if (found != ownership_facts_->nodes.end()) {
             const auto& fact = found->second;
@@ -322,20 +349,6 @@ void Generator::emit_stmt(LM::Frontend::AST::Statement& stmt) {
                     emit_instruction(LIR_Inst(LIR_Op::RefCreate, Type::U64, handle, value, UINT32_MAX, permission));
                     checked_references_[fact.binding] = handle;
                 }
-            }
-        }
-        // End a proven nonescaping block-local lease at its last source use.
-        // Objects retain their normal region ownership/destruction. Keep a
-        // nullable zero in the handle register for later reassignment cleanup.
-        if (!dynamic_cast<LM::Frontend::AST::ReturnStatement*>(&stmt) &&
-            !dynamic_cast<LM::Frontend::AST::BreakStatement*>(&stmt) &&
-            !dynamic_cast<LM::Frontend::AST::ContinueStatement*>(&stmt)) {
-            auto ends = ownership_facts_->borrow_ends.find(stmt.memory_info.semantic_id);
-            if (ends != ownership_facts_->borrow_ends.end()) for (auto binding : ends->second) {
-                auto handle = checked_references_.find(binding);
-                if (handle == checked_references_.end()) continue;
-                emit_instruction(LIR_Inst(LIR_Op::RefRelease, Type::Void, UINT32_MAX, handle->second, UINT32_MAX, Memory::ReferenceNullable));
-                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::U64, handle->second, make_u64(0)));
             }
         }
     }
@@ -931,11 +944,19 @@ void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) 
     enter_scope();
     enter_loop();
 
+    // The exit position is unknown while the body lowers, so break uses a
+    // symbolic label resolved at function close (same scheme as
+    // emit_linear_iter_loop). continue targets the condition, which is
+    // already a known raw index.
+    const uint32_t exit_label_id = generate_label();
+    loop_stack_.back().end_label = exit_label_id;
+    loop_stack_.back().symbolic_labels = true;
+
     Imm cond_label = (Imm)current_function_->instructions.size();
-    // In linear mode, continue should jump to condition re-evaluation.
-    set_loop_labels(static_cast<uint32_t>(cond_label), INVALID_LOOP_LABEL, static_cast<uint32_t>(cond_label));
+    place_label(cond_label);
+    set_loop_labels(static_cast<uint32_t>(cond_label), exit_label_id, static_cast<uint32_t>(cond_label));
     Reg cond_reg = emit_expr(*stmt.condition);
-    
+
     size_t jump_to_patch = current_function_->instructions.size();
     emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, Type::Void, 0, cond_reg, 0, 0));
 
@@ -943,10 +964,9 @@ void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) 
 
     emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, cond_label));
 
-    Imm end_label = (Imm)current_function_->instructions.size();
-    // Patch break target once loop end is known.
-    set_loop_labels(static_cast<uint32_t>(cond_label), static_cast<uint32_t>(end_label), static_cast<uint32_t>(cond_label));
-    current_function_->instructions[jump_to_patch].imm = end_label;
+    Imm end_pc = (Imm)current_function_->instructions.size();
+    current_function_->instructions[jump_to_patch].imm = end_pc;
+    place_label(exit_label_id);
 
     exit_loop();
     exit_scope();
@@ -1069,58 +1089,55 @@ void Generator::emit_for_stmt_linear(LM::Frontend::AST::ForStatement& stmt) {
     enter_scope();
     enter_loop();
     if (stmt.initializer) emit_stmt(*stmt.initializer);
-    
+
+    // Both the loop exit and the continue target (the increment) are unknown
+    // while the body lowers, so both are symbolic labels resolved at function
+    // close - same scheme as emit_linear_iter_loop/emit_while_stmt_linear.
+    const uint32_t exit_label_id = generate_label();
+    const uint32_t incr_label_id = generate_label();
+    loop_stack_.back().end_label = exit_label_id;
+    loop_stack_.back().continue_label = incr_label_id;
+    loop_stack_.back().symbolic_labels = true;
+
     Imm cond_label = (Imm)current_function_->instructions.size();
-    Imm increment_label = cond_label;
+    place_label(cond_label);
+    set_loop_labels(static_cast<uint32_t>(cond_label), exit_label_id, incr_label_id);
+
     Reg cond_reg = 0;
     size_t jump_to_patch = 0;
     bool has_cond = false;
-    
+
     if (stmt.condition) {
         cond_reg = emit_expr(*stmt.condition);
         jump_to_patch = current_function_->instructions.size();
         emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, Type::Void, 0, cond_reg, 0, 0));
         has_cond = true;
     }
-    
+
     if (stmt.body) emit_stmt(*stmt.body);
-    increment_label = static_cast<Imm>(current_function_->instructions.size());
-    set_loop_labels(static_cast<uint32_t>(cond_label), INVALID_LOOP_LABEL, static_cast<uint32_t>(increment_label));
+
+    place_label(incr_label_id);
     if (stmt.increment) emit_expr(*stmt.increment);
 
     emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, cond_label));
 
-    Imm end_label = (Imm)current_function_->instructions.size();
-    set_loop_labels(static_cast<uint32_t>(cond_label), static_cast<uint32_t>(end_label), static_cast<uint32_t>(increment_label));
+    Imm end_pc = (Imm)current_function_->instructions.size();
     if (has_cond) {
-        current_function_->instructions[jump_to_patch].imm = end_label;
+        current_function_->instructions[jump_to_patch].imm = end_pc;
     }
+    place_label(exit_label_id);
     exit_loop();
     exit_scope();
 }
 
 
 void Generator::emit_return_stmt(LM::Frontend::AST::ReturnStatement& stmt) {
-    if (else_context_.in_else_block) {
-        // Inside an else block - store the value in the result register instead of returning
-        if (stmt.value) {
-            Reg value = emit_expr(*stmt.value);
-            // Move the value to the result register, preserving its ABI kind --
-            // a hardcoded Ptr would reclassify scalar results as heap words.
-            Type mov_type = get_register_abi_type(value);
-            if (mov_type == Type::Void) mov_type = Type::Ptr;
-            set_register_abi_type(else_context_.result_register, mov_type);
-            TypePtr vt = get_register_type(value);
-            if (vt) set_register_language_type(else_context_.result_register, vt);
-            emit_instruction(LIR_Inst(LIR_Op::Mov, mov_type, else_context_.result_register, value, 0));
-        } else {
-            // No value - store a default value (0)
-            auto nil_type = std::make_shared<::Type>(::TypeTag::Nil);
-            emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Void, else_context_.result_register,
-                                      VAL_NIL));
-        }
-        // Don't emit a return instruction - let the else block continue
-    } else {
+    // A `return` is always a function return - including inside a `? else`
+    // fallback block, where it is the documented way to bail out early
+    // (e.g. `r? else { return err(...); }`). Storing the value into the
+    // else-block result register instead would silently continue execution
+    // with the fallback value bound to the unwrapped variable.
+    {
         // Normal return statement
         if (stmt.value) {
             Reg value = emit_expr(*stmt.value);
@@ -1352,12 +1369,15 @@ void Generator::emit_iter_stmt(LM::Frontend::AST::IterStatement& stmt) {
             return;
         }
 
-        // Get the type of the iterable variable
+        // Get the type of the iterable variable. An erased `any` register
+        // type yields to the checker's concrete inferred type so iteration
+        // dispatches on the real container kind.
         TypePtr iterable_type = get_register_type(iterable_reg);
         if (!iterable_type) {
             iterable_type = get_register_language_type(iterable_reg);
         }
-        if (!iterable_type && var_expr->inferred_type) {
+        if ((!iterable_type || iterable_type->tag == TypeTag::Any) && var_expr->inferred_type &&
+            var_expr->inferred_type->tag != TypeTag::Any) {
             iterable_type = var_expr->inferred_type;
         }
         if (!iterable_type) {
@@ -1823,7 +1843,19 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         set_current_block(body_block);
         // Raw-integer dict parts keep their concrete type through the unpack
         // (see raw_int_iter_type): `any`/Ptr would misread small ints in AOT.
+        // Managed parts take the dict's declared key/value types so nested
+        // iteration and member access see the real element type instead of
+        // `any` (which would misdispatch to the channel path and crash).
         TypePtr dict_lang_type = get_register_type(dict_reg);
+        if (!dict_lang_type || dict_lang_type->tag == TypeTag::Any) dict_lang_type = get_register_language_type(dict_reg);
+        if (!dict_lang_type || dict_lang_type->tag == TypeTag::Any) dict_lang_type = stmt.iterable ? stmt.iterable->inferred_type : nullptr;
+        TypePtr key_type, val_type;
+        if (dict_lang_type && dict_lang_type->tag == TypeTag::Dict) {
+            if (auto* dt = std::get_if<DictType>(&dict_lang_type->extra)) {
+                key_type = dt->keyType;
+                val_type = dt->valueType;
+            }
+        }
         TypePtr raw_key = raw_int_iter_type(dict_lang_type, 1);
         TypePtr raw_val = raw_int_iter_type(dict_lang_type, 2);
         // Get the (k, v) tuple at index
@@ -1836,13 +1868,13 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, idx0, make_i64(0)));
         set_register_type(idx0, int_type);
         emit_instruction(LIR_Inst(LIR_Op::TupleGet, raw_key ? Type::I64 : Type::Ptr, key_reg, tuple_reg, idx0));
-        set_register_type(key_reg, raw_key ? raw_key : std::make_shared<::Type>(::TypeTag::Any));
+        set_register_type(key_reg, raw_key ? raw_key : (key_type ? key_type : std::make_shared<::Type>(::TypeTag::Any)));
 
         Reg idx1 = allocate_register();
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, idx1, make_i64(1)));
         set_register_type(idx1, int_type);
         emit_instruction(LIR_Inst(LIR_Op::TupleGet, raw_val ? Type::I64 : Type::Ptr, val_reg, tuple_reg, idx1));
-        set_register_type(val_reg, raw_val ? raw_val : std::make_shared<::Type>(::TypeTag::Any));
+        set_register_type(val_reg, raw_val ? raw_val : (val_type ? val_type : std::make_shared<::Type>(::TypeTag::Any)));
 
         // Body
         emit_iter_binding_event(stmt);
@@ -1908,6 +1940,12 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         set_current_block(body_block);
         // Get the (k, v) tuple at index and unpack only the key.
         TypePtr dict_lang_type = get_register_type(dict_reg);
+        if (!dict_lang_type || dict_lang_type->tag == TypeTag::Any) dict_lang_type = get_register_language_type(dict_reg);
+        if (!dict_lang_type || dict_lang_type->tag == TypeTag::Any) dict_lang_type = stmt.iterable ? stmt.iterable->inferred_type : nullptr;
+        TypePtr key_type;
+        if (dict_lang_type && dict_lang_type->tag == TypeTag::Dict) {
+            if (auto* dt = std::get_if<DictType>(&dict_lang_type->extra)) key_type = dt->keyType;
+        }
         TypePtr raw_key = raw_int_iter_type(dict_lang_type, 1);
         Reg tuple_reg = allocate_register();
         emit_instruction(LIR_Inst(LIR_Op::ListIndex, Type::Ptr, tuple_reg, items_reg, index_reg));
@@ -1917,7 +1955,7 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, idx0, make_i64(0)));
         set_register_type(idx0, int_type);
         emit_instruction(LIR_Inst(LIR_Op::TupleGet, raw_key ? Type::I64 : Type::Ptr, key_reg, tuple_reg, idx0));
-        set_register_type(key_reg, raw_key ? raw_key : std::make_shared<::Type>(::TypeTag::Any));
+        set_register_type(key_reg, raw_key ? raw_key : (key_type ? key_type : std::make_shared<::Type>(::TypeTag::Any)));
 
         // Body
         emit_iter_binding_event(stmt);
@@ -2842,12 +2880,18 @@ void Generator::emit_continue_stmt(LM::Frontend::AST::ContinueStatement& stmt) {
             for (size_t i = generator_region_stack_.size(); i > depth; --i)
                 emit_instruction(LIR_Inst(LIR_Op::RegionExit, Type::Void, 0, 0, 0, generator_region_stack_[i - 1]));
         }
-        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, continue_label));
-        // Add edge to continue target block (raw block ids exist in CFG mode only).
-        if (cfg_context_.building_cfg) {
-            LIR_BasicBlock* continue_target = current_function_->cfg->get_block(continue_label);
-            if (continue_target) {
-                add_block_edge(get_current_block(), continue_target);
+        if (!loop_stack_.empty() && loop_stack_.back().symbolic_labels) {
+            // Linear loop: continue_label is a symbolic id resolved at
+            // function close, not an instruction index.
+            emit_label_jump(LIR_Op::Jump, 0, continue_label);
+        } else {
+            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, continue_label));
+            // Add edge to continue target block (raw block ids exist in CFG mode only).
+            if (cfg_context_.building_cfg) {
+                LIR_BasicBlock* continue_target = current_function_->cfg->get_block(continue_label);
+                if (continue_target) {
+                    add_block_edge(get_current_block(), continue_target);
+                }
             }
         }
         // Mark current block as terminated to prevent further instruction generation

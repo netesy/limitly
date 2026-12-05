@@ -1,0 +1,164 @@
+// src/framework/queue/queue.lm
+// Job Queue & Worker (mirrors Illuminate\Queue).
+
+trait QueueJob {
+    fn job_name(): str;
+    fn handle(): bool;
+}
+
+frame QueuedItem {
+    pub var job: QueueJob;
+    pub var queue_name: str;
+    pub var attempts: int;
+    pub var failed_at_sec: int = -1;
+
+    pub init(job: QueueJob, queue_name: str = "default") {
+        self.job = job;
+        self.queue_name = queue_name;
+        self.attempts = 0;
+        self.failed_at_sec = -1;
+    }
+}
+
+// Fixed-window rate limiter (Laravel's RateLimiter analogue), keyed by an
+// arbitrary string and driven by the caller's logical clock.
+frame RateWindow {
+    pub var count: int;
+    pub var reset_at: int;
+
+    pub init(count: int, reset_at: int) {
+        self.count = count;
+        self.reset_at = reset_at;
+    }
+}
+
+frame RateLimiter {
+    var windows: {str: RateWindow};
+
+    pub init() {
+        self.windows = {} as {str: RateWindow};
+    }
+
+    // True while under max_hits within the decay window; resets the
+    // window once now_sec passes reset_at.
+    pub fn allow(key: str, max_hits: int, decay_sec: int, now_sec: int): bool {
+        val win0 = self.windows[key];
+        if (win0 == nil) {
+            self.windows[key] = RateWindow(1, now_sec + decay_sec);
+            return true;
+        }
+        val win = win0 as RateWindow;
+        if (now_sec >= win.reset_at) {
+            self.windows[key] = RateWindow(1, now_sec + decay_sec);
+            return true;
+        }
+        if (win.count >= max_hits) { return false; }
+        win.count = win.count + 1;
+        return true;
+    }
+
+    pub fn clear(): nil {
+        self.windows = {} as {str: RateWindow};
+    }
+}
+
+frame Queue {
+    pub var pending: [QueuedItem];
+    pub var failed: [QueuedItem];
+    pub var processed_count: int;
+    pub var max_tries: int;
+
+    pub init(max_tries: int = 3) {
+        self.pending = [] as [QueuedItem];
+        self.failed = [] as [QueuedItem];
+        self.processed_count = 0;
+        self.max_tries = max_tries;
+    }
+
+    pub fn push(job: QueueJob, queue_name: str = "default"): nil {
+        self.pending.append(QueuedItem(job, queue_name));
+    }
+
+    // Laravel-style bus::batch(): push a set of jobs atomically-ish and
+    // return how many were queued.
+    pub fn push_batch(jobs: [QueueJob], queue_name: str = "default"): int {
+        iter (job in jobs) {
+            self.pending.append(QueuedItem(job, queue_name));
+        }
+        return len(jobs);
+    }
+
+    pub fn size(): int {
+        return len(self.pending);
+    }
+
+    pub fn failed_count(): int {
+        return len(self.failed);
+    }
+
+    // now_sec stamps failed_at_sec for later pruning; -1 leaves it unset.
+    pub fn work_next(now_sec: int = -1): bool {
+        if (len(self.pending) == 0) {
+            return false;
+        }
+        val item = self.pending[0];
+        var rest: [QueuedItem] = [] as [QueuedItem];
+        iter (i in 1..len(self.pending)) {
+            rest.append(self.pending[i]);
+        }
+        self.pending = rest;
+        item.attempts = item.attempts + 1;
+        val succeeded = item.job.handle();
+        if (succeeded) {
+            self.processed_count = self.processed_count + 1;
+        } elif (item.attempts < self.max_tries) {
+            self.pending.append(item);
+        } else {
+            item.failed_at_sec = now_sec;
+            self.failed.append(item);
+        }
+        return true;
+    }
+
+    // queue:prune-failed — drop failed jobs older than older_than_sec.
+    // Jobs with no failure timestamp are kept. Returns count removed.
+    pub fn prune_failed(older_than_sec: int, now_sec: int): int {
+        var kept: [QueuedItem] = [] as [QueuedItem];
+        var removed = 0;
+        iter (item in self.failed) {
+            if (item.failed_at_sec >= 0 and (now_sec - item.failed_at_sec) > older_than_sec) {
+                removed = removed + 1;
+            } else {
+                kept.append(item);
+            }
+        }
+        self.failed = kept;
+        return removed;
+    }
+
+    // Move a failed job back onto the pending queue (artisan queue:retry).
+    // index is 0-based into `failed`; returns false when out of range.
+    pub fn retry_failed(index: int): bool {
+        if (index < 0 or index >= len(self.failed)) {
+            return false;
+        }
+        val item = self.failed[index];
+        var rest: [QueuedItem] = [] as [QueuedItem];
+        iter (i in 0..len(self.failed)) {
+            if (i != index) { rest.append(self.failed[i]); }
+        }
+        self.failed = rest;
+        self.pending.append(item);
+        return true;
+    }
+
+    pub fn work_all(now_sec: int = -1): int {
+        var ran = 0;
+        while (len(self.pending) > 0) {
+            if (self.work_next(now_sec)) {
+                ran = ran + 1;
+            }
+        }
+        return ran;
+    }
+}

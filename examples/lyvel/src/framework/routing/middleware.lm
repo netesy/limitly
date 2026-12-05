@@ -1,0 +1,14 @@
+// src/framework/routing/middleware.lm
+// Middleware behavioural contract. The HTTP kernel runs the `before` /
+// `after` hooks around action dispatch.
+
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
+
+trait Middleware {
+    fn before(req: Request): Response | nil;
+    // After-hooks receive the Request (not the Response): action-produced
+    // responses carry no proven ownership and cannot cross trait
+    // dispatch. Middleware queues headers via req.add_response_header.
+    fn after(req: Request): nil;
+}

@@ -1,0 +1,35 @@
+// Module-fn frame-parameter semantics probe (callee side).
+import src.framework.routing.router as router_mod;
+import src.framework.routing.router show Router;
+
+frame Counter {
+    pub var n: int;
+
+    pub init(n: int = 0) {
+        self.n = n;
+    }
+}
+
+pub fn bump(c: Counter): nil {
+    c.n = c.n + 1;
+}
+
+pub fn add_route(r: router_mod.Router): nil {
+    r.get("/x", "a.b", "n1");
+}
+
+pub fn add_route_shown(router: Router): nil {
+    router.get("/y", "c.d", "n2");
+}
+
+pub fn add_route_shown2(rz: Router): nil {
+    rz.get("/w", "g.h", "n4");
+}
+
+pub fn add_route_alias_router_named(router: router_mod.Router): nil {
+    router.get("/v", "i.j", "n5");
+}
+
+pub fn add_route_named_router(r2: router_mod.Router): nil {
+    r2.get("/z", "e.f", "n3");
+}

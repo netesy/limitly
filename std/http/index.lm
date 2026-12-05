@@ -5,7 +5,10 @@
 pub import std.http.client show Client, Request, Response, get, post, put, delete;
 
 // Server
-pub import std.http.server show Server, ServerRequest, ServerResponse, parse_server_request;
+pub import std.http.server show Server, ServerRequest, ServerResponse, Connection, RequestRead, parse_server_request;
+pub import std.http.server show
+REQ_NEED_MORE, REQ_GOT, REQ_CLOSED,
+MAX_CONNECTIONS, MAX_REQUEST_BYTES, MAX_REQUESTS_PER_CONN;
 
 // Router
 pub import std.http.router show Route, Router, router, make_router;

@@ -272,7 +272,11 @@ pub fn create(type_id: int, args: [any]): Resource? {
 }
 
 pub fn adopt_socket(fd: int): Resource {
-    return Resource(h=fd, k=rt.RT_SOCKET);
+    // Wrap the raw fd in a registered SOCKET resource so rt.call/destroy
+    // operate on a resource-manager handle rather than the bare descriptor.
+    var h = rt.create(rt.RT_SOCKET, [fd]);
+    if (h == -1) return Resource(h=-1, k=rt.RT_SOCKET);
+    return Resource(h=h, k=rt.RT_SOCKET);
 }
 
 pub fn _call(h: int, op: int, args: [any]): any {
@@ -284,6 +288,8 @@ pub const OP_OPEN: int = rt.OP_OPEN;
 pub const OP_CLOSE: int = rt.OP_CLOSE;
 pub const OP_READ: int = rt.OP_READ;
 pub const OP_WRITE: int = rt.OP_WRITE;
+pub const OP_SEND: int = rt.OP_SEND;
+pub const OP_RECEIVE: int = rt.OP_RECEIVE;
 pub const OP_CONNECT: int = rt.OP_CONNECT;
 pub const OP_POLL: int = rt.OP_POLL;
 pub const OP_BIND: int = rt.OP_BIND;

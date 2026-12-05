@@ -1,0 +1,75 @@
+// src/framework/http/response.lm
+// HTTP Response builder (mirrors Illuminate\Http\Response / JsonResponse).
+
+import std.http as http;
+
+pub const STATUS_OK: int = 200;
+pub const STATUS_CREATED: int = 201;
+pub const STATUS_NO_CONTENT: int = 204;
+pub const STATUS_UNAUTHORIZED: int = 401;
+pub const STATUS_NOT_FOUND: int = 404;
+pub const STATUS_UNPROCESSABLE: int = 422;
+
+frame Response {
+    pub var status_code: int;
+    pub var headers: {str: str};
+    pub var body: str;
+
+    pub init(status_code: int = STATUS_OK, body: str = "", content_type: str = "text/plain") {
+        self.status_code = status_code;
+        self.body = body;
+        self.headers = {} as {str: str};
+        self.headers["Content-Type"] = content_type;
+    }
+
+    pub fn header(name: str, value: str): Response {
+        self.headers[name] = value;
+        return self;
+    }
+
+    // Convert to a std.http ServerResponse for the socket layer.
+    pub fn to_server_response(): http.ServerResponse {
+        val sr = http.ServerResponse(self.status_code, nil, self.body, "");
+        iter (k, v in self.headers) {
+            sr.set_header(k, v);
+        }
+        return sr;
+    }
+}
+
+pub fn json(body: str, status_code: int = STATUS_OK): Response {
+    return Response(status_code, body, "application/json");
+}
+
+pub fn text(body: str, status_code: int = STATUS_OK): Response {
+    return Response(status_code, body, "text/plain; charset=utf-8");
+}
+
+pub fn html(body: str, status_code: int = STATUS_OK): Response {
+    return Response(status_code, body, "text/html; charset=utf-8");
+}
+
+pub fn json_obj(fields: {str: str}): str {
+    val ob = "{";
+    val cb = "}";
+    var out = ob;
+    var first = true;
+    iter (k, v in fields) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + "\"" + k + "\":\"" + v + "\"";
+    }
+    return out + cb;
+}
+
+pub fn json_wrap(key: str, raw_json: str): str {
+    val ob = "{";
+    val cb = "}";
+    return ob + "\"" + key + "\":" + raw_json + cb;
+}
+
+pub fn not_found(msg: str = "Not Found"): Response {
+    val ob = "{";
+    val cb = "}";
+    return json(ob + "\"error\":\"" + msg + "\"" + cb, STATUS_NOT_FOUND);
+}

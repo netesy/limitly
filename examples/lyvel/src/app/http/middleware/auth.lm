@@ -1,0 +1,41 @@
+// src/app/http/middleware/auth.lm
+// Bearer token authentication middleware. The expected token comes from
+// LYVEL_API_TOKEN (see config/app.lm); never from source.
+
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
+import src.framework.http.response as resp;
+import src.framework.routing.middleware show Middleware;
+import src.framework.auth.guard show AuthGuard, TokenInfo;
+
+frame AuthMiddleware: Middleware {
+    var expected_token: str;
+    var guard: AuthGuard | nil;
+
+    pub init(expected_token: str, guard: AuthGuard | nil = nil) {
+        self.expected_token = expected_token;
+        self.guard = guard;
+    }
+
+    pub fn before(req: Request): Response | nil {
+        val token = req.bearer_token();
+        if (token == self.expected_token and len(token) > 0) {
+            req.user_id = "api-client";
+            req.user_name = "api-client";
+            return nil;
+        }
+        // Sanctum-style personal access tokens issued by AuthGuard.
+        if (self.guard != nil and len(token) > 0) {
+            val info = (self.guard as AuthGuard).resolve_token(token);
+            if (info != nil) {
+                val ti = info as TokenInfo;
+                req.user_id = ti.user_id;
+                req.user_name = ti.name;
+                return nil;
+            }
+        }
+        return resp.json(resp.json_obj({"error": "Unauthorized"}), resp.STATUS_UNAUTHORIZED);
+    }
+
+    pub fn after(req: Request): nil {}
+}

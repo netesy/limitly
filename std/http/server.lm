@@ -147,6 +147,108 @@ frame ServerResponse {
 
 pub type ResultServerRequest = ServerRequest | str;
 
+pub const REQ_NEED_MORE: int = 0;
+pub const REQ_GOT: int = 1;
+pub const REQ_CLOSED: int = 2;
+
+pub const MAX_CONNECTIONS: int = 256;
+pub const MAX_REQUEST_BYTES: int = 1048576;
+pub const MAX_REQUESTS_PER_CONN: int = 1024;
+
+frame RequestRead {
+    pub var status: int;
+    pub var request: ServerRequest | nil;
+    pub var leftover: str;
+
+    pub init(s: int, r: ServerRequest | nil, l: str) {
+        self.status = s;
+        self.request = r;
+        self.leftover = l;
+    }
+}
+
+// A single keep-alive client connection with its own read buffer.
+// Buffers partial requests so pipelined bytes are never lost and
+// recv only runs after poll reports the socket readable.
+frame Connection {
+    pub var client: res.Resource;
+    pub var buf: str;
+    pub var closed: bool;
+    pub var served: int;
+    pub var remote_addr: str;
+
+    pub init(c: res.Resource) {
+        self.client = c;
+        self.buf = "";
+        self.closed = false;
+        self.served = 0;
+        self.remote_addr = "";
+    }
+
+    pub fn poll_ready(): bool {
+        if (self.closed) return false;
+        return res._call(self.client.handle, res.OP_POLL, []) == true;
+    }
+
+    // Drain whatever the socket has right now. Never blocks when
+    // poll_ready() is false; recv returns immediately after POLLIN.
+    pub fn pump(): int {
+        if (self.closed) return REQ_CLOSED;
+        if (not self.poll_ready()) return REQ_NEED_MORE;
+        val raw = res._call(self.client.handle, res.OP_RECEIVE, []);
+        if (raw == nil) {
+            self.closed = true;
+            return REQ_CLOSED;
+        }
+        val chunk = raw as str;
+        if (len(chunk) == 0) {
+            self.closed = true;
+            return REQ_CLOSED;
+        }
+        self.buf = self.buf + chunk;
+        if (len(self.buf) > MAX_REQUEST_BYTES) {
+            self.closed = true;
+            return REQ_CLOSED;
+        }
+        return REQ_NEED_MORE;
+    }
+
+    // If buf holds one complete HTTP request, returns a RequestRead
+    // with status REQ_GOT, the parsed request, and any pipelined
+    // leftover bytes. Otherwise REQ_NEED_MORE or REQ_CLOSED.
+    pub fn next_request(): RequestRead {
+        if (self.closed) return RequestRead(REQ_CLOSED, nil, "");
+        val end = _request_end(self.buf);
+        if (end < 0) return RequestRead(REQ_NEED_MORE, nil, self.buf);
+        val raw = _builtin_substring(self.buf, 0, end);
+        val leftover = _builtin_substring(self.buf, end, len(self.buf));
+        val req = parse_server_request(raw);
+        req.client_resource = self.client;
+        return RequestRead(REQ_GOT, req, leftover);
+    }
+
+    pub fn consume(leftover: str): nil {
+        self.buf = leftover;
+        self.served = self.served + 1;
+    }
+
+    pub fn wants_close(req: ServerRequest): bool {
+        if (self.closed) return true;
+        if (self.served >= MAX_REQUESTS_PER_CONN) return true;
+        var conn = _builtin_string_to_lower(req.header("connection", ""));
+        if (_builtin_string_contains(conn, "close")) return true;
+        if (req.version == "HTTP/1.0" and not _builtin_string_contains(conn, "keep-alive")) return true;
+        return false;
+    }
+
+    pub fn close(): nil {
+        if (not self.closed) {
+            self.client.close();
+            self.closed = true;
+        }
+    }
+}
+
 frame Server {
     pub var host: str;
     pub var port: int;
@@ -215,16 +317,34 @@ frame Server {
     }
 
     pub fn read_request(client: res.Resource): ServerRequest | nil {
-        var reader = res.Reader(r=client);
-        var raw_bytes = reader.read_bytes();
-        if (len(raw_bytes) == 0) return nil;
+        // Sockets implement RECEIVE (OP_RECEIVE), not the file-style READ_BYTES.
+        val raw = res._call(client.handle, res.OP_RECEIVE, []);
+        if (raw == nil) return nil;
+        val raw_str = raw as str;
+        if (len(raw_str) == 0) return nil;
 
-        var raw = _builtin_string_from_bytes(raw_bytes);
-        return parse_server_request(raw);
+        return parse_server_request(raw_str);
     }
 
-    pub fn send_response(client: res.Resource, resp: ServerResponse): bool {
-        var writer = res.Writer(r=client);
+    // Instant non-blocking check: true when a pending connection
+    // is waiting in the listen backlog. Pair with try_accept().
+    pub fn poll_listen(): bool {
+        if (self.handle < 0) return false;
+        return res._call(self.handle, res.OP_POLL, []) == true;
+    }
+
+    // Accept one pending connection. Only call after poll_listen()
+    // returned true so accept() cannot block.
+    pub fn try_accept(): Connection | nil {
+        if (not self.running or self.resource == nil) return nil;
+        val fd = res._call(self.handle, res.OP_ACCEPT, []);
+        if (fd == nil) return nil;
+        val c = res.adopt_socket(fd as int);
+        if (c.handle < 0) return nil;
+        return Connection(c);
+    }
+
+    pub fn send_response(client: res.Resource, resp: ServerResponse, keep_alive: bool = false): bool {
         var raw = "HTTP/1.1 " + (resp.status as str) + " " + resp.status_text + "\r\n";
 
         if (resp.headers["content-type"] == nil) {
@@ -234,7 +354,11 @@ frame Server {
             resp.headers["content-length"] = len(resp.body) as str;
         }
         if (resp.headers["connection"] == nil) {
-            resp.headers["connection"] = "close";
+            if (keep_alive) {
+                resp.headers["connection"] = "keep-alive";
+            } else {
+                resp.headers["connection"] = "close";
+            }
         }
 
         iter (name, value in resp.headers) {
@@ -242,13 +366,8 @@ frame Server {
         }
         raw = raw + "\r\n" + resp.body;
 
-        var bytes: [int] = [];
-        var i = 0;
-        while (i < len(raw)) {
-            bytes.append(_builtin_string_byte_at(raw, i));
-            i = i + 1;
-        }
-        return writer.write(args=[bytes]) as bool;
+        // Sockets implement SEND (OP_SEND), not the file-style WRITE.
+        return res._call(client.handle, res.OP_SEND, [raw]) as bool;
     }
 
     pub fn serve(handler: any): bool {
@@ -407,14 +526,9 @@ fn decode_chunked_body(body_str: str): str {
 }
 
 fn hex_digit_val(ch: str): int {
-    if (ch >= "0" and ch <= "9") return (ch as int) - 48;
-    if (ch == "a" or ch == "A") return 10;
-    if (ch == "b" or ch == "B") return 11;
-    if (ch == "c" or ch == "C") return 12;
-    if (ch == "d" or ch == "D") return 13;
-    if (ch == "e" or ch == "E") return 14;
-    if (ch == "f" or ch == "F") return 15;
-    return 0;
+    // NOTE: `ch as int` parses numeric strings ("3" -> 3), it is not a
+    // char-code cast — look the digit up positionally instead.
+    return _builtin_string_index_of("0123456789abcdef", _builtin_string_to_lower(ch));
 }
 
 fn parse_hex(s: str): int {
@@ -425,10 +539,101 @@ fn parse_hex(s: str): int {
         if (ch == ";" or ch == " " or ch == "\r" or ch == "\n") {
             return value;
         }
-        value = value * 16 + hex_digit_val(ch);
+        var dv = hex_digit_val(ch);
+        if (dv < 0) {
+            return value;
+        }
+        value = value * 16 + dv;
         i = i + 1;
     }
     return value;
+}
+
+// Returns (header_block_end, body_start): the offset where the header
+// block ends and where the body begins, or (-1, -1) when the buffer
+// does not yet contain a complete header terminator.
+fn _header_bounds(buf: str): (int, int) {
+    var i = _builtin_string_index_of(buf, "\r\n\r\n");
+    if (i != -1) return (i, i + 4);
+    i = _builtin_string_index_of(buf, "\n\n");
+    if (i != -1) return (i, i + 2);
+    return (-1, -1);
+}
+
+// Case-insensitive header lookup over a raw header block
+// (everything before the blank-line terminator).
+fn _header_value(headers: str, name: str): str {
+    var result = "";
+    var pos = 0;
+    var hlen = len(headers);
+    while (pos < hlen) {
+        var rest = _builtin_substring(headers, pos, hlen);
+        var nl = _builtin_string_index_of(rest, "\n");
+        var line_end = hlen;
+        if (nl != -1) line_end = pos + nl;
+        var line = _builtin_substring(headers, pos, line_end);
+        if (len(line) > 0 and _builtin_substring(line, len(line) - 1, len(line)) == "\r") {
+            line = _builtin_substring(line, 0, len(line) - 1);
+        }
+        var colon = _builtin_string_index_of(line, ":");
+        if (colon > 0) {
+            var key = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(line, 0, colon)));
+            if (key == name) {
+                result = _builtin_string_trim(_builtin_substring(line, colon + 1, len(line)));
+            }
+        }
+        if (nl == -1) {
+            pos = hlen;
+        } else {
+            pos = line_end + 1;
+        }
+    }
+    return result;
+}
+
+fn _parse_uint(s: str): int {
+    var v = 0;
+    var i = 0;
+    var started = false;
+    while (i < len(s)) {
+        var ch = _builtin_substring(s, i, i + 1);
+        // `ch as int` parses numeric strings rather than yielding a
+        // char code, so digit value comes from positional lookup.
+        var d = _builtin_string_index_of("0123456789", ch);
+        if (d != -1) {
+            v = v * 10 + d;
+            started = true;
+        } elif (started) {
+            return v;
+        }
+        i = i + 1;
+    }
+    return v;
+}
+
+// Offset just past the end of the first complete HTTP request in buf,
+// or -1 when more bytes are needed. Honors Content-Length and
+// chunked transfer-encoding so pipelined bytes stay in the buffer.
+fn _request_end(buf: str): int {
+    val b = _header_bounds(buf);
+    if (b.0 == -1) return -1;
+    val headers = _builtin_substring(buf, 0, b.0);
+    val body_start = b.1;
+    val blen = len(buf);
+
+    var te = _builtin_string_to_lower(_header_value(headers, "transfer-encoding"));
+    if (_builtin_string_contains(te, "chunked")) {
+        var tail = _builtin_substring(buf, body_start, blen);
+        var idx = _builtin_string_index_of(tail, "0\r\n\r\n");
+        if (idx != -1) return body_start + idx + 5;
+        idx = _builtin_string_index_of(tail, "0\n\n");
+        if (idx != -1) return body_start + idx + 3;
+        return -1;
+    }
+
+    var cl = _parse_uint(_header_value(headers, "content-length"));
+    if (blen < body_start + cl) return -1;
+    return body_start + cl;
 }
 
 frame Server2 {

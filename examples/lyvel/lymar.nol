@@ -1,8 +1,8 @@
-# Lymar project manifest
-[package]
-name: "lyvel"
-version: "0.1.0"
-edition: 2026
-description: "Lyvel - A Laravel-inspired web framework for Lymar"
+# Lymar project configuration
 
-[dependencies]
+dependencies: {}
+package: {
+    license: "MIT",
+    name: "lyvel",
+    version: "0.1.0"
+  }

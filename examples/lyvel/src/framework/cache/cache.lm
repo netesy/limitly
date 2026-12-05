@@ -1,0 +1,70 @@
+// src/framework/cache/cache.lm
+// TTL-aware Cache Store (mirrors Illuminate\Cache\Repository).
+
+frame CacheEntry {
+    pub var value: str;
+    pub var expires_at: int | nil;
+
+    pub init(value: str, expires_at: int | nil) {
+        self.value = value;
+        self.expires_at = expires_at;
+    }
+}
+
+frame CacheStore {
+    var entries: {str: CacheEntry};
+    pub var clock_sec: int;
+    pub var hits: int;
+    pub var misses: int;
+
+    pub init() {
+        self.entries = {} as {str: CacheEntry};
+        self.clock_sec = 0;
+        self.hits = 0;
+        self.misses = 0;
+    }
+
+    pub fn advance_time(seconds: int): nil {
+        self.clock_sec = self.clock_sec + seconds;
+    }
+
+    pub fn put(key: str, value: str, ttl_seconds: int | nil = nil): nil {
+        var exp: int | nil = nil;
+        if (ttl_seconds != nil) {
+            exp = self.clock_sec + (ttl_seconds as int);
+        }
+        self.entries[key] = CacheEntry(value, exp);
+    }
+
+    pub fn has(key: str): bool {
+        if (self.entries[key] == nil) { return false; }
+        val entry = self.entries[key];
+        if (entry.expires_at != nil and self.clock_sec >= (entry.expires_at as int)) {
+            self.forget(key);
+            return false;
+        }
+        return true;
+    }
+
+    pub fn get(key: str, fallback: str = ""): str {
+        if (not self.has(key)) {
+            self.misses = self.misses + 1;
+            return fallback;
+        }
+        self.hits = self.hits + 1;
+        return self.entries[key].value;
+    }
+
+    pub fn forget(key: str): nil {
+        if (self.entries[key] == nil) { return; }
+        var next_entries: {str: CacheEntry} = {} as {str: CacheEntry};
+        iter (k, v in self.entries) {
+            if (k != key) { next_entries[k] = v; }
+        }
+        self.entries = next_entries;
+    }
+
+    pub fn flush(): nil {
+        self.entries = {} as {str: CacheEntry};
+    }
+}

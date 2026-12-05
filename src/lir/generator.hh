@@ -131,6 +131,10 @@ public:
 private:
     void update_variable_binding(const std::string& name, Reg reg);
     Reg resolve_variable(const std::string& name);
+    // True when the root segment of a dotted module path resolves to a local
+    // binding (parameter, local, or module variable) in the current scope.
+    // Lexical bindings shadow imported module namespaces.
+    bool qualified_path_is_local(const std::string& path);
     
     // New simplified type methods
     void set_register_abi_type(Reg reg, Type abi_type);

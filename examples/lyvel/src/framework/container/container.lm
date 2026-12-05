@@ -1,0 +1,64 @@
+// src/framework/container/container.lm
+// IoC Container (mirrors Illuminate\Container\Container).
+//
+// The container is intentionally the single dynamic boundary of the
+// framework: factories and stored instances are `any`, and consumers narrow
+// with `as` at the call site. Everything else in Lyvel is statically typed.
+
+frame Binding {
+    pub var factory: fn(): any;
+    pub var shared: bool;
+    pub var instance: any | nil;
+
+    pub init(factory: fn(): any, shared: bool = false) {
+        self.factory = factory;
+        self.shared = shared;
+        self.instance = nil;
+    }
+}
+
+frame Container {
+    var bindings: {str: Binding};
+    var instances: {str: any};
+
+    pub init() {
+        self.bindings = {} as {str: Binding};
+        self.instances = {} as {str: any};
+    }
+
+    pub fn bind(abstract: str, factory: fn(): any): nil {
+        self.bindings[abstract] = Binding(factory, false);
+    }
+
+    pub fn singleton(abstract: str, factory: fn(): any): nil {
+        self.bindings[abstract] = Binding(factory, true);
+    }
+
+    pub fn instance(abstract: str, value: any): nil {
+        self.instances[abstract] = value;
+    }
+
+    pub fn has(abstract: str): bool {
+        return self.instances[abstract] != nil or self.bindings[abstract] != nil;
+    }
+
+    pub fn make(abstract: str): any | nil {
+        if (self.instances[abstract] != nil) {
+            return self.instances[abstract];
+        }
+        val b_opt = self.bindings[abstract];
+        if (b_opt == nil) {
+            return nil;
+        }
+        val binding = b_opt as Binding;
+        if (binding.shared and binding.instance != nil) {
+            return binding.instance;
+        }
+        val factory_fn = binding.factory;
+        val resolved = factory_fn();
+        if (binding.shared) {
+            binding.instance = resolved;
+        }
+        return resolved;
+    }
+}

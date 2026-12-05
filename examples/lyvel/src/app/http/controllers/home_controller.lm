@@ -1,0 +1,19 @@
+// src/app/http/controllers/home_controller.lm
+// Home & Health controller. Renders named views through the ViewEngine.
+
+import src.framework.http.request show Request;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+import src.framework.view.view show ViewEngine;
+import src.config.app show AppConfig;
+
+pub fn welcome(req: Request, cfg: AppConfig, eng: ViewEngine, stats: {str: str}): Response {
+    var data = stats;
+    data["app_name"] = cfg.name;
+    data["env"] = cfg.env;
+    return resp.html(eng.render("welcome", data));
+}
+
+pub fn health(req: Request, cfg: AppConfig): Response {
+    return resp.json(resp.json_obj({"status": "ok", "app": cfg.name, "env": cfg.env}));
+}

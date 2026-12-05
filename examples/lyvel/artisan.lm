@@ -1,92 +1,46 @@
 // artisan.lm
 // Lyvel Artisan CLI (mirrors Laravel's `php artisan`).
+//
+// Run from the project root:  lymar artisan.lm <command>
 
 import std.process as process;
-import bootstrap.app as bootstrap;
-import framework.console.artisan show Artisan;
-import tests.feature_test as feature_test;
-
-fn register_commands(cli: Artisan): nil {
-    cli.register("about", "Display basic information about your Lyvel application");
-    cli.register("route:list", "List all registered routes");
-    cli.register("migrate", "Run the database migrations");
-    cli.register("db:seed", "Seed the database with records");
-    cli.register("cache:clear", "Flush the application cache");
-    cli.register("queue:work", "Process pending jobs on the queue");
-    cli.register("schedule:run", "Run the scheduled commands");
-    cli.register("test", "Run the Lyvel feature test suite");
-}
-
-fn dispatch_command(app: bootstrap.Application, sig: str): int {
-    if (sig == "about") {
-        print("Application Name: {app.config.name}");
-        print("Environment:      {app.config.env}");
-        print("URL:              {app.config.url}");
-        print("Routes:           {len(app.router.routes)}");
-        return 0;
-    }
-    if (sig == "route:list") {
-        val lines = app.router.list_routes();
-        iter (line in lines) { print("  {line}"); }
-        return 0;
-    }
-    if (sig == "migrate") {
-        app.migrate();
-        print("Migration completed: create_users_table");
-        return 0;
-    }
-    if (sig == "db:seed") {
-        app.migrate();
-        val n = app.seed();
-        print("Seeded {n} user record(s).");
-        return 0;
-    }
-    if (sig == "cache:clear") {
-        app.cache.flush();
-        print("Application cache cleared!");
-        return 0;
-    }
-    if (sig == "queue:work") {
-        val ran = app.queue.work_all();
-        print("Processed {ran} queued job(s).");
-        return 0;
-    }
-    if (sig == "schedule:run") {
-        val ran = app.scheduler.run_due(5);
-        print("Executed {len(ran)} scheduled task(s):");
-        iter (name in ran) { print("  - {name}"); }
-        return 0;
-    }
-    if (sig == "test") {
-        return feature_test.run_suite();
-    }
-    return 1;
-}
+import src.bootstrap.app as bootstrap;
+import src.framework.console.artisan show Artisan;
+import src.app.console.commands as commands;
 
 fn main(): int {
     val app = bootstrap.create_app();
     val cli = Artisan();
-    register_commands(cli);
+    commands.register_all(cli, app);
 
     val raw_args = process.args();
     var cmd = "";
-    var i = 1;
+    var cmd_idx = -1;
+    var i = 0;
     while (i < len(raw_args)) {
         val a = raw_args[i];
         if (not _builtin_string_ends_with(a, ".lm")) {
             cmd = a;
+            cmd_idx = i;
             break;
         }
         i = i + 1;
     }
-    if (len(cmd) == 0 or cmd == "list" or cmd == "--help" or cmd == "-h") {
-        cli.print_help(app.config.name);
-        return 0;
+
+    // Everything after the command name is passed to the command
+    // (Laravel-style: `artisan queue:retry 3`). Newline-joined because
+    // trait-dispatched calls cannot carry managed list arguments.
+    var argstr = "";
+    if (cmd_idx >= 0) {
+        var j = cmd_idx + 1;
+        var first_arg = true;
+        while (j < len(raw_args)) {
+            if (not first_arg) { argstr = argstr + "\n"; }
+            first_arg = false;
+            argstr = argstr + raw_args[j];
+            j = j + 1;
+        }
     }
-    if (not cli.has_command(cmd)) {
-        print("Command '{cmd}' is not defined.");
-        cli.print_help(app.config.name);
-        return 1;
-    }
-    return dispatch_command(app, cmd);
+
+    return cli.run(cmd, app.config.name, argstr);
 }

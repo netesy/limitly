@@ -1,0 +1,44 @@
+@extends("layouts.app")
+
+@section("title", "Welcome")
+
+@section("content")
+<div class="text-center">
+    <span class="inline-block rounded-full bg-indigo-500/10 px-4 py-1 text-xs font-semibold uppercase tracking-widest text-indigo-400 ring-1 ring-indigo-500/30">
+        Laravel-inspired &middot; Lymar-native
+    </span>
+    <h1 class="mt-6 text-5xl font-extrabold tracking-tight sm:text-6xl">
+        Welcome to <span class="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">{{ app_name }}</span>
+    </h1>
+    <p class="mx-auto mt-6 max-w-2xl text-lg text-slate-400">
+        A modular web framework with a container, router, ORM, validator,
+        cache, events, queue, scheduler, and a Blade-style view engine.
+    </p>
+    <div class="mt-10 flex items-center justify-center gap-4">
+        <a href="{{ url_users }}" class="rounded-lg bg-indigo-500 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-400">
+            Browse Users
+        </a>
+        <a href="/api/health" class="rounded-lg border border-slate-700 px-6 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white">
+            API Health
+        </a>
+    </div>
+</div>
+
+<div class="mt-20 grid gap-6 sm:grid-cols-3">
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <div class="text-3xl font-bold text-indigo-400">{{ route_count }}</div>
+        <div class="mt-2 text-sm font-medium text-slate-300">Registered routes</div>
+        <div class="mt-1 text-xs text-slate-500">Named, grouped, with auth middleware</div>
+    </div>
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <div class="text-3xl font-bold text-emerald-400">{{ user_count }}</div>
+        <div class="mt-2 text-sm font-medium text-slate-300">Seeded users</div>
+        <div class="mt-1 text-xs text-slate-500">Eloquent-style models &amp; relations</div>
+    </div>
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <div class="text-3xl font-bold text-cyan-400">{{ post_count }}</div>
+        <div class="mt-2 text-sm font-medium text-slate-300">Blog posts</div>
+        <div class="mt-1 text-xs text-slate-500">has_many / belongs_to relations</div>
+    </div>
+</div>
+@endsection

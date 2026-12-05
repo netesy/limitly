@@ -1,0 +1,277 @@
+// src/framework/http/request.lm
+// HTTP Request abstraction (mirrors Illuminate\Http\Request).
+
+import std.http as http;
+import std.json as json;
+import std.crypto.hmac as hmac;
+
+frame UploadedFile {
+    pub var field_name: str;
+    pub var filename: str;
+    pub var content_type: str;
+    pub var content: str;
+
+    pub init(field_name: str = "", filename: str = "", content_type: str = "", content: str = "") {
+        self.field_name = field_name;
+        self.filename = filename;
+        self.content_type = content_type;
+        self.content = content;
+    }
+}
+
+frame Request {
+    pub var method: str;
+    pub var path: str;
+    pub var headers: {str: str};
+    pub var query: {str: str};
+    pub var params: {str: str};
+    pub var body: str;
+    pub var json_data: {str: str};
+    pub var files: {str: UploadedFile};
+    pub var user_id: str;
+    pub var user_name: str;
+    pub var query_string: str;
+    // Headers queued by middleware after-hooks; the kernel applies them
+    // to the final Response via concrete header() calls (a Response
+    // produced by an action handler carries no proven ownership, so it
+    // cannot cross a trait-dispatched boundary as an argument).
+    pub var response_headers: {str: str};
+
+    pub init(
+        method: str = "GET",
+        path: str = "/",
+        body: str = "",
+        headers: {str: str} = {} as {str: str},
+        query: {str: str} = {} as {str: str},
+        query_string: str = ""
+    ) {
+        self.method = _builtin_string_to_upper(method);
+        val q_idx = _builtin_string_index_of(path, "?");
+        if (q_idx != -1) {
+            self.path = _builtin_substring(path, 0, q_idx);
+            val qs = _builtin_substring(path, q_idx + 1, len(path));
+            self.query = http.parse_query_string(qs);
+            self.query_string = qs;
+        } else {
+            self.path = path;
+            self.query = query;
+            self.query_string = query_string;
+        }
+        self.headers = {} as {str: str};
+        iter (k, v in headers) {
+            self.headers[_builtin_string_to_lower(k)] = v;
+        }
+        self.params = {} as {str: str};
+        self.body = body;
+        self.json_data = {} as {str: str};
+        self.files = {} as {str: UploadedFile};
+        self.user_id = "";
+        self.user_name = "";
+        self.response_headers = {} as {str: str};
+        self._parse_json_body();
+        self._parse_multipart();
+    }
+
+    fn _parse_json_body(): nil {
+        if (len(self.body) == 0) { return; }
+        val parsed = json.parse(self.body)? else { return; };
+        if (not parsed.is_object()) { return; }
+        val keys = parsed.obj_keys;
+        iter (i in 0..len(keys)) {
+            val k = keys[i];
+            val node = parsed.obj_vals[i] as json.Value;
+            if (node != nil) {
+                if (node.is_string()) {
+                    self.json_data[k] = node.str_val;
+                } elif (node.is_number()) {
+                    self.json_data[k] = "{node.num_val}";
+                } elif (node.is_bool()) {
+                    if (node.bool_val) { self.json_data[k] = "true"; }
+                    else { self.json_data[k] = "false"; }
+                }
+            }
+        }
+    }
+
+    pub fn input(key: str, fallback: str = ""): str {
+        if (self.json_data[key] != nil) { return self.json_data[key]; }
+        if (self.query[key] != nil) { return self.query[key]; }
+        if (self.params[key] != nil) { return self.params[key]; }
+        return fallback;
+    }
+
+    pub fn all_input(): {str: str} {
+        var out: {str: str} = {} as {str: str};
+        iter (k, v in self.query) { out[k] = v; }
+        iter (k, v in self.json_data) { out[k] = v; }
+        return out;
+    }
+
+    pub fn header(name: str, fallback: str = ""): str {
+        val lower = _builtin_string_to_lower(name);
+        if (self.headers[lower] != nil) { return self.headers[lower]; }
+        return fallback;
+    }
+
+    pub fn param(name: str, fallback: str = ""): str {
+        if (self.params[name] != nil) { return self.params[name]; }
+        return fallback;
+    }
+
+    // Queue a response header from a middleware after-hook; the kernel
+    // applies these to the final Response after routing.
+    pub fn add_response_header(name: str, value: str): nil {
+        self.response_headers[name] = value;
+    }
+
+    pub fn bearer_token(): str {
+        val auth = self.header("authorization", "");
+        val prefix = "Bearer ";
+        if (len(auth) > len(prefix) and _builtin_substring(auth, 0, len(prefix)) == prefix) {
+            return _builtin_substring(auth, len(prefix), len(auth));
+        }
+        return "";
+    }
+
+    pub fn has_valid_signature(secret: str): bool {
+        // Rebuild the signed payload: path + "?" + query minus the
+        // signature pair, then HMAC-compare.
+        var kept = "";
+        var first = true;
+        var rest = self.query_string;
+        var pos = 0;
+        var rlen = len(rest);
+        var done = false;
+        while (pos <= rlen and not done) {
+            var amp = _builtin_string_index_of(_builtin_substring(rest, pos, rlen), "&");
+            var end = rlen;
+            if (amp != -1) { end = pos + amp; }
+            val pair = _builtin_substring(rest, pos, end);
+            if (not _builtin_string_starts_with(pair, "signature=")) {
+                if (not first) { kept = kept + "&"; }
+                first = false;
+                kept = kept + pair;
+            }
+            if (amp == -1) { done = true; } else { pos = end + 1; }
+        }
+        var payload = self.path;
+        if (len(kept) > 0) { payload = payload + "?" + kept; }
+        val sig = self.query["signature"];
+        if (sig == nil) { return false; }
+        return hmac.sha256(secret, payload) == (sig as str);
+    }
+
+    pub fn file(name: str): UploadedFile | nil {
+        var f = self.files[name];
+        if (f == nil) { return nil; }
+        return f as UploadedFile;
+    }
+
+    pub fn has_file(name: str): bool {
+        return self.files[name] != nil;
+    }
+
+    // Minimal multipart/form-data parser: text parts land in params,
+    // file parts (with filename=) land in files.
+    fn _parse_multipart(): nil {
+        if (len(self.body) == 0) { return; }
+        val ct = self.headers["content-type"];
+        if (ct == nil) { return; }
+        val ct_str = ct as str;
+        if (not _builtin_string_contains(ct_str, "multipart/form-data")) { return; }
+        var boundary = "";
+        val bidx = _builtin_string_index_of(ct_str, "boundary=");
+        if (bidx == -1) { return; }
+        boundary = _builtin_string_trim(_builtin_substring(ct_str, bidx + 9, len(ct_str)));
+        if (len(boundary) > 0 and _builtin_substring(boundary, 0, 1) == "\"") {
+            boundary = _builtin_substring(boundary, 1, len(boundary) - 1);
+        }
+        if (len(boundary) == 0) { return; }
+
+        val delim = "--" + boundary;
+        var pos = 0;
+        var blen = len(self.body);
+        var active = true;
+        while (pos < blen and active) {
+            var next = _builtin_string_index_of(_builtin_substring(self.body, pos, blen), delim);
+            if (next == -1) {
+                active = false;
+            } else {
+                val seg_start = pos + next + len(delim);
+                var seg_end = blen;
+                var nxt = _builtin_string_index_of(_builtin_substring(self.body, seg_start, blen), delim);
+                if (nxt != -1) { seg_end = seg_start + nxt; }
+                self._parse_part(_builtin_substring(self.body, seg_start, seg_end));
+                if (nxt == -1) { active = false; } else { pos = seg_end; }
+            }
+        }
+    }
+
+    fn _parse_part(raw: str): nil {
+        // Strip the CRLF framing around each part.
+        var seg = raw;
+        if (_builtin_string_starts_with(seg, "\r\n")) {
+            seg = _builtin_substring(seg, 2, len(seg));
+        }
+        if (_builtin_string_starts_with(seg, "--")) { return; }
+        val hend = _builtin_string_index_of(seg, "\r\n\r\n");
+        if (hend == -1) { return; }
+        val pheaders = _builtin_substring(seg, 0, hend);
+        var content = _builtin_substring(seg, hend + 4, len(seg));
+        if (_builtin_string_ends_with(content, "\r\n")) {
+            content = _builtin_substring(content, 0, len(content) - 2);
+        }
+
+        var name = "";
+        var filename = "";
+        var pcontent_type = "";
+        var pos = 0;
+        var hlen = len(pheaders);
+        var lines_done = false;
+        while (pos < hlen and not lines_done) {
+            var nl = _builtin_string_index_of(_builtin_substring(pheaders, pos, hlen), "\n");
+            var lend = hlen;
+            if (nl != -1) { lend = pos + nl; }
+            var line = _builtin_substring(pheaders, pos, lend);
+            if (_builtin_string_ends_with(line, "\r")) {
+                line = _builtin_substring(line, 0, len(line) - 1);
+            }
+            val lower = _builtin_string_to_lower(line);
+            if (_builtin_string_starts_with(lower, "content-disposition:")) {
+                name = _header_param(line, "name");
+                filename = _header_param(line, "filename");
+            } elif (_builtin_string_starts_with(lower, "content-type:")) {
+                pcontent_type = _builtin_string_trim(_builtin_substring(line, 13, len(line)));
+            }
+            if (nl == -1) { lines_done = true; } else { pos = lend + 1; }
+        }
+        if (len(name) == 0) { return; }
+        if (len(filename) > 0) {
+            self.files[name] = UploadedFile(name, filename, pcontent_type, content);
+        } else {
+            self.params[name] = content;
+        }
+    }
+}
+
+// Extract name="..." / filename="..." style params from a header line.
+fn _header_param(line: str, key: str): str {
+    val needle = key + "=\"";
+    val idx = _builtin_string_index_of(line, needle);
+    if (idx == -1) { return ""; }
+    val start = idx + len(needle);
+    val end = _builtin_string_index_of(_builtin_substring(line, start, len(line)), "\"");
+    if (end == -1) { return ""; }
+    return _builtin_substring(line, start, start + end);
+}
+
+// Build a framework Request from a parsed std.http ServerRequest.
+pub fn from_server(sreq: http.ServerRequest): Request {
+    val m = sreq.method;
+    val p = sreq.path;
+    val b = sreq.body;
+    val h = sreq.headers;
+    val q = sreq.query_params;
+    val qs = sreq.query_string;
+    return Request(m, p, b, h, q, qs);
+}

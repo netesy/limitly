@@ -1,0 +1,342 @@
+// src/framework/scheduling/scheduler.lm
+// Task Scheduler (mirrors Illuminate\Console\Scheduling\Schedule):
+// interval tasks, 5-field cron expressions, withoutOverlapping,
+// onOneServer cache locks, timezone offset, and output "mailing"
+// (captured to mail_log — a real SMTP mailer is out of scope).
+
+import src.framework.cache.cache show CacheStore;
+
+trait ScheduledAction {
+    fn run(): nil;
+    // Optional output captured for email_output() tasks.
+    fn output(): str { return ""; }
+}
+
+frame ScheduledTask {
+    pub var name: str;
+    pub var cron_expr: str;
+    pub var interval_minutes: int;
+    pub var action: ScheduledAction;
+    pub var last_run_minute: int | nil;
+    pub var run_count: int;
+    pub var use_cron: bool;
+    pub var without_overlap: bool;
+    pub var one_server: bool;
+    pub var mail_output: bool;
+    pub var running: bool;
+    pub var last_cron_key: str;
+
+    pub init(name: str, action: ScheduledAction, interval_minutes: int = 1, cron_expr: str = "* * * * *") {
+        self.name = name;
+        self.action = action;
+        self.interval_minutes = interval_minutes;
+        self.cron_expr = cron_expr;
+        self.last_run_minute = nil;
+        self.run_count = 0;
+        self.use_cron = false;
+        self.without_overlap = false;
+        self.one_server = false;
+        self.mail_output = false;
+        self.running = false;
+        self.last_cron_key = "";
+    }
+
+    pub fn every_minute(): ScheduledTask {
+        self.interval_minutes = 1;
+        self.cron_expr = "* * * * *";
+        return self;
+    }
+
+    pub fn every_five_minutes(): ScheduledTask {
+        self.interval_minutes = 5;
+        self.cron_expr = "*/5 * * * *";
+        return self;
+    }
+
+    pub fn hourly(): ScheduledTask {
+        self.interval_minutes = 60;
+        self.cron_expr = "0 * * * *";
+        return self;
+    }
+
+    pub fn daily(): ScheduledTask {
+        self.interval_minutes = 1440;
+        self.cron_expr = "0 0 * * *";
+        return self;
+    }
+
+    // Switch the task to cron mode: it fires when cron_expr matches the
+    // wall-clock fields passed to Scheduler.run_at (once per minute).
+    pub fn cron(expr: str): ScheduledTask {
+        self.cron_expr = expr;
+        self.use_cron = true;
+        return self;
+    }
+
+    pub fn without_overlapping(): ScheduledTask {
+        self.without_overlap = true;
+        return self;
+    }
+
+    pub fn on_one_server(): ScheduledTask {
+        self.one_server = true;
+        return self;
+    }
+
+    pub fn email_output(): ScheduledTask {
+        self.mail_output = true;
+        return self;
+    }
+
+    // Interval-mode due check (also used by run_at for non-cron tasks).
+    pub fn is_due(current_minute: int): bool {
+        if (self.last_run_minute == nil) { return true; }
+        val last = self.last_run_minute as int;
+        return (current_minute - last) >= self.interval_minutes;
+    }
+}
+
+// Split a cron field list ("1,15-20") into its comma-separated specs.
+fn _split_commas(spec: str): [str] {
+    var out: [str] = [] as [str];
+    var cur = "";
+    var i = 0;
+    while (i < len(spec)) {
+        val ch = _builtin_substring(spec, i, i + 1);
+        if (ch == ",") {
+            out.append(cur);
+            cur = "";
+        } else {
+            cur = cur + ch;
+        }
+        i = i + 1;
+    }
+    out.append(cur);
+    return out;
+}
+
+fn _split_ws(expr: str): [str] {
+    var out: [str] = [] as [str];
+    var cur = "";
+    var i = 0;
+    while (i < len(expr)) {
+        val ch = _builtin_substring(expr, i, i + 1);
+        if (ch == " " or ch == "\t") {
+            if (len(cur) > 0) {
+                out.append(cur);
+                cur = "";
+            }
+        } else {
+            cur = cur + ch;
+        }
+        i = i + 1;
+    }
+    if (len(cur) > 0) { out.append(cur); }
+    return out;
+}
+
+fn _cron_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    var started = false;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+            started = true;
+        } else {
+            break;
+        }
+        i = i + 1;
+    }
+    if (not started) { return -1; }
+    return acc;
+}
+
+// Match one cron field (minute/hour/dom/month/dow) against a value.
+// Supports "*", "*/n", "a", "a-b", "a,b,...", and "a-b/n" steps.
+fn _field_matches(spec: str, value: int, lo: int, hi: int): bool {
+    if (spec == "*") { return true; }
+    if (_builtin_string_contains(spec, ",")) {
+        iter (part in _split_commas(spec)) {
+            if (_field_matches(part, value, lo, hi)) { return true; }
+        }
+        return false;
+    }
+    var base = spec;
+    var step = 1;
+    var slash = _builtin_string_index_of(spec, "/");
+    if (slash != -1) {
+        base = _builtin_substring(spec, 0, slash);
+        step = _cron_int(_builtin_substring(spec, slash + 1, len(spec)));
+        if (step < 1) { return false; }
+    }
+    var rlo = lo;
+    var rhi = hi;
+    if (base == "*") {
+        // full range
+    } elif (_builtin_string_contains(base, "-")) {
+        var dash = _builtin_string_index_of(base, "-");
+        rlo = _cron_int(_builtin_substring(base, 0, dash));
+        rhi = _cron_int(_builtin_substring(base, dash + 1, len(base)));
+    } else {
+        val single = _cron_int(base);
+        if (single == -1) { return false; }
+        rlo = single;
+        rhi = single;
+    }
+    if (value < rlo or value > rhi) { return false; }
+    return ((value - rlo) % step) == 0;
+}
+
+// True when a standard 5-field cron expression (min hour dom month dow)
+// matches the given wall-clock fields. dow: 0=Sunday..6=Saturday (7 also
+// accepted as Sunday).
+pub fn cron_matches(expr: str, minute: int, hour: int, dom: int, month: int, dow: int): bool {
+    val fields = _split_ws(expr);
+    if (len(fields) != 5) { return false; }
+    var d = dow;
+    if (d == 7) { d = 0; }
+    if (d < 0 or d > 6) { return false; }
+    return _field_matches(fields[0], minute, 0, 59)
+        and _field_matches(fields[1], hour, 0, 23)
+        and _field_matches(fields[2], dom, 1, 31)
+        and _field_matches(fields[3], month, 1, 12)
+        and _field_matches(fields[4], d, 0, 6);
+}
+
+// Convert a logical epoch-second count into civil date fields
+// (days-from-epoch algorithm; good enough for schedule evaluation).
+fn _civil_from_days(z: int): (int, int, int) {
+    var zz = z + 719468;
+    var era = zz / 146097;
+    if (zz < 0 and zz % 146097 != 0) { era = era - 1; }
+    val doe = zz - era * 146097;
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    var y = yoe + era * 400;
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    val mp = (5 * doy + 2) / 153;
+    val d = doy - (153 * mp + 2) / 5 + 1;
+    var m = mp + 3;
+    if (m > 12) { m = m - 12; y = y + 1; }
+    return (y, m, d);
+}
+
+// Wall-clock fields for a logical clock_sec count (UTC + tz offset).
+pub fn clock_fields(clock_sec: int, tz_offset_minutes: int): (int, int, int, int, int) {
+    var total_min = (clock_sec / 60) + tz_offset_minutes;
+    var days = total_min / 1440;
+    var minute_of_day = total_min - days * 1440;
+    if (minute_of_day < 0) {
+        minute_of_day = minute_of_day + 1440;
+        days = days - 1;
+    }
+    val ymd = _civil_from_days(days);
+    // 1970-01-01 was Thursday (4 with Sunday=0).
+    var dow = (days + 4) % 7;
+    if (dow < 0) { dow = dow + 7; }
+    return (minute_of_day % 60, minute_of_day / 60, ymd.2, ymd.1, dow);
+}
+
+frame Scheduler {
+    pub var tasks: [ScheduledTask];
+    pub var cache: CacheStore | nil;
+    pub var mail_log: [str];
+    pub var tz_offset_minutes: int;
+
+    pub init(cache_store: CacheStore | nil = nil) {
+        self.tasks = [] as [ScheduledTask];
+        self.cache = cache_store;
+        self.mail_log = [] as [str];
+        self.tz_offset_minutes = 0;
+    }
+
+    pub fn schedule_task(name: str, action: ScheduledAction): ScheduledTask {
+        val t = ScheduledTask(name, action);
+        self.tasks.append(t);
+        return t;
+    }
+
+    // Fixed-offset timezone (e.g. 60 for UTC+1, -300 for UTC-5).
+    pub fn set_timezone(offset_minutes: int): nil {
+        self.tz_offset_minutes = offset_minutes;
+    }
+
+    // Shared execution path honoring withoutOverlapping, onOneServer,
+    // and email_output.
+    fn _execute(t: ScheduledTask, ran: [str]): nil {
+        if (t.without_overlap and t.running) { return; }
+        var lock_key = "";
+        if (t.one_server and self.cache != nil) {
+            lock_key = "sched:" + t.name;
+            val c = self.cache as CacheStore;
+            if (c.has(lock_key)) { return; }
+            c.put(lock_key, "1", 3600);
+        }
+        if (t.without_overlap) { t.running = true; }
+        t.action.run();
+        if (t.without_overlap) { t.running = false; }
+        if (len(lock_key) > 0) {
+            val c2 = self.cache as CacheStore;
+            c2.forget(lock_key);
+        }
+        if (t.mail_output) {
+            val out = t.action.output();
+            if (len(out) > 0) {
+                self.mail_log.append(t.name + ": " + out);
+            }
+        }
+        ran.append(t.name);
+    }
+
+    // Interval-mode entry point (legacy tick counter).
+    pub fn run_due(current_minute: int): [str] {
+        var executed: [str] = [] as [str];
+        iter (t in self.tasks) {
+            var due = false;
+            if (t.use_cron) {
+                due = false;
+            } elif (t.is_due(current_minute)) {
+                due = true;
+            }
+            if (due) {
+                self._execute(t, executed);
+                t.last_run_minute = current_minute;
+                t.run_count = t.run_count + 1;
+            }
+        }
+        return executed;
+    }
+
+    // Wall-clock entry point: cron tasks fire on expression match (deduped
+    // per minute), interval tasks keep their minute-delta behavior.
+    // minute_of_day/hour/dom/month/dow are UTC fields; tz_offset_minutes
+    // is applied before matching.
+    pub fn run_at(minute_of_day: int, hour: int, dom: int, month: int, dow: int): [str] {
+        var total = minute_of_day + hour * 60 + self.tz_offset_minutes;
+        var day_shift = 0;
+        while (total < 0) { total = total - 1440; day_shift = day_shift - 1; }
+        while (total >= 1440) { total = total + 1440; day_shift = day_shift + 1; }
+        var eff_min = total % 60;
+        var eff_hour = total / 60;
+        var eff_dow = (dow + day_shift) % 7;
+        if (eff_dow < 0) { eff_dow = eff_dow + 7; }
+
+        var executed: [str] = [] as [str];
+        iter (t in self.tasks) {
+            if (t.use_cron) {
+                val key = "{dom}/{month} {eff_hour}:{eff_min}";
+                if (cron_matches(t.cron_expr, eff_min, eff_hour, dom, month, eff_dow) and t.last_cron_key != key) {
+                    t.last_cron_key = key;
+                    self._execute(t, executed);
+                    t.run_count = t.run_count + 1;
+                }
+            } elif (t.is_due(minute_of_day)) {
+                self._execute(t, executed);
+                t.last_run_minute = minute_of_day;
+                t.run_count = t.run_count + 1;
+            }
+        }
+        return executed;
+    }
+}

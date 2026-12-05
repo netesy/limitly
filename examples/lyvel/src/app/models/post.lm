@@ -1,0 +1,95 @@
+// src/app/models/post.lm
+// Eloquent-style Post model with a fluent belongs_to author lookup.
+// (Cyclic imports are rejected, so author() returns the users row; the typed
+// User is available via relations.author_of_post.)
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+pub const TABLE_NAME: str = "posts";
+
+frame Post {
+    pub var id: str;
+    pub var title: str;
+    pub var body: str;
+    pub var user_id: str;
+    pub var db: Database | nil = nil;
+
+    pub init(id: str = "", title: str = "", body: str = "", user_id: str = "") {
+        self.id = id;
+        self.title = title;
+        self.body = body;
+        self.user_id = user_id;
+        self.db = nil;
+    }
+
+    // belongs_to: the users row of this post's author (fluent, db bound).
+    pub fn author(): {str: str} | nil {
+        val d = self.db;
+        if (d == nil) { return nil; }
+        return orm.table(d as Database, "users").find(self.user_id);
+    }
+
+    pub fn to_json(): str {
+        val ob = "{";
+        val cb = "}";
+        return ob + "\"id\":\"" + self.id + "\",\"title\":\"" + self.title + "\",\"body\":\"" + self.body + "\",\"user_id\":\"" + self.user_id + "\"" + cb;
+    }
+}
+
+pub fn from_row(db: Database, row: {str: str}): Post {
+    var id = "";
+    var title = "";
+    var body = "";
+    var user_id = "";
+    if (row["id"] != nil) { id = row["id"]; }
+    if (row["title"] != nil) { title = row["title"]; }
+    if (row["body"] != nil) { body = row["body"]; }
+    if (row["user_id"] != nil) { user_id = row["user_id"]; }
+    val p = Post(id, title, body, user_id);
+    p.db = db;
+    return p;
+}
+
+// Eloquent-style entry point: Post::query(db)->where_(...)->get()
+pub fn query(db: Database): orm.QueryBuilder {
+    return orm.table(db, TABLE_NAME);
+}
+
+pub fn all(db: Database): [Post] {
+    val rows = orm.table(db, TABLE_NAME).get();
+    var out: [Post] = [] as [Post];
+    iter (r in rows) {
+        out.append(from_row(db, r));
+    }
+    return out;
+}
+
+pub fn for_user(db: Database, user_id: str): [Post] {
+    val rows = orm.table(db, TABLE_NAME).where_eq("user_id", user_id).get();
+    var out: [Post] = [] as [Post];
+    iter (r in rows) {
+        out.append(from_row(db, r));
+    }
+    return out;
+}
+
+pub fn create(db: Database, title: str, body: str, user_id: str): Post {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["title"] = title;
+    attrs["body"] = body;
+    attrs["user_id"] = user_id;
+    val row = orm.table(db, TABLE_NAME).create(attrs)? else { return Post(); };
+    return from_row(db, row);
+}
+
+pub fn to_json_array(posts: [Post]): str {
+    var out = "[";
+    var first = true;
+    iter (p in posts) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + p.to_json();
+    }
+    return out + "]";
+}

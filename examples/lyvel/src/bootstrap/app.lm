@@ -1,0 +1,147 @@
+// src/bootstrap/app.lm
+// Application composition root (mirrors bootstrap/app.php): constructs every
+// service, registers bindings, events, routes, and the schedule.
+
+import src.config.app show AppConfig;
+import src.framework.container.container show Container;
+import src.framework.routing.router show Router;
+import src.framework.database.store show Database;
+import src.framework.cache.cache show CacheStore;
+import src.framework.events.dispatcher show Dispatcher;
+import src.framework.queue.queue show Queue;
+import src.framework.scheduling.scheduler show Scheduler;
+import src.app.http.kernel show HttpKernel;
+import src.app.http.controllers.user_controller show UserController;
+import src.app.services.user_service show UserService;
+import src.framework.view.view show ViewEngine;
+import src.framework.auth.guard show AuthGuard;
+import src.app.models.user as user_model;
+import src.app.events.user_registered as user_ev;
+import src.app.console.kernel as console_kernel;
+import src.database.migrations.create_users_table as mig_users;
+import src.database.migrations.create_posts_table as mig_posts;
+import src.database.seeders.user_seeder as user_seeder;
+import src.routes.web as web_routes;
+import src.routes.api as api_routes;
+
+frame Application {
+    pub var config: AppConfig;
+    pub var container: Container;
+    pub var router: Router;
+    pub var db: Database;
+    pub var cache: CacheStore;
+    pub var events: Dispatcher;
+    pub var queue: Queue;
+    pub var scheduler: Scheduler;
+    pub var http: HttpKernel;
+    pub var users_ctrl: UserController;
+    pub var user_svc: UserService;
+    pub var view: ViewEngine;
+    pub var auth_guard: AuthGuard;
+    pub var event_log: [str];
+    pub var email_log: [str];
+    pub var schedule_log: [str];
+
+    pub init() {
+        self.config = AppConfig();
+        self.container = Container();
+        self.router = Router();
+        self.db = Database();
+        self.cache = CacheStore();
+        self.events = Dispatcher();
+        self.queue = Queue(3);
+        self.scheduler = Scheduler(self.cache);
+        self.view = ViewEngine();
+        self.event_log = [] as [str];
+        self.email_log = [] as [str];
+        self.schedule_log = [] as [str];
+
+        self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log);
+        self.users_ctrl = UserController(self.user_svc, self.router, self.view);
+        self.auth_guard = AuthGuard();
+        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth_guard);
+
+        self._register_bindings();
+        self._register_model_binders();
+        self._register_events();
+        self._register_routes();
+        self._register_schedule();
+        self._register_view_shares();
+    }
+
+    // Laravel's View::share — globals available to every template. Named-route
+    // URLs are resolved here so views never hardcode paths.
+    fn _register_view_shares(): nil {
+        self.view.share("app_name", self.config.name);
+        self.view.share("env", self.config.env);
+        self.view.share("url_home", self.router.route_url("home"));
+        self.view.share("url_users", self.router.route_url("users.page"));
+    }
+
+    fn _register_bindings(): nil {
+        val c = self.config;
+        val d = self.db;
+        val cch = self.cache;
+        val rt = self.router;
+        val ev = self.events;
+        val q = self.queue;
+        self.container.instance("config", c);
+        self.container.instance("db", d);
+        self.container.instance("cache", cch);
+        self.container.instance("router", rt);
+        self.container.instance("events", ev);
+        self.container.instance("queue", q);
+        self.container.instance("view", self.view);
+        self.container.instance("auth", self.auth_guard);
+    }
+
+    // Implicit route-model binding: {user} params resolve through the
+    // User model; a missing model yields "" -> 404 before the controller.
+    fn _register_model_binders(): nil {
+        val db2 = self.db;
+        val rt2 = self.router;
+        rt2.bind("user", fn(raw: str): str {
+            val u = user_model.find(db2, raw);
+            if (u == nil) { return ""; }
+            return (u as user_model.User).to_json();
+        });
+    }
+
+    fn _register_events(): nil {
+        val ev = self.events;
+        val c = self.cache;
+        val el = self.event_log;
+        user_ev.register_listeners(ev, c, el);
+    }
+
+    fn _register_routes(): nil {
+        web_routes.register(self.router);
+        api_routes.register(self.router);
+    }
+
+    fn _register_schedule(): nil {
+        console_kernel.schedule(self.scheduler, self.cache, self.queue, self.schedule_log);
+    }
+
+    pub fn migrate(): nil {
+        mig_users.up(self.db);
+        mig_posts.up(self.db);
+    }
+
+    pub fn rollback(): nil {
+        mig_posts.down(self.db);
+        mig_users.down(self.db);
+    }
+
+    pub fn known_migrations(): [str] {
+        return [mig_users.MIGRATION_NAME, mig_posts.MIGRATION_NAME] as [str];
+    }
+
+    pub fn seed(): int {
+        return user_seeder.run(self.db);
+    }
+}
+
+pub fn create_app(): Application {
+    return Application();
+}

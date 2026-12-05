@@ -535,6 +535,13 @@ Reg Generator::resolve_variable(const std::string& name) {
     return UINT32_MAX;
 }
 
+bool Generator::qualified_path_is_local(const std::string& path) {
+    if (path.empty()) return false;
+    const auto dot = path.find('.');
+    const std::string root = dot == std::string::npos ? path : path.substr(0, dot);
+    return resolve_variable(root) != UINT32_MAX;
+}
+
 
 void Generator::set_register_type(Reg reg, TypePtr type) {
     register_types_[reg] = type;

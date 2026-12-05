@@ -1,0 +1,9 @@
+// src/routes/web.lm
+// Web route definitions.
+
+import src.framework.routing.router show Router;
+
+pub fn register(rt: Router): nil {
+    rt.get("/", "home.welcome", "home");
+    rt.get("/users", "users.page", "users.page");
+}

@@ -1,0 +1,171 @@
+// src/app/http/controllers/user_controller.lm
+// Thin HTTP controller: parses requests, delegates to UserService, and
+// formats Responses (JSON or rendered views).
+
+import src.framework.http.request show Request;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+import src.framework.routing.router show Router;
+import src.framework.view.view show ViewEngine;
+import src.app.services.user_service show UserService, ServiceResult;
+import src.framework.database.model as orm;
+import src.framework.validation.validator as validator;
+import src.app.models.user as user_model;
+import src.app.models.post as post_model;
+import src.app.http.requests.user_requests show StoreUserRequest, UpdateUserRequest;
+
+fn _to_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+        } else {
+            return acc;
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+frame UserController {
+    var svc: UserService;
+    var router: Router;
+    var view: ViewEngine;
+
+    pub init(service: UserService, rt: Router, eng: ViewEngine) {
+        self.svc = service;
+        self.router = rt;
+        self.view = eng;
+    }
+
+    // Stats bag shared by the HTML views (route/user/post counts).
+    pub fn view_stats(): {str: str} {
+        var d: {str: str} = {} as {str: str};
+        d["route_count"] = "{len(self.router.routes)}";
+        d["user_count"] = "{self.svc.user_count()}";
+        d["post_count"] = "{self.svc.post_count()}";
+        return d;
+    }
+
+    // GET /api/users — JSON index (cached payload from the service).
+    pub fn index(req: Request): Response {
+        return resp.json(resp.json_wrap("data", self.svc.users_json()));
+    }
+
+    // GET /users — HTML page rendered through the view engine.
+    pub fn page(req: Request): Response {
+        var data = self.view_stats();
+        data["users"] = self.svc.users_json();
+        return resp.html(self.view.render("users.index", data));
+    }
+
+    pub fn detail(req: Request): Response {
+        val id = req.param("id", "");
+        val found = self.svc.find_user(id);
+        if (found == nil) {
+            return resp.not_found("User not found");
+        }
+        val u = found as user_model.User;
+        return resp.json(resp.json_wrap("data", u.to_json()));
+    }
+
+    // GET /api/users/{id}/posts — fluent has_many: $user->posts().
+    pub fn posts(req: Request): Response {
+        val id = req.param("id", "");
+        val found = self.svc.find_user(id);
+        if (found == nil) {
+            return resp.not_found("User not found");
+        }
+        val u = found as user_model.User;
+        return resp.json(resp.json_wrap("data", post_model.to_json_array(u.posts())));
+    }
+
+    // GET /api/users/paginated?page=N&per_page=M — with named-route links.
+    pub fn paginated(req: Request): Response {
+        val page = _to_int(req.input("page", "1"));
+        val per_page = _to_int(req.input("per_page", "10"));
+        val pg = self.svc.paginate(page, per_page);
+        val base = self.router.route_url("api.users.paginated");
+        val ob = "{";
+        val cb = "}";
+        var out = ob + "\"data\":" + pg.rows_json + ",\"meta\":{";
+        out = out + "\"total\":" + (pg.total as str);
+        out = out + ",\"page\":" + (pg.page as str);
+        out = out + ",\"per_page\":" + (pg.per_page as str);
+        out = out + ",\"last_page\":" + (pg.last_page as str);
+        out = out + "},\"links\":{";
+        out = out + "\"first\":\"" + base + "?page=1&per_page=" + (pg.per_page as str) + "\"";
+        out = out + ",\"last\":\"" + base + "?page=" + (pg.last_page as str) + "&per_page=" + (pg.per_page as str) + "\"";
+        if (pg.page > 1) {
+            out = out + ",\"prev\":\"" + base + "?page=" + ((pg.page - 1) as str) + "&per_page=" + (pg.per_page as str) + "\"";
+        }
+        if (pg.page < pg.last_page) {
+            out = out + ",\"next\":\"" + base + "?page=" + ((pg.page + 1) as str) + "&per_page=" + (pg.per_page as str) + "\"";
+        }
+        return resp.json(out + cb + cb);
+    }
+
+    // GET /api/authors/{user} — the {user} param arrives already resolved
+    // by the route-model binder (implicit binding, Laravel-style).
+    pub fn author(req: Request): Response {
+        return resp.json(resp.json_wrap("data", req.param("user", "")));
+    }
+
+    pub fn store(req: Request): Response {
+        val fr = StoreUserRequest(req);
+        if (not fr.authorize()) {
+            return resp.json(resp.json_obj({"error": "Forbidden"}), 403);
+        }
+        val v = fr.validate();
+        if (v.fails()) {
+            return resp.json(v.error_json(), resp.STATUS_UNPROCESSABLE);
+        }
+        val result = self.svc.register(v.validated());
+        if (result.user == nil) {
+            return resp.json(result.validator.error_json(), resp.STATUS_UNPROCESSABLE);
+        }
+        val created = result.user as user_model.User;
+        return resp.json(resp.json_wrap("data", created.to_json()), resp.STATUS_CREATED);
+    }
+
+    pub fn update(req: Request): Response {
+        val id = req.param("id", "");
+        val cur = self.svc.find_user(id);
+        if (cur == nil) {
+            return resp.not_found("User not found");
+        }
+        val u = cur as user_model.User;
+        val fr = UpdateUserRequest(req);
+        if (not fr.authorize()) {
+            return resp.json(resp.json_obj({"error": "Forbidden"}), 403);
+        }
+        val v = fr.validate();
+        if (v.fails()) {
+            return resp.json(v.error_json(), resp.STATUS_UNPROCESSABLE);
+        }
+        val vd = v.validated();
+        var check_data: {str: str} = {} as {str: str};
+        if (vd["name"] != nil) { check_data["name"] = vd["name"]; } else { check_data["name"] = u.name; }
+        if (vd["email"] != nil) { check_data["email"] = vd["email"]; } else { check_data["email"] = u.email; }
+        if (vd["role"] != nil) { check_data["role"] = vd["role"]; } else { check_data["role"] = u.role; }
+
+        val result = self.svc.update_user(id, check_data);
+        if (result.user == nil) {
+            return resp.json(result.validator.error_json(), resp.STATUS_UNPROCESSABLE);
+        }
+        val updated = result.user as user_model.User;
+        return resp.json(resp.json_wrap("data", updated.to_json()));
+    }
+
+    pub fn destroy(req: Request): Response {
+        val id = req.param("id", "");
+        if (not self.svc.remove_user(id)) {
+            return resp.not_found("User not found");
+        }
+        val ob = "{";
+        val cb = "}";
+        return resp.json(ob + "\"deleted\":true" + cb);
+    }
+}

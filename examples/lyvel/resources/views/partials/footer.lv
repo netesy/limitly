@@ -1,0 +1,3 @@
+<footer class="mt-16 border-t border-slate-800 py-8 text-center text-xs text-slate-500">
+    <p>{{ app_name }} &mdash; a Laravel-inspired framework written in Lymar.</p>
+</footer>

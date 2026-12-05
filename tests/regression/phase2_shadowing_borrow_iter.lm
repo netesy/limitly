@@ -1,0 +1,112 @@
+// Regression tests for Phase 2 fixes:
+//  1. function parameters and local variables shadow imported module names
+//  2. dict[key] -> nil-check -> `as Frame` no longer conflicts on the
+//     checked-reference borrow (alias lease ends at last use, released
+//     before the alias's own RefCreate)
+//  3. nested iter over {str: [T]} values dispatches on the concrete
+//     element type instead of falling into the channel path (segfault)
+
+import tests.regression.phase2_shadow_mod as phase2_shadow_mod;
+
+// --- 1. parameter shadowing an imported module name -------------------------
+
+frame Window {
+    pub var hits: int;
+    pub var reset_at: int;
+
+    pub init(h: int, r: int) {
+        self.hits = h;
+        self.reset_at = r;
+    }
+}
+
+frame RateLimiter {
+    pub var windows: {str: Window};
+
+    pub init() {
+        self.windows = {} as {str: Window};
+    }
+
+    // The dict-get union value is held across the nil check and narrowed
+    // with `as`; both bindings need independent checked borrows on the
+    // same allocation without a "Conflicting memory borrow".
+    pub fn allow(key: str, max_hits: int, decay_sec: int, now_sec: int): bool {
+        val win0 = self.windows[key];
+        if (win0 == nil) {
+            self.windows[key] = Window(1, now_sec + decay_sec);
+            return true;
+        }
+        val win = win0 as Window;
+        if (now_sec >= win.reset_at) {
+            self.windows[key] = Window(1, now_sec + decay_sec);
+            return true;
+        }
+        if (win.hits >= max_hits) { return false; }
+        win.hits = win.hits + 1;
+        return true;
+    }
+}
+
+var rl = RateLimiter();
+assert(rl.allow("k", 2, 100, 0) == true, "first allow inserts window");
+assert(rl.allow("k", 2, 100, 1) == true, "second allow increments");
+assert(rl.allow("k", 2, 100, 2) == false, "third allow hits limit");
+assert(rl.allow("k", 2, 100, 200) == true, "expired window resets");
+
+// --- 1b. param/local shadowing ------------------------------------------------
+
+// Parameter named `phase2_shadow_mod` must shadow the module alias inside
+// the function body; member access resolves on the parameter's frame.
+fn handle(phase2_shadow_mod: phase2_shadow_mod.AuthCfg): str {
+    return phase2_shadow_mod.describe();
+}
+
+fn handle_local(): str {
+    var phase2_shadow_mod = phase2_shadow_mod.AuthCfg("local");
+    return phase2_shadow_mod.describe();
+}
+
+var cfg = phase2_shadow_mod.AuthCfg("param");
+assert(handle(cfg) == "cfg:param", "param must shadow module alias");
+assert(handle_local() == "cfg:local", "local var must shadow module alias");
+assert(phase2_shadow_mod.module_fn() == "module-fn", "module access still works at top level");
+
+// --- 2. nested iter over dict-of-lists ---------------------------------------
+
+fn count_nested(): int {
+    var total = 0;
+    var d = {"a": ["x", "y"], "b": ["z"]};
+    iter (k, v in d) {
+        iter (item in v) {
+            total = total + 1;
+        }
+    }
+    return total;
+}
+
+fn sum_nested_ints(): int {
+    var total = 0;
+    var d = {"a": [1, 2], "b": [3]};
+    iter (k, v in d) {
+        iter (item in v) {
+            total = total + item;
+        }
+    }
+    return total;
+}
+
+assert(count_nested() == 3, "nested iter over dict of str lists must visit all items");
+assert(sum_nested_ints() == 6, "nested iter over dict of int lists must sum items");
+
+// Single-var dict iter still binds keys.
+fn count_keys(): int {
+    var n = 0;
+    var d = {"a": [1], "b": [2, 3]};
+    iter (k in d) {
+        n = n + 1;
+    }
+    return n;
+}
+assert(count_keys() == 2, "single-var dict iter binds keys");
+
+print("=== Phase 2 Shadowing/Borrow/Iter Regression Tests Passed ===");

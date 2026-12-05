@@ -1,0 +1,223 @@
+// src/framework/validation/validator.lm
+// Laravel-style Request/Data Validator (mirrors Illuminate\Validation\Validator).
+
+import std.string as string;
+import std.validation as std_val;
+
+enum Rule {
+    Required,
+    Email,
+    Numeric,
+    Min,
+    Max,
+    In,
+    Sometimes,
+    Confirmed,
+    Between
+}
+
+frame ParsedRule {
+    pub var kind: Rule;
+    pub var arg: str;
+
+    pub init(kind: Rule, arg: str = "") {
+        self.kind = kind;
+        self.arg = arg;
+    }
+}
+
+fn starts_with(s: str, prefix: str): bool {
+    if (len(s) < len(prefix)) { return false; }
+    return _builtin_substring(s, 0, len(prefix)) == prefix;
+}
+
+fn to_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+        } else {
+            return acc;
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn parse_rule(token: str): ParsedRule | nil {
+    if (token == "required") { return ParsedRule(Rule.Required); }
+    if (token == "email") { return ParsedRule(Rule.Email); }
+    if (token == "numeric") { return ParsedRule(Rule.Numeric); }
+    if (starts_with(token, "min:")) {
+        return ParsedRule(Rule.Min, _builtin_substring(token, 4, len(token)));
+    }
+    if (starts_with(token, "max:")) {
+        return ParsedRule(Rule.Max, _builtin_substring(token, 4, len(token)));
+    }
+    if (token == "sometimes") { return ParsedRule(Rule.Sometimes); }
+    if (token == "confirmed") { return ParsedRule(Rule.Confirmed); }
+    if (starts_with(token, "between:")) {
+        return ParsedRule(Rule.Between, _builtin_substring(token, 8, len(token)));
+    }
+    if (starts_with(token, "in:")) {
+        return ParsedRule(Rule.In, _builtin_substring(token, 3, len(token)));
+    }
+    return nil;
+}
+
+frame Validator {
+    pub var data: {str: str};
+    pub var rules: {str: str};
+    pub var error_bag: {str: [str]};
+    var has_checked: bool;
+
+    pub init(data: {str: str}, rules: {str: str}) {
+        self.data = data;
+        self.rules = rules;
+        self.error_bag = {} as {str: [str]};
+        self.has_checked = false;
+    }
+
+    fn _add_error(field: str, msg: str): nil {
+        if (self.error_bag[field] == nil) {
+            self.error_bag[field] = [] as [str];
+        }
+        val list = self.error_bag[field];
+        list.append(msg);
+        self.error_bag[field] = list;
+    }
+
+    fn _eval(field: str, pr: ParsedRule, present: bool, raw: str): nil {
+        match (pr.kind) {
+            Rule.Required => {
+                if (not present or len(_builtin_string_trim(raw)) == 0) {
+                    self._add_error(field, "The {field} field is required.");
+                }
+            },
+            Rule.Email => {
+                if (present and len(raw) > 0 and not std_val.is_email(raw)) {
+                    self._add_error(field, "The {field} must be a valid email address.");
+                }
+            },
+            Rule.Numeric => {
+                if (present and len(raw) > 0 and not std_val.is_number(raw)) {
+                    self._add_error(field, "The {field} must be a number.");
+                }
+            },
+            Rule.Min => {
+                val min_n = to_int(pr.arg);
+                if (present and len(raw) < min_n) {
+                    self._add_error(field, "The {field} must be at least {min_n} characters.");
+                }
+            },
+            Rule.Max => {
+                val max_n = to_int(pr.arg);
+                if (present and len(raw) > max_n) {
+                    self._add_error(field, "The {field} must not exceed {max_n} characters.");
+                }
+            },
+            Rule.In => {
+                val opts = string.split(pr.arg, ",");
+                var matched = false;
+                iter (opt in opts) {
+                    if (raw == opt) { matched = true; }
+                }
+                if (present and not matched) {
+                    self._add_error(field, "The selected {field} is invalid.");
+                }
+            },
+            Rule.Sometimes => {
+                // Marker rule: handled in validate() by skipping absent fields.
+            },
+            Rule.Confirmed => {
+                val confirm_field = field + "_confirmation";
+                val confirm_val = self.data[confirm_field];
+                if (present and (confirm_val == nil or confirm_val != raw)) {
+                    self._add_error(field, "The {field} confirmation does not match.");
+                }
+            },
+            Rule.Between => {
+                val bounds = string.split(pr.arg, ",");
+                if (len(bounds) == 2) {
+                    val lo = to_int(bounds[0]);
+                    val hi = to_int(bounds[1]);
+                    val n = len(raw);
+                    if (present and (n < lo or n > hi)) {
+                        self._add_error(field, "The {field} must be between {lo} and {hi} characters.");
+                    }
+                }
+            },
+        }
+    }
+
+    pub fn validate(): bool {
+        if (self.has_checked) {
+            return len(self.error_bag) == 0;
+        }
+        self.has_checked = true;
+        iter (field, rule_str in self.rules) {
+            val present = self.data[field] != nil;
+            var raw = "";
+            if (present) { raw = self.data[field]; }
+            val parts = string.split(rule_str, "|");
+            // `sometimes`: if the field is absent, skip all its other rules.
+            var skip_field = false;
+            iter (token in parts) {
+                if (_builtin_string_trim(token) == "sometimes" and not present) {
+                    skip_field = true;
+                }
+            }
+            if (skip_field) { continue; }
+            iter (token in parts) {
+                val trimmed = _builtin_string_trim(token);
+                if (len(trimmed) > 0) {
+                    val pr = parse_rule(trimmed);
+                    if (pr != nil) {
+                        self._eval(field, pr as ParsedRule, present, raw);
+                    }
+                }
+            }
+        }
+        return len(self.error_bag) == 0;
+    }
+
+    pub fn fails(): bool {
+        return not self.validate();
+    }
+
+    pub fn validated(): {str: str} {
+        var out: {str: str} = {} as {str: str};
+        iter (field, rule_str in self.rules) {
+            if (self.data[field] != nil) {
+                out[field] = self.data[field];
+            }
+        }
+        return out;
+    }
+
+    pub fn error_json(): str {
+        val ob = "{";
+        val cb = "}";
+        var out = ob + "\"errors\":" + ob;
+        var first_f = true;
+        iter (field, msgs in self.error_bag) {
+            if (not first_f) { out = out + ","; }
+            first_f = false;
+            out = out + "\"" + field + "\":[";
+            var mi = 0;
+            while (mi < len(msgs)) {
+                if (mi > 0) { out = out + ","; }
+                out = out + "\"" + msgs[mi] + "\"";
+                mi = mi + 1;
+            }
+            out = out + "]";
+        }
+        return out + cb + cb;
+    }
+}
+
+pub fn make(data: {str: str}, rules: {str: str}): Validator {
+    return Validator(data, rules);
+}

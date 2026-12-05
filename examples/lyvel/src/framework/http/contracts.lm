@@ -1,0 +1,10 @@
+// src/framework/http/contracts.lm
+// Cross-layer HTTP contracts. Lets the testing harness depend on the
+// framework abstraction instead of the application's kernel frame.
+
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
+
+trait DispatchesRequests {
+    fn dispatch_request(req: Request): Response;
+}

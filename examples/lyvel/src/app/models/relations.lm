@@ -1,0 +1,18 @@
+// src/app/models/relations.lm
+// Eloquent-style relationship helpers. Kept in a leaf module so user.lm and
+// post.lm never import each other (no cyclic module dependency).
+//
+//   has_many:    relations.posts_of_user(db, user_id)
+//   belongs_to:  relations.author_of_post(db, post)
+
+import src.framework.database.store show Database;
+import src.app.models.user as user_model;
+import src.app.models.post as post_model;
+
+pub fn posts_of_user(db: Database, user_id: str): [post_model.Post] {
+    return post_model.for_user(db, user_id);
+}
+
+pub fn author_of_post(db: Database, post: post_model.Post): user_model.User | nil {
+    return user_model.find(db, post.user_id);
+}

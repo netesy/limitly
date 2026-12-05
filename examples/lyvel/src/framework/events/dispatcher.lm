@@ -1,0 +1,52 @@
+// src/framework/events/dispatcher.lm
+// Synchronous Event Dispatcher (mirrors Illuminate\Events\Dispatcher).
+//
+// Listeners are stored as ListenerEntry frames in a flat list: trait-typed
+// values do not survive a round-trip through a {str: [Trait]} dictionary.
+
+trait EventListener {
+    fn on_event(event_name: str, detail: str): nil;
+}
+
+frame ListenerEntry {
+    pub var event_name: str;
+    pub var listener: EventListener;
+
+    pub init(event_name: str, listener: EventListener) {
+        self.event_name = event_name;
+        self.listener = listener;
+    }
+}
+
+frame Dispatcher {
+    var entries: [ListenerEntry];
+    pub var dispatched_events: [str];
+
+    pub init() {
+        self.entries = [] as [ListenerEntry];
+        self.dispatched_events = [] as [str];
+    }
+
+    pub fn listen(event_name: str, listener: EventListener): nil {
+        self.entries.append(ListenerEntry(event_name, listener));
+    }
+
+    pub fn has_listeners(event_name: str): bool {
+        iter (e in self.entries) {
+            if (e.event_name == event_name) { return true; }
+        }
+        return false;
+    }
+
+    pub fn dispatch(event_name: str, detail: str = ""): int {
+        self.dispatched_events.append(event_name);
+        var count = 0;
+        iter (e in self.entries) {
+            if (e.event_name == event_name) {
+                e.listener.on_event(event_name, detail);
+                count = count + 1;
+            }
+        }
+        return count;
+    }
+}

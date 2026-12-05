@@ -1,0 +1,227 @@
+// src/framework/routing/router.lm
+// Laravel-style Router with HTTP verbs, prefix/auth groups, named routes,
+// pattern parameters, and route:list.
+
+import std.string as string;
+import std.http.common as common;
+import std.crypto.hmac as hmac;
+
+frame Route {
+    pub var method: str;
+    pub var pattern: str;
+    pub var action: str;
+    pub var name: str;
+    pub var requires_auth: bool;
+
+    pub init(method: str, pattern: str, action: str, name: str = "", requires_auth: bool = false) {
+        self.method = _builtin_string_to_upper(method);
+        self.pattern = pattern;
+        self.action = action;
+        self.name = name;
+        self.requires_auth = requires_auth;
+    }
+}
+
+frame RouteMatch {
+    pub var found: bool;
+    pub var action: str;
+    pub var requires_auth: bool;
+    pub var params: {str: str};
+
+    pub init(found: bool = false, action: str = "", requires_auth: bool = false) {
+        self.found = found;
+        self.action = action;
+        self.requires_auth = requires_auth;
+        self.params = {} as {str: str};
+    }
+}
+
+fn split_segments(path: str): [str] {
+    var segs: [str] = [] as [str];
+    val parts = string.split(path, "/");
+    iter (p in parts) {
+        if (len(p) > 0) {
+            segs.append(p);
+        }
+    }
+    return segs;
+}
+
+fn match_pattern(pattern: str, path: str, out_params: {str: str}): bool {
+    val p_segs = split_segments(pattern);
+    val r_segs = split_segments(path);
+    if (len(p_segs) != len(r_segs)) {
+        return false;
+    }
+    iter (i in 0..len(p_segs)) {
+        val ps = p_segs[i];
+        val rs = r_segs[i];
+        if (len(ps) >= 2 and _builtin_substring(ps, 0, 1) == "{" and _builtin_substring(ps, len(ps) - 1, len(ps)) == "}") {
+            val key = _builtin_substring(ps, 1, len(ps) - 1);
+            out_params[key] = rs;
+        } elif (ps != rs) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Route-model binder: resolves a raw {param} value into a replacement
+// string (e.g. a model's JSON). Returning "" signals not-found -> 404.
+frame BinderEntry {
+    pub var key: str;
+    pub var resolver: (fn(str): str);
+
+    pub init(k: str, r: (fn(str): str)) {
+        self.key = k;
+        self.resolver = r;
+    }
+}
+
+// Append an HMAC-SHA256 signature to a URL (Laravel URL::signed).
+pub fn sign_url(url: str, secret: str): str {
+    val sig = hmac.sha256(secret, url);
+    if (_builtin_string_contains(url, "?")) {
+        return url + "&signature=" + sig;
+    }
+    return url + "?signature=" + sig;
+}
+
+frame Router {
+    pub var routes: [Route];
+    pub var binders: [BinderEntry];
+    var prefix_stack: [str];
+    var auth_depth: int;
+
+    pub init() {
+        self.routes = [] as [Route];
+        self.binders = [] as [BinderEntry];
+        self.prefix_stack = [] as [str];
+        self.auth_depth = 0;
+    }
+
+    fn _current_prefix(): str {
+        var p = "";
+        iter (seg in self.prefix_stack) {
+            p = p + seg;
+        }
+        return p;
+    }
+
+    fn _full_path(path: str): str {
+        val prefix = self._current_prefix();
+        if (len(prefix) == 0) { return path; }
+        if (path == "/") { return prefix; }
+        return prefix + path;
+    }
+
+    pub fn push_group(prefix: str, requires_auth: bool = false): nil {
+        self.prefix_stack.append(prefix);
+        if (requires_auth) { self.auth_depth = self.auth_depth + 1; }
+    }
+
+    pub fn pop_group(requires_auth: bool = false): nil {
+        if (len(self.prefix_stack) > 0) {
+            var next_p: [str] = [] as [str];
+            iter (i in 0..(len(self.prefix_stack) - 1)) {
+                next_p.append(self.prefix_stack[i]);
+            }
+            self.prefix_stack = next_p;
+        }
+        if (requires_auth and self.auth_depth > 0) {
+            self.auth_depth = self.auth_depth - 1;
+        }
+    }
+
+    pub fn add(method: str, path: str, action: str, name: str = ""): Route {
+        val full = self._full_path(path);
+        val route = Route(method, full, action, name, self.auth_depth > 0);
+        self.routes.append(route);
+        return route;
+    }
+
+    pub fn get(path: str, action: str, name: str = ""): Route {
+        return self.add("GET", path, action, name);
+    }
+
+    pub fn post(path: str, action: str, name: str = ""): Route {
+        return self.add("POST", path, action, name);
+    }
+
+    pub fn put(path: str, action: str, name: str = ""): Route {
+        return self.add("PUT", path, action, name);
+    }
+
+    pub fn patch(path: str, action: str, name: str = ""): Route {
+        return self.add("PATCH", path, action, name);
+    }
+
+    pub fn delete(path: str, action: str, name: str = ""): Route {
+        return self.add("DELETE", path, action, name);
+    }
+
+    // Implicit route-model binding: when a {param} named `key` appears in
+    // a matched route, the kernel substitutes resolver(raw_value). An
+    // empty result aborts with 404.
+    pub fn bind(key: str, resolver: (fn(str): str)): nil {
+        self.binders.append(BinderEntry(key, resolver));
+    }
+
+    pub fn binder_for(key: str): (fn(str): str) | nil {
+        iter (b in self.binders) {
+            if (b.key == key) { return b.resolver; }
+        }
+        return nil;
+    }
+
+    // Named-route URL with optional query params and HMAC signature
+    // (Laravel URL::signedRoute / URL::temporarySignedRoute analogue).
+    pub fn signed_url(name: str, params: {str: str} = {} as {str: str}, query: {str: str} = {} as {str: str}, secret: str = ""): str {
+        var url = self.route_url(name, params);
+        val qs = common.build_query_string(query);
+        if (len(qs) > 0) {
+            url = url + "?" + qs;
+        }
+        if (len(secret) == 0) { return url; }
+        return sign_url(url, secret);
+    }
+
+    pub fn route_url(name: str, params: {str: str} = {} as {str: str}): str {
+        iter (r in self.routes) {
+            if (r.name == name) {
+                var url = r.pattern;
+                iter (k, v in params) {
+                    url = string.replace(url, "{" + k + "}", v);
+                }
+                return url;
+            }
+        }
+        return "";
+    }
+
+    pub fn resolve(method: str, path: str): RouteMatch {
+        val m = _builtin_string_to_upper(method);
+        iter (r in self.routes) {
+            if (r.method == m) {
+                var params: {str: str} = {} as {str: str};
+                if (match_pattern(r.pattern, path, params)) {
+                    val rm = RouteMatch(true, r.action, r.requires_auth);
+                    rm.params = params;
+                    return rm;
+                }
+            }
+        }
+        return RouteMatch(false, "", false);
+    }
+
+    pub fn list_routes(): [str] {
+        var lines: [str] = [] as [str];
+        iter (r in self.routes) {
+            var tag = "";
+            if (len(r.name) > 0) { tag = " [{r.name}]"; }
+            if (r.requires_auth) { tag = tag + " (auth)"; }
+            lines.append("{r.method}  {r.pattern}{tag} -> {r.action}");
+        }
+        return lines;
+    }
+}

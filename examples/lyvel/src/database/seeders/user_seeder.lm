@@ -1,0 +1,18 @@
+// src/database/seeders/user_seeder.lm
+// Database seeder for initial users.
+
+import src.framework.database.store show Database;
+import src.app.models.user as user_model;
+import src.app.models.post as post_model;
+
+pub fn run(db: Database): int {
+    val existing = user_model.all(db);
+    if (len(existing) > 0) {
+        return 0;
+    }
+    val ada = user_model.create(db, "Ada Lovelace", "ada@lyvel.dev", "admin");
+    val taylor = user_model.create(db, "Taylor Otwell", "taylor@lyvel.dev", "user");
+    post_model.create(db, "Notes on the Analytical Engine", "The engine weaves algebraic patterns.", ada.id);
+    post_model.create(db, "First Impressions", "A framework for the artisan.", taylor.id);
+    return 2;
+}

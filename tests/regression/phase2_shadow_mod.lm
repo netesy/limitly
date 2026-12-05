@@ -1,0 +1,18 @@
+// Helper module for phase2_shadowing_borrow_iter.lm.
+// Exercises param/local shadowing of an imported module namespace.
+
+pub fn module_fn(): str { return "module-fn"; }
+
+pub var module_state: int = 7;
+
+frame AuthCfg {
+    pub var token: str;
+
+    pub init(t: str) {
+        self.token = t;
+    }
+
+    pub fn describe(): str {
+        return "cfg:" + self.token;
+    }
+}

@@ -86,6 +86,11 @@ class Analyzer {
     std::map<Identity, std::set<Identity>> uses;
     std::map<Identity, std::vector<std::pair<Identity, Identity>>> block_leases;
     std::set<Identity> retained_leases;
+    // Aliases created by `as` casts, member/dict projections, and call results
+    // record the bindings they reference. An origin's lease only needs to
+    // outlive its last textual read when some alias lacks an independent
+    // checked reference of its own.
+    std::map<Identity, std::set<Identity>> reference_aliases_;
     // Collection literals evaluated in straight-line code: bindings read
     // inside them may end their lease at literal completion rather than at
     // the enclosing statement, mirroring a hoisted `val` binding.
@@ -180,7 +185,7 @@ class Analyzer {
             for (auto* used : statement_uses) used->insert(id);
             // A separate alias or closure can outlive the source binding's
             // last textual read. Keep its lease until lexical cleanup.
-            for (auto [origin, generation] : value.references) retained_leases.insert(origin);
+            for (auto [origin, generation] : value.references) reference_aliases_[origin].insert(id);
             for (auto [origin, generation] : value.captures) retained_leases.insert(origin);
         }
         flow.scopes.back()[name] = id;
@@ -753,6 +758,9 @@ class Analyzer {
                     for (const auto& next : b->statements)
                         if (uses[identity(*next)].count(binding)) last = identity(*next);
                     leases.emplace_back(binding, last);
+                    if (std::getenv("LYMAR_DEBUG_BORROWS"))
+                        std::cerr << "[block_lease] block=" << identity(*b) << " var=" << facts->names[binding]
+                                  << " binding=" << binding << " last=" << last << std::endl;
                 }
             }
             flow.scopes.pop_back();
@@ -974,9 +982,19 @@ public:
             retained_leases.insert(summary.captures_opaque.begin(), summary.captures_opaque.end());
         }
         for (const auto& [block, leases] : block_leases)
-            for (auto [binding, last] : leases)
-                if (!retained_leases.count(binding) && !facts->global_bindings.count(binding))
-                    facts->borrow_ends[last].insert(binding);
+            for (auto [binding, last] : leases) {
+                bool retained = retained_leases.count(binding) || facts->global_bindings.count(binding);
+                if (!retained) {
+                    auto aliases = reference_aliases_.find(binding);
+                    if (aliases != reference_aliases_.end())
+                        for (auto alias : aliases->second)
+                            if (!facts->reference_bindings.count(alias) && !facts->global_bindings.count(alias)) {
+                                retained = true;
+                                break;
+                            }
+                }
+                if (!retained) facts->borrow_ends[last].insert(binding);
+            }
         // A binding read inside a straight-line collection literal ends its
         // lease when the literal completes if that read is its last use. This
         // gives anonymous literals the same lifetime as a hoisted `val`.
@@ -986,6 +1004,17 @@ public:
                 if (last != last_read_node_.end() && literal_read_nodes_[literal].count(last->second))
                     facts->literal_borrow_ends[literal].insert(binding);
             }
+        if (std::getenv("LYMAR_DEBUG_BORROWS")) {
+            std::cerr << "[ownership] borrow_ends entries:" << std::endl;
+            for (const auto& [stmt, binds] : facts->borrow_ends) {
+                std::cerr << "  stmt=" << stmt;
+                for (auto b : binds) std::cerr << " binding=" << b << "(" << facts->names[b] << ")";
+                std::cerr << std::endl;
+            }
+            std::cerr << "[ownership] reference_bindings:";
+            for (auto b : facts->reference_bindings) std::cerr << " " << b << "(" << facts->names[b] << ")";
+            std::cerr << std::endl;
+        }
         facts->verified = facts->errors.empty();
         program->ownership_facts = facts;
         return facts;

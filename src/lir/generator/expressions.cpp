@@ -1640,17 +1640,30 @@ Reg Generator::emit_unary_expr(LM::Frontend::AST::UnaryExpr& expr) {
             
             // Create a register for the unwrapped value
             Reg unwrapped_reg = allocate_register();
-            
-            // Try to determine the inner type from the Result type
+
+            // The result is the success payload, not the fallible union:
+            // derive it from the operand's ErrorUnion/union type so the dst
+            // register is not mistagged (a str payload unwrapped as i64
+            // corrupts every later use).
             result_type = operand_type;
+            if (operand_type && operand_type->tag == ::TypeTag::ErrorUnion) {
+                if (auto* eu = std::get_if<ErrorUnionType>(&operand_type->extra)) {
+                    if (eu->successType) result_type = eu->successType;
+                }
+            } else if (operand_type && operand_type->tag == ::TypeTag::Union) {
+                if (auto* ut = std::get_if<UnionType>(&operand_type->extra)) {
+                    for (auto& member : ut->types)
+                        if (member && member->tag != TypeTag::Nil) { result_type = member; break; }
+                }
+            }
             set_register_type(unwrapped_reg, result_type);
             set_register_type(dst, result_type);
-            
+
             // Unwrap the value (this will be the success case)
-            emit_instruction(LIR_Inst(LIR_Op::Unwrap, Type::I64, unwrapped_reg, operand, 0));
-            
+            emit_instruction(LIR_Inst(LIR_Op::Unwrap, language_type_to_abi_type(result_type), unwrapped_reg, operand, 0));
+
             // Move unwrapped value to destination
-            emit_instruction(LIR_Inst(LIR_Op::Mov, Type::I64, dst, unwrapped_reg, 0));
+            emit_instruction(LIR_Inst(LIR_Op::Mov, language_type_to_abi_type(result_type), dst, unwrapped_reg, 0));
             
             // === Error Block: propagate error by returning ===
             set_current_block(error_block);
@@ -1682,17 +1695,27 @@ Reg Generator::emit_unary_expr(LM::Frontend::AST::UnaryExpr& expr) {
             
             // Success path: unwrap the value
             Reg unwrapped_reg = allocate_register();
-            
-            // Try to determine the inner type from the Result type
+
+            // Same payload-type derivation as the CFG branch above.
             result_type = operand_type;
+            if (operand_type && operand_type->tag == ::TypeTag::ErrorUnion) {
+                if (auto* eu = std::get_if<ErrorUnionType>(&operand_type->extra)) {
+                    if (eu->successType) result_type = eu->successType;
+                }
+            } else if (operand_type && operand_type->tag == ::TypeTag::Union) {
+                if (auto* ut = std::get_if<UnionType>(&operand_type->extra)) {
+                    for (auto& member : ut->types)
+                        if (member && member->tag != TypeTag::Nil) { result_type = member; break; }
+                }
+            }
             set_register_type(unwrapped_reg, result_type);
             set_register_type(dst, result_type);
-            
+
             // Unwrap the value (this will be the success case)
-            emit_instruction(LIR_Inst(LIR_Op::Unwrap, Type::I64, unwrapped_reg, operand, 0));
-            
+            emit_instruction(LIR_Inst(LIR_Op::Unwrap, language_type_to_abi_type(result_type), unwrapped_reg, operand, 0));
+
             // Move unwrapped value to destination
-            emit_instruction(LIR_Inst(LIR_Op::Mov, Type::I64, dst, unwrapped_reg, 0));
+            emit_instruction(LIR_Inst(LIR_Op::Mov, language_type_to_abi_type(result_type), dst, unwrapped_reg, 0));
             
             // Jump to continue execution
             emit_label_jump(LIR_Op::Jump, 0, continue_label);
@@ -2195,8 +2218,9 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
             }
             }
 
-            // Then check for module alias
-            if (alias_it != import_aliases_.end()) {
+            // Then check for module alias — but a local binding whose name
+            // matches the alias shadows the module namespace.
+            if (alias_it != import_aliases_.end() && !qualified_path_is_local(obj_mod_path)) {
                 std::string qualified_name = LM::Frontend::ModuleManager::getInstance().canonical_symbol(alias_it->second + "." + method_name);
 
                 // Frame instantiation via module alias check
@@ -2804,7 +2828,7 @@ Reg Generator::emit_assign_expr(LM::Frontend::AST::AssignExpr& expr) {
             // StoreGlobal on the qualified module symbol, mirroring the
             // member-read path, instead of frame-field storage.
             std::string assign_obj_path = get_expr_qualified_path(expr.object.get());
-            if (!assign_obj_path.empty()) {
+            if (!assign_obj_path.empty() && !qualified_path_is_local(assign_obj_path)) {
                 auto alias_it = import_aliases_.find(assign_obj_path);
                 if (alias_it != import_aliases_.end()) {
                     std::string qualified_name = alias_it->second + "." + expr.member.value();
@@ -3459,8 +3483,9 @@ Reg Generator::emit_member_expr(LM::Frontend::AST::MemberExpr& expr) {
     }
 
     // Check if it's a module alias access (e.g. math.version or ui.animation.EASE_OUT)
+    // A local binding matching the alias name shadows the module namespace.
     std::string obj_mod_path = get_expr_qualified_path(expr.object.get());
-    if (!obj_mod_path.empty()) {
+    if (!obj_mod_path.empty() && !qualified_path_is_local(obj_mod_path)) {
         auto alias_it = import_aliases_.find(obj_mod_path);
         if (alias_it != import_aliases_.end()) {
             std::string module_path = alias_it->second;
@@ -3567,8 +3592,9 @@ Reg Generator::emit_member_access_with_obj(LM::Frontend::AST::MemberExpr& expr, 
     }
 
     // Check if it's a module alias access (e.g. math.version or ui.animation.EASE_OUT)
+    // A local binding matching the alias name shadows the module namespace.
     std::string obj_mod_path = get_expr_qualified_path(expr.object.get());
-    if (!obj_mod_path.empty()) {
+    if (!obj_mod_path.empty() && !qualified_path_is_local(obj_mod_path)) {
         auto alias_it = import_aliases_.find(obj_mod_path);
         if (alias_it != import_aliases_.end()) {
             std::string module_path = alias_it->second;
@@ -4077,25 +4103,19 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
             emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, nil_default, VAL_NIL));
             emit_instruction(LIR_Inst(LIR_Op::Mov, Type::Ptr, default_reg, nil_default, 0));
 
-            // Set up else block context
-            else_context_.in_else_block = true;
-            else_context_.result_register = default_reg;
-            
             // Execute the else block statements
             emit_stmt(*expr.elseHandler);
-            
-            // Clear else block context
-            else_context_.in_else_block = false;
-            else_context_.result_register = UINT32_MAX;
-            
-            // Move default value to final result register, preserving ABI kind
-            Type default_abi = get_register_abi_type(default_reg);
-            if (default_abi == Type::Void) default_abi = Type::Ptr;
-            emit_instruction(LIR_Inst(LIR_Op::Mov, default_abi, final_result_reg, default_reg, 0));
-            
-            // Jump to continue block
-            emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, continue_block->id));
-            add_block_edge(error_block, continue_block);
+
+            if (!m_is_terminated) {
+                // Move default value to final result register, preserving ABI kind
+                Type default_abi = get_register_abi_type(default_reg);
+                if (default_abi == Type::Void) default_abi = Type::Ptr;
+                emit_instruction(LIR_Inst(LIR_Op::Mov, default_abi, final_result_reg, default_reg, 0));
+
+                // Jump to continue block
+                emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, continue_block->id));
+                add_block_edge(error_block, continue_block);
+            }
             
         } else {
             // Simple ? operator - propagate error by returning.
@@ -4122,12 +4142,27 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
         emit_label_jump(LIR_Op::JumpIf, is_error_reg, error_label);
         emit_label_jump(LIR_Op::JumpIf, is_nil_reg, error_label);
         
-        // Success path: unwrap the value
+        // Success path: unwrap the value. Mirror the CFG branch: derive the
+        // payload type from the fallible operand (ErrorUnion success type or
+        // the non-nil union member) - hardcoding str/i64 mis-tags the result
+        // and turns later `+` on it into string concatenation.
         Reg unwrapped_reg = allocate_register();
-        TypePtr success_type = type_system_->STRING_TYPE;
+        TypePtr fallible_type = get_register_type(result_reg);
+        TypePtr success_type = expr.inferred_type ? expr.inferred_type : type_system_->ANY_TYPE;
+        if (fallible_type && fallible_type->tag == ::TypeTag::ErrorUnion) {
+            if (auto* eu = std::get_if<ErrorUnionType>(&fallible_type->extra)) {
+                if (eu->successType) success_type = eu->successType;
+            }
+        } else if (fallible_type && fallible_type->tag == ::TypeTag::Union) {
+            if (auto* ut = std::get_if<UnionType>(&fallible_type->extra)) {
+                for (auto& member : ut->types)
+                    if (member && member->tag != TypeTag::Nil) { success_type = member; break; }
+            }
+        }
         set_register_type(unwrapped_reg, success_type);
-        
-        emit_instruction(LIR_Inst(LIR_Op::Unwrap, Type::I64, unwrapped_reg, result_reg, 0));
+        Type success_abi = language_type_to_abi_type(success_type);
+
+        emit_instruction(LIR_Inst(LIR_Op::Unwrap, success_abi, unwrapped_reg, result_reg, 0));
         
         // Jump to continue execution
         emit_label_jump(LIR_Op::Jump, 0, continue_label);
@@ -4136,18 +4171,10 @@ Reg Generator::emit_fallible_expr(LM::Frontend::AST::FallibleExpr& expr) {
         place_label(error_label);
         
         if (expr.elseHandler) {
-            // ? else {} construct - execute the else block           
-            // Set up else block context
-            else_context_.in_else_block = true;
-            else_context_.result_register = unwrapped_reg;
-            
-            // Execute the else block statements
+            // ? else {} construct - execute the else block.
+            // A `return` inside it is a real function return; only a
+            // fall-through else block needs the continue-label merge.
             emit_stmt(*expr.elseHandler);
-            
-            // Clear else block context
-            else_context_.in_else_block = false;
-            else_context_.result_register = UINT32_MAX;
-            
         } else {
             // Simple ? operator - propagate error by returning.
             // Return carries the value in `a` (not `dst`), and heap frames

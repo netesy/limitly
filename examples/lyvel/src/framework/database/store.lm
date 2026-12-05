@@ -1,0 +1,244 @@
+// src/framework/database/store.lm
+// Relational in-memory table store backing Lyvel's Schema Builder and ORM.
+
+import src.framework.database.schema show Blueprint, ColumnDef;
+import std.validation as std_val;
+
+enum WhereOp {
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Lte,
+    Gte,
+    Like,
+    In,
+    NotIn,
+    IsNull,
+    IsNotNull
+}
+
+frame InsertFailed {
+    pub init() {}
+}
+
+frame WhereClause {
+    pub var column: str;
+    pub var op: WhereOp;
+    pub var value: str;
+    pub var values: [str];
+
+    pub init(column: str, op: WhereOp, value: str, values: [str] = [] as [str]) {
+        self.column = column;
+        self.op = op;
+        self.value = value;
+        self.values = values;
+    }
+}
+
+pub fn op_symbol(op: WhereOp): str {
+    match (op) {
+        WhereOp.Eq => { return "="; },
+        WhereOp.Ne => { return "!="; },
+        WhereOp.Lt => { return "<"; },
+        WhereOp.Gt => { return ">"; },
+        WhereOp.Lte => { return "<="; },
+        WhereOp.Gte => { return ">="; },
+        WhereOp.Like => { return "LIKE"; },
+        WhereOp.In => { return "IN"; },
+        WhereOp.NotIn => { return "NOT IN"; },
+        WhereOp.IsNull => { return "IS NULL"; },
+        WhereOp.IsNotNull => { return "IS NOT NULL"; },
+    }
+}
+
+fn to_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+        } else {
+            return acc;
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+// Three-way compare of two cell values; numeric when both sides are numbers.
+fn cell_cmp(a: str, b: str): int {
+    if (std_val.is_number(a) and std_val.is_number(b)) {
+        val ai = to_int(a);
+        val bi = to_int(b);
+        if (ai < bi) { return -1; }
+        if (ai > bi) { return 1; }
+        return 0;
+    }
+    if (a < b) { return -1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+fn row_matches(row: {str: str}, wheres: [WhereClause]): bool {
+    iter (w in wheres) {
+        var actual = "";
+        if (row[w.column] != nil) { actual = row[w.column]; }
+        match (w.op) {
+            WhereOp.Eq => { if (cell_cmp(actual, w.value) != 0) { return false; } },
+            WhereOp.Ne => { if (cell_cmp(actual, w.value) == 0) { return false; } },
+            WhereOp.Lt => { if (cell_cmp(actual, w.value) >= 0) { return false; } },
+            WhereOp.Gt => { if (cell_cmp(actual, w.value) <= 0) { return false; } },
+            WhereOp.Lte => { if (cell_cmp(actual, w.value) > 0) { return false; } },
+            WhereOp.Gte => { if (cell_cmp(actual, w.value) < 0) { return false; } },
+            WhereOp.Like => { if (not _builtin_string_contains(actual, w.value)) { return false; } },
+            WhereOp.In => {
+                var found = false;
+                iter (v in w.values) {
+                    if (cell_cmp(actual, v) == 0) { found = true; }
+                }
+                if (not found) { return false; }
+            },
+            WhereOp.NotIn => {
+                iter (v in w.values) {
+                    if (cell_cmp(actual, v) == 0) { return false; }
+                }
+            },
+            WhereOp.IsNull => { if (actual != "") { return false; } },
+            WhereOp.IsNotNull => { if (actual == "") { return false; } },
+        }
+    }
+    return true;
+}
+
+frame TableData {
+    pub var name: str;
+    pub var columns: [ColumnDef];
+    pub var rows: [{str: str}];
+    pub var next_id: int;
+
+    pub init(name: str, columns: [ColumnDef]) {
+        self.name = name;
+        self.columns = columns;
+        self.rows = [] as [{str: str}];
+        self.next_id = 1;
+    }
+}
+
+frame Database {
+    pub var tables: {str: TableData};
+    pub var executed_migrations: [str];
+
+    pub init() {
+        self.tables = {} as {str: TableData};
+        self.executed_migrations = [] as [str];
+    }
+
+    pub fn create_table(name: str, bp: Blueprint): str {
+        if (self.tables[name] == nil) {
+            self.tables[name] = TableData(name, bp.columns);
+        }
+        return bp.to_sql();
+    }
+
+    pub fn drop_table(name: str): nil {
+        if (self.tables[name] != nil) {
+            var next_tables: {str: TableData} = {} as {str: TableData};
+            iter (k, v in self.tables) {
+                if (k != name) { next_tables[k] = v; }
+            }
+            self.tables = next_tables;
+        }
+    }
+
+    pub fn has_table(name: str): bool {
+        return self.tables[name] != nil;
+    }
+
+    pub fn insert_row(table_name: str, attrs: {str: str}): ({str: str})?InsertFailed {
+        if (self.tables[table_name] == nil) { return err(InsertFailed); }
+        val tbl = self.tables[table_name] as TableData;
+        var row: {str: str} = {} as {str: str};
+        iter (k, v in attrs) {
+            row[k] = v;
+        }
+        if (row["id"] == nil) {
+            val nid = tbl.next_id;
+            row["id"] = "{nid}";
+            tbl.next_id = nid + 1;
+        }
+        tbl.rows.append(row);
+        return ok(row);
+    }
+
+    pub fn select_rows(table_name: str, wheres: [WhereClause], limit: int | nil = nil): [{str: str}] {
+        if (self.tables[table_name] == nil) { return [] as [{str: str}]; }
+        val tbl = self.tables[table_name] as TableData;
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                out.append(r);
+                if (limit != nil and len(out) >= (limit as int)) {
+                    return out;
+                }
+            }
+        }
+        return out;
+    }
+
+    pub fn update_rows(table_name: str, wheres: [WhereClause], attrs: {str: str}): int {
+        if (self.tables[table_name] == nil) { return 0; }
+        val tbl = self.tables[table_name] as TableData;
+        var updated = 0;
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                iter (k, v in attrs) {
+                    r[k] = v;
+                }
+                updated = updated + 1;
+            }
+        }
+        return updated;
+    }
+
+    pub fn delete_rows(table_name: str, wheres: [WhereClause]): int {
+        if (self.tables[table_name] == nil) { return 0; }
+        val tbl = self.tables[table_name] as TableData;
+        var kept: [{str: str}] = [] as [{str: str}];
+        var deleted = 0;
+        iter (r in tbl.rows) {
+            if (row_matches(r, wheres)) {
+                deleted = deleted + 1;
+            } else {
+                kept.append(r);
+            }
+        }
+        tbl.rows = kept;
+        return deleted;
+    }
+
+    pub fn record_migration(name: str): bool {
+        iter (m in self.executed_migrations) {
+            if (m == name) { return false; }
+        }
+        self.executed_migrations.append(name);
+        return true;
+    }
+
+    pub fn forget_migration(name: str): bool {
+        var kept: [str] = [] as [str];
+        var removed = false;
+        iter (m in self.executed_migrations) {
+            if (m == name) {
+                removed = true;
+            } else {
+                kept.append(m);
+            }
+        }
+        if (removed) {
+            self.executed_migrations = kept;
+        }
+        return removed;
+    }
+}

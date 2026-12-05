@@ -1,0 +1,8 @@
+# Lymar project configuration
+
+dependencies: {}
+package: {
+    license: "MIT",
+    name: "bolt",
+    version: "0.1.0"
+  }

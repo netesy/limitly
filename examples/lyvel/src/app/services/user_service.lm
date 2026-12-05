@@ -1,0 +1,121 @@
+// src/app/services/user_service.lm
+// Application service layer (mirrors app/Services in Laravel): all user
+// business logic — validation, persistence, cache, events, and queued jobs —
+// lives here so controllers stay thin.
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+import src.framework.cache.cache show CacheStore;
+import src.framework.events.dispatcher show Dispatcher;
+import src.framework.queue.queue show Queue;
+import src.framework.validation.validator as validator;
+import src.app.models.user as user_model;
+import src.app.models.post as post_model;
+import src.app.events.user_registered as user_ev;
+import src.app.jobs.send_welcome_email as welcome_job;
+
+// Outcome of a register/update operation: either a validated User or the
+// Validator carrying the error bag.
+frame ServiceResult {
+    pub var user: user_model.User | nil;
+    pub var validator: validator.Validator;
+
+    pub init(user: user_model.User | nil, v: validator.Validator) {
+        self.user = user;
+        self.validator = v;
+    }
+}
+
+frame UserService {
+    var db: Database;
+    var cache: CacheStore;
+    var events: Dispatcher;
+    var queue: Queue;
+    var email_log: [str];
+
+    pub init(db: Database, cache_store: CacheStore, event_bus: Dispatcher, job_queue: Queue, log: [str]) {
+        self.db = db;
+        self.cache = cache_store;
+        self.events = event_bus;
+        self.queue = job_queue;
+        self.email_log = log;
+    }
+
+    fn _rules(): {str: str} {
+        var rules: {str: str} = {} as {str: str};
+        rules["name"] = "required|min:2|max:80";
+        rules["email"] = "required|email";
+        rules["role"] = "in:admin,user,editor";
+        return rules;
+    }
+
+    // Raw JSON array of users, cached under "users.all".
+    pub fn users_json(): str {
+        val cached = self.cache.get("users.all", "");
+        if (len(cached) > 0) {
+            return cached;
+        }
+        val payload = user_model.to_json_array(user_model.all(self.db));
+        self.cache.put("users.all", payload, 60);
+        return payload;
+    }
+
+    pub fn list(): [user_model.User] {
+        return user_model.all(self.db);
+    }
+
+    pub fn find_user(id: str): user_model.User | nil {
+        return user_model.find(self.db, id);
+    }
+
+    pub fn user_count(): int {
+        return orm.table(self.db, "users").count();
+    }
+
+    pub fn post_count(): int {
+        return orm.table(self.db, "posts").count();
+    }
+
+    pub fn paginate(page: int, per_page: int): orm.Page {
+        return orm.table(self.db, "users").paginate(page, per_page);
+    }
+
+    // Validate + persist a new user, then fire the domain event and queue the
+    // welcome email. Returns a ServiceResult (user nil on validation failure).
+    pub fn register(data: {str: str}): ServiceResult {
+        var input: {str: str} = {} as {str: str};
+        iter (k, v in data) { input[k] = v; }
+        if (input["role"] == nil) { input["role"] = "user"; }
+        val v = validator.make(input, self._rules());
+        if (v.fails()) {
+            return ServiceResult(nil, v);
+        }
+        val clean = v.validated();
+        val created = user_model.create(self.db, clean["name"], clean["email"], clean["role"]);
+        self.events.dispatch(user_ev.EVENT_USER_REGISTERED, created.email);
+        welcome_job.dispatch_welcome(self.queue, created.email, created.name, self.email_log);
+        return ServiceResult(created, v);
+    }
+
+    pub fn update_user(id: str, data: {str: str}): ServiceResult {
+        val v = validator.make(data, self._rules());
+        if (v.fails()) {
+            return ServiceResult(nil, v);
+        }
+        val clean = v.validated();
+        if (not user_model.update_by_id(self.db, id, clean["name"], clean["email"], clean["role"])) {
+            return ServiceResult(nil, v);
+        }
+        self.cache.forget("users.all");
+        val updated = user_model.find(self.db, id);
+        return ServiceResult(updated, v);
+    }
+
+    pub fn remove_user(id: str): bool {
+        if (not user_model.delete_by_id(self.db, id)) {
+            return false;
+        }
+        self.cache.forget("users.all");
+        return true;
+    }
+}

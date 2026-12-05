@@ -1,0 +1,37 @@
+// src/framework/http/form_request.lm
+// Form Request base class (Laravel's FormRequest): bundles authorize(),
+// rules(), and validation so controllers stop hand-rolling checks.
+
+import src.framework.http.request show Request;
+import src.framework.validation.validator show Validator;
+
+frame FormRequest {
+    pub var req: Request;
+
+    pub init(r: Request) {
+        self.req = r;
+    }
+
+    // Override to gate the request (return false -> 403).
+    pub fn authorize(): bool {
+        return true;
+    }
+
+    // Override with "field=rule|rule" entries.
+    pub fn rules(): {str: str} {
+        return {} as {str: str};
+    }
+
+    pub fn messages(): {str: str} {
+        return {} as {str: str};
+    }
+
+    // Input considered for validation (query + JSON body by default).
+    pub fn input_data(): {str: str} {
+        return self.req.all_input();
+    }
+
+    pub fn validate(): Validator {
+        return Validator(self.input_data(), self.rules());
+    }
+}

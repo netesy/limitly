@@ -1,0 +1,31 @@
+// Store semantics probe: tables dict + insert.
+import src.framework.database.store as store_mod;
+import src.framework.database.schema as schema_mod;
+
+fn main(): int {
+    val db = store_mod.Database();
+    val bp = schema_mod.Blueprint("users")
+        .id("id")
+        .string("name", false);
+    print(db.create_table("users", bp));
+
+    var attrs: {str: str} = {} as {str: str};
+    attrs["name"] = "Ada";
+    print("inserting");
+    val row = db.insert_row("users", attrs)? else {
+        print("insert failed");
+        return 1;
+    };
+    print("inserted id: {row["id"]}");
+    var attrs2: {str: str} = {} as {str: str};
+    attrs2["name"] = "Taylor";
+    val row2 = db.insert_row("users", attrs2)? else {
+        print("insert2 failed");
+        return 1;
+    };
+    print("inserted id: {row2["id"]}");
+
+    val rows = db.select_rows("users", [] as [store_mod.WhereClause], nil);
+    print("row count: {len(rows)}");
+    return 0;
+}

@@ -1,0 +1,39 @@
+// src/app/http/requests/user_requests.lm
+// Form Request classes for user endpoints (Laravel's app/Http/Requests).
+// `embed` flattens the base frame — Lymar has no frame inheritance.
+
+import src.framework.http.request show Request;
+import src.framework.http.form_request show FormRequest;
+import src.framework.validation.validator show Validator;
+
+frame StoreUserRequest {
+    embed FormRequest;
+
+    pub init(r: Request) {
+        self.req = r;
+    }
+
+    pub fn rules(): {str: str} {
+        var rules: {str: str} = {} as {str: str};
+        rules["name"] = "required|min:2|max:80";
+        rules["email"] = "required|email";
+        rules["role"] = "in:admin,user,editor";
+        return rules;
+    }
+}
+
+frame UpdateUserRequest {
+    embed FormRequest;
+
+    pub init(r: Request) {
+        self.req = r;
+    }
+
+    pub fn rules(): {str: str} {
+        var rules: {str: str} = {} as {str: str};
+        rules["name"] = "sometimes|min:2|max:80";
+        rules["email"] = "sometimes|email";
+        rules["role"] = "sometimes|in:admin,user,editor";
+        return rules;
+    }
+}

@@ -1,0 +1,25 @@
+// src/database/migrations/create_posts_table.lm
+// Migration: creates the `posts` table.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_03_000002_create_posts_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("posts")
+        .id("id")
+        .string("title", false)
+        .string("body", false)
+        .string("user_id", false)
+        .timestamps();
+    db.create_table("posts", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("posts");
+    db.forget_migration(MIGRATION_NAME);
+}

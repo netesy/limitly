@@ -1,0 +1,35 @@
+// src/app/http/middleware/throttle.lm
+// Rate-limit middleware (Laravel's throttle:api analogue). Fixed-window
+// counters live in the app cache, keyed by bearer token or "anon".
+
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
+import src.framework.http.response as resp;
+import src.framework.routing.middleware show Middleware;
+import src.framework.cache.cache show CacheStore;
+import src.framework.queue.queue show RateLimiter;
+
+frame ThrottleMiddleware: Middleware {
+    var cache: CacheStore;
+    var limiter: RateLimiter;
+    var max_hits: int;
+    var decay_sec: int;
+
+    pub init(cache_store: CacheStore, max_hits: int = 240, decay_sec: int = 60) {
+        self.cache = cache_store;
+        self.limiter = RateLimiter();
+        self.max_hits = max_hits;
+        self.decay_sec = decay_sec;
+    }
+
+    pub fn before(req: Request): Response | nil {
+        var key = req.bearer_token();
+        if (len(key) == 0) { key = "anon"; }
+        if (not self.limiter.allow("rl:" + key, self.max_hits, self.decay_sec, self.cache.clock_sec)) {
+            return resp.json(resp.json_obj({"error": "Too Many Requests"}), 429);
+        }
+        return nil;
+    }
+
+    pub fn after(req: Request): nil {}
+}

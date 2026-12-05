@@ -184,6 +184,10 @@ tests/regression/int64_immediate_overflow_test.lm
 tests/regression/frame_list_field_test.lm
 # Regression - GUI Font Smoke + Region Churn
 tests/regression/region_churn_font_smoke.lm
+# Regression - Method loop break/continue, intra-module ctor dict args, ? else return
+tests/regression/phase1_lir_fixes.lm
+# Regression - Module-name shadowing, dict-lookup borrow conflict, nested iter
+tests/regression/phase2_shadowing_borrow_iter.lm
 # Graphics & Retained UI
 tests/std_gg_smoke.lm
 # GUI native-backend smoke: Win32 window + gg.attach_window + 120 draw/commit

@@ -1,0 +1,169 @@
+// src/app/http/kernel.lm
+// HTTP Kernel: the request lifecycle (CORS -> route -> auth -> action -> CORS).
+
+import src.framework.http.request show Request;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+import src.framework.http.contracts show DispatchesRequests;
+import src.framework.http.pipeline show Pipeline;
+import src.framework.routing.router show Router, RouteMatch;
+import src.framework.routing.middleware show Middleware;
+import src.config.app show AppConfig;
+import src.app.http.middleware.cors show CorsMiddleware;
+import src.app.http.middleware.auth show AuthMiddleware;
+import src.app.http.middleware.throttle show ThrottleMiddleware;
+import src.framework.cache.cache show CacheStore;
+import src.framework.auth.guard show AuthGuard;
+import src.app.http.controllers.home_controller as home;
+import src.app.http.controllers.user_controller show UserController;
+import src.framework.view.view show ViewEngine;
+
+// One binding per action string: a typed optional handler, called after
+// `as` narrowing (no if/elif action ladder in the dispatch path).
+frame ActionBinding {
+    pub var action: str;
+    pub var handler: (fn(Request): Response) | nil;
+
+    pub init(action: str, handler: (fn(Request): Response) | nil) {
+        self.action = action;
+        self.handler = handler;
+    }
+}
+
+frame HttpKernel: DispatchesRequests {
+    pub var router: Router;
+    var cfg: AppConfig;
+    var users: UserController;
+    var view: ViewEngine;
+    var cors: CorsMiddleware;
+    var auth: AuthMiddleware;
+    var throttle: ThrottleMiddleware;
+    var pipeline: Pipeline;
+    var actions: [ActionBinding];
+
+    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, guard: AuthGuard | nil = nil) {
+        self.router = rt;
+        self.cfg = cfg;
+        self.users = users;
+        self.view = eng;
+        self.cors = CorsMiddleware();
+        self.auth = AuthMiddleware(cfg.api_token, guard);
+        self.throttle = ThrottleMiddleware(cache_store);
+        self.pipeline = Pipeline();
+        self.pipeline.push(self.cors);
+        self.pipeline.push(self.throttle);
+        self.actions = [] as [ActionBinding];
+
+        val cfg_ref = self.cfg;
+        val users_ref = self.users;
+        val view_ref = self.view;
+        self._bind("home.welcome", fn(req: Request): Response { return home.welcome(req, cfg_ref, view_ref, users_ref.view_stats()); });
+        self._bind("home.health", fn(req: Request): Response { return home.health(req, cfg_ref); });
+        self._bind("users.page", fn(req: Request): Response { return users_ref.page(req); });
+        self._bind("users.index", fn(req: Request): Response { return users_ref.index(req); });
+        self._bind("users.detail", fn(req: Request): Response { return users_ref.detail(req); });
+        self._bind("users.posts", fn(req: Request): Response { return users_ref.posts(req); });
+        self._bind("users.paginated", fn(req: Request): Response { return users_ref.paginated(req); });
+        self._bind("users.store", fn(req: Request): Response { return users_ref.store(req); });
+        self._bind("users.update", fn(req: Request): Response { return users_ref.update(req); });
+        self._bind("users.destroy", fn(req: Request): Response { return users_ref.destroy(req); });
+        self._bind("users.author", fn(req: Request): Response { return users_ref.author(req); });
+    }
+
+    fn _bind(action: str, handler: (fn(Request): Response) | nil): nil {
+        self.actions.append(ActionBinding(action, handler));
+    }
+
+    fn _dispatch_action(action: str, req: Request): Response | nil {
+        iter (b in self.actions) {
+            if (b.action == action and b.handler != nil) {
+                val h = b.handler as (fn(Request): Response);
+                return h(req);
+            }
+        }
+        return nil;
+    }
+
+    pub fn dispatch_request(req: Request): Response {
+        val early = self.pipeline.before_all(req);
+        if (early != nil) {
+            var er = early as Response;
+            self._finish_middleware(req, er);
+            return er;
+        }
+        val rt2 = self.router;
+        val auth2 = self.auth;
+        val acts2 = self.actions;
+        var res = _route_dispatch(rt2, auth2, acts2, req);
+        self._finish_middleware(req, res);
+        return res;
+    }
+
+    // After-hooks queue headers on the request (action-produced Responses
+    // carry no proven ownership and cannot cross trait dispatch); apply
+    // them here via concrete header() calls, which accept any receiver.
+    fn _finish_middleware(req: Request, res: Response): nil {
+        self.pipeline.after_all(req);
+        iter (kh, vh in req.response_headers) {
+            res.header(kh, vh);
+        }
+    }
+}
+
+// Route resolution + auth + model binding, run inside the middleware
+// pipeline as the innermost destination.
+fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], req: Request): Response {
+    val rm = rt.resolve(req.method, req.path);
+    var res = resp.not_found("Route not found: {req.method} {req.path}");
+
+    if (rm.found) {
+        req.params = rm.params;
+        // Implicit route-model binding: substitute bound params before
+        // the controller sees them. An empty resolver result means the
+        // model was not found -> 404.
+        var bound_ok = true;
+        iter (bk, bv in rm.params) {
+            val bf = rt.binder_for(bk);
+            if (bf != nil) {
+                val resolved = (bf as (fn(str): str))(bv);
+                if (len(resolved) == 0) {
+                    bound_ok = false;
+                } else {
+                    req.params[bk] = resolved;
+                }
+            }
+        }
+
+        var blocked = false;
+        if (not bound_ok) {
+            res = resp.not_found("Route model binding failed");
+            blocked = true;
+        }
+        if (rm.requires_auth and not blocked) {
+            val early_auth = auth_mw.before(req);
+            if (early_auth != nil) {
+                res = early_auth as Response;
+                blocked = true;
+            }
+        }
+        if (not blocked) {
+            val handled = _dispatch_bound(acts, rm.action, req);
+            if (handled != nil) {
+                res = handled as Response;
+            } else {
+                res = resp.not_found("Unknown action: {rm.action}");
+            }
+        }
+    }
+    return res;
+}
+
+fn _dispatch_bound(acts: [ActionBinding], action: str, req: Request): Response | nil {
+    iter (b in acts) {
+        if (b.action == action and b.handler != nil) {
+            val h = b.handler as (fn(Request): Response);
+            return h(req);
+        }
+    }
+    return nil;
+}

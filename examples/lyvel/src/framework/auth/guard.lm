@@ -1,0 +1,166 @@
+// src/framework/auth/guard.lm
+// Authentication guard (mirrors Laravel's Sanctum + password broker +
+// email verification). Issues personal access tokens, resets passwords,
+// and verifies emails. All expiry math runs on the caller's logical
+// clock (cache.clock_sec in this app) so tests stay deterministic.
+
+import std.crypto.random as random;
+import std.crypto.hash as hash;
+
+frame TokenInfo {
+    pub var user_id: str;
+    pub var name: str;
+    pub var abilities: str;
+
+    pub init(user_id: str, name: str, abilities: str = "*") {
+        self.user_id = user_id;
+        self.name = name;
+        self.abilities = abilities;
+    }
+
+    pub fn can(ability: str): bool {
+        if (self.abilities == "*") { return true; }
+        return _builtin_string_contains(self.abilities, ability);
+    }
+}
+
+fn _str_to_int(s: str): int {
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+        } else {
+            return acc;
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+frame AuthGuard {
+    pub var tokens: {str: TokenInfo};
+    pub var passwords: {str: str};
+    pub var resets: {str: str};
+    pub var verifies: {str: str};
+    pub var verified: {str: str};
+
+    pub init() {
+        self.tokens = {} as {str: TokenInfo};
+        self.passwords = {} as {str: str};
+        self.resets = {} as {str: str};
+        self.verifies = {} as {str: str};
+        self.verified = {} as {str: str};
+    }
+
+    // --- Personal access tokens (Sanctum-style) ---
+
+    pub fn issue_token(user_id: str, name: str = "default", abilities: str = "*"): str {
+        val token = random.random_hex(32);
+        self.tokens[token] = TokenInfo(user_id, name, abilities);
+        return token;
+    }
+
+    pub fn resolve_token(token: str): TokenInfo | nil {
+        var info = self.tokens[token];
+        if (info == nil) { return nil; }
+        return info as TokenInfo;
+    }
+
+    pub fn revoke_token(token: str): bool {
+        if (self.tokens[token] == nil) { return false; }
+        var next: {str: TokenInfo} = {} as {str: TokenInfo};
+        iter (k, v in self.tokens) {
+            if (k != token) { next[k] = v; }
+        }
+        self.tokens = next;
+        return true;
+    }
+
+    // --- Password credentials (sha256 hex; swap for a KDF in production) ---
+
+    pub fn set_password(email: str, password: str): nil {
+        self.passwords[email] = hash.sha256(password);
+    }
+
+    pub fn check_password(email: str, password: str): bool {
+        var stored = self.passwords[email];
+        if (stored == nil) { return false; }
+        return (stored as str) == hash.sha256(password);
+    }
+
+    // --- Password reset broker ---
+    // reset tokens are stored as "email|expires_at_sec".
+
+    pub fn request_password_reset(email: str, now_sec: int, ttl_sec: int): str {
+        val token = random.random_hex(24);
+        self.resets[token] = email + "|" + ((now_sec + ttl_sec) as str);
+        return token;
+    }
+
+    pub fn reset_password(email: str, token: str, new_password: str, now_sec: int): bool {
+        var rec = self.resets[token];
+        if (rec == nil) { return false; }
+        val parts = self._split_bar(rec as str);
+        if (parts[0] != email) { return false; }
+        if (now_sec >= _str_to_int(parts[1])) { return false; }
+        self.set_password(email, new_password);
+        self._forget_reset(token);
+        return true;
+    }
+
+    // --- Email verification ---
+
+    pub fn request_email_verification(email: str, now_sec: int, ttl_sec: int): str {
+        val token = random.random_hex(24);
+        self.verifies[token] = email + "|" + ((now_sec + ttl_sec) as str);
+        return token;
+    }
+
+    // Returns the verified email, or nil when the token is unknown,
+    // expired, or already consumed.
+    pub fn confirm_email(token: str, now_sec: int): str | nil {
+        var rec = self.verifies[token];
+        if (rec == nil) { return nil; }
+        val parts = self._split_bar(rec as str);
+        if (now_sec >= _str_to_int(parts[1])) { return nil; }
+        self.verified[parts[0]] = "1";
+        var next: {str: str} = {} as {str: str};
+        iter (k, v in self.verifies) {
+            if (k != token) { next[k] = v; }
+        }
+        self.verifies = next;
+        return parts[0];
+    }
+
+    pub fn is_verified(email: str): bool {
+        return self.verified[email] != nil;
+    }
+
+    fn _split_bar(s: str): [str] {
+        var out: [str] = [] as [str];
+        var cur = "";
+        var i = 0;
+        while (i < len(s)) {
+            val ch = _builtin_substring(s, i, i + 1);
+            if (ch == "|") {
+                out.append(cur);
+                cur = "";
+            } else {
+                cur = cur + ch;
+            }
+            i = i + 1;
+        }
+        out.append(cur);
+        return out;
+    }
+
+    fn _forget_reset(token: str): nil {
+        var next: {str: str} = {} as {str: str};
+        iter (k, v in self.resets) {
+            if (k != token) { next[k] = v; }
+        }
+        self.resets = next;
+    }
+}

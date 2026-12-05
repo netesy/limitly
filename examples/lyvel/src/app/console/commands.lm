@@ -1,0 +1,374 @@
+// src/app/console/commands.lm
+// Artisan command set (mirrors App\Console\Commands). Each command is a
+// ConsoleCommand implementation, registered on the framework's Artisan.
+
+import src.framework.console.artisan show Artisan, ConsoleCommand;
+import src.bootstrap.app as bootstrap;
+import src.config.app as appcfg;
+import src.framework.routing.router as router_mod;
+import src.framework.cache.cache as cache_mod;
+import src.framework.queue.queue as queue_mod;
+import src.framework.scheduling.scheduler as sched_mod;
+import src.framework.events.dispatcher as events_mod;
+import src.framework.database.store as store_mod;
+import src.tests.feature_test as feature_test;
+
+frame AboutCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "about"; }
+    pub fn description(): str { return "Display basic information about your Lyvel application"; }
+
+    pub fn run(args: str): int {
+        print("Application Name: {self.app.config.name}");
+        print("Environment:      {self.app.config.env}");
+        print("URL:              {self.app.config.url}");
+        print("Routes:           {len(self.app.router.routes)}");
+        return 0;
+    }
+}
+
+frame RouteListCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "route:list"; }
+    pub fn description(): str { return "List all registered routes"; }
+
+    pub fn run(args: str): int {
+        val lines = self.app.router.list_routes();
+        iter (line in lines) { print("  {line}"); }
+        return 0;
+    }
+}
+
+frame MigrateCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "migrate"; }
+    pub fn description(): str { return "Run the database migrations"; }
+
+    pub fn run(args: str): int {
+        self.app.migrate();
+        print("Migrations completed.");
+        return 0;
+    }
+}
+
+frame MigrateRollbackCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "migrate:rollback"; }
+    pub fn description(): str { return "Rollback the latest database migration"; }
+
+    pub fn run(args: str): int {
+        self.app.rollback();
+        print("Rolled back latest migrations.");
+        return 0;
+    }
+}
+
+frame MigrateStatusCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "migrate:status"; }
+    pub fn description(): str { return "Show the status of each migration"; }
+
+    pub fn run(args: str): int {
+        val known = self.app.known_migrations();
+        iter (name in known) {
+            var state = "Pending";
+            iter (ran in self.app.db.executed_migrations) {
+                if (ran == name) { state = "Ran"; }
+            }
+            print("  {state}  {name}");
+        }
+        return 0;
+    }
+}
+
+frame DbSeedCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "db:seed"; }
+    pub fn description(): str { return "Seed the database with records"; }
+
+    pub fn run(args: str): int {
+        self.app.migrate();
+        val n = self.app.seed();
+        print("Seeded {n} user record(s).");
+        return 0;
+    }
+}
+
+frame CacheClearCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "cache:clear"; }
+    pub fn description(): str { return "Flush the application cache"; }
+
+    pub fn run(args: str): int {
+        self.app.cache.flush();
+        print("Application cache cleared!");
+        return 0;
+    }
+}
+
+frame QueueWorkCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "queue:work"; }
+    pub fn description(): str { return "Process pending jobs on the queue"; }
+
+    pub fn run(args: str): int {
+        // Stamp failures with the app's logical clock so prune works.
+        val ran = self.app.queue.work_all(self.app.cache.clock_sec);
+        print("Processed {ran} queued job(s).");
+        return 0;
+    }
+}
+
+frame QueueListCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "queue:list"; }
+    pub fn description(): str { return "List pending jobs on the queue"; }
+
+    pub fn run(args: str): int {
+        print("Pending jobs: {self.app.queue.size()}");
+        iter (item in self.app.queue.pending) {
+            print("  - {item.job.job_name()} (queue '{item.queue_name}', {item.attempts} attempts)");
+        }
+        return 0;
+    }
+}
+
+frame QueueFailedCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "queue:failed"; }
+    pub fn description(): str { return "List jobs that failed after max attempts"; }
+
+    pub fn run(args: str): int {
+        print("Failed jobs: {self.app.queue.failed_count()}");
+        iter (item in self.app.queue.failed) {
+            print("  - {item.job.job_name()} (queue '{item.queue_name}', {item.attempts} attempts)");
+        }
+        return 0;
+    }
+}
+
+// Parse a decimal argument (first line of the newline-joined arg
+// string); returns fallback when absent or invalid.
+fn _arg_int(args: str, fallback: int): int {
+    var nl = _builtin_string_index_of(args, "\n");
+    var s = args;
+    if (nl != -1) { s = _builtin_substring(args, 0, nl); }
+    var acc = 0;
+    var i = 0;
+    var started = false;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+            started = true;
+        } else {
+            return fallback;
+        }
+        i = i + 1;
+    }
+    if (not started) { return fallback; }
+    return acc;
+}
+
+frame QueueRetryCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "queue:retry"; }
+    pub fn description(): str { return "Retry a failed job by index (default: most recent)"; }
+
+    pub fn run(args: str): int {
+        val n = len(self.app.queue.failed);
+        if (n == 0) {
+            print("No failed jobs to retry.");
+            return 0;
+        }
+        // No argument -> most recent failure; otherwise the given
+        // zero-based index into the failed list.
+        var idx = n - 1;
+        if (len(args) > 0) {
+            idx = _arg_int(args, n - 1);
+        }
+        if (idx < 0 or idx >= n) {
+            print("Failed job index {idx} is out of range (0..{n - 1}).");
+            return 1;
+        }
+        if (self.app.queue.retry_failed(idx)) {
+            print("Retried failed job at index {idx}.");
+        }
+        return 0;
+    }
+}
+
+frame QueuePruneFailedCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "queue:prune-failed"; }
+    pub fn description(): str { return "Delete failed jobs older than N hours (default 24)"; }
+
+    pub fn run(args: str): int {
+        val hours = _arg_int(args, 24);
+        if (hours < 0) {
+            print("Hours must be >= 0.");
+            return 1;
+        }
+        val removed = self.app.queue.prune_failed(hours * 3600, self.app.cache.clock_sec);
+        print("Pruned {removed} failed job(s) older than {hours}h.");
+        return 0;
+    }
+}
+
+frame ScheduleListCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "schedule:list"; }
+    pub fn description(): str { return "List all scheduled tasks"; }
+
+    pub fn run(args: str): int {
+        iter (t in self.app.scheduler.tasks) {
+            var mode = "every {t.interval_minutes}m";
+            if (t.use_cron) { mode = "cron '{t.cron_expr}'"; }
+            var flags = "";
+            if (t.without_overlap) { flags = flags + " no-overlap"; }
+            if (t.one_server) { flags = flags + " one-server"; }
+            if (t.mail_output) { flags = flags + " email-output"; }
+            print("  {t.name} - {mode} (ran {t.run_count}x){flags}");
+        }
+        if (len(self.app.scheduler.mail_log) > 0) {
+            print("Pending output mail:");
+            iter (m in self.app.scheduler.mail_log) { print("  - {m}"); }
+        }
+        return 0;
+    }
+}
+
+frame ScheduleRunCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "schedule:run"; }
+    pub fn description(): str { return "Run the scheduled commands"; }
+
+    pub fn run(args: str): int {
+        // Evaluate against the app's logical clock (cache.clock_sec),
+        // converted to UTC wall-clock fields for cron matching.
+        val f = sched_mod.clock_fields(self.app.cache.clock_sec, self.app.scheduler.tz_offset_minutes);
+        val ran = self.app.scheduler.run_at(f.0, f.1, f.2, f.3, f.4);
+        print("Executed {len(ran)} scheduled task(s):");
+        iter (name in ran) { print("  - {name}"); }
+        return 0;
+    }
+}
+
+frame EventListCommand: ConsoleCommand {
+    var app: bootstrap.Application;
+
+    pub init(application: bootstrap.Application) {
+        self.app = application;
+    }
+
+    pub fn signature(): str { return "event:list"; }
+    pub fn description(): str { return "List dispatched events"; }
+
+    pub fn run(args: str): int {
+        print("Dispatched events: {len(self.app.events.dispatched_events)}");
+        iter (name in self.app.events.dispatched_events) {
+            print("  - {name}");
+        }
+        return 0;
+    }
+}
+
+frame TestCommand: ConsoleCommand {
+    pub init() {}
+
+    pub fn signature(): str { return "test"; }
+    pub fn description(): str { return "Run the Lyvel feature test suite"; }
+
+    pub fn run(args: str): int {
+        return feature_test.run_suite();
+    }
+}
+
+pub fn register_all(cli: Artisan, application: bootstrap.Application): nil {
+    cli.register(AboutCommand(application));
+    cli.register(RouteListCommand(application));
+    cli.register(MigrateCommand(application));
+    cli.register(MigrateRollbackCommand(application));
+    cli.register(MigrateStatusCommand(application));
+    cli.register(DbSeedCommand(application));
+    cli.register(CacheClearCommand(application));
+    cli.register(QueueListCommand(application));
+    cli.register(QueueWorkCommand(application));
+    cli.register(QueueFailedCommand(application));
+    cli.register(QueueRetryCommand(application));
+    cli.register(QueuePruneFailedCommand(application));
+    cli.register(ScheduleListCommand(application));
+    cli.register(ScheduleRunCommand(application));
+    cli.register(EventListCommand(application));
+    cli.register(TestCommand());
+}

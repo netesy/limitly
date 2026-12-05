@@ -1,0 +1,30 @@
+// src/routes/api.lm
+// API route definitions (action strings resolved by the HTTP kernel).
+
+import src.framework.routing.router show Router;
+
+pub fn register(rt: Router): nil {
+    // Route patterns are concatenated because "{" in a string literal
+    // would be parsed as an interpolation.
+    val user_id_path = "/users/" + "{" + "id" + "}";
+    val user_posts_path = "/users/" + "{" + "id" + "}" + "/posts";
+
+    rt.push_group("/api", false);
+    rt.get("/health", "home.health", "api.health");
+    rt.get("/users", "users.index", "api.users.index");
+    // Registered before /users/{id} so "paginated" isn't captured as an id.
+    rt.get("/users/paginated", "users.paginated", "api.users.paginated");
+    rt.get(user_id_path, "users.detail", "api.users.show");
+    rt.get(user_posts_path, "users.posts", "api.users.posts");
+
+    rt.push_group("", true);
+    rt.post("/users", "users.store", "api.users.store");
+    rt.put(user_id_path, "users.update", "api.users.update");
+    rt.delete(user_id_path, "users.destroy", "api.users.destroy");
+    // Implicit route-model binding demo: {user} resolves via the binder.
+    val author_path = "/authors/" + "{" + "user" + "}";
+    rt.get(author_path, "users.author", "api.users.author");
+    rt.pop_group(true);
+
+    rt.pop_group(false);
+}

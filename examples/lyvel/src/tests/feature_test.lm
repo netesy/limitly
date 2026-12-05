@@ -1,0 +1,335 @@
+// src/tests/feature_test.lm
+// Comprehensive Lyvel feature test suite covering:
+// IoC Container, Routing, Middleware, Controllers, Validation,
+// ORM, Migrations, Seeders, Cache, Events, Queue, and Scheduler.
+
+// Module-alias imports register the field types accessed through
+// `app.*` for the type checker without `show`-binding the frames.
+import std.testing as testing;
+import src.config.app as appcfg;
+import src.framework.container.container as ioc;
+import src.framework.routing.router as router_mod;
+import src.framework.cache.cache as cache_mod;
+import src.framework.queue.queue as queue_mod;
+import src.framework.queue.queue show QueueJob;
+import src.framework.scheduling.scheduler as sched_mod;
+import src.framework.database.store as store_mod;
+import src.bootstrap.app as bootstrap;
+import src.framework.testing.test_case show FeatureTest;
+import src.framework.database.model as orm;
+import src.framework.http.response as resp;
+import src.framework.validation.validator as validator;
+import src.app.models.post as post_model;
+import src.app.models.user as user_model;
+import src.app.models.relations as relations;
+import src.framework.auth.guard as guard_mod;
+import src.framework.http.request as req_mod;
+import src.app.http.requests.user_requests as user_req;
+
+// A queue job that always fails, used to exercise queue:retry.
+frame FailingJob: queue_mod.QueueJob {
+    pub fn job_name(): str { return "failing_job"; }
+    pub fn handle(): bool { return false; }
+}
+
+fn _rules(pairs: [str]): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    iter (p in pairs) {
+        var i = 0;
+        while (i < len(p)) {
+            val c = _builtin_string_byte_at(p, i);
+            if (c == 61) {
+                out[_builtin_substring(p, 0, i)] = _builtin_substring(p, i + 1, len(p));
+                i = len(p);
+            } else {
+                i = i + 1;
+            }
+        }
+    }
+    return out;
+}
+
+fn _data(pairs: [str]): {str: str} {
+    return _rules(pairs);
+}
+
+// Extract the "signature=" value from a signed URL.
+fn _sig_of(url: str): str {
+    val marker = "signature=";
+    val idx = _builtin_string_index_of(url, marker);
+    if (idx == -1) { return ""; }
+    return _builtin_substring(url, idx + len(marker), len(url));
+}
+
+pub fn run_suite(): int {
+    val app = bootstrap.create_app();
+    app.migrate();
+    val seeded = app.seed();
+
+    val ft = FeatureTest(app.http, app.db);
+
+    // 1. Container & Config
+    ft.t.check_true(app.container.has("config"), "Container has config");
+    ft.t.check_true(app.container.has("db"), "Container has db");
+    ft.t.check_int(seeded, 2, "UserSeeder inserts 2 initial users");
+
+    // 2. Web & Health Routes + CORS Middleware
+    val home_res = ft.get("/");
+    ft.assert_status(home_res, 200, "GET /");
+    ft.assert_body_contains(home_res, "Welcome to", "GET / body");
+    ft.t.check_str(home_res.headers["X-Powered-By"], "Lyvel", "CORS/Global middleware sets X-Powered-By");
+
+    // 2b. Blade-lite view engine: named template + @extends/@yield/@include
+    ft.assert_body_contains(home_res, "cdn.tailwindcss.com", "Layout renders Tailwind CDN");
+    ft.assert_body_contains(home_res, "Laravel-inspired", "Footer partial included via @include");
+
+    // 2c. HTML users page: @foreach over a JSON list
+    val users_page = ft.get("/users");
+    ft.assert_status(users_page, 200, "GET /users");
+    ft.assert_body_contains(users_page, "Ada Lovelace", "Users page lists seeded user");
+    ft.assert_body_contains(users_page, "foreach loop", "Users page rendered via view engine");
+
+    val health_res = ft.get("/api/health");
+    ft.assert_status(health_res, 200, "GET /api/health");
+    ft.assert_body_contains(health_res, "\"status\":\"ok\"", "GET /api/health json");
+
+    // 3. Named Route URL Generation
+    val show_url = app.router.route_url("api.users.show", {"id": "42"});
+    ft.t.check_str(show_url, "/api/users/42", "Named route URL generation");
+
+    // 4. Eloquent QueryBuilder & Cache
+    val sql = orm.table(app.db, "users").where_eq("role", "admin").order_by("id", "DESC").limit(5).to_sql();
+    ft.t.check_str(sql, "SELECT * FROM users WHERE role = 'admin' ORDER BY id DESC LIMIT 5", "QueryBuilder to_sql");
+
+    // The /users HTML page already populated "users.all" (1 miss), so both
+    // API index calls below are cache hits.
+    val list_res1 = ft.get("/api/users");
+    ft.assert_status(list_res1, 200, "GET /api/users (cache hit)");
+    ft.assert_body_contains(list_res1, "Ada Lovelace", "GET /api/users contains Ada");
+    ft.t.check_int(app.cache.misses, 1, "Cache miss recorded (users page)");
+
+    // 4b. Blade-lite view engine: @if/@else branch selection
+    ft.assert_body_contains(home_res, "local", "View renders env badge");
+
+    val list_res2 = ft.get("/api/users");
+    ft.assert_status(list_res2, 200, "GET /api/users (cache hit)");
+    ft.t.check_int(app.cache.hits, 2, "Cache hits recorded");
+
+    // 5. Auth Middleware
+    val unauth = ft.post("/api/users", resp.json_obj({"name": "Grace", "email": "grace@lyvel.dev"}));
+    ft.assert_status(unauth, 401, "POST /api/users without Bearer token returns 401");
+
+    var auth_hdr: {str: str} = {} as {str: str};
+    auth_hdr["Authorization"] = "Bearer " + app.config.api_token;
+
+    // 6. Validation Errors (422)
+    val bad_val = ft.post("/api/users", resp.json_obj({"name": "A", "email": "not-an-email", "role": "super"}), auth_hdr);
+    ft.assert_status(bad_val, 422, "POST /api/users with invalid data returns 422");
+    ft.assert_body_contains(bad_val, "\"errors\":", "Validation returns errors bag");
+
+    // 7. Create User -> ORM + Event + Cache Invalidation + Queue Job
+    val created = ft.post("/api/users", resp.json_obj({"name": "Grace Hopper", "email": "grace@lyvel.dev", "role": "editor"}), auth_hdr);
+    ft.assert_status(created, 201, "POST /api/users creates user");
+    ft.assert_body_contains(created, "Grace Hopper", "Created user response");
+    ft.assert_database_has("users", "email", "grace@lyvel.dev");
+
+    // Event listener invalidated cache & recorded audit log
+    ft.t.check_int(len(app.event_log), 1, "UserRegistered event listener fired");
+    ft.t.check_false(app.cache.has("users.all"), "UserRegistered listener invalidated users.all cache");
+
+    // Queue job pending -> work_all
+    ft.t.check_int(app.queue.size(), 1, "Welcome email job queued");
+    val worked = app.queue.work_all();
+    ft.t.check_int(worked, 1, "Queue worker processed 1 job");
+    ft.t.check_int(len(app.email_log), 1, "Welcome email log recorded");
+
+    // 8. Show / Update / Destroy
+    val show_res = ft.get("/api/users/3");
+    ft.assert_status(show_res, 200, "GET /api/users/3");
+    ft.assert_body_contains(show_res, "grace@lyvel.dev", "GET /api/users/3 body");
+
+    val upd_res = ft.put("/api/users/3", resp.json_obj({"name": "Admiral Grace", "email": "grace@lyvel.dev", "role": "admin"}), auth_hdr);
+    ft.assert_status(upd_res, 200, "PUT /api/users/3");
+    ft.assert_database_has("users", "name", "Admiral Grace");
+
+    val del_res = ft.delete("/api/users/3", auth_hdr);
+    ft.assert_status(del_res, 200, "DELETE /api/users/3");
+    ft.assert_database_missing("users", "email", "grace@lyvel.dev");
+
+    // 8b. Posts migration, seeder, has_many / belongs_to, pagination
+    ft.assert_database_has("posts", "title", "Notes on the Analytical Engine");
+    val post_rows = orm.table(app.db, "posts").get();
+    ft.t.check_int(len(post_rows), 2, "Seeder creates 2 posts");
+    val post0 = post_model.from_row(app.db, post_rows[0]);
+    val author = relations.author_of_post(app.db, post0);
+    ft.t.check_true(author != nil, "belongs_to: post resolves its author");
+    ft.t.check_true(len((author as user_model.User).email) > 0, "Author email populated");
+
+    // Fluent relationships: models carry their db handle.
+    val uid0 = post_rows[0]["user_id"];
+    val owner = user_model.find(app.db, uid0);
+    ft.t.check_true(owner != nil, "find user for fluent relation");
+    val owner_posts = (owner as user_model.User).posts();
+    ft.t.check_int(len(owner_posts), 1, "user.posts() has_many returns 1 post");
+    val author_row = owner_posts[0].author();
+    ft.t.check_true(author_row != nil, "post.author() belongs_to returns row");
+    ft.t.check_str((author_row as {str: str})["email"], (author as user_model.User).email, "post.author() row matches typed author");
+
+    // 8bb. Extended QueryBuilder operators + Model::query entry point.
+    // Users table holds Ada (admin) and Taylor (user) at this point.
+    ft.t.check_int(orm.table(app.db, "users").where_ne("role", "admin").count(), 1, "where_ne filters role");
+    ft.t.check_int(orm.table(app.db, "users").where_gt("id", "1").count(), 1, "where_gt numeric compare");
+    ft.t.check_int(orm.table(app.db, "users").where_in("role", ["admin", "user"]).count(), 2, "where_in matches list");
+    ft.t.check_int(orm.table(app.db, "users").where_not_in("role", ["admin"]).count(), 1, "where_not_in excludes");
+    ft.t.check_int(orm.table(app.db, "users").where_null("nickname").count(), 2, "where_null matches missing column");
+    ft.t.check_int(orm.table(app.db, "users").where_not_null("nickname").count(), 0, "where_not_null rejects missing column");
+
+    val sel = orm.table(app.db, "users").select(["name"]).where_eq("role", "admin").first();
+    ft.t.check_true(sel != nil, "select().first() returns row");
+    ft.t.check_str((sel as {str: str})["name"], "Ada Lovelace", "select() projects name");
+    ft.t.check_true((sel as {str: str})["email"] == nil, "select() omits unselected columns");
+
+    ft.t.check_int(user_model.query(app.db).where_eq("role", "user").count(), 1, "User::query fluent entry");
+    ft.t.check_str(orm.table(app.db, "users").where_in("role", ["admin"]).to_sql(), "SELECT * FROM users WHERE role IN ('admin')", "to_sql renders IN");
+
+    val uid = post_rows[0]["user_id"];
+    val posts_res = ft.get("/api/users/" + uid + "/posts");
+    ft.assert_status(posts_res, 200, "GET user posts");
+    ft.assert_body_contains(posts_res, post_rows[0]["title"], "has_many posts response");
+
+    val page_res = ft.get("/api/users/paginated?page=1&per_page=1");
+    ft.assert_status(page_res, 200, "GET /api/users/paginated");
+    ft.assert_body_contains(page_res, "\"total\":2", "Pagination meta total");
+    ft.assert_body_contains(page_res, "\"last_page\":2", "Pagination meta last_page");
+
+    // 8c. New validation rules: sometimes, confirmed, between
+    var vd1 = _data(["nick=Al", "pw=secret1", "pw_confirmation=secret1", "tag=abcdef"]);
+    var r1 = _rules(["nick=sometimes|min:3", "pw=confirmed", "tag=between:3,5"]);
+    val v1 = validator.make(vd1, r1);
+    ft.t.check_true(v1.fails(), "between rule rejects over-long value");
+
+    var vd2 = _data(["pw=secret1", "pw_confirmation=secret2", "tag=ab"]);
+    var r2 = _rules(["nick=sometimes|min:3", "pw=confirmed", "tag=between:3,5"]);
+    val v2 = validator.make(vd2, r2);
+    ft.t.check_true(v2.fails(), "confirmed rule rejects mismatch");
+
+    var vd3 = _data(["pw=secret1", "pw_confirmation=secret1", "tag=abc"]);
+    var r3 = _rules(["nick=sometimes|min:3", "pw=confirmed", "tag=between:3,5"]);
+    val v3 = validator.make(vd3, r3);
+    ft.t.check_true(v3.validate(), "sometimes+confirmed+between pass on valid data");
+
+    // 8d. queue:retry moves a failed job back to pending
+    app.queue.push(FailingJob());
+    app.queue.work_all();
+    ft.t.check_int(app.queue.failed_count(), 1, "Failing job lands in failed queue");
+    ft.t.check_true(app.queue.retry_failed(0), "queue:retry requeues failed job");
+    ft.t.check_int(app.queue.size(), 1, "Retried job is pending again");
+
+    // 9. Cache TTL expiration
+    app.cache.put("ephemeral", "hello", 10);
+    ft.t.check_true(app.cache.has("ephemeral"), "Cache key exists before TTL");
+    app.cache.advance_time(10);
+    ft.t.check_false(app.cache.has("ephemeral"), "Cache key expires after TTL");
+
+    // 10. Scheduler
+    val ran_t0 = app.scheduler.run_due(0);
+    ft.t.check_int(len(ran_t0), 3, "Scheduler runs all 3 due tasks at t=0");
+    val ran_t1 = app.scheduler.run_due(1);
+    ft.t.check_int(len(ran_t1), 1, "Scheduler runs only every_minute task at t=1");
+
+    // 11. Queue batching, failed-job pruning, rate limiter
+    val q2 = queue_mod.Queue(1);
+    var batch: [QueueJob] = [] as [QueueJob];
+    batch.append(FailingJob());
+    batch.append(FailingJob());
+    ft.t.check_int(q2.push_batch(batch, "bulk"), 2, "push_batch queues all jobs");
+    ft.t.check_int(q2.work_all(1000), 2, "work_all attempts every queued job");
+    ft.t.check_int(q2.failed_count(), 2, "Batch failures land in failed queue");
+    ft.t.check_int(q2.prune_failed(3600, 4600), 0, "prune_failed keeps jobs inside cutoff");
+    ft.t.check_int(q2.prune_failed(3600, 5000), 2, "prune_failed drops jobs older than cutoff");
+    ft.t.check_int(q2.failed_count(), 0, "Failed queue empty after prune");
+
+    val rl = queue_mod.RateLimiter();
+    ft.t.check_true(rl.allow("k", 2, 60, 0), "RateLimiter allows first hit");
+    ft.t.check_true(rl.allow("k", 2, 60, 0), "RateLimiter allows second hit");
+    ft.t.check_false(rl.allow("k", 2, 60, 0), "RateLimiter rejects third hit");
+    ft.t.check_true(rl.allow("k", 2, 60, 61), "RateLimiter resets after decay window");
+
+    // 12. Scheduler cron expressions + wall-clock run + overlap/lock/output
+    ft.t.check_true(sched_mod.cron_matches("* * * * *", 30, 12, 5, 6, 2), "cron * matches any time");
+    ft.t.check_true(sched_mod.cron_matches("*/15 9-17 * * 1-5", 0, 10, 5, 6, 3), "cron range/list/step match");
+    ft.t.check_false(sched_mod.cron_matches("*/15 9-17 * * 1-5", 31, 10, 5, 6, 3), "cron step rejects off-step minute");
+    ft.t.check_false(sched_mod.cron_matches("0 0 1 1 *", 0, 0, 2, 1, 4), "cron dom mismatch rejects");
+    ft.t.check_false(sched_mod.cron_matches("bad expr", 0, 0, 1, 1, 4), "malformed cron never matches");
+
+    val sched_mail_before = len(app.scheduler.mail_log);
+    // 1970-01-01 00:00 UTC was a Thursday (dow=4); minute 0 matches */2.
+    val cron_ran = app.scheduler.run_at(0, 0, 1, 1, 4);
+    var saw_hb = false;
+    iter (n in cron_ran) {
+        if (n == "heartbeat:cron") { saw_hb = true; }
+    }
+    ft.t.check_true(saw_hb, "cron task fires on matching wall-clock minute");
+    ft.t.check_true(len(app.scheduler.mail_log) > sched_mail_before, "email_output appends to mail_log");
+    // Same minute again must not re-fire (per-minute dedupe).
+    val cron_ran2 = app.scheduler.run_at(0, 0, 1, 1, 4);
+    ft.t.check_int(len(cron_ran2), 0, "cron task deduped within same minute");
+
+    // 13. Auth guard: tokens, passwords, resets, email verification
+    val g = guard_mod.AuthGuard();
+    val tok = g.issue_token("user-1", "cli", "read");
+    val ti = g.resolve_token(tok);
+    ft.t.check_true(ti != nil, "issued token resolves");
+    if (ti != nil) {
+        ft.t.check_str((ti as guard_mod.TokenInfo).user_id, "user-1", "token carries user id");
+        ft.t.check_true((ti as guard_mod.TokenInfo).can("read"), "token ability check");
+        ft.t.check_false((ti as guard_mod.TokenInfo).can("write"), "token denies missing ability");
+    }
+    ft.t.check_true(g.revoke_token(tok), "revoke_token removes token");
+    ft.t.check_true(g.resolve_token(tok) == nil, "revoked token no longer resolves");
+
+    g.set_password("a@b.c", "s3cret!");
+    ft.t.check_true(g.check_password("a@b.c", "s3cret!"), "password check succeeds");
+    ft.t.check_false(g.check_password("a@b.c", "wrong"), "password check rejects wrong");
+
+    val rtok = g.request_password_reset("a@b.c", 1000, 600);
+    ft.t.check_true(g.reset_password("a@b.c", rtok, "new-pass", 1200), "password reset succeeds in window");
+    ft.t.check_true(g.check_password("a@b.c", "new-pass"), "reset password is active");
+    val rtok2 = g.request_password_reset("a@b.c", 1000, 600);
+    ft.t.check_false(g.reset_password("a@b.c", rtok2, "x", 5000), "expired reset token rejected");
+
+    val vtok = g.request_email_verification("v@b.c", 100, 50);
+    ft.t.check_true(g.confirm_email(vtok, 120) != nil, "email verification confirms");
+    ft.t.check_true(g.is_verified("v@b.c"), "verified email flagged");
+    ft.t.check_true(g.confirm_email(vtok, 120) == nil, "verification token single-use");
+
+    // 14. Request: query string, signed URLs, route-model binding, FormRequest
+    val signed = router_mod.sign_url("/hello?a=1", "s3cret");
+    val sreq = req_mod.Request("GET", signed, "");
+    ft.t.check_true(sreq.has_valid_signature("s3cret"), "signed URL verifies");
+    ft.t.check_str(sreq.query_string, "a=1&signature=" + _sig_of(signed), "query_string preserved");
+    val tampered = req_mod.Request("GET", "/hello?a=2&signature=" + _sig_of(signed), "");
+    ft.t.check_false(tampered.has_valid_signature("s3cret"), "tampered signed URL rejected");
+
+    val bound_res = ft.get("/api/authors/1", auth_hdr);
+    ft.assert_status(bound_res, 200, "GET bound author returns user JSON");
+    ft.assert_body_contains(bound_res, "ada@lyvel.dev", "bound model returns user JSON");
+    val bound_404 = ft.get("/api/authors/9999", auth_hdr);
+    ft.assert_status(bound_404, 404, "unbound model id returns 404");
+
+    val bad_req = req_mod.Request("POST", "/api/users", resp.json_obj({"name": "A", "email": "nope"}));
+    val sreq_fr = user_req.StoreUserRequest(bad_req);
+    ft.t.check_true(sreq_fr.validate().fails(), "StoreUserRequest rejects invalid input");
+    val ok_req = req_mod.Request("POST", "/api/users", resp.json_obj({"name": "Valid Name", "email": "v@x.io"}));
+    val ok_fr = user_req.StoreUserRequest(ok_req);
+    ft.t.check_true(ok_fr.validate().validate(), "StoreUserRequest accepts valid input");
+
+    if (ft.summary("Lyvel Feature Test Suite")) {
+        return 0;
+    }
+    return 1;
+}
+
+fn main(): int {
+    return run_suite();
+}

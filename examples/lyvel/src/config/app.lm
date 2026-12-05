@@ -1,0 +1,24 @@
+// src/config/app.lm
+// Application configuration (mirrors config/app.php). All values come from
+// the environment (loaded from .env) with demo defaults.
+
+import std.env as env;
+
+frame AppConfig {
+    pub var name: str;
+    pub var env: str;
+    pub var debug: bool;
+    pub var url: str;
+    pub var port: int;
+    pub var api_token: str;
+
+    pub init() {
+        env.load_file(".env");
+        self.name = env.get_or("LYVEL_NAME", "Lyvel");
+        self.env = env.get_or("LYVEL_ENV", "local");
+        self.debug = env.get_bool("LYVEL_DEBUG", true);
+        self.url = env.get_or("LYVEL_URL", "http://127.0.0.1:8080");
+        self.port = env.get_int("LYVEL_PORT", 8080);
+        self.api_token = env.get_or("LYVEL_API_TOKEN", "lyvel-secret-token");
+    }
+}

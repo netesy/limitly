@@ -1,0 +1,112 @@
+// src/app/models/user.lm
+// Eloquent-style User model. Models are hydrated with their Database handle
+// so relationships are fluent: $user->posts() needs no explicit db argument.
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+import src.app.models.post as post_model;
+
+pub const TABLE_NAME: str = "users";
+
+frame User {
+    pub var id: str;
+    pub var name: str;
+    pub var email: str;
+    pub var role: str;
+    pub var db: Database | nil = nil;
+
+    pub init(id: str = "", name: str = "", email: str = "", role: str = "user") {
+        self.id = id;
+        self.name = name;
+        self.email = email;
+        self.role = role;
+        self.db = nil;
+    }
+
+    // has_many: posts authored by this user (fluent — db is bound at hydration).
+    pub fn posts(): [post_model.Post] {
+        val d = self.db;
+        if (d == nil) { return [] as [post_model.Post]; }
+        return post_model.for_user(d as Database, self.id);
+    }
+
+    pub fn to_json(): str {
+        val ob = "{";
+        val cb = "}";
+        return ob + "\"id\":\"" + self.id + "\",\"name\":\"" + self.name + "\",\"email\":\"" + self.email + "\",\"role\":\"" + self.role + "\"" + cb;
+    }
+}
+
+pub fn from_row(db: Database, row: {str: str}): User {
+    var id = "";
+    var name = "";
+    var email = "";
+    var role = "user";
+    if (row["id"] != nil) { id = row["id"]; }
+    if (row["name"] != nil) { name = row["name"]; }
+    if (row["email"] != nil) { email = row["email"]; }
+    if (row["role"] != nil) { role = row["role"]; }
+    val u = User(id, name, email, role);
+    u.db = db;
+    return u;
+}
+
+// Eloquent-style entry point: User::query(db)->where_(...)->get()
+pub fn query(db: Database): orm.QueryBuilder {
+    return orm.table(db, TABLE_NAME);
+}
+
+pub fn all(db: Database): [User] {
+    val rows = orm.table(db, TABLE_NAME).get();
+    var out: [User] = [] as [User];
+    iter (r in rows) {
+        out.append(from_row(db, r));
+    }
+    return out;
+}
+
+pub fn find(db: Database, id: str): User | nil {
+    val row = orm.table(db, TABLE_NAME).find(id);
+    if (row == nil) { return nil; }
+    return from_row(db, row as {str: str});
+}
+
+pub fn find_by_email(db: Database, email: str): User | nil {
+    val row = orm.table(db, TABLE_NAME).where_eq("email", email).first();
+    if (row == nil) { return nil; }
+    return from_row(db, row as {str: str});
+}
+
+pub fn create(db: Database, name: str, email: str, role: str = "user"): User {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["name"] = name;
+    attrs["email"] = email;
+    attrs["role"] = role;
+    val row = orm.table(db, TABLE_NAME).create(attrs)? else { return User(); };
+    return from_row(db, row);
+}
+
+pub fn update_by_id(db: Database, id: str, name: str, email: str, role: str): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["name"] = name;
+    attrs["email"] = email;
+    attrs["role"] = role;
+    val count = orm.table(db, TABLE_NAME).where_eq("id", id).update(attrs);
+    return count > 0;
+}
+
+pub fn delete_by_id(db: Database, id: str): bool {
+    val count = orm.table(db, TABLE_NAME).where_eq("id", id).delete();
+    return count > 0;
+}
+
+pub fn to_json_array(users: [User]): str {
+    var out = "[";
+    var first = true;
+    iter (u in users) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + u.to_json();
+    }
+    return out + "]";
+}

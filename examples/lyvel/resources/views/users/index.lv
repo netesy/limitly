@@ -1,0 +1,44 @@
+@extends("layouts.app")
+
+@section("title", "Users")
+
+@section("content")
+<div class="mb-8 flex items-end justify-between">
+    <div>
+        <h1 class="text-3xl font-bold tracking-tight">Users</h1>
+        <p class="mt-2 text-sm text-slate-400">{{ user_count }} record(s) &middot; rendered with a foreach loop</p>
+    </div>
+    <a href="{{ url_home }}" class="text-sm font-medium text-indigo-400 transition hover:text-indigo-300">&larr; Back home</a>
+</div>
+
+<div class="overflow-hidden rounded-2xl border border-slate-800">
+    <table class="w-full text-left text-sm">
+        <thead class="bg-slate-900 text-xs uppercase tracking-wider text-slate-400">
+            <tr>
+                <th class="px-6 py-3">#</th>
+                <th class="px-6 py-3">Name</th>
+                <th class="px-6 py-3">Email</th>
+                <th class="px-6 py-3">Role</th>
+                <th class="px-6 py-3">Posts</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800 bg-slate-900/40">
+            @foreach(users as user)
+            <tr class="transition hover:bg-slate-800/50">
+                <td class="px-6 py-4 font-mono text-xs text-slate-500">{{ __index }}</td>
+                <td class="px-6 py-4 font-semibold text-slate-100">{{ name }}</td>
+                <td class="px-6 py-4 text-slate-400">{{ email }}</td>
+                <td class="px-6 py-4">
+                    @if(role == "admin")
+                    <span class="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-400 ring-1 ring-amber-500/30">admin</span>
+                    @else
+                    <span class="rounded-full bg-slate-700/50 px-2.5 py-0.5 text-xs font-semibold text-slate-300 ring-1 ring-slate-600">{{ role }}</span>
+                    @endif
+                </td>
+                <td class="px-6 py-4 text-slate-400">{{ post_count }}</td>
+            </tr>
+            @endforeach
+        </tbody>
+    </table>
+</div>
+@endsection

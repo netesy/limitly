@@ -1,0 +1,25 @@
+// src/database/migrations/create_users_table.lm
+// Migration: creates the `users` table.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_03_000001_create_users_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("users")
+        .id("id")
+        .string("name", false)
+        .string("email", false)
+        .string("role", false)
+        .timestamps();
+    db.create_table("users", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("users");
+    db.forget_migration(MIGRATION_NAME);
+}

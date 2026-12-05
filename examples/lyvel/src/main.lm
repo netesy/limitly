@@ -1,0 +1,101 @@
+// src/main.lm
+// Lyvel HTTP server entry point (mirrors public/index.php).
+//
+// Run from the project root:  lyra run
+// (lyra invokes the Lymar compiler with the project include paths.)
+
+import std.http as http;
+import std.time as time;
+import src.bootstrap.app as bootstrap;
+import src.framework.http.request as request;
+import src.framework.http.response as resp;
+
+// Dispatch a single request in-process (used as the bind-failure fallback).
+fn serve_once(application: bootstrap.Application, method: str, path: str, body: str, headers: {str: str}): str {
+    val res = application.http.dispatch_request(request.Request(method, path, body, headers));
+    return "HTTP {res.status_code}: {res.body}";
+}
+
+fn main(): int {
+    val app = bootstrap.create_app();
+    app.migrate();
+    app.seed();
+
+    val srv = http.Server();
+    val host = "127.0.0.1";
+    val port = app.config.port;
+
+    // NOTE: `? else` treats `return` inside the else block as the
+    // block's value, not a function exit — match on the fallible
+    // result instead so the bind-failure path really terminates.
+    match (srv.listen(host, port)) {
+        err e => {
+            print("Failed to bind {host}:{port}; running a sample request dispatch instead.");
+            print(serve_once(app, "GET", "/api/health", "", {} as {str: str}));
+            return 0;
+        },
+        val handle => {
+            print("=== {app.config.name} HTTP Server Ready ({app.config.url}) ===");
+            print("Listening on http://{host}:{port} (socket {handle}; press Ctrl+C to stop)...");
+
+            // Multiplexed event loop: poll the listen socket and every open
+            // keep-alive connection, service one request per connection per
+            // pass, and sleep only when the loop was completely idle. app
+            // state stays single-owner; sockets are the only shared resource.
+            var conns: [http.Connection] = [];
+            while (true) {
+                var progressed = false;
+
+                while (srv.poll_listen() and len(conns) < http.MAX_CONNECTIONS) {
+                    val c = srv.try_accept();
+                    if (c != nil) {
+                        conns.append(c as http.Connection);
+                    }
+                    progressed = true;
+                }
+
+                var i = 0;
+                while (i < len(conns)) {
+                    val conn = conns[i];
+                    val buf_before = len(conn.buf);
+                    conn.pump();
+                    if (len(conn.buf) != buf_before) progressed = true;
+
+                    if (conn.closed) {
+                        i = i + 1;
+                        continue;
+                    }
+
+                    val rr = conn.next_request();
+                    if (rr.status == http.REQ_GOT) {
+                        val sreq = rr.request as http.ServerRequest;
+                        val res = app.http.dispatch_request(request.from_server(sreq));
+                        val keep = not conn.wants_close(sreq);
+                        srv.send_response(conn.client, res.to_server_response(), keep);
+                        conn.consume(rr.leftover);
+                        progressed = true;
+                        if (not keep) {
+                            conn.close();
+                        }
+                    }
+                    i = i + 1;
+                }
+
+                // Native lists have no remove(); compact closed connections
+                // once per pass instead of while iterating.
+                var alive: [http.Connection] = [];
+                iter (c in conns) {
+                    if (not c.closed) alive.append(c);
+                }
+                conns = alive;
+
+                if (not progressed) {
+                    time.sleep_ms(1);
+                }
+            }
+        }
+    }
+
+    srv.close();
+    return 0;
+}

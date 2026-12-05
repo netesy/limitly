@@ -1,0 +1,29 @@
+// src/app/events/user_registered.lm
+// Domain event & listener for user registration.
+//
+// Note: parameters must not be named like imported modules (cache) - a bare
+// name matching a module resolves to the module, not the parameter.
+
+import src.framework.events.dispatcher show Dispatcher, EventListener;
+import src.framework.cache.cache show CacheStore;
+
+pub const EVENT_USER_REGISTERED: str = "user.registered";
+
+frame UserRegisteredListener: EventListener {
+    var store: CacheStore;
+    var audit_log: [str];
+
+    pub init(store: CacheStore, audit_log: [str]) {
+        self.store = store;
+        self.audit_log = audit_log;
+    }
+
+    pub fn on_event(event_name: str, detail: str): nil {
+        self.audit_log.append("UserRegistered:{detail}");
+        self.store.forget("users.all");
+    }
+}
+
+pub fn register_listeners(bus: Dispatcher, cache_store: CacheStore, audit_log: [str]): nil {
+    bus.listen(EVENT_USER_REGISTERED, UserRegisteredListener(cache_store, audit_log));
+}

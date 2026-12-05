@@ -1,0 +1,253 @@
+// src/framework/database/model.lm
+// Fluent QueryBuilder (mirrors Eloquent's query builder surface).
+
+import src.framework.database.store show Database, WhereClause, WhereOp, InsertFailed, op_symbol;
+
+// Laravel-style pagination result (LengthAwarePaginator analogue).
+frame Page {
+    pub var rows_json: str;
+    pub var total: int;
+    pub var page: int;
+    pub var per_page: int;
+    pub var last_page: int;
+
+    pub init(rows_json: str = "[]", total: int = 0, page: int = 1, per_page: int = 15, last_page: int = 1) {
+        self.rows_json = rows_json;
+        self.total = total;
+        self.page = page;
+        self.per_page = per_page;
+        self.last_page = last_page;
+    }
+}
+
+// Project rows down to the selected columns (no-op when select() unused).
+fn _project(rows: [{str: str}], cols: [str]): [{str: str}] {
+    if (len(cols) == 0) { return rows; }
+    var out: [{str: str}] = [] as [{str: str}];
+    iter (row in rows) {
+        var nr: {str: str} = {} as {str: str};
+        iter (c in cols) {
+            if (row[c] != nil) { nr[c] = row[c]; }
+        }
+        out.append(nr);
+    }
+    return out;
+}
+
+fn rows_to_json(rows: [{str: str}]): str {
+    var out = "[";
+    var first = true;
+    iter (row in rows) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + "{";
+        var first_k = true;
+        iter (k, v in row) {
+            if (not first_k) { out = out + ","; }
+            first_k = false;
+            out = out + "\"" + k + "\":\"" + v + "\"";
+        }
+        out = out + "}";
+    }
+    return out + "]";
+}
+
+frame QueryBuilder {
+    var db: Database;
+    var table_name: str;
+    var select_cols: [str];
+    var wheres: [WhereClause];
+    var order_col: str;
+    var order_dir: str;
+    var limit_val: int | nil;
+
+    pub init(db: Database, table_name: str) {
+        self.db = db;
+        self.table_name = table_name;
+        self.select_cols = [] as [str];
+        self.wheres = [] as [WhereClause];
+        self.order_col = "";
+        self.order_dir = "ASC";
+        self.limit_val = nil;
+    }
+
+    pub fn filter(column: str, op: WhereOp, value: str): QueryBuilder {
+        self.wheres.append(WhereClause(column, op, value));
+        return self;
+    }
+
+    pub fn where_eq(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Eq, value);
+    }
+
+    pub fn where_like(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Like, value);
+    }
+
+    pub fn where_ne(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Ne, value);
+    }
+
+    pub fn where_gt(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Gt, value);
+    }
+
+    pub fn where_gte(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Gte, value);
+    }
+
+    pub fn where_lt(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Lt, value);
+    }
+
+    pub fn where_lte(column: str, value: str): QueryBuilder {
+        return self.filter(column, WhereOp.Lte, value);
+    }
+
+    pub fn where_in(column: str, values: [str]): QueryBuilder {
+        self.wheres.append(WhereClause(column, WhereOp.In, "", values));
+        return self;
+    }
+
+    pub fn where_not_in(column: str, values: [str]): QueryBuilder {
+        self.wheres.append(WhereClause(column, WhereOp.NotIn, "", values));
+        return self;
+    }
+
+    pub fn where_null(column: str): QueryBuilder {
+        self.wheres.append(WhereClause(column, WhereOp.IsNull, ""));
+        return self;
+    }
+
+    pub fn where_not_null(column: str): QueryBuilder {
+        self.wheres.append(WhereClause(column, WhereOp.IsNotNull, ""));
+        return self;
+    }
+
+    // Eloquent-style column projection: get()/first() return only these
+    // keys when non-empty.
+    pub fn select(columns: [str]): QueryBuilder {
+        self.select_cols = columns;
+        return self;
+    }
+
+    pub fn order_by(column: str, direction: str = "ASC"): QueryBuilder {
+        self.order_col = column;
+        self.order_dir = _builtin_string_to_upper(direction);
+        return self;
+    }
+
+    pub fn limit(n: int): QueryBuilder {
+        self.limit_val = n;
+        return self;
+    }
+
+    pub fn to_sql(): str {
+        var cols = "*";
+        if (len(self.select_cols) > 0) {
+            cols = "";
+            var first = true;
+            iter (c in self.select_cols) {
+                if (not first) { cols = cols + ", "; }
+                first = false;
+                cols = cols + c;
+            }
+        }
+        var sql = "SELECT " + cols + " FROM " + self.table_name;
+        if (len(self.wheres) > 0) {
+            sql = sql + " WHERE ";
+            var first_w = true;
+            iter (w in self.wheres) {
+                if (not first_w) { sql = sql + " AND "; }
+                first_w = false;
+                match (w.op) {
+                    WhereOp.In => {
+                        sql = sql + w.column + " IN (";
+                        var fi = true;
+                        iter (v in w.values) {
+                            if (not fi) { sql = sql + ", "; }
+                            fi = false;
+                            sql = sql + "'" + v + "'";
+                        }
+                        sql = sql + ")";
+                    },
+                    WhereOp.NotIn => {
+                        sql = sql + w.column + " NOT IN (";
+                        var fi = true;
+                        iter (v in w.values) {
+                            if (not fi) { sql = sql + ", "; }
+                            fi = false;
+                            sql = sql + "'" + v + "'";
+                        }
+                        sql = sql + ")";
+                    },
+                    WhereOp.IsNull => { sql = sql + w.column + " IS NULL"; },
+                    WhereOp.IsNotNull => { sql = sql + w.column + " IS NOT NULL"; },
+                    _ => { sql = sql + w.column + " " + op_symbol(w.op) + " '" + w.value + "'"; }
+                }
+            }
+        }
+        if (len(self.order_col) > 0) {
+            sql = sql + " ORDER BY " + self.order_col + " " + self.order_dir;
+        }
+        if (self.limit_val != nil) {
+            val lim = self.limit_val as int;
+            sql = sql + " LIMIT " + (lim as str);
+        }
+        return sql;
+    }
+
+    pub fn get(): [{str: str}] {
+        return _project(self.db.select_rows(self.table_name, self.wheres, self.limit_val), self.select_cols);
+    }
+
+    pub fn first(): {str: str} | nil {
+        val rows = _project(self.db.select_rows(self.table_name, self.wheres, 1), self.select_cols);
+        if (len(rows) == 0) { return nil; }
+        return rows[0];
+    }
+
+    pub fn find(id: str): {str: str} | nil {
+        return self.where_eq("id", id).first();
+    }
+
+    pub fn count(): int {
+        return len(self.db.select_rows(self.table_name, self.wheres, nil));
+    }
+
+    // Laravel-style paginate: fetch matching rows, slice the requested page.
+    pub fn paginate(page_num: int, per_page: int): Page {
+        var safe_per = per_page;
+        if (safe_per < 1) { safe_per = 1; }
+        var safe_page = page_num;
+        if (safe_page < 1) { safe_page = 1; }
+        val all_rows = _project(self.db.select_rows(self.table_name, self.wheres, nil), self.select_cols);
+        val total = len(all_rows);
+        var last = total / safe_per;
+        if (total % safe_per != 0) { last = last + 1; }
+        if (last < 1) { last = 1; }
+        var slice: [{str: str}] = [] as [{str: str}];
+        var i = (safe_page - 1) * safe_per;
+        while (i < len(all_rows) and len(slice) < safe_per) {
+            slice.append(all_rows[i]);
+            i = i + 1;
+        }
+        return Page(rows_to_json(slice), total, safe_page, safe_per, last);
+    }
+
+    pub fn create(attrs: {str: str}): ({str: str})?InsertFailed {
+        return self.db.insert_row(self.table_name, attrs);
+    }
+
+    pub fn update(attrs: {str: str}): int {
+        return self.db.update_rows(self.table_name, self.wheres, attrs);
+    }
+
+    pub fn delete(): int {
+        return self.db.delete_rows(self.table_name, self.wheres);
+    }
+}
+
+pub fn table(db: Database, name: str): QueryBuilder {
+    return QueryBuilder(db, name);
+}

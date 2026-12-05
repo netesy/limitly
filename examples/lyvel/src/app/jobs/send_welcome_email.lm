@@ -1,0 +1,31 @@
+// src/app/jobs/send_welcome_email.lm
+// Welcome email queue job.
+
+import src.framework.queue.queue show Queue, QueueJob;
+
+pub const JOB_WELCOME_EMAIL: str = "welcome_email";
+
+frame SendWelcomeEmailJob: QueueJob {
+    var email: str;
+    var name: str;
+    var sent_log: [str];
+
+    pub init(email: str, name: str, sent_log: [str]) {
+        self.email = email;
+        self.name = name;
+        self.sent_log = sent_log;
+    }
+
+    pub fn job_name(): str {
+        return JOB_WELCOME_EMAIL;
+    }
+
+    pub fn handle(): bool {
+        self.sent_log.append("Welcome email sent to {self.name} <{self.email}>");
+        return true;
+    }
+}
+
+pub fn dispatch_welcome(job_queue: Queue, email: str, name: str, sent_log: [str]): nil {
+    job_queue.push(SendWelcomeEmailJob(email, name, sent_log));
+}

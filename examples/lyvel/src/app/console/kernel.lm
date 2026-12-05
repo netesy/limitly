@@ -1,0 +1,80 @@
+// src/app/console/kernel.lm
+// Console Scheduler Kernel (mirrors App\Console\Kernel).
+//
+// Note: parameters must not be named like imported modules (cache, queue,
+// scheduler) - a bare name that matches a module resolves to the module,
+// not the parameter.
+
+import src.framework.scheduling.scheduler show Scheduler, ScheduledAction, ScheduledTask;
+import src.framework.cache.cache show CacheStore;
+import src.framework.queue.queue show Queue;
+
+frame CachePruneAction: ScheduledAction {
+    var store: CacheStore;
+    var tick_log: [str];
+
+    pub init(store: CacheStore, tick_log: [str]) {
+        self.store = store;
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        self.tick_log.append("cache:prune");
+    }
+}
+
+frame QueueFlushAction: ScheduledAction {
+    var jobs: Queue;
+    var tick_log: [str];
+
+    pub init(jobs: Queue, tick_log: [str]) {
+        self.jobs = jobs;
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        val ran = self.jobs.work_all();
+        self.tick_log.append("queue:flush:{ran}");
+    }
+}
+
+frame DailyReportAction: ScheduledAction {
+    var tick_log: [str];
+
+    pub init(tick_log: [str]) {
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        self.tick_log.append("report:daily");
+    }
+}
+
+// Cron-mode demo task: fires every 2 minutes, exercises
+// withoutOverlapping + onOneServer + email_output.
+frame HeartbeatAction: ScheduledAction {
+    var tick_log: [str];
+
+    pub init(tick_log: [str]) {
+        self.tick_log = tick_log;
+    }
+
+    pub fn run(): nil {
+        self.tick_log.append("heartbeat:cron");
+    }
+
+    pub fn output(): str {
+        return "heartbeat ok";
+    }
+}
+
+pub fn schedule(sched: Scheduler, cache_store: CacheStore, job_queue: Queue, tick_log: [str]): nil {
+    val t1 = sched.schedule_task("cache:prune", CachePruneAction(cache_store, tick_log));
+    t1.every_five_minutes();
+    val t2 = sched.schedule_task("queue:flush", QueueFlushAction(job_queue, tick_log));
+    t2.every_minute();
+    val t3 = sched.schedule_task("report:daily", DailyReportAction(tick_log));
+    t3.daily();
+    val t4 = sched.schedule_task("heartbeat:cron", HeartbeatAction(tick_log));
+    t4.cron("*/2 * * * *").without_overlapping().on_one_server().email_output();
+}

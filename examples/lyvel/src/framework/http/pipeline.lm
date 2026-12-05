@@ -1,0 +1,63 @@
+// src/framework/http/pipeline.lm
+// Middleware pipeline (mirrors Laravel's Illuminate\Pipeline): before
+// hooks run in registration order, the router runs once none
+// short-circuit, and after hooks run in reverse for every pipe.
+//
+// Language constraint: values returned through opaque callables (fn
+// params, trait dispatch) carry no proven ownership, so a Response
+// produced by the destination cannot be fed back into trait-dispatched
+// after-hooks. The kernel therefore drives the pipeline in two phases —
+// before_all() then after_all(res) — keeping `res` on a proven-ownership
+// path (a plain module-function return).
+
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
+import src.framework.routing.middleware show Middleware;
+
+// Trait values are stored inside entry frames (dict/list of bare trait
+// values loses their concrete type — same constraint as the event bus).
+frame PipeEntry {
+    pub var mw: Middleware;
+
+    pub init(m: Middleware) {
+        self.mw = m;
+    }
+}
+
+frame Pipeline {
+    var pipes: [PipeEntry];
+
+    pub init() {
+        self.pipes = [] as [PipeEntry];
+    }
+
+    pub fn push(m: Middleware): nil {
+        self.pipes.append(PipeEntry(m));
+    }
+
+    // Run before-hooks in order. Returns the short-circuiting response,
+    // or nil when the request should proceed to routing.
+    pub fn before_all(req: Request): Response | nil {
+        var res: Response | nil = nil;
+        var i = 0;
+        while (i < len(self.pipes) and res == nil) {
+            val early = self.pipes[i].mw.before(req);
+            if (early != nil) {
+                res = early;
+            }
+            i = i + 1;
+        }
+        return res;
+    }
+
+    // Run after-hooks in reverse registration order. Hooks receive the
+    // Request and queue response headers via req.add_response_header —
+    // the kernel applies them to the final Response afterwards.
+    pub fn after_all(req: Request): nil {
+        var j = len(self.pipes) - 1;
+        while (j >= 0) {
+            self.pipes[j].mw.after(req);
+            j = j - 1;
+        }
+    }
+}

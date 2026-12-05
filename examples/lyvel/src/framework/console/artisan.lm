@@ -1,0 +1,54 @@
+// src/framework/console/artisan.lm
+// Artisan CLI registry (mirrors Illuminate\Console\Application). Commands
+// implement the ConsoleCommand contract; the registry dispatches through it.
+
+trait ConsoleCommand {
+    fn signature(): str;
+    fn description(): str;
+    // Arguments arrive newline-joined: trait-dispatched calls reject
+    // managed list parameters, so [str] cannot cross this boundary.
+    fn run(args: str): int;
+}
+
+frame Artisan {
+    var commands: [ConsoleCommand];
+
+    pub init() {
+        self.commands = [] as [ConsoleCommand];
+    }
+
+    pub fn register(cmd: ConsoleCommand): nil {
+        self.commands.append(cmd);
+    }
+
+    pub fn has_command(sig: str): bool {
+        iter (cmd in self.commands) {
+            if (cmd.signature() == sig) { return true; }
+        }
+        return false;
+    }
+
+    pub fn print_help(app_name: str): nil {
+        print("{app_name} Artisan CLI");
+        print("Usage: lymar artisan.lm <command> [args]");
+        print("Available commands:");
+        iter (cmd in self.commands) {
+            print("  {cmd.signature()} - {cmd.description()}");
+        }
+    }
+
+    pub fn run(sig: str, app_name: str = "Lyvel", args: str = ""): int {
+        if (len(sig) == 0 or sig == "list" or sig == "--help" or sig == "-h") {
+            self.print_help(app_name);
+            return 0;
+        }
+        iter (cmd in self.commands) {
+            if (cmd.signature() == sig) {
+                return cmd.run(args);
+            }
+        }
+        print("Command '{sig}' is not defined.");
+        self.print_help(app_name);
+        return 1;
+    }
+}

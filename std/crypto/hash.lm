@@ -34,12 +34,17 @@ pub fn _open_lib(): int {
 
         if (_lib_path != "") {
             var h = ffi.library_load(_lib_path);
-            if (h != 0) {
-                _lib_handle = h;
-                return h;
+            if (h != nil) {
+                val hi = h as int;
+                if (hi != 0) {
+                    _lib_handle = hi;
+                    return hi;
+                }
             }
         }
 
+        // Search upward-ish: projects typically run from a subdirectory
+        // (e.g. examples/lyvel) while bin/ lives at the repo root.
         var candidates: [str] = [
         "bin/liblymar_ssl.dll",
         "bin/liblymar_ssl.so",
@@ -47,6 +52,15 @@ pub fn _open_lib(): int {
         "./bin/liblymar_ssl.dll",
         "./bin/liblymar_ssl.so",
         "./bin/liblymar_ssl.dylib",
+        "../bin/liblymar_ssl.dll",
+        "../bin/liblymar_ssl.so",
+        "../bin/liblymar_ssl.dylib",
+        "../../bin/liblymar_ssl.dll",
+        "../../bin/liblymar_ssl.so",
+        "../../bin/liblymar_ssl.dylib",
+        "../../../bin/liblymar_ssl.dll",
+        "../../../bin/liblymar_ssl.so",
+        "../../../bin/liblymar_ssl.dylib",
         "liblymar_ssl.dll",
         "liblymar_ssl.so",
         "liblymar_ssl.dylib"
@@ -54,10 +68,15 @@ pub fn _open_lib(): int {
 
         iter (c in candidates) {
             var h2 = ffi.library_load(c);
-            if (h2 != 0) {
-                _lib_path = c;
-                _lib_handle = h2;
-                return h2;
+            // library_load yields nil on failure — `nil != 0` is true,
+            // so both checks are required before caching the handle.
+            if (h2 != nil) {
+                val hi = h2 as int;
+                if (hi != 0) {
+                    _lib_path = c;
+                    _lib_handle = hi;
+                    return hi;
+                }
             }
         }
 
