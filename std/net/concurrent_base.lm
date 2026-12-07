@@ -1,0 +1,77 @@
+// std/net/concurrent_base.lm
+// Foundational types for concurrent network operations
+// Provides common envelopes and traits used across TCP, UDP, and DNS handlers
+
+import std.net.tcp as tcp;
+
+// ConnectionEnvelope wraps an accepted connection with peer information
+// Used to pass complete connection context to handler functions
+frame ConnectionEnvelope {
+    pub socket: tcp.Socket;
+    pub peer_addr: str;
+    pub peer_port: int;
+    
+    pub init(s: tcp.Socket, addr: str, port: int) {
+        self.socket = s;
+        self.peer_addr = addr;
+        self.peer_port = port;
+    }
+}
+
+// DatagramEnvelope wraps a received UDP datagram with peer information
+// Used to pass complete datagram context to handler functions
+frame DatagramEnvelope {
+    pub data: [u8];
+    pub peer_addr: str;
+    pub peer_port: int;
+    
+    pub init(d: [u8], addr: str, port: int) {
+        self.data = d;
+        self.peer_addr = addr;
+        self.peer_port = port;
+    }
+}
+
+// DNSRequest represents a DNS query
+// Used for concurrent DNS resolver implementations
+frame DNSRequest {
+    pub query: str;
+    pub record_type: str;
+    
+    pub init(q: str, rt: str) {
+        self.query = q;
+        self.record_type = rt;
+    }
+}
+
+// DNSResponse represents DNS query results
+// Used to return resolved names and records
+frame DNSResponse {
+    pub answers: [str];
+    
+    pub init(a: [str]) {
+        self.answers = a;
+    }
+}
+
+// ConnectionHandler trait for handling accepted TCP connections
+// Implementers receive complete connection envelope and manage socket operations
+trait ConnectionHandler {
+    // handle processes a single accepted connection
+    // The implementing function owns the socket and is responsible for closing it
+    fn handle(envelope: ConnectionEnvelope): nil;
+}
+
+// DatagramHandler trait for handling received UDP datagrams
+// Implementers receive datagram envelope and may send responses back
+trait DatagramHandler {
+    // handle processes a single received datagram
+    fn handle(envelope: DatagramEnvelope): nil;
+}
+
+// DNSHandler trait for handling DNS resolution requests
+// Implementers receive DNS request and return response with answers
+trait DNSHandler {
+    // handle processes a DNS query and returns answers
+    fn handle(request: DNSRequest): DNSResponse;
+}
