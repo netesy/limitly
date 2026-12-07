@@ -16,6 +16,43 @@ fn serve_once(application: bootstrap.Application, method: str, path: str, body: 
     return "HTTP {res.status_code}: {res.body}";
 }
 
+// Handle a single connection in its own task
+// This function takes ownership of the connection and processes all its requests
+fn handle_connection(connection: http.Connection, app: bootstrap.Application): nil {
+    val conn = connection;
+    val app2 = app;
+    
+    while (not conn.closed) {
+        // Pump data from socket
+        val buf_before = len(conn.buf);
+        conn.pump();
+        if (len(conn.buf) == buf_before and not conn.closed) {
+            // No new data, wait a bit
+            time.sleep_ms(1);
+            continue;
+        }
+        
+        if (conn.closed) break;
+        
+        // Check for complete requests
+        val rr = conn.next_request();
+        if (rr.status == http.REQ_GOT) {
+            val sreq = rr.request as http.ServerRequest;
+            val res = app2.http.dispatch_request(request.from_server(sreq));
+            val keep = not conn.wants_close(sreq);
+            conn.server.send_response(conn.client, res.to_server_response(), keep);
+            conn.consume(rr.leftover);
+            if (not keep) {
+                conn.close();
+            }
+        } elif (rr.status == http.REQ_CLOSED) {
+            conn.close();
+            break;
+        }
+        // REQ_NEED_MORE means we need more data - continue loop
+    }
+}
+
 fn main(): int {
     val app = bootstrap.create_app();
     app.migrate();
@@ -38,59 +75,20 @@ fn main(): int {
             print("=== {app.config.name} HTTP Server Ready ({app.config.url}) ===");
             print("Listening on http://{host}:{port} (socket {handle}; press Ctrl+C to stop)...");
 
-            // Multiplexed event loop: poll the listen socket and every open
-            // keep-alive connection, service one request per connection per
-            // pass, and sleep only when the loop was completely idle. app
-            // state stays single-owner; sockets are the only shared resource.
-            var conns: [http.Connection] = [];
-            while (true) {
-                var progressed = false;
-
-                while (srv.poll_listen() and len(conns) < http.MAX_CONNECTIONS) {
+            // Concurrent request handling:
+            // Each accepted connection is handled by a separate task using concurrent block
+            // This allows multiple connections to be processed simultaneously
+            concurrent(cores=4, on_error=Continue) {
+                while (srv.poll_listen()) {
                     val c = srv.try_accept();
                     if (c != nil) {
-                        conns.append(c as http.Connection);
-                    }
-                    progressed = true;
-                }
-
-                var i = 0;
-                while (i < len(conns)) {
-                    val conn = conns[i];
-                    val buf_before = len(conn.buf);
-                    conn.pump();
-                    if (len(conn.buf) != buf_before) progressed = true;
-
-                    if (conn.closed) {
-                        i = i + 1;
-                        continue;
-                    }
-
-                    val rr = conn.next_request();
-                    if (rr.status == http.REQ_GOT) {
-                        val sreq = rr.request as http.ServerRequest;
-                        val res = app.http.dispatch_request(request.from_server(sreq));
-                        val keep = not conn.wants_close(sreq);
-                        srv.send_response(conn.client, res.to_server_response(), keep);
-                        conn.consume(rr.leftover);
-                        progressed = true;
-                        if (not keep) {
-                            conn.close();
+                        val conn = c as http.Connection;
+                        // Each connection is processed by a separate task
+                        // The connection's ownership is transferred to the task
+                        task {
+                            handle_connection(conn, app);
                         }
                     }
-                    i = i + 1;
-                }
-
-                // Native lists have no remove(); compact closed connections
-                // once per pass instead of while iterating.
-                var alive: [http.Connection] = [];
-                iter (c in conns) {
-                    if (not c.closed) alive.append(c);
-                }
-                conns = alive;
-
-                if (not progressed) {
-                    time.sleep_ms(1);
                 }
             }
         }

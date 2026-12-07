@@ -3,6 +3,8 @@
 
 import std.resource as res;
 import std.http.common as common;
+import std.time as time;
+import src.framework.http.response as resp;
 
 frame ServerRequest {
     pub var method: str;
@@ -390,6 +392,74 @@ frame Server {
                 }
             }
         }
+    }
+
+    // Concurrent request handling - uses structured concurrency with
+    // tasks to process multiple connections simultaneously. The handler
+    // is a method on the Server that can be overridden for custom behavior.
+    // 
+    // Override handle_request to customize request processing:
+    //   frame MyServer: HttpHandler {
+    //       embed Server;
+    //       pub fn handle_request(req: ServerRequest): ServerResponse { ... }
+    //   }
+    //
+    //   var server = MyServer();
+    //   server.concurrent_serve(cores=4);
+    pub fn concurrent_serve(cores: int = 4): nil?Error {
+        if (not self.running) return err(Error(code="ServerNotRunning", message="server is not listening"));
+        
+        var connections = channel();
+        
+        concurrent(cores=cores, on_error=Continue, ch=connections) {
+            worker(conn in connections) {
+                self.handle_connection_task(conn);
+            }
+            
+            while (self.poll_listen()) {
+                val c = self.try_accept();
+                if (c != nil) {
+                    connections.send(c as Connection);
+                }
+            }
+        }
+        return nil;
+    }
+    
+    // Method to handle a single connection - can be overridden by subclasses
+    fn handle_connection_task(conn: Connection): nil {
+        while (not conn.closed) {
+            // Pump data from socket
+            val buf_before = len(conn.buf);
+            conn.pump();
+            if (len(conn.buf) == buf_before and not conn.closed) {
+                time.sleep_ms(1);
+                continue;
+            }
+            
+            if (conn.closed) break;
+            
+            // Check for complete requests
+            val rr = conn.next_request();
+            if (rr.status == REQ_GOT) {
+                val sreq = rr.request as ServerRequest;
+                val res = self.handle_request(sreq);
+                val keep = not conn.wants_close(sreq);
+                self.send_response(conn.client, res, keep);
+                conn.consume(rr.leftover);
+                if (not keep) {
+                    conn.close();
+                }
+            } elif (rr.status == REQ_CLOSED) {
+                conn.close();
+                break;
+            }
+        }
+    }
+    
+    // Override point for custom request handling
+    fn handle_request(req: ServerRequest): ServerResponse {
+        return resp.not_found("No handler implemented");
     }
 }
 
