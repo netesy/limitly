@@ -49,7 +49,15 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <fcntl.h>
 #endif
 
 namespace {
@@ -138,9 +146,18 @@ struct Region {
     size_t depth;
     std::unordered_set<Word> members;
 };
+// Socket handle wrapper for AOT - use int for cross-platform compatibility
+#if defined(_WIN32)
+using SocketHandle = int;
+#else
+using SocketHandle = int;
+#endif
+
 struct Files {
     uint64_t next = 2;
     std::unordered_map<uint64_t, FILE*> handles;
+    // Socket handles mapped by resource id
+    std::unordered_map<uint64_t, SocketHandle> sockets;
     // Stateless service handles (ResourceType::OS, ResourceType::PROCESS) mapped
     // to their resource type. They own nothing, so only the kind is recorded.
     std::unordered_map<uint64_t, uint64_t> services;
@@ -156,6 +173,15 @@ struct Files {
     void close() {
         for (auto [id, file] : handles) if (file) std::fclose(file);
         for (auto [id, buf] : mems) if (buf.first) std::free(buf.first);
+        for (auto [id, sock] : sockets) {
+            if (sock >= 0) {
+#if defined(_WIN32)
+                closesocket(sock);
+#else
+                close(sock);
+#endif
+            }
+        }
     }
 };
 // Shared metadata is synchronized; invocation state and the active region are
@@ -3084,6 +3110,34 @@ uint64_t lymar_aot_resource_create(uint64_t type, uint64_t) {
     // OS (18) and PROCESS (4) are stateless service handles. The facts they
     // report come from the process itself, so nothing is stored per handle.
     if(type==18||type==4) {auto& f=files();auto id=f.next++;f.services.emplace(id,type);return id;}
+    // SOCKET (1) and UDP_SOCKET (14) - create socket handles
+    if(type==1 || type==14) {
+#if defined(_WIN32)
+        // Ensure Winsock is initialized (for first socket creation)
+        static bool winsock_initialized = false;
+        if (!winsock_initialized) {
+            WSADATA wsaData;
+            WSAStartup(MAKEWORD(2,2), &wsaData);
+            winsock_initialized = true;
+        }
+#endif
+        auto& f=files();auto id=f.next++;
+        SocketHandle sock = (SocketHandle)::socket(AF_INET, type==1 ? SOCK_STREAM : SOCK_DGRAM, 0);
+        if (sock < 0) {
+            return 0;  // Failed to create socket
+        }
+        // Set socket options for socket resource (type 1)
+        if (type == 1) {
+            int opt = 1;
+#if defined(_WIN32)
+            ::setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&opt, sizeof(opt));
+#else
+            ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+#endif
+        }
+        f.sockets.emplace(id, sock);
+        return id;
+    }
 #if !defined(__wasi__)
     if(type==17) {
         // aot_gfx_create is weak: absent (NULL) when the graphics archive
@@ -3114,6 +3168,19 @@ void lymar_aot_resource_destroy(uint64_t id) {
     auto& f = files();
     if(f.hashes.erase(id)) return;
     if(f.services.erase(id)) return;
+    // Close and remove socket handle
+    auto sock_it = f.sockets.find(id);
+    if(sock_it != f.sockets.end()) {
+        if(sock_it->second >= 0) {
+#if defined(_WIN32)
+            closesocket(sock_it->second);
+#else
+            close(sock_it->second);
+#endif
+        }
+        f.sockets.erase(sock_it);
+        return;
+    }
     if(auto mem=f.mems.find(id);mem!=f.mems.end()) { if(mem->second.first) std::free(mem->second.first); f.mems.erase(mem); return; }
 #if !defined(__wasi__)
     if(f.graphics.erase(id)) return;
@@ -3333,6 +3400,113 @@ uint64_t lymar_aot_resource_call(uint64_t id, uint64_t operation, uint64_t count
         }
         if(operation==48) { // SIZE: memory measurement - report allocated byte count.
             return tag_int_word(static_cast<int64_t>(buf.second));
+        }
+        return nil;
+    }
+    // SOCKET resource handling
+    auto sock_found = f.sockets.find(id);
+    if (sock_found != f.sockets.end()) {
+        SocketHandle sock = sock_found->second;
+        auto truth=[&](bool yes) {return yes?VAL_TRUE:VAL_FALSE;};
+        auto number=[&](int64_t value) {return tag_int_word(value);};
+        
+        // BIND = 23, LISTEN = 24, ACCEPT = 25, CONNECT = 6, SEND = 4, RECEIVE = 5, POLL = 10
+        if(operation==6) { // CONNECT
+            const char* host = args.empty() ? nullptr : string_data(args[0]);
+            int64_t port = args.size() > 1 ? integer_number(args[1]).value_or(0) : 0;
+            if (!host || port <= 0 || sock < 0) return VAL_FALSE;
+            struct sockaddr_in addr;
+            std::memset(&addr, 0, sizeof(addr));
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons((uint16_t)port);
+            if (::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
+            return (::connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == 0) ? VAL_TRUE : VAL_FALSE;
+        }
+        if(operation==4) { // SEND
+            const char* data = args.empty() ? nullptr : string_data(args[0]);
+            if (!data || sock < 0) return VAL_FALSE;
+            size_t len = std::strlen(data);
+#if defined(_WIN32)
+            ssize_t s = ::send(sock, data, (int)len, 0);
+#else
+            ssize_t s = ::send(sock, data, len, MSG_NOSIGNAL);
+#endif
+            return (s >= 0 && (size_t)s == len) ? VAL_TRUE : VAL_FALSE;
+        }
+        if(operation==5) { // RECEIVE
+            if (sock < 0) return VAL_NIL;
+            char buf[65536];
+#if defined(_WIN32)
+            ssize_t r = ::recv(sock, buf, sizeof(buf) - 1, 0);
+#else
+            ssize_t r = ::recv(sock, buf, sizeof(buf) - 1, 0);
+#endif
+            if (r <= 0) return VAL_NIL;
+            buf[r] = 0;
+            // Allocate string directly
+            auto object = lymar_aot_alloc(25 + std::strlen(buf));
+            Word header[3] = {11, std::strlen(buf), std::strlen(buf)};
+            std::memcpy(reinterpret_cast<void*>(object), header, 24);
+            std::memcpy(reinterpret_cast<void*>(object + 24), buf, std::strlen(buf) + 1);
+            return object;
+        }
+        if(operation==23) { // BIND
+            const char* host = args.empty() ? "0.0.0.0" : string_data(args[0]);
+            int64_t port = args.size() > 1 ? integer_number(args[1]).value_or(0) : 0;
+            if (port <= 0 || sock < 0) return VAL_FALSE;
+            struct sockaddr_in addr;
+            std::memset(&addr, 0, sizeof(addr));
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons((uint16_t)port);
+            if (::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
+            return (::bind(sock, (struct sockaddr*)&addr, sizeof(addr)) == 0) ? VAL_TRUE : VAL_FALSE;
+        }
+        if(operation==24) { // LISTEN
+            int64_t backlog = args.empty() ? 128 : integer_number(args[0]).value_or(128);
+            return (sock >= 0 && ::listen(sock, (int)backlog) == 0) ? VAL_TRUE : VAL_FALSE;
+        }
+        if(operation==25) { // ACCEPT
+            if (sock < 0) return VAL_NIL;
+            struct sockaddr_in client_addr;
+            socklen_t client_len = sizeof(client_addr);
+            int client_fd = ::accept(sock, (struct sockaddr*)&client_addr, &client_len);
+#if defined(_WIN32)
+            if (client_fd == INVALID_SOCKET) return VAL_NIL;
+#else
+            if (client_fd < 0) return VAL_NIL;
+#endif
+            // Create a new socket resource for the accepted connection
+            auto& f2 = files();
+            uint64_t new_id = f2.next++;
+            f2.sockets.emplace(new_id, client_fd);
+            return tag_int_word(static_cast<int64_t>(new_id));
+        }
+        if(operation==10) { // POLL
+            if (sock < 0) return VAL_FALSE;
+#if defined(_WIN32)
+            struct pollfd p;
+            p.fd = sock;
+            p.events = POLLIN;
+            // Winsock uses WSAPoll
+            int ret = WSAPoll(&p, 1, 0);
+            return (ret > 0) ? VAL_TRUE : VAL_FALSE;
+#else
+            struct pollfd p;
+            p.fd = sock;
+            p.events = POLLIN;
+            return (::poll(&p, 1, 0) > 0) ? VAL_TRUE : VAL_FALSE;
+#endif
+        }
+        if(operation==1) { // CLOSE
+            if (sock >= 0) {
+#if defined(_WIN32)
+                closesocket(sock);
+#else
+                close(sock);
+#endif
+                f.sockets.erase(sock_found);
+            }
+            return VAL_TRUE;
         }
         return nil;
     }

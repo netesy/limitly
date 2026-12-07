@@ -2840,12 +2840,13 @@ void Generator::emit_break_stmt(LM::Frontend::AST::BreakStatement& stmt) {
     uint32_t break_label = get_break_label();
     if (break_label != INVALID_LOOP_LABEL) {
         if (!loop_stack_.empty()) {
-            size_t depth = loop_stack_.back().region_depth;
-            uint32_t parent = depth ? generator_region_stack_[depth - 1] : 0;
-            for (size_t i = 0; i < depth && i < scope_stack_.size(); ++i)
+            const auto& loop_ctx = loop_stack_.back();
+            size_t entry_region_size = loop_ctx.entry_region_size;
+            uint32_t parent = entry_region_size ? generator_region_stack_[entry_region_size - 1] : 0;
+            for (size_t i = 0; i < entry_region_size && i < scope_stack_.size(); ++i)
                 for (const auto& [name, reg] : scope_stack_[i].vars)
                     emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, reg, 0, parent));
-            for (size_t i = generator_region_stack_.size(); i > depth; --i)
+            for (size_t i = generator_region_stack_.size(); i > entry_region_size; --i)
                 emit_instruction(LIR_Inst(LIR_Op::RegionExit, Type::Void, 0, 0, 0, generator_region_stack_[i - 1]));
         }
         if (!loop_stack_.empty() && loop_stack_.back().symbolic_labels) {
@@ -2872,12 +2873,13 @@ void Generator::emit_continue_stmt(LM::Frontend::AST::ContinueStatement& stmt) {
     uint32_t continue_label = get_continue_label();
     if (continue_label != INVALID_LOOP_LABEL) {
         if (!loop_stack_.empty()) {
-            size_t depth = loop_stack_.back().region_depth;
-            uint32_t parent = depth ? generator_region_stack_[depth - 1] : 0;
-            for (size_t i = 0; i < depth && i < scope_stack_.size(); ++i)
+            const auto& loop_ctx = loop_stack_.back();
+            size_t entry_region_size = loop_ctx.entry_region_size;
+            uint32_t parent = entry_region_size ? generator_region_stack_[entry_region_size - 1] : 0;
+            for (size_t i = 0; i < entry_region_size && i < scope_stack_.size(); ++i)
                 for (const auto& [name, reg] : scope_stack_[i].vars)
                     emit_instruction(LIR_Inst(LIR_Op::RegionMove, Type::Void, 0, reg, 0, parent));
-            for (size_t i = generator_region_stack_.size(); i > depth; --i)
+            for (size_t i = generator_region_stack_.size(); i > entry_region_size; --i)
                 emit_instruction(LIR_Inst(LIR_Op::RegionExit, Type::Void, 0, 0, 0, generator_region_stack_[i - 1]));
         }
         if (!loop_stack_.empty() && loop_stack_.back().symbolic_labels) {

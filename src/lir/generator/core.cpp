@@ -772,7 +772,7 @@ uint32_t Generator::generate_label() {
 
 
 void Generator::enter_loop() {
-    LoopContext ctx{INVALID_LOOP_LABEL, INVALID_LOOP_LABEL, INVALID_LOOP_LABEL, generator_region_stack_.size(), false}; // Placeholder, will be set by set_loop_labels
+    LoopContext ctx{INVALID_LOOP_LABEL, INVALID_LOOP_LABEL, INVALID_LOOP_LABEL, generator_region_stack_.size(), generator_region_stack_.size(), false}; // Placeholder, will be set by set_loop_labels
     loop_stack_.push_back(ctx);
 }
 

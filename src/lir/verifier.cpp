@@ -172,7 +172,10 @@ bool Verifier::verify_ownership(const LIR_Function& func, std::vector<std::strin
             // Frame field offsets and region identities are immediates, not
             // register uses. Store operations use dst as an input object.
             auto operands = reference_operands(inst);
-            for (auto r : operands) if (state.pointers.count(r) && !(inst.isReturn() && state.return_promotions.count(r))) valid(state.pointers[r], i);
+            // Only validate pointers for instructions that require valid references.
+            // RefCreate takes a value as input, not a reference, so we skip validation.
+            bool should_validate = (inst.op != LIR_Op::RefCreate);
+            for (auto r : operands) if (state.pointers.count(r) && !(inst.isReturn() && state.return_promotions.count(r)) && should_validate) valid(state.pointers[r], i);
             Reg written = UINT32_MAX;
             switch (inst.op) {
                 case LIR_Op::FrameSetField: case LIR_Op::FrameSetFieldAtomic:

@@ -357,6 +357,7 @@ private:
         uint32_t end_label;
         uint32_t continue_label;
         size_t region_depth;
+        size_t entry_region_size;
         // Linear-mode iter loops wire break/continue through symbolic labels
         // (place_label/emit_label_jump) because the exit position is unknown
         // while the body is being lowered. CFG and legacy linear loops keep

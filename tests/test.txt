@@ -591,3 +591,6 @@ tests/ui_more_widgets.lm
 tests/ui_unicode_scalar_test.lm
 # --- promoted orphans: ui_widgets.lm ---
 tests/ui_widgets.lm
+# Stdlib - Net
+tests/stdlib/net/net_test.lm
+tests/net/socket_bind_test.lm

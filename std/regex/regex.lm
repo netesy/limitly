@@ -55,7 +55,7 @@ frame Regex {
 
         unsafe {
             var lib = hash._open_lib();
-            if (lib != 0) {
+            if (lib != nil and lib != 0) {
                 var fn_comp = ffi.library_get_symbol(lib, "lymar_regex_compile");
                 if (fn_comp != 0) {
                     var cs = ffi.string_to_cstring(pattern);
@@ -78,7 +78,7 @@ frame Regex {
         if (self.preg != nil and self.preg != 0) {
             unsafe {
                 var lib = hash._open_lib();
-                if (lib != 0) {
+                if (lib != nil and lib != 0) {
                     var fn_free = ffi.library_get_symbol(lib, "lymar_regex_free");
                     if (fn_free != 0) {
                         ffi.foreign_call(fn_free, [self.preg], ffi.TYPE_VOID, [ffi.TYPE_PTR]);
@@ -120,7 +120,7 @@ frame Regex {
         if (self.preg != nil and self.preg != 0) {
             unsafe {
                 var lib = hash._open_lib();
-                if (lib != 0) {
+                if (lib != nil and lib != 0) {
                     var fn_match = ffi.library_get_symbol(lib, "lymar_regex_match");
                     if (fn_match != 0) {
                         var cs = ffi.string_to_cstring(text);

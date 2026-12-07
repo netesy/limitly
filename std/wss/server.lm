@@ -17,7 +17,7 @@ frame Connection {
 
     pub fn init(handle: int) {
         if (handle > 0) {
-            var r = res.Resource(h=handle, k=-1); // Temporary
+            var r = res.Resource(h=handle, k=15);
             self.resource = r;
             self.writer = res.Writer(r=r);
             self.reader = res.Reader(r=r);
@@ -69,14 +69,14 @@ frame Connection {
     pub fn send_ping(payload: str = ""): bool {
         match (self.writer) {
             nil => return false,
-            val w => return w.write(args=[payload]) == true
+            val w => return w.write(args=[payload, 137]) == true
         }
     }
 
     pub fn send_pong(payload: str = ""): bool {
         match (self.writer) {
             nil => return false,
-            val w => return w.write(args=[payload]) == true
+            val w => return w.write(args=[payload, 138]) == true
         }
     }
 
@@ -149,14 +149,42 @@ frame Server {
         }
     }
 
-    // Accept a new WebSocket connection (with HTTP upgrade)
-    pub fn accept(): str?Error {
-        match (res.create_websocket()) {
-            val ws => {
-                ws.close();
-                return ok("ws_handle");
-            },
-            err e => return err(Error(code="UpgradeError", message="failed to create WebSocket resource"))
+    // Non-blocking check for pending incoming connections
+    pub fn has_pending(): bool {
+        if (not self.running) { return false; }
+        match (self.resource) {
+            nil => return false,
+            val r => {
+                var p = res.Poller(r=r);
+                return p.poll();
+            }
+        }
+    }
+
+    // Accept a new WebSocket connection (with HTTP 101 upgrade handshake)
+    pub fn accept(): Connection?Error {
+        if (not self.running) {
+            return err(Error(code="NotRunning", message="WebSocket server is not running"));
+        }
+        match (self.resource) {
+            nil => return err(Error(code="NotRunning", message="no listening socket")),
+            val listen_r => {
+                var client_fd = res._call(h=listen_r._handle(), op=res.OP_ACCEPT, args=[]);
+                if (client_fd == nil) {
+                    return err(Error(code="AcceptError", message="TCP accept failed"));
+                }
+                match (res.create_websocket()) {
+                    val ws => {
+                        var ok_ws = res._call(h=ws._handle(), op=res.OP_ACCEPT, args=[client_fd]);
+                        if (ok_ws != true) {
+                            ws.close();
+                            return err(Error(code="UpgradeError", message="WebSocket HTTP 101 handshake failed"));
+                        }
+                        return ok(Connection(handle=ws._handle()));
+                    },
+                    err e => return err(Error(code="UpgradeError", message="failed to create WebSocket resource"))
+                }
+            }
         }
     }
 
@@ -168,7 +196,7 @@ frame Server {
         while (i < len(handles)) {
             var h: int = handles[i];
             if (h > 0) {
-                var r = res.Resource(h=h, k=-1); // Temporary wrapper for raw handle
+                var r = res.Resource(h=h, k=15);
                 var writer = res.Writer(r=r);
                 if (writer.write(args=[message]) == true) {
                     sent = sent + 1;

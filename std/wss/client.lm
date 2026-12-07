@@ -116,14 +116,14 @@ frame Client {
     pub fn send_ping(payload: str = ""): bool {
         match (self.writer) {
             nil => return false,
-            val w => return w.write(args=[payload]) == true
+            val w => return w.write(args=[payload, 137]) == true
         }
     }
 
     pub fn send_pong(payload: str = ""): bool {
         match (self.writer) {
             nil => return false,
-            val w => return w.write(args=[payload]) == true
+            val w => return w.write(args=[payload, 138]) == true
         }
     }
 

@@ -403,8 +403,12 @@ public:
     SocketResource() {
         fd_ = (int)::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ >= 0) {
+            // On Windows, use SO_EXCLUSIVEADDRUSE to prevent port hijacking
+            // On POSIX, SO_REUSEADDR allows TIME_WAIT reuse without active port hijacking
+#ifdef _WIN32
             int opt = 1;
-            ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+            ::setsockopt(fd_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&opt, sizeof(opt));
+#endif
         }
     }
     explicit SocketResource(int fd) : fd_(fd) {}
@@ -577,11 +581,64 @@ public:
 
 /**
  * WebSocketResource
- * Provides basic RFC 6455 WebSocket client capabilities.
+ * Provides RFC 6455 WebSocket client & server-accepted connection capabilities.
  */
+static std::string ws_base64_encode(const uint8_t* data, size_t len) {
+    static const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string res;
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned int n = (unsigned int)data[i] << 16;
+        if (i + 1 < len) n |= (unsigned int)data[i + 1] << 8;
+        if (i + 2 < len) n |= (unsigned int)data[i + 2];
+        res += b64[(n >> 18) & 63];
+        res += b64[(n >> 12) & 63];
+        res += (i + 1 < len) ? b64[(n >> 6) & 63] : '=';
+        res += (i + 2 < len) ? b64[n & 63] : '=';
+    }
+    return res;
+}
+
+static std::string ws_sha1_base64(const std::string& input) {
+    auto rol = [](uint32_t v, int b) -> uint32_t { return (v << b) | (v >> (32 - b)); };
+    uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    std::vector<uint8_t> msg(input.begin(), input.end());
+    uint64_t bit_len = (uint64_t)msg.size() * 8;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) msg.push_back(0);
+    for (int i = 7; i >= 0; --i) msg.push_back((uint8_t)((bit_len >> (i * 8)) & 0xFF));
+    for (size_t off = 0; off < msg.size(); off += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = ((uint32_t)msg[off + i * 4] << 24) | ((uint32_t)msg[off + i * 4 + 1] << 16) |
+                   ((uint32_t)msg[off + i * 4 + 2] << 8) | (uint32_t)msg[off + i * 4 + 3];
+        }
+        for (int i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; ++i) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            uint32_t temp = rol(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = rol(b, 30); b = a; a = temp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    uint8_t digest[20];
+    uint32_t hs[5] = {h0, h1, h2, h3, h4};
+    for (int i = 0; i < 5; ++i) {
+        digest[i * 4]     = (uint8_t)((hs[i] >> 24) & 0xFF);
+        digest[i * 4 + 1] = (uint8_t)((hs[i] >> 16) & 0xFF);
+        digest[i * 4 + 2] = (uint8_t)((hs[i] >> 8) & 0xFF);
+        digest[i * 4 + 3] = (uint8_t)(hs[i] & 0xFF);
+    }
+    return ws_base64_encode(digest, 20);
+}
+
 class WebSocketResource : public Resource {
 public:
-    WebSocketResource() : state_(WS_CLOSED), fd_(-1) {}
+    WebSocketResource() : state_(WS_CLOSED), fd_(-1), is_client_(true) {}
     ~WebSocketResource() override {
         if (fd_ >= 0) {
             if (state_ == WS_CONNECTED) send_close();
@@ -600,7 +657,12 @@ public:
                 int port = 80;
                 bool ssl = false;
                 if (url.substr(0, 6) == "wss://") { ssl = true; port = 443; }
-                size_t start = ssl ? 6 : 5;
+                else if (url.substr(0, 5) != "ws://") return VAL_FALSE;
+                if (ssl) {
+                    // Do not silently downgrade wss:// to plaintext TCP.
+                    return VAL_FALSE;
+                }
+                size_t start = 5;
                 size_t slash = url.find('/', start);
                 std::string hp = (slash == std::string::npos) ? url.substr(start) : url.substr(start, slash - start);
                 if (slash != std::string::npos) path = url.substr(slash);
@@ -643,18 +705,62 @@ public:
                                   "Sec-WebSocket-Version: 13\r\n\r\n";
                 ::send(fd_, req.c_str(), (int)req.size(), 0);
 
-                char resp[4096];
-                ssize_t rd = ::recv(fd_, resp, sizeof(resp) - 1, 0);
-                if (rd <= 0 || std::string(resp).find("101") == std::string::npos) {
+                std::string resp_str;
+                char resp[1024];
+                while (resp_str.find("\r\n\r\n") == std::string::npos && resp_str.size() < 8192) {
+                    ssize_t rd = ::recv(fd_, resp, sizeof(resp), 0);
+                    if (rd <= 0) break;
+                    resp_str.append(resp, (size_t)rd);
+                }
+                if (resp_str.find(" 101 ") == std::string::npos) {
                     SOCKET_CLOSE(fd_); fd_ = -1; return VAL_FALSE;
                 }
+                is_client_ = true;
                 state_ = WS_CONNECTED;
                 return VAL_TRUE;
             }
+            case ResourceOperation::ACCEPT: {
+                int64_t client_fd = args.size() > 0 ? register_value_to_i64(args[0]) : -1;
+                if (client_fd < 0) return VAL_FALSE;
+                std::string req_str;
+                char buf[1024];
+                while (req_str.find("\r\n\r\n") == std::string::npos && req_str.size() < 16384) {
+                    ssize_t rd = ::recv((int)client_fd, buf, sizeof(buf), 0);
+                    if (rd <= 0) break;
+                    req_str.append(buf, (size_t)rd);
+                }
+                std::string lower = req_str;
+                for (char& ch : lower) ch = (char)std::tolower((unsigned char)ch);
+                size_t kpos = lower.find("sec-websocket-key:");
+                if (kpos == std::string::npos) {
+                    SOCKET_CLOSE((int)client_fd);
+                    return VAL_FALSE;
+                }
+                size_t vstart = kpos + 18;
+                while (vstart < req_str.size() && (req_str[vstart] == ' ' || req_str[vstart] == '\t')) ++vstart;
+                size_t vend = req_str.find("\r\n", vstart);
+                if (vend == std::string::npos) vend = req_str.size();
+                std::string key = req_str.substr(vstart, vend - vstart);
+                while (!key.empty() && (key.back() == ' ' || key.back() == '\r')) key.pop_back();
+                std::string accept = ws_sha1_base64(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+                std::string resp_hdr = "HTTP/1.1 101 Switching Protocols\r\n"
+                                       "Upgrade: websocket\r\n"
+                                       "Connection: Upgrade\r\n"
+                                       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+                ::send((int)client_fd, resp_hdr.c_str(), (int)resp_hdr.size(), 0);
+                if (fd_ >= 0) SOCKET_CLOSE(fd_);
+                fd_ = (int)client_fd;
+                is_client_ = false;
+                state_ = WS_CONNECTED;
+                return VAL_TRUE;
+            }
+            case ResourceOperation::WRITE:
             case ResourceOperation::SEND: {
                 const char* data = args.size() > 0 ? register_value_to_cstr(args[0]) : nullptr;
-                return (state_ == WS_CONNECTED && data && send_frame(data)) ? VAL_TRUE : VAL_FALSE;
+                uint8_t opcode = args.size() > 1 ? (uint8_t)register_value_to_i64(args[1]) : 0x81;
+                return (state_ == WS_CONNECTED && data && send_frame(data, opcode)) ? VAL_TRUE : VAL_FALSE;
             }
+            case ResourceOperation::READ:
             case ResourceOperation::RECEIVE: {
                 return (state_ == WS_CONNECTED) ? recv_frame() : VAL_NIL;
             }
@@ -682,44 +788,43 @@ public:
 private:
     enum WsState { WS_CLOSED, WS_CONNECTED } state_;
     int fd_;
+    bool is_client_;
 
     std::string gen_key() {
-        char buf[17];
+        char buf[16];
         fill_random_internal(buf, 16);
-        static const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        std::string res;
-        for (int i = 0; i < 16; i += 3) {
-            unsigned int n = (unsigned char)buf[i] << 16;
-            if (i + 1 < 16) n |= (unsigned char)buf[i+1] << 8;
-            if (i + 2 < 16) n |= (unsigned char)buf[i+2];
-            res += b64[(n >> 18) & 63];
-            res += b64[(n >> 12) & 63];
-            res += (i + 1 < 16) ? b64[(n >> 6) & 63] : '=';
-            res += (i + 2 < 16) ? b64[n & 63] : '=';
-        }
-        return res;
+        return ws_base64_encode((const uint8_t*)buf, 16);
     }
 
-    bool send_frame(const std::string& d) {
-        std::vector<uint8_t> frame = { 0x81 }; // FIN + Text
+    bool send_frame(const std::string& d, uint8_t opcode = 0x81) {
+        std::vector<uint8_t> frame = { opcode };
         size_t len = d.size();
+        uint8_t mask_bit = is_client_ ? 0x80 : 0x00;
         if (len < 126) {
-            frame.push_back((uint8_t)len);
+            frame.push_back((uint8_t)len | mask_bit);
         } else if (len < 65536) {
-            frame.push_back(126);
-            frame.push_back(len >> 8);
-            frame.push_back(len & 255);
+            frame.push_back(126 | mask_bit);
+            frame.push_back((uint8_t)(len >> 8));
+            frame.push_back((uint8_t)(len & 255));
         } else {
-            frame.push_back(127);
-            for (int i = 56; i >= 0; i -= 8) frame.push_back((len >> i) & 255);
+            frame.push_back(127 | mask_bit);
+            for (int i = 56; i >= 0; i -= 8) frame.push_back((uint8_t)((len >> i) & 255));
         }
-        frame.insert(frame.end(), d.begin(), d.end());
+        if (is_client_) {
+            uint8_t mask[4];
+            fill_random_internal((char*)mask, 4);
+            frame.insert(frame.end(), mask, mask + 4);
+            for (size_t i = 0; i < len; ++i) {
+                frame.push_back((uint8_t)d[i] ^ mask[i % 4]);
+            }
+        } else {
+            frame.insert(frame.end(), d.begin(), d.end());
+        }
         return ::send(fd_, (const char*)frame.data(), (int)frame.size(), 0) == (ssize_t)frame.size();
     }
 
     void send_close() {
-        uint8_t frame[] = { 0x88, 0 };
-        ::send(fd_, (const char*)frame, 2, 0);
+        send_frame("", 0x88);
     }
 
     RegisterValue recv_frame() {
@@ -733,7 +838,7 @@ private:
         if (len == 126) {
             uint8_t ext[2];
             if (::recv(fd_, (char*)ext, 2, MSG_WAITALL) < 2) return VAL_NIL;
-            len = (ext[0] << 8) | ext[1];
+            len = ((uint64_t)ext[0] << 8) | ext[1];
         } else if (len == 127) {
             uint8_t ext[8];
             if (::recv(fd_, (char*)ext, 8, MSG_WAITALL) < 8) return VAL_NIL;
@@ -766,11 +871,8 @@ private:
             send_close();
             return VAL_NIL;
         }
-        if (opcode == 0x9) { // PING
-            std::vector<uint8_t> pong = { 0x8A, (uint8_t)(len < 126 ? len : 126) };
-            if (len >= 126) { pong.push_back(0); pong.push_back(0); }
-            pong.insert(pong.end(), payload.begin(), payload.end());
-            ::send(fd_, (const char*)pong.data(), (int)pong.size(), 0);
+        if (opcode == 0x9) { // PING -> PONG
+            send_frame(std::string(payload.begin(), payload.end()), 0x8A);
             return recv_frame();
         }
 
