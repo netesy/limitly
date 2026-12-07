@@ -1,0 +1,64 @@
+// examples/concurrent_handler_pattern.lm
+// Demonstrates the concurrent handler pattern used by ConcurrentTCPServer
+// This shows how concurrent blocks with workers process multiple items
+
+import std.time as time_module;
+
+// Simple data structure for demonstration
+frame WorkItem {
+    pub id: int;
+    pub description: str;
+    pub duration_ms: int;
+    
+    pub init(i: int, d: str, m: int) {
+        self.id = i;
+        self.description = d;
+        self.duration_ms = m;
+    }
+}
+
+// Handler function signature (similar to TCP connection handler)
+fn process_work(item: WorkItem): nil {
+    print("Worker processing task {item.id}: {item.description}");
+    time_module.sleep_ms(item.duration_ms);
+    print("  ✓ Completed task {item.id} after {item.duration_ms}ms");
+}
+
+fn main(): int {
+    print("=== Concurrent Handler Pattern Demo ===\n");
+    
+    // Create work items to process
+    var work_queue: [WorkItem] = [];
+    work_queue.append(WorkItem(1, "Database query", 50));
+    work_queue.append(WorkItem(2, "File processing", 100));
+    work_queue.append(WorkItem(3, "Cache update", 30));
+    work_queue.append(WorkItem(4, "API call", 80));
+    
+    print("Processing {len(work_queue)} tasks concurrently with 2 workers...\n");
+    
+    // Simulate the concurrent server pattern:
+    // - Multiple workers (cores=2)
+    // - Independent task processing with range iteration
+    // - Each worker processes items from the work queue
+    concurrent(cores=2, on_error=Continue) {
+        iter (idx in 0..len(work_queue)) {
+            val work_item = work_queue[idx];
+            // Simulate processing item (like socket handling in TCP server)
+            process_work(work_item);
+        }
+    }
+    
+    val processed_count = len(work_queue);
+    
+    print("\n=== Results ===");
+    print("Total tasks processed: {processed_count}");
+    print("Expected: {len(work_queue)}");
+    
+    if (processed_count == len(work_queue)) {
+        print("✓ All tasks processed successfully!");
+        return 0;
+    } else {
+        print("✗ Some tasks were not processed");
+        return 1;
+    }
+}

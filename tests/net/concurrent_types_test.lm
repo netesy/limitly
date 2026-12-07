@@ -1,0 +1,72 @@
+// tests/net/concurrent_types_test.lm
+// Test concurrent network types and foundations
+// Tests ConnectionEnvelope, DatagramEnvelope, DNSRequest/Response
+
+import std.net.concurrent_base as concurrent;
+import std.net.tcp as tcp;
+
+// Test ConnectionEnvelope creation and field access
+fn test_connection_envelope(): bool {
+    val socket = tcp.Socket();
+    val addr = "127.0.0.1";
+    val port = 8080;
+    
+    val envelope = concurrent.ConnectionEnvelope(socket, addr, port);
+    
+    assert(envelope.peer_addr == addr, "peer_addr should match");
+    assert(envelope.peer_port == port, "peer_port should match");
+    
+    return true;
+}
+
+// Test DatagramEnvelope creation and field access
+fn test_datagram_envelope(): bool {
+    val data: [u8] = [72, 101, 108, 108, 111];  // "Hello" in bytes
+    val addr = "192.168.1.1";
+    val port = 5353;
+    
+    val envelope = concurrent.DatagramEnvelope(data, addr, port);
+    
+    assert(len(envelope.data) == 5, "data length should be 5");
+    assert(envelope.peer_addr == addr, "peer_addr should match");
+    assert(envelope.peer_port == port, "peer_port should match");
+    
+    return true;
+}
+
+// Test DNSRequest creation
+fn test_dns_request(): bool {
+    val req = concurrent.DNSRequest("example.com", "A");
+    
+    assert(req.query == "example.com", "query should match");
+    assert(req.record_type == "A", "record_type should match");
+    
+    return true;
+}
+
+// Test DNSResponse creation
+fn test_dns_response(): bool {
+    val answers: [str] = ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"];
+    val resp = concurrent.DNSResponse(answers);
+    
+    assert(len(resp.answers) == 2, "answers length should be 2");
+    assert(resp.answers[0] == "93.184.216.34", "first answer should match");
+    
+    return true;
+}
+
+print("=== Concurrent Types Tests ===");
+
+assert(test_connection_envelope(), "ConnectionEnvelope test");
+print("✓ ConnectionEnvelope test passed");
+
+assert(test_datagram_envelope(), "DatagramEnvelope test");
+print("✓ DatagramEnvelope test passed");
+
+assert(test_dns_request(), "DNSRequest test");
+print("✓ DNSRequest test passed");
+
+assert(test_dns_response(), "DNSResponse test");
+print("✓ DNSResponse test passed");
+
+print("=== All concurrent types tests passed ===");

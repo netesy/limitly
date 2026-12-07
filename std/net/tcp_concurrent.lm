@@ -16,6 +16,98 @@ frame ConcurrentTCPServer {
     // Set to false to signal workers to exit
     // Not atomic by design - safe due to dedicated shutdown thread pattern
     pub is_listening: bool = false;
+    
+    // listen_concurrent starts concurrent TCP server with multi-worker shared accept
+    // 
+    // Parameters:
+    //   handler: fn(Socket, str, int) - invoked for each accepted connection
+    //            receives socket, peer_addr, peer_port
+    //   cores: number of worker threads (default 4)
+    //   timeout_ms: optional auto-shutdown after delay (0 = no timeout)
+    //
+    // Returns when shutdown_async() is called or timeout expires
+    //
+    // Handler must close the socket when done. Exceptions in handler are caught
+    // by on_error=Continue in concurrent block and don't crash other workers.
+    pub fn listen_concurrent(handler: fn(tcp.Socket, str, int): nil, cores: int = 4, timeout_ms: int = 0): nil {
+        if (not self.running) {
+            print("Error: Server not listening. Call bind/listen first.");
+            return;
+        }
+        
+        // Set up for concurrent block
+        self.is_listening = true;
+        
+        // Store original starting time for timeout calculation (in seconds)
+        val start_time_sec = time();
+        val timeout_sec = timeout_ms / 1000;
+        
+        // Multi-worker shared accept loop
+        concurrent(cores=cores, on_error=Continue) {
+            worker(worker_id in 0..cores) {
+                // Each worker independently accepts connections
+                while (self.is_listening) {
+                    // Check timeout if specified
+                    if (timeout_ms > 0) {
+                        val elapsed_sec = time() - start_time_sec;
+                        if (elapsed_sec >= timeout_sec) {
+                            self.is_listening = false;
+                            break;
+                        }
+                    }
+                    
+                    // Try to accept a connection
+                    val client_result = self.accept();
+                    
+                    match (client_result) {
+                        err e => {
+                            // Error accepting - break loop (usually socket closed)
+                            break;
+                        },
+                        val client => {
+                            // Successfully accepted a connection
+                            // Double-check is_listening (guard socket-close race)
+                            if (self.is_listening) {
+                                // Get peer information from socket
+                                val peer_addr = client.peer_addr;
+                                val peer_port = client.peer_port;
+                                
+                                // Invoke handler with connection details
+                                handler(client, peer_addr, peer_port);
+                                
+                                // Handler is responsible for closing socket
+                                // Idempotent close after handler is safe if handler didn't close
+                                val _ = client.close();
+                            }
+                        }
+                    }
+                    
+                    // Brief sleep to yield to other workers if no connection accepted
+                    // This prevents busy-looping when server is idle
+                    time.sleep_ms(1);
+                }
+            }
+        }
+        
+        // After concurrent block exits, ensure shutdown is complete
+        self.shutdown_async();
+    }
+    
+    // shutdown_async signals accept loop to exit and closes socket
+    // 
+    // Safe to call multiple times (idempotent via is_listening flag and
+    // Resource.close() idempotence). Can be called from external thread or
+    // from internal timeout task.
+    //
+    // Does not block - returns immediately. Workers will see is_listening=false
+    // on next iteration and exit gracefully.
+    pub fn shutdown_async(): nil {
+        self.is_listening = false;
+        
+        // Close socket resource (idempotent)
+        // The embedded Server.resource field's close is already idempotent
+        val _ = self.close();
+    }
 }
 
 // Helper function to create a concurrent server

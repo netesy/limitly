@@ -1,0 +1,9 @@
+// std/net/concurrent.lm
+// Facade module for concurrent network operations
+// Re-exports concurrent types and servers for clean public API
+
+// Re-export foundational types from concurrent_base
+pub import std.net.concurrent_base show ConnectionEnvelope, DatagramEnvelope, DNSRequest, DNSResponse, ConnectionHandler, DatagramHandler, DNSHandler;
+
+// Re-export concurrent servers (when tcp_concurrent is ready)
+// pub import std.net.tcp_concurrent show ConcurrentTCPServer, new_concurrent_server;
