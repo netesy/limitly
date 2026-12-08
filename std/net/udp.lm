@@ -1,108 +1,182 @@
 // std/net/udp.lm
-// Udp submodule for std.net. Network communications: TCP, UDP sockets, and network addressing.
+// UDP socket module: non-blocking datagram primitives for concurrent usage.
+// All I/O uses resource-based polling and worker patterns.
 
+import std.internal.runtime as rt;
 import std.core as core;
 import std.core show Error;
+import std.time as time;
 import std.resource as res;
 
-frame Datagram {
-    var resource: res.Resource;
-    pub init(r: res.Resource) { self.resource = r; }
-    pub fn send_to(addr: str, port: int, data: str): any {
-        return res._call(h=self.resource.handle, op=res.OP_SEND_TO, args=[addr, port, data]);
+// DatagramMetadata mixin - shared datagram socket state
+mixin DatagramMetadata {
+    pub var local_addr: str;
+    pub var local_port: int;
+    pub var last_send_addr: str;
+    pub var last_send_port: int;
+}
+
+// DatagramStats mixin - shared I/O statistics
+mixin DatagramStats {
+    pub var packets_sent: int;
+    pub var packets_received: int;
+    pub var bytes_sent: int;
+    pub var bytes_received: int;
+}
+
+// Socket - non-blocking UDP datagram socket
+frame Socket {
+    pub var resource: res.Resource | nil;
+    
+    mixin DatagramMetadata;
+    mixin DatagramStats;
+    
+    pub init(addr: str = "", port: int = 0, r: res.Resource | nil = nil) {
+        self.resource = r;
+        self.local_addr = addr;
+        self.local_port = port;
+        self.last_send_addr = "";
+        self.last_send_port = 0;
+        self.packets_sent = 0;
+        self.packets_received = 0;
+        self.bytes_sent = 0;
+        self.bytes_received = 0;
     }
-    pub fn recv_from(): any {
-        return res._call(h=self.resource.handle, op=res.OP_RECV_FROM, args=[]);
+    
+    // Bind to a local address and port
+    pub fn bind(address: str, port: int): bool {
+        match (res.create_udp_socket()) {
+            val r => {
+                var result = res._call(h=r.handle, op=res.OP_BIND, args=[address, port]);
+                if (result == true) {
+                    self.resource = r;
+                    self.local_addr = address;
+                    self.local_port = port;
+                    return true;
+                }
+                r.close();
+                return false;
+            },
+            err _e => {
+                return false;
+            }
+        }
+    }
+    
+    // Check if data is available (non-blocking)
+    pub fn has_data(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+    }
+    
+    // Receive a datagram (non-blocking, returns nil if no data available)
+    pub fn recv(): str | nil {
+        if (not self.has_data()) {
+            return nil;
+        }
+        val r = self.resource as res.Resource;
+        var raw = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
+        if (raw == nil) {
+            return nil;
+        }
+        var packet = raw as str;
+        if (len(packet) == 0) {
+            return nil;
+        }
+        self.packets_received = self.packets_received + 1;
+        self.bytes_received = self.bytes_received + len(packet);
+        return packet;
+    }
+    
+    // Send a datagram to a remote address (non-blocking)
+    pub fn send_to(remote_addr: str, remote_port: int, data: str): int | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        var result = res._call(h=r.handle, op=res.OP_SEND_TO, args=[remote_addr, remote_port, data]);
+        if (result != nil and result != false) {
+            self.packets_sent = self.packets_sent + 1;
+            self.bytes_sent = self.bytes_sent + len(data);
+            self.last_send_addr = remote_addr;
+            self.last_send_port = remote_port;
+            return len(data);
+        }
+        return nil;
+    }
+    
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+        }
+    }
+    
+    pub fn is_open(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
     }
 }
 
-frame UDP {
-    var resource: res.Resource | nil;
-    var binder: res.Binder | nil;
-    var datagram: Datagram | nil;
-    var poller: res.Pollable | nil;
-
-    pub fn init() {
-        self.resource = nil;
-        self.binder = nil;
-        self.datagram = nil;
-        self.poller = nil;
+// Server - non-blocking UDP server for concurrent datagram handling
+frame Server {
+    pub var socket: Socket | nil;
+    pub var address: str;
+    pub var port: int;
+    pub var created_at: time.Instant;
+    
+    pub init() {
+        self.socket = nil;
+        self.address = "";
+        self.port = 0;
+        self.created_at = time.Instant.now();
     }
-
-    pub fn bind(address: str, port: int): int?core.Error {
-        match (res.create_udp_socket()) {
-            val r => {
-                var b = res.Binder(r=r);
-                if (b.bind(args=[address, port])) {
-                    self.resource = r;
-                    self.binder = b;
-                    self.datagram = Datagram(r=r);
-                    self.poller = res.Pollable(r=r);
-                    return ok(r.handle);
-                }
-                r.close();
-                return err(Error(code="ERR", message="fail"));
-            },
-            err e => {
-                return err(Error(code="ERR", message="fail"));
-            }
+    
+    // Bind to an address and port
+    pub fn bind(address: str, port: int): bool {
+        var sock = Socket(addr=address, port=port);
+        if (sock.bind(address, port)) {
+            self.socket = sock;
+            self.address = address;
+            self.port = port;
+            return true;
+        }
+        return false;
+    }
+    
+    // Check if a datagram is pending (non-blocking)
+    pub fn has_pending(): bool {
+        if (self.socket == nil) { return false; }
+        val s = self.socket as Socket;
+        return s.has_data();
+    }
+    
+    // Receive a datagram (non-blocking)
+    pub fn recv(): str | nil {
+        if (self.socket == nil) { return nil; }
+        val s = self.socket as Socket;
+        return s.recv();
+    }
+    
+    // Send a datagram to a remote address
+    pub fn send_to(remote_addr: str, remote_port: int, data: str): int | nil {
+        if (self.socket == nil) { return nil; }
+        val s = self.socket as Socket;
+        return s.send_to(remote_addr, remote_port, data);
+    }
+    
+    pub fn close(): nil {
+        if (self.socket != nil) {
+            val s = self.socket as Socket;
+            s.close();
+            self.socket = nil;
         }
     }
-
-    pub fn create(): int?core.Error {
-        match (res.create_udp_socket()) {
-            val r => {
-                self.resource = r;
-                self.datagram = Datagram(r=r);
-                self.poller = res.Pollable(r=r);
-                return ok(r.handle);
-            },
-            err e => {
-                return err(Error(code="ERR", message="fail"));
-            }
-        }
-    }
-
-    pub fn send_to(address: str, port: int, data: str): int?core.Error {
-        match (self.datagram) {
-            val d => {
-                var result = d.send_to(addr=address, port=port, data=data);
-                if (result == nil) return err(Error(code="ERR", message="fail"));
-                return ok(result as int);
-            },
-            _ => return err(Error(code="ERR", message="fail"))
-        }
-    }
-
-    pub fn recv_from(): str?core.Error {
-        match (self.datagram) {
-            val d => {
-                var result = d.recv_from();
-                if (result == nil) return err(Error(code="ERR", message="fail"));
-                return ok(result as str);
-            },
-            _ => return err(Error(code="ERR", message="fail"))
-        }
-    }
-
-    pub fn has_data(): bool {
-        match (self.poller) {
-            val p => { return p.poll(); },
-            _ => { return false; }
-        }
-    }
-
-    pub fn close(): nil?core.Error {
-        match (self.resource) {
-            val r => {
-                r.close();
-                self.resource = nil;
-                self.binder = nil;
-                self.datagram = nil;
-                self.poller = nil;
-                return ok(nil);
-            },
-            _ => return ok(nil)
-        }
+    
+    pub fn is_open(): bool {
+        if (self.socket == nil) { return false; }
+        val s = self.socket as Socket;
+        return s.is_open();
     }
 }

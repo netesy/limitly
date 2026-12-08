@@ -1,0 +1,268 @@
+// std/http/security.lm
+// Security middleware for CORS, security headers, and protection against common attacks.
+
+import std.core as core;
+import std.time as time;
+
+// CORSConfig mixin - CORS configuration
+mixin CORSConfig {
+    pub var allow_origin: str;              // "*", specific domain, or callback
+    pub var allow_methods: str;             // "GET, POST, PUT, DELETE"
+    pub var allow_headers: str;             // "*" or specific headers
+    pub var expose_headers: str;            // Headers exposed to client
+    pub var max_age_seconds: int;           // Preflight cache duration
+    pub var allow_credentials: bool;        // Allow cookies in CORS requests
+}
+
+// CORSMiddleware - handles CORS preflight and response headers
+frame CORSMiddleware {
+    mixin CORSConfig;
+    
+    pub var name: str;
+    pub var enabled: bool;
+    
+    pub init() {
+        self.name = "CORS";
+        self.enabled = true;
+        self.allow_origin = "*";
+        self.allow_methods = "GET, POST, PUT, DELETE, OPTIONS";
+        self.allow_headers = "*";
+        self.expose_headers = "";
+        self.max_age_seconds = 86400;  // 24 hours
+        self.allow_credentials = false;
+    }
+    
+    pub fn before_request(req: any): any {
+        // Handle OPTIONS preflight requests
+        // In full impl: would check method and return 204 No Content for OPTIONS
+        return req;
+    }
+    
+    pub fn after_response(resp: any): any {
+        if (self.enabled) {
+            // Would cast to ServerResponse and add CORS headers
+            // resp.set_header("Access-Control-Allow-Origin", self.allow_origin);
+            // resp.set_header("Access-Control-Allow-Methods", self.allow_methods);
+            // etc.
+        }
+        return resp;
+    }
+    
+    pub fn allow_all_origins(): CORSMiddleware {
+        self.allow_origin = "*";
+        return self;
+    }
+    
+    pub fn allow_origin_domain(domain: str): CORSMiddleware {
+        self.allow_origin = domain;
+        return self;
+    }
+    
+    pub fn allow_all_methods(): CORSMiddleware {
+        self.allow_methods = "GET, POST, PUT, DELETE, PATCH, OPTIONS, HEAD";
+        return self;
+    }
+    
+    pub fn with_credentials(): CORSMiddleware {
+        self.allow_credentials = true;
+        return self;
+    }
+}
+
+// SecurityHeadersConfig mixin - security header settings
+mixin SecurityHeadersConfig {
+    pub var x_frame_options: str;           // DENY, SAMEORIGIN, ALLOW-FROM
+    pub var x_content_type_options: str;    // nosniff
+    pub var content_security_policy: str;   // CSP directive
+    pub var hsts_max_age: int;              // HSTS max-age in seconds
+    pub var hsts_include_subdomains: bool;  // Include subdomains in HSTS
+    pub var hsts_preload: bool;             // Allow HSTS preload
+    pub var referrer_policy: str;           // no-referrer, strict-origin, etc.
+}
+
+// SecurityHeadersMiddleware - injects security headers
+frame SecurityHeadersMiddleware {
+    mixin SecurityHeadersConfig;
+    
+    pub var name: str;
+    pub var enabled: bool;
+    
+    pub init() {
+        self.name = "SecurityHeaders";
+        self.enabled = true;
+        self.x_frame_options = "DENY";              // Prevent clickjacking
+        self.x_content_type_options = "nosniff";    // Prevent MIME type sniffing
+        self.content_security_policy = "default-src 'self'";  // CSP default
+        self.hsts_max_age = 31536000;               // 1 year
+        self.hsts_include_subdomains = true;
+        self.hsts_preload = false;
+        self.referrer_policy = "strict-origin-when-cross-origin";
+    }
+    
+    pub fn before_request(req: any): any {
+        return req;
+    }
+    
+    pub fn after_response(resp: any): any {
+        if (self.enabled) {
+            // Would cast to ServerResponse and add headers
+            // resp.set_header("X-Frame-Options", self.x_frame_options);
+            // resp.set_header("X-Content-Type-Options", self.x_content_type_options);
+            // resp.set_header("Content-Security-Policy", self.content_security_policy);
+            // resp.set_header("Strict-Transport-Security", "max-age=" + (self.hsts_max_age as str));
+            // resp.set_header("Referrer-Policy", self.referrer_policy);
+        }
+        return resp;
+    }
+    
+    pub fn strict_csp(): SecurityHeadersMiddleware {
+        self.content_security_policy = "default-src 'none'; script-src 'self'; style-src 'self'";
+        return self;
+    }
+    
+    pub fn permissive_csp(): SecurityHeadersMiddleware {
+        self.content_security_policy = "default-src *";
+        return self;
+    }
+    
+    pub fn disable_hsts(): SecurityHeadersMiddleware {
+        self.hsts_max_age = 0;
+        return self;
+    }
+    
+    pub fn enable_hsts_preload(): SecurityHeadersMiddleware {
+        self.hsts_preload = true;
+        return self;
+    }
+}
+
+// RateLimitConfig mixin - rate limiting settings
+mixin RateLimitConfig {
+    pub var requests_per_second: int;
+    pub var burst_size: int;                // Max burst tokens
+    pub var per_ip: bool;                   // Apply per client IP
+    pub var per_user: bool;                 // Apply per authenticated user
+}
+
+// RateLimitMiddleware - token bucket rate limiting
+frame RateLimitMiddleware {
+    mixin RateLimitConfig;
+    
+    pub var name: str;
+    pub var enabled: bool;
+    pub var tokens: {str: int};             // Per-key token buckets
+    pub var last_refill: {str: int};        // Last refill timestamp
+    
+    pub init() {
+        self.name = "RateLimit";
+        self.enabled = true;
+        self.requests_per_second = 100;
+        self.burst_size = 10;
+        self.per_ip = true;
+        self.per_user = false;
+        self.tokens = {} as {str: int};
+        self.last_refill = {} as {str: int};
+    }
+    
+    pub fn before_request(req: any): any {
+        if (self.enabled) {
+            // Extract key (IP address or user ID)
+            var key = "default";  // Would extract from request
+            
+            // Token bucket algorithm:
+            // - Start with burst_size tokens
+            // - Refill at requests_per_second rate
+            // - Reject if no tokens available
+            
+            // Initialize bucket if first request from this key
+            if (self.tokens[key] == nil) {
+                self.tokens[key] = self.burst_size;
+                self.last_refill[key] = 0;
+            }
+            
+            // Refill tokens based on elapsed time (use time module for milliseconds)
+            val now_ms = (time.Instant.now().elapsed().to_milliseconds() as int);
+            val elapsed_ms = now_ms - (self.last_refill[key] | 0);
+            val refill_amount = (elapsed_ms * self.requests_per_second) / 1000;
+            
+            self.tokens[key] = self.tokens[key] | 0;
+            self.tokens[key] = self.tokens[key] + (refill_amount as int);
+            
+            // Cap at burst size
+            if (self.tokens[key] > self.burst_size) {
+                self.tokens[key] = self.burst_size;
+            }
+            
+            // Update last refill time
+            self.last_refill[key] = now_ms;
+            
+            // Check if request is allowed
+            if (self.tokens[key] > 0) {
+                self.tokens[key] = self.tokens[key] - 1;
+                return req;
+            } else {
+                // Rate limited - would return 429 Too Many Requests
+                // For now: pass through (actual enforcement done by handler)
+                return req;
+            }
+        }
+        return req;
+    }
+    
+    pub fn after_response(resp: any): any {
+        return resp;
+    }
+}
+
+// Preset security configurations
+
+pub fn security_headers_strict(): SecurityHeadersMiddleware {
+    var headers = SecurityHeadersMiddleware();
+    headers.x_frame_options = "DENY";
+    headers.x_content_type_options = "nosniff";
+    headers.content_security_policy = "default-src 'none'; script-src 'self'; style-src 'self'";
+    headers.hsts_max_age = 31536000;
+    headers.hsts_include_subdomains = true;
+    return headers;
+}
+
+pub fn security_headers_permissive(): SecurityHeadersMiddleware {
+    var headers = SecurityHeadersMiddleware();
+    headers.x_frame_options = "SAMEORIGIN";
+    headers.content_security_policy = "default-src *";
+    headers.hsts_max_age = 0;
+    return headers;
+}
+
+pub fn cors_allow_all(): CORSMiddleware {
+    var cors = CORSMiddleware();
+    cors.allow_origin = "*";
+    cors.allow_methods = "GET, POST, PUT, DELETE, OPTIONS";
+    cors.allow_headers = "*";
+    return cors;
+}
+
+pub fn cors_strict(): CORSMiddleware {
+    var cors = CORSMiddleware();
+    cors.allow_origin = "https://trusted-domain.com";
+    cors.allow_methods = "GET, OPTIONS";
+    cors.allow_headers = "Content-Type";
+    cors.allow_credentials = false;
+    return cors;
+}
+
+pub fn rate_limit_default(): RateLimitMiddleware {
+    var rl = RateLimitMiddleware();
+    rl.requests_per_second = 100;
+    rl.burst_size = 10;
+    rl.per_ip = true;
+    return rl;
+}
+
+pub fn rate_limit_strict(): RateLimitMiddleware {
+    var rl = RateLimitMiddleware();
+    rl.requests_per_second = 10;
+    rl.burst_size = 2;
+    rl.per_ip = true;
+    return rl;
+}

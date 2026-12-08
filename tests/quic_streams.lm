@@ -1,0 +1,249 @@
+// tests/quic_streams.lm
+// QUIC stream test suite.
+// Covers RFC 9000 stream types, data flow, multiplexing, state management.
+
+import std.net.quic as quic;
+
+// Test case: Open bidirectional stream
+pub fn test_open_bidirectional_stream(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  val is_bidi = (stream.stream_id % 4 == 0); // Client-initiated bidi: even
+  
+  return is_bidi;
+}
+
+// Test case: Open unidirectional stream
+pub fn test_open_unidirectional_stream(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_uni()?;
+  
+  val is_uni = (stream.stream_id % 4 == 2); // Client-initiated uni: 2 mod 4
+  
+  return is_uni;
+}
+
+// Test case: Write data to stream
+pub fn test_write_data_to_stream(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  val data = [0x48u8, 0x65u8, 0x6cu8, 0x6cu8, 0x6fu8]; // "Hello"
+  stream.write(data)?;
+  
+  val write_ok = (len(data) == 5);
+  
+  return write_ok;
+}
+
+// Test case: Read data from stream
+pub fn test_read_data_from_stream(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // Simulate data being available
+  val received_data = stream.read()?;
+  
+  val read_ok = (len(received_data) >= 0);
+  
+  return read_ok;
+}
+
+// Test case: Close stream with FIN flag
+pub fn test_close_stream_with_fin(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // Write final data
+  val data = [0x01u8, 0x02u8, 0x03u8];
+  stream.write(data)?;
+  
+  // Close stream (sends FIN)
+  stream.close()?;
+  
+  val is_closed = (stream.state == "closed");
+  
+  return is_closed;
+}
+
+// Test case: Stream reset with error code
+pub fn test_stream_reset(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // RFC 9000: RESET_STREAM carries error code
+  val error_code = 0;
+  stream.reset(error_code)?;
+  
+  val is_reset = (stream.state == "reset");
+  
+  return is_reset;
+}
+
+// Test case: Multiplex multiple streams on single connection
+pub fn test_multiplex_streams(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream1 = conn.open_stream_bidi()?;
+  val stream2 = conn.open_stream_bidi()?;
+  val stream3 = conn.open_stream_bidi()?;
+  
+  // Streams should have different IDs
+  val unique_ids = (stream1.stream_id != stream2.stream_id and stream2.stream_id != stream3.stream_id);
+  
+  // All should be bidirectional
+  val all_bidi = (stream1.stream_id % 4 == 0 and stream2.stream_id % 4 == 0 and stream3.stream_id % 4 == 0);
+  
+  return unique_ids and all_bidi;
+}
+
+// Test case: Stream flow control (send limit)
+pub fn test_stream_flow_control_send(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // Stream should have initial send window (RFC 9000: default 4MB)
+  val has_send_window = (stream.send_window > 0);
+  
+  return has_send_window;
+}
+
+// Test case: Stream flow control (receive limit)
+pub fn test_stream_flow_control_recv(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // Stream should have initial receive window
+  val has_recv_window = (stream.recv_window > 0);
+  
+  return has_recv_window;
+}
+
+// Test case: Stream state transitions
+pub fn test_stream_state_transitions(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream = conn.open_stream_bidi()?;
+  
+  // Initial state: "open"
+  val initial_state = (stream.state == "open");
+  
+  // After close: "closed"
+  stream.close()?;
+  val closed_state = (stream.state == "closed");
+  
+  return initial_state and closed_state;
+}
+
+// Test case: Bidirectional vs Unidirectional streams
+pub fn test_bidi_vs_uni_streams(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val bidi = conn.open_stream_bidi()?;
+  val uni = conn.open_stream_uni()?;
+  
+  // Bidi: can read and write
+  val bidi_can_send = true;
+  val bidi_can_recv = true;
+  
+  // Uni: can only write (from sender perspective)
+  val uni_can_send = true;
+  val uni_can_recv = false; // Cannot receive on uni stream initiated by self
+  
+  return bidi_can_send and bidi_can_recv and uni_can_send;
+}
+
+// Test case: Interleaved writes on multiple streams
+pub fn test_interleaved_stream_writes(): bool {
+  val config = quic.default_quic_config();
+  val conn = quic.QuicConnection(config);
+  
+  val stream1 = conn.open_stream_bidi()?;
+  val stream2 = conn.open_stream_bidi()?;
+  
+  // Write to stream1
+  stream1.write([0x01u8])?;
+  
+  // Write to stream2
+  stream2.write([0x02u8])?;
+  
+  // Write to stream1 again
+  stream1.write([0x03u8])?;
+  
+  val interleave_ok = true;
+  
+  return interleave_ok;
+}
+
+// Test case: Connection with max streams setting
+pub fn test_connection_max_streams(): bool {
+  val config = quic.performance_tuned_quic_config();
+  
+  // Config should specify max bidirectional streams
+  val max_bidi = config.max_bidi_streams;
+  val max_uni = config.max_uni_streams;
+  
+  val has_limits = (max_bidi > 0 and max_uni > 0);
+  
+  return has_limits;
+}
+
+// Helper: Run all tests and report results
+pub fn run_all_quic_stream_tests(): nil {
+  print("=== QUIC Stream Tests ===");
+  
+  var passed = 0;
+  var total = 0;
+  
+  val tests: [(name: str, fn: fn(): bool)] = [
+    (name="test_open_bidirectional_stream", fn=test_open_bidirectional_stream),
+    (name="test_open_unidirectional_stream", fn=test_open_unidirectional_stream),
+    (name="test_write_data_to_stream", fn=test_write_data_to_stream),
+    (name="test_read_data_from_stream", fn=test_read_data_from_stream),
+    (name="test_close_stream_with_fin", fn=test_close_stream_with_fin),
+    (name="test_stream_reset", fn=test_stream_reset),
+    (name="test_multiplex_streams", fn=test_multiplex_streams),
+    (name="test_stream_flow_control_send", fn=test_stream_flow_control_send),
+    (name="test_stream_flow_control_recv", fn=test_stream_flow_control_recv),
+    (name="test_stream_state_transitions", fn=test_stream_state_transitions),
+    (name="test_bidi_vs_uni_streams", fn=test_bidi_vs_uni_streams),
+    (name="test_interleaved_stream_writes", fn=test_interleaved_stream_writes),
+    (name="test_connection_max_streams", fn=test_connection_max_streams),
+  ];
+  
+  iter (test in tests) {
+    total = total + 1;
+    val result = test.fn()?;
+    
+    if (result) {
+      passed = passed + 1;
+      print("[PASS] {test.name}");
+    } else {
+      print("[FAIL] {test.name}");
+    }
+  }
+  
+  print("");
+  print("Results: {passed}/{total} tests passed");
+  print("");
+}

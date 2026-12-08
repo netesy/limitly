@@ -1,0 +1,321 @@
+// std/net/ipv6.lm
+// IPv6 and dual-stack (IPv4+IPv6) socket support.
+// Enables servers to listen on both IPv4 and IPv6 addresses.
+
+import std.core as core;
+import std.core show Error;
+import std.resource as res;
+
+// Address families
+pub const AF_INET: int = 2;      // IPv4
+pub const AF_INET6: int = 10;    // IPv6
+
+// Socket options for IPv6
+pub const IPV6_V6ONLY: int = 27; // Control dual-stack behavior
+
+// AddressFamily - abstraction over IPv4/IPv6
+frame AddressFamily {
+    pub var family: int;         // AF_INET (4) or AF_INET6 (6)
+    pub var address: str;
+    pub var port: int;
+    
+    pub init(addr: str = "::", port: int = 0) {
+        self.address = addr;
+        self.port = port;
+        self.family = self.detect_family(addr);
+    }
+    
+    // Detect address family from address string
+    fn detect_family(addr: str): int {
+        // IPv6 addresses contain colons (e.g., ::1, ::, fe80::1)
+        // IPv4 addresses contain dots (e.g., 127.0.0.1, 0.0.0.0)
+        if (_builtin_string_contains(addr, ":")) {
+            return AF_INET6;
+        } elif (_builtin_string_contains(addr, ".")) {
+            return AF_INET;
+        } else {
+            // Default to IPv4
+            return AF_INET;
+        }
+    }
+    
+    // Check if this is an IPv4 address
+    pub fn is_ipv4(): bool {
+        return self.family == AF_INET;
+    }
+    
+    // Check if this is an IPv6 address
+    pub fn is_ipv6(): bool {
+        return self.family == AF_INET6;
+    }
+    
+    // Check if this is an IPv6 loopback
+    pub fn is_ipv6_loopback(): bool {
+        return self.family == AF_INET6 and self.address == "::1";
+    }
+    
+    // Check if this is an IPv4 loopback
+    pub fn is_ipv4_loopback(): bool {
+        return self.family == AF_INET and self.address == "127.0.0.1";
+    }
+    
+    // Check if any IPv6 (dual-stack wildcard)
+    pub fn is_ipv6_any(): bool {
+        return self.family == AF_INET6 and (self.address == "::" or self.address == "*");
+    }
+    
+    // Check if any IPv4 (wildcard)
+    pub fn is_ipv4_any(): bool {
+        return self.family == AF_INET and (self.address == "0.0.0.0" or self.address == "*");
+    }
+}
+
+// DualStackConfig mixin - dual-stack configuration
+mixin DualStackConfig {
+    pub var ipv6_enabled: bool;
+    pub var ipv4_enabled: bool;
+    pub var dual_stack: bool;        // true: both on same socket, false: separate
+}
+
+// DualStackStats mixin - dual-stack statistics
+mixin DualStackStats {
+    pub var ipv4_connections: int;
+    pub var ipv6_connections: int;
+    pub var ipv4_bytes_sent: int;
+    pub var ipv4_bytes_received: int;
+    pub var ipv6_bytes_sent: int;
+    pub var ipv6_bytes_received: int;
+}
+
+// DualStackServer - handles both IPv4 and IPv6 connections
+frame DualStackServer {
+    mixin DualStackConfig;
+    mixin DualStackStats;
+    
+    pub var address_family: AddressFamily;
+    pub var ipv4_server: res.Resource | nil;    // IPv4 listening socket
+    pub var ipv6_server: res.Resource | nil;    // IPv6 listening socket
+    pub var backlog: int;
+    pub var created_at: any;              // time.Instant
+    
+    pub init(address: str = "::", port: int = 0, dual_stack: bool = true) {
+        self.address_family = AddressFamily(address, port);
+        self.ipv6_enabled = true;
+        self.ipv4_enabled = true;
+        self.dual_stack = dual_stack;
+        self.ipv4_connections = 0;
+        self.ipv6_connections = 0;
+        self.ipv4_bytes_sent = 0;
+        self.ipv4_bytes_received = 0;
+        self.ipv6_bytes_sent = 0;
+        self.ipv6_bytes_received = 0;
+        self.ipv4_server = nil;
+        self.ipv6_server = nil;
+        self.backlog = 128;
+    }
+    
+    // Bind to both IPv4 and IPv6 (if dual-stack enabled)
+    pub fn bind_dual_stack(address: str, port: int): bool {
+        if (not self.dual_stack) {
+            // Single-stack mode: bind to specified address family only
+            return self.bind_single_stack(address, port);
+        }
+        
+        // Try to bind IPv6 first (with IPV6_V6ONLY=0 for dual-stack)
+        if (self.ipv6_enabled) {
+            match (res.create_socket()) {
+                val r => {
+                    var bind_result = res._call(h=r.handle, op=res.OP_BIND, 
+                                                args=[address, port]);
+                    if (bind_result == true) {
+                        self.ipv6_server = r;
+                        self.address_family = AddressFamily(address, port);
+                        return true;
+                    }
+                    r.close();
+                },
+                err _e => {}
+            }
+        }
+        
+        // Fall back to IPv4 only if IPv6 failed
+        if (self.ipv4_enabled) {
+            var ipv4_addr = "0.0.0.0";
+            match (res.create_socket()) {
+                val r => {
+                    var bind_result = res._call(h=r.handle, op=res.OP_BIND, 
+                                                args=[ipv4_addr, port]);
+                    if (bind_result == true) {
+                        self.ipv4_server = r;
+                        return true;
+                    }
+                    r.close();
+                },
+                err _e => {}
+            }
+        }
+        
+        return false;
+    }
+    
+    // Bind to single address family only
+    pub fn bind_single_stack(address: str, port: int): bool {
+        var addr_fam = AddressFamily(address, port);
+        
+        match (res.create_socket()) {
+            val r => {
+                var bind_result = res._call(h=r.handle, op=res.OP_BIND, 
+                                            args=[address, port]);
+                if (bind_result == true) {
+                    if (addr_fam.is_ipv6()) {
+                        self.ipv6_server = r;
+                    } else {
+                        self.ipv4_server = r;
+                    }
+                    self.address_family = addr_fam;
+                    return true;
+                }
+                r.close();
+            },
+            err _e => {}
+        }
+        
+        return false;
+    }
+    
+    // Start listening on both sockets
+    pub fn listen_dual_stack(backlog_size: int = 128): bool {
+        self.backlog = backlog_size;
+        
+        var ipv4_ok = true;
+        var ipv6_ok = true;
+        
+        match (self.ipv6_server) {
+            nil => {},
+            val r => {
+                var result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog_size]);
+                ipv6_ok = result == true;
+            }
+        }
+        
+        match (self.ipv4_server) {
+            nil => {},
+            val r => {
+                var result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog_size]);
+                ipv4_ok = result == true;
+            }
+        }
+        
+        return ipv4_ok or ipv6_ok;
+    }
+    
+    // Accept from either IPv4 or IPv6
+    pub fn accept_any(): any | nil {
+        // Check IPv6 first
+        match (self.ipv6_server) {
+            nil => {},
+            val r => {
+                var fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
+                if (fd != nil) {
+                    self.ipv6_connections = self.ipv6_connections + 1;
+                    // Would return Connection(fd) in full impl
+                    return fd;
+                }
+            }
+        }
+        
+        // Fall back to IPv4
+        match (self.ipv4_server) {
+            nil => {},
+            val r => {
+                var fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
+                if (fd != nil) {
+                    self.ipv4_connections = self.ipv4_connections + 1;
+                    // Would return Connection(fd) in full impl
+                    return fd;
+                }
+            }
+        }
+        
+        return nil;
+    }
+    
+    // Check if any connections pending
+    pub fn has_pending_any(): bool {
+        var ipv4_pending = false;
+        var ipv6_pending = false;
+        
+        match (self.ipv6_server) {
+            nil => {},
+            val r => {
+                var result = res._call(h=r.handle, op=res.OP_POLL, args=[]);
+                ipv6_pending = result == true;
+            }
+        }
+        
+        match (self.ipv4_server) {
+            nil => {},
+            val r => {
+                var result = res._call(h=r.handle, op=res.OP_POLL, args=[]);
+                ipv4_pending = result == true;
+            }
+        }
+        
+        return ipv4_pending or ipv6_pending;
+    }
+    
+    // Close both sockets
+    pub fn close_all(): nil {
+        match (self.ipv4_server) {
+            nil => {},
+            val r => { r.close(); }
+        }
+        match (self.ipv6_server) {
+            nil => {},
+            val r => { r.close(); }
+        }
+        self.ipv4_server = nil;
+        self.ipv6_server = nil;
+    }
+    
+    // Get total connection count (IPv4 + IPv6)
+    pub fn total_connections(): int {
+        return self.ipv4_connections + self.ipv6_connections;
+    }
+    
+    // Get total bytes sent
+    pub fn total_bytes_sent(): int {
+        return self.ipv4_bytes_sent + self.ipv6_bytes_sent;
+    }
+    
+    // Get total bytes received
+    pub fn total_bytes_received(): int {
+        return self.ipv4_bytes_received + self.ipv6_bytes_received;
+    }
+}
+
+// Preset dual-stack configurations
+
+pub staged fn dual_stack_enabled(): DualStackServer {
+    var srv = DualStackServer();
+    srv.ipv6_enabled = true;
+    srv.ipv4_enabled = true;
+    srv.dual_stack = true;
+    return srv;
+}
+
+pub staged fn ipv6_only(): DualStackServer {
+    var srv = DualStackServer();
+    srv.ipv6_enabled = true;
+    srv.ipv4_enabled = false;
+    srv.dual_stack = false;
+    return srv;
+}
+
+pub staged fn ipv4_only(): DualStackServer {
+    var srv = DualStackServer();
+    srv.ipv6_enabled = false;
+    srv.ipv4_enabled = true;
+    srv.dual_stack = false;
+    return srv;
+}

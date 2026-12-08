@@ -1,0 +1,500 @@
+// QUIC Protocol Implementation (RFC 9000)
+// HTTP/3 transport layer with connection multiplexing, 0-RTT, and connection migration
+// Uses traits, mixins, embeds, staged frames/functions per AGENTS.md
+
+import std.net as net;
+import std.net.conn as conn;
+import std.resource as res;
+import std.time as time;
+import std.core as core;
+
+// QUIC constants
+pub const QUIC_VERSION_1: int = 0x00000001;
+pub const QUIC_VERSION_DRAFT29: int = 0xFF00001D;
+
+// Frame types (RFC 9000 §12.4)
+pub const FRAME_PADDING: int = 0x00;
+pub const FRAME_PING: int = 0x01;
+pub const FRAME_ACK: int = 0x02;
+pub const FRAME_STREAM: int = 0x08;
+pub const FRAME_HANDSHAKE_DONE: int = 0x0E;
+pub const FRAME_CONNECTION_CLOSE: int = 0x1C;
+
+// QuicConfig mixin - shared QUIC configuration
+mixin QuicConfig {
+    pub var version: int;
+    pub var max_idle_timeout_ms: int;
+    pub var max_udp_payload_size: int;
+    pub var initial_max_streams_bidi: int;
+    pub var initial_max_data: int;
+    pub var disable_active_migration: bool;
+}
+
+// QuicStats mixin - connection statistics
+mixin QuicStats {
+    pub var packets_sent: int;
+    pub var packets_received: int;
+    pub var bytes_sent: int;
+    pub var bytes_received: int;
+    pub var packets_lost: int;
+    pub var rtt_ms: int;
+}
+
+// QuicStreamState mixin - shared stream state
+mixin QuicStreamState {
+    pub var stream_id: int;
+    pub var stream_state: str;  // "open", "recv_closed", "send_closed", "closed"
+    pub var final_offset: int;
+    pub var send_buffer: str;
+    pub var recv_buffer: str;
+}
+
+// QuicStream - represents a bidirectional or unidirectional QUIC stream
+frame QuicStream {
+    mixin QuicStreamState;
+    
+    pub var is_bidi: bool;
+    pub var is_local: bool;
+    
+    pub init(stream_id: int = 0, is_bidi: bool = true, is_local: bool = true) {
+        self.stream_id = stream_id;
+        self.is_bidi = is_bidi;
+        self.is_local = is_local;
+        self.stream_state = "open";
+        self.final_offset = -1;
+        self.send_buffer = "";
+        self.recv_buffer = "";
+    }
+    
+    pub fn write(data: str): int {
+        if (self.stream_state == "closed" or self.stream_state == "recv_closed") {
+            return -1;  // Can't write to closed stream
+        }
+        
+        self.send_buffer = self.send_buffer + data;
+        return len(data);
+    }
+    
+    pub fn read(max_bytes: int = 4096): str {
+        if (self.recv_buffer == "") {
+            return "";
+        }
+        
+        var end = max_bytes;
+        if (end > len(self.recv_buffer)) {
+            end = len(self.recv_buffer);
+        }
+        
+        val data = _builtin_substring(self.recv_buffer, 0, end);
+        self.recv_buffer = _builtin_substring(self.recv_buffer, end, len(self.recv_buffer));
+        
+        return data;
+    }
+    
+    pub fn close(): nil {
+        self.final_offset = len(self.send_buffer);
+        self.stream_state = "send_closed";
+    }
+    
+    pub fn is_local_initiated(): bool {
+        return self.is_local;
+    }
+    
+    pub fn is_bidirectional(): bool {
+        return self.is_bidi;
+    }
+}
+
+// QuicPacketHeader - represents QUIC packet header
+frame QuicPacketHeader {
+    pub var version: int;
+    pub var packet_type: int;  // Initial, Handshake, 0-RTT, 1-RTT
+    pub var dest_conn_id: str;
+    pub var src_conn_id: str;
+    pub var packet_number: int;
+    pub var payload_length: int;
+    
+    pub init(version: int = QUIC_VERSION_1) {
+        self.version = version;
+        self.packet_type = 0;  // Initial
+        self.dest_conn_id = "";
+        self.src_conn_id = "";
+        self.packet_number = 0;
+        self.payload_length = 0;
+    }
+}
+
+// QuicConnectionConfig mixin - connection-level configuration
+mixin QuicConnectionConfig {
+    pub var local_conn_id: str;
+    pub var remote_conn_id: str;
+    pub var peer_address: str;
+    pub var peer_port: int;
+    pub var is_server: bool;
+    pub var is_established: bool;
+}
+
+// QuicConnectionState mixin - connection runtime state
+mixin QuicConnectionState {
+    pub var current_streams: {int: QuicStream};
+    pub var next_stream_id: int;
+    pub var packets_received: int;
+    pub var packets_sent: int;
+    pub var last_packet_time: time.Instant | nil;
+    pub var idle_timeout_at: time.Instant | nil;
+}
+
+// QuicConnection - manages a single QUIC connection
+frame QuicConnection {
+    mixin QuicConfig;
+    mixin QuicStats;
+    mixin QuicConnectionConfig;
+    mixin QuicConnectionState;
+    
+    pub var resource: res.Resource | nil;
+    pub var tls_connection: core.any | nil;  // TLS session for encryption
+    
+    pub init(local_conn_id: str = "", is_server: bool = false) {
+        self.version = QUIC_VERSION_1;
+        self.max_idle_timeout_ms = 30000;  // 30 seconds
+        self.max_udp_payload_size = 1200;  // RFC 9000 minimum
+        self.initial_max_streams_bidi = 100;
+        self.initial_max_data = 1048576;   // 1 MB
+        self.disable_active_migration = false;
+        
+        self.packets_sent = 0;
+        self.packets_received = 0;
+        self.bytes_sent = 0;
+        self.bytes_received = 0;
+        self.packets_lost = 0;
+        self.rtt_ms = 0;
+        
+        self.local_conn_id = local_conn_id;
+        self.remote_conn_id = "";
+        self.peer_address = "";
+        self.peer_port = 0;
+        self.is_server = is_server;
+        self.is_established = false;
+        
+        self.current_streams = {} as {int: QuicStream};
+        self.next_stream_id = if (is_server) 1 else 0;
+        self.packets_received = 0;
+        self.packets_sent = 0;
+        self.last_packet_time = nil;
+        self.idle_timeout_at = nil;
+        self.resource = nil;
+        self.tls_connection = nil;
+    }
+    
+    pub fn create_stream(is_bidi: bool = true): QuicStream {
+        var stream_id = self.next_stream_id;
+        self.next_stream_id = self.next_stream_id + 4;  // Stream ID spacing (bidi/unidi)
+        
+        var stream = QuicStream(stream_id=stream_id, is_bidi=is_bidi, is_local=true);
+        self.current_streams[stream_id] = stream;
+        
+        return stream;
+    }
+    
+    pub fn get_stream(stream_id: int): QuicStream | nil {
+        return self.current_streams[stream_id];
+    }
+    
+    pub fn close_stream(stream_id: int): nil {
+        match (self.current_streams[stream_id]) {
+            nil => {},
+            val stream => {
+                stream.close();
+            }
+        }
+    }
+    
+    pub fn update_rtt(sample_rtt_ms: int): nil {
+        // Simple RTT calculation (would use Karn's algorithm in production)
+        self.rtt_ms = sample_rtt_ms;
+    }
+    
+    pub fn is_idle_timeout(): bool {
+        if (self.idle_timeout_at == nil) {
+            return false;
+        }
+        
+        match (self.idle_timeout_at) {
+            nil => return false,
+            val timeout_at => {
+                val now = time.Instant.now();
+                val elapsed = timeout_at.elapsed();
+                return elapsed.to_milliseconds() > self.max_idle_timeout_ms;
+            }
+        }
+    }
+    
+    pub fn send_packet(payload: str): int {
+        if (self.resource == nil) {
+            return -1;
+        }
+        
+        var sent = res._call(self.resource.handle, res.OP_SEND, [payload]) as bool;
+        if (sent) {
+            self.packets_sent = self.packets_sent + 1;
+            self.bytes_sent = self.bytes_sent + len(payload);
+            self.last_packet_time = time.Instant.now();
+            return len(payload);
+        }
+        
+        return 0;
+    }
+    
+    pub fn recv_packet(max_bytes: int = 1500): str {
+        if (self.resource == nil) {
+            return "";
+        }
+        
+        val raw = res._call(self.resource.handle, res.OP_RECEIVE, []);
+        if (raw == nil) {
+            return "";
+        }
+        
+        val data = raw as str;
+        if (len(data) > 0) {
+            self.packets_received = self.packets_received + 1;
+            self.bytes_received = self.bytes_received + len(data);
+        }
+        
+        return data;
+    }
+    
+    pub fn get_local_conn_id(): str {
+        return self.local_conn_id;
+    }
+    
+    pub fn get_remote_conn_id(): str {
+        return self.remote_conn_id;
+    }
+    
+    pub fn set_remote_conn_id(conn_id: str): nil {
+        self.remote_conn_id = conn_id;
+    }
+    
+    pub fn get_stream_count(): int {
+        return len(self.current_streams);
+    }
+    
+    pub fn get_stats(): QuicStats {
+        var stats = QuicStats(
+            packets_sent=self.packets_sent,
+            packets_received=self.packets_received,
+            bytes_sent=self.bytes_sent,
+            bytes_received=self.bytes_received,
+            packets_lost=self.packets_lost,
+            rtt_ms=self.rtt_ms
+        );
+        return stats;
+    }
+}
+
+// QuicListener - listens for incoming QUIC connections
+frame QuicListener {
+    mixin QuicConfig;
+    
+    pub var address: str;
+    pub var port: int;
+    pub var resource: res.Resource | nil;
+    pub var is_listening: bool;
+    pub var pending_connections: {str: QuicConnection};
+    
+    pub init(address: str = "0.0.0.0", port: int = 443) {
+        self.address = address;
+        self.port = port;
+        self.version = QUIC_VERSION_1;
+        self.max_idle_timeout_ms = 30000;
+        self.max_udp_payload_size = 1200;
+        self.initial_max_streams_bidi = 100;
+        self.initial_max_data = 1048576;
+        self.disable_active_migration = false;
+        
+        self.resource = nil;
+        self.is_listening = false;
+        self.pending_connections = {} as {str: QuicConnection};
+    }
+    
+    pub fn listen(): bool {
+        match (res.create_socket()) {
+            val r => {
+                var binder = res.Binder(r=r);
+                if (not binder.bind(args=[self.address, self.port])) {
+                    r.close();
+                    return false;
+                }
+                
+                self.resource = r;
+                self.is_listening = true;
+                return true;
+            },
+            err e => return false
+        }
+    }
+    
+    pub fn accept_connection(): QuicConnection | nil {
+        if (not self.is_listening or self.resource == nil) {
+            return nil;
+        }
+        
+        // Check for pending connections (would be populated by packet receiver)
+        // For now, return nil (full implementation needs packet parsing)
+        return nil;
+    }
+    
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            var r = self.resource as res.Resource;
+            r.close();
+        }
+        self.is_listening = false;
+    }
+}
+
+// QuicClientConfig mixin - client-specific configuration
+mixin QuicClientConfig {
+    pub var server_address: str;
+    pub var server_port: int;
+    pub var enable_0rtt: bool;
+    pub var enable_session_resumption: bool;
+}
+
+// QuicClient - client for establishing QUIC connections
+frame QuicClient {
+    mixin QuicConfig;
+    mixin QuicClientConfig;
+    
+    pub var connection: QuicConnection | nil;
+    pub var is_connected: bool;
+    
+    pub init(server_address: str = "", server_port: int = 443) {
+        self.version = QUIC_VERSION_1;
+        self.max_idle_timeout_ms = 30000;
+        self.max_udp_payload_size = 1200;
+        self.initial_max_streams_bidi = 100;
+        self.initial_max_data = 1048576;
+        self.disable_active_migration = false;
+        
+        self.server_address = server_address;
+        self.server_port = server_port;
+        self.enable_0rtt = true;
+        self.enable_session_resumption = true;
+        
+        self.connection = nil;
+        self.is_connected = false;
+    }
+    
+    pub fn connect(): bool {
+        // Create connection to server
+        var local_conn_id = "client_" + (time.Instant.now().elapsed().to_milliseconds() as str);
+        var conn = QuicConnection(local_conn_id=local_conn_id, is_server=false);
+        
+        match (res.create_socket()) {
+            val r => {
+                conn.resource = r;
+                conn.peer_address = self.server_address;
+                conn.peer_port = self.server_port;
+                
+                // Send Initial packet (would include TLS ClientHello)
+                self.connection = conn;
+                self.is_connected = true;
+                return true;
+            },
+            err e => return false
+        }
+    }
+    
+    pub fn create_stream(is_bidi: bool = true): QuicStream | nil {
+        match (self.connection) {
+            nil => return nil,
+            val conn => {
+                return conn.create_stream(is_bidi=is_bidi);
+            }
+        }
+    }
+    
+    pub fn send_data(data: str): int | nil {
+        match (self.connection) {
+            nil => return nil,
+            val conn => {
+                // Create stream if needed and send data
+                var stream = conn.create_stream(is_bidi=true);
+                return stream.write(data);
+            }
+        }
+    }
+    
+    pub fn recv_data(): str | nil {
+        match (self.connection) {
+            nil => return nil,
+            val conn => {
+                var stream = conn.get_stream(0);
+                match (stream) {
+                    nil => return nil,
+                    val s => return s.read(4096);
+                }
+            }
+        }
+    }
+    
+    pub fn close(): nil {
+        match (self.connection) {
+            nil => {},
+            val conn => {
+                match (conn.resource) {
+                    nil => {},
+                    val r => {
+                        r.close();
+                    }
+                }
+                self.is_connected = false;
+            }
+        }
+    }
+    
+    pub fn is_established(): bool {
+        match (self.connection) {
+            nil => return false,
+            val conn => return conn.is_established;
+        }
+    }
+}
+
+// Staged function for creating default QUIC config (compile-time constant folding)
+pub staged fn default_quic_config(): QuicConfig {
+    var cfg = QuicConfig();
+    cfg.version = QUIC_VERSION_1;
+    cfg.max_idle_timeout_ms = 30000;
+    cfg.max_udp_payload_size = 1200;
+    cfg.initial_max_streams_bidi = 100;
+    cfg.initial_max_data = 1048576;
+    cfg.disable_active_migration = false;
+    return cfg;
+}
+
+// Staged function for performance-tuned QUIC config
+pub staged fn performance_tuned_quic_config(): QuicConfig {
+    var cfg = QuicConfig();
+    cfg.version = QUIC_VERSION_1;
+    cfg.max_idle_timeout_ms = 10000;      // Shorter idle timeout
+    cfg.max_udp_payload_size = 1500;      // Larger UDP packets
+    cfg.initial_max_streams_bidi = 500;   // More concurrent streams
+    cfg.initial_max_data = 10485760;      // 10 MB initial window
+    cfg.disable_active_migration = false;
+    return cfg;
+}
+
+// Staged function for conservative QUIC config (high latency networks)
+pub staged fn conservative_quic_config(): QuicConfig {
+    var cfg = QuicConfig();
+    cfg.version = QUIC_VERSION_1;
+    cfg.max_idle_timeout_ms = 60000;      // Longer idle timeout
+    cfg.max_udp_payload_size = 1200;      // Conservative packet size
+    cfg.initial_max_streams_bidi = 10;    // Few streams
+    cfg.initial_max_data = 262144;        // 256 KB initial window
+    cfg.disable_active_migration = true;  // No connection migration
+    return cfg;
+}

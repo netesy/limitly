@@ -1,226 +1,238 @@
 // std/net/tcp.lm
-// Tcp submodule for std.net. Network communications: TCP, UDP sockets, and network addressing.
+// TCP socket module: non-blocking client/server primitives for concurrent usage.
+// All I/O uses resource-based polling and worker patterns.
+// Includes socket options configuration (TCP_NODELAY, SO_REUSEADDR, keep-alive, buffer tuning).
 
+import std.internal.runtime as rt;
 import std.core as core;
 import std.core show Error;
+import std.time as time;
 import std.resource as res;
+import std.resource { Reader, Writer, Pollable };
+import std.net.conn as conn;
+import std.net.conn { ConnectionMetadata, ConnectionStats };
+import std.net.socket_options as socket_opts;
 
-frame Connector {
-    var resource: res.Resource;
-    pub init(r: res.Resource) { self.resource = r; }
-    pub fn connect(args: [any]): bool {
-        var result = res._call(h=self.resource.handle, op=res.OP_CONNECT, args=args);
-        return (result == true);
-    }
+// SocketKind - public transport kind so callers never touch std.resource directly
+enum SocketKind {
+    Tcp,
+    Udp,
+    Tls
 }
 
-frame Binder {
-    var resource: res.Resource;
-    pub init(r: res.Resource) { self.resource = r; }
-    pub fn bind(args: [any]): bool {
-        var result = res._call(h=self.resource.handle, op=res.OP_BIND, args=args);
-        return (result == true);
-    }
-}
-
-frame Listener {
-    var resource: res.Resource;
-    pub init(r: res.Resource) { self.resource = r; }
-    pub fn listen(args: [any]): bool {
-        var result = res._call(h=self.resource.handle, op=res.OP_LISTEN, args=args);
-        return (result == true);
-    }
-}
-
-frame Accepter {
-    var resource: res.Resource;
-    pub init(r: res.Resource) { self.resource = r; }
-    pub fn accept(): int {
-        var result = res._call(h=self.resource.handle, op=res.OP_ACCEPT, args=[]);
-        if (result == nil) return -1;
-        return result as int;
-    }
-}
-
+// Socket - non-blocking TCP client socket
 frame Socket {
     pub var resource: res.Resource | nil;
-    pub var reader: res.Reader | nil;
-    pub var writer: res.Writer | nil;
-    pub var poller: res.Pollable | nil;
-
-    pub fn init() {
-        self.resource = nil;
-        self.reader = nil;
-        self.writer = nil;
-        self.poller = nil;
+    pub var kind: SocketKind;
+    pub var options: socket_opts.SocketOptions;
+    
+    mixin ConnectionMetadata;
+    mixin ConnectionStats;
+    
+    pub init(addr: str = "", port: int = 0, kind: SocketKind = SocketKind.Tcp, r: res.Resource | nil = nil) {
+        self.resource = r;
+        self.kind = kind;
+        self.remote_addr = addr;
+        self.remote_port = port;
+        self.created_at = time.Instant.now();
+        self.last_activity = time.Instant.now();
+        self.bytes_read = 0;
+        self.bytes_written = 0;
+        self.closed = false;
+        self.options = socket_opts.SocketOptions();
     }
-
-    pub fn connect(address: str, port: int): int?core.Error {
+    
+    pub fn apply_options(opts: socket_opts.SocketOptions): bool {
+        self.options = opts;
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return opts.apply(r);
+    }
+    
+    // Get current socket options
+    pub fn get_options(): socket_opts.SocketOptions {
+        return self.options;
+    }
+    
+    // Connect to a remote address (non-blocking attempt)
+    pub fn connect(address: str, port: int): bool {
         match (res.create_socket()) {
             val r => {
-                var c = Connector(r=r);
-                if (c.connect(args=[address, port])) {
-                    self.resource = r;
-                    self.reader = res.Reader(r=r);
-                    self.writer = res.Writer(r=r);
-                    self.poller = res.Pollable(r=r);
-                    return ok(r.handle);
-                }
-                r.close();
-                return err(Error(code="ERR", message="fail"));
-            },
-            err e => {
-                return err(Error(code="ERR", message="fail"));
-            }
-        }
-    }
-
-    pub fn send(data: str): int?core.Error {
-        match (self.writer) {
-            nil => {
-                return err(Error(code="ERR", message="fail"));
-            },
-            val w => {
-                var result = w.write(args=[data]);
+                var result = res._call(h=r.handle, op=res.OP_CONNECT, args=[address, port]);
                 if (result == true) {
-                    return ok(len(data));
+                    self.resource = r;
+                    self.remote_addr = address;
+                    self.remote_port = port;
+                    return true;
                 }
-                return err(Error(code="ERR", message="fail"));
-            }
-        }
-    }
-
-    pub fn recv(): str?core.Error {
-        match (self.reader) {
-            nil => {
-                return err(Error(code="ERR", message="fail"));
-            },
-            val rd => {
-                var data = rd.read(args=[]);
-                if (data == nil) {
-                    return err(Error(code="ERR", message="fail"));
-                }
-                return ok(data as str);
-            }
-        }
-    }
-
-    pub fn has_data(): bool {
-        match (self.poller) {
-            nil => return false,
-            val p => return p.poll()
-        }
-    }
-
-    pub fn close(): nil?core.Error {
-        match (self.resource) {
-            nil => return ok(nil),
-            val r => {
                 r.close();
-                self.resource = nil;
-                self.reader = nil;
-                self.writer = nil;
-                self.poller = nil;
-                return ok(nil);
+                return false;
+            },
+            err _e => {
+                return false;
             }
         }
     }
-
-    pub fn is_connected(): bool {
-        match (self.resource) {
-            nil => return false,
-            val r => return r.is_open()
+    
+    // Check if data is available for reading
+    pub fn has_data(): bool {
+        if (self.resource == nil or self.closed) { return false; }
+        val r = self.resource as res.Resource;
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+    }
+    
+    // Read data (non-blocking, returns nil if no data available)
+    pub fn read(): str | nil {
+        if (not self.has_data()) {
+            return nil;
+        }
+        val r = self.resource as res.Resource;
+        var raw = res._call(h=r.handle, op=res.OP_READ, args=[]);
+        if (raw == nil) {
+            self.closed = true;
+            return nil;
+        }
+        var chunk = raw as str;
+        if (len(chunk) == 0) {
+            self.closed = true;
+            return nil;
+        }
+        self.bytes_read = self.bytes_read + len(chunk);
+        self.last_activity = time.Instant.now();
+        return chunk;
+    }
+    
+    // Write data (non-blocking, returns bytes written or nil on error)
+    pub fn write(data: str): int | nil {
+        if (self.resource == nil or self.closed) { return nil; }
+        val r = self.resource as res.Resource;
+        var result = res._call(h=r.handle, op=res.OP_WRITE, args=[data]);
+        if (result == true) {
+            self.bytes_written = self.bytes_written + len(data);
+            self.last_activity = time.Instant.now();
+            return len(data);
+        }
+        self.closed = true;
+        return nil;
+    }
+    
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+            self.closed = true;
         }
     }
-
-    pub fn handle(): int {
-        match (self.resource) {
-            nil => return -1,
-            val r => return r.handle
-        }
+    
+    pub fn is_open(): bool {
+        if (self.resource == nil or self.closed) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
     }
 }
 
+// Server - non-blocking TCP server for concurrent connection handling
 frame Server {
     pub var resource: res.Resource | nil;
-    pub var binder: Binder | nil;
-    pub var listener: Listener | nil;
-    pub var accepter: Accepter | nil;
-
-    pub fn init() {
+    pub var address: str;
+    pub var port: int;
+    pub var backlog: int;
+    pub var options: socket_opts.SocketOptions;
+    pub var created_at: time.Instant;
+    
+    pub init() {
         self.resource = nil;
-        self.binder = nil;
-        self.listener = nil;
-        self.accepter = nil;
+        self.address = "";
+        self.port = 0;
+        self.backlog = 128;
+        self.options = socket_opts.server_socket_options();
+        self.created_at = time.Instant.now();
     }
-
-    pub fn bind(address: str, port: int): int?core.Error {
+    
+    // Apply socket options to the listening socket
+    pub fn apply_options(opts: socket_opts.SocketOptions): bool {
+        self.options = opts;
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return opts.apply(r);
+    }
+    
+    // Get current socket options
+    pub fn get_options(): socket_opts.SocketOptions {
+        return self.options;
+    }
+    
+    // Bind to an address and port
+    pub fn bind(address: str, port: int): bool {
         match (res.create_socket()) {
             val r => {
-                var b = Binder(r=r);
-                if (b.bind(args=[address, port])) {
+                // Apply socket options before binding
+                self.options.apply(r);
+                
+                var result = res._call(h=r.handle, op=res.OP_BIND, args=[address, port]);
+                if (result == true) {
                     self.resource = r;
-                    self.binder = b;
-                    return ok(r.handle);
+                    self.address = address;
+                    self.port = port;
+                    return true;
                 }
                 r.close();
-                return err(Error(code="ERR", message="fail"));
+                return false;
             },
-            err e => {
-                return err(Error(code="ERR", message="fail"));
+            err _e => {
+                return false;
             }
         }
     }
-
-    pub fn listen(backlog: int): int?core.Error {
-        match (self.resource) {
-            nil => {
-                return err(Error(code="ERR", message="fail"));
-            },
-            val r => {
-                var l = Listener(r=r);
-                if (l.listen(args=[backlog])) {
-                    self.listener = l;
-                    self.accepter = Accepter(r=r);
-                    return ok(r.handle);
-                }
-                return err(Error(code="ERR", message="fail"));
-            }
+    
+    // Start listening for connections
+    pub fn listen(backlog_size: int = 128): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        var result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog_size]);
+        if (result == true) {
+            self.backlog = backlog_size;
+            return true;
+        }
+        return false;
+    }
+    
+    // Check if a connection is pending (non-blocking)
+    pub fn has_pending(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        var result = res._call(h=r.handle, op=res.OP_POLL, args=[]);
+        return result == true;
+    }
+    
+    // Accept a connection (non-blocking, returns nil if none pending)
+    pub fn accept(): conn.Connection | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        var fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
+        if (fd == nil) return nil;
+        var fd_int = fd as int;
+        if (fd_int == -1) return nil;
+        
+        var client_res = res.adopt_socket(fd=fd_int);
+        if (not client_res.is_open()) return nil;
+        
+        return conn.Connection(r=client_res, addr=self.address, port=self.port);
+    }
+    
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
         }
     }
-
-    pub fn accept(): Socket?core.Error {
-        match (self.accepter) {
-            nil => {
-                return err(Error(code="ERR", message="fail"));
-            },
-            val acc => {
-                var fd = acc.accept();
-                if (fd == -1) {
-                    return err(Error(code="ERR", message="fail"));
-                }
-                var cr = res.adopt_socket(fd=fd);
-                var client = Socket();
-                client.resource = cr;
-                client.reader = res.Reader(r=cr);
-                client.writer = res.Writer(r=cr);
-                client.poller = res.Pollable(r=cr);
-                return ok(client);
-            }
-        }
-    }
-
-    pub fn close(): nil?core.Error {
-        match (self.resource) {
-            nil => return ok(nil),
-            val r => {
-                r.close();
-                self.resource = nil;
-                self.binder = nil;
-                self.listener = nil;
-                self.accepter = nil;
-                return ok(nil);
-            }
-        }
+    
+    pub fn is_open(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
     }
 }
+

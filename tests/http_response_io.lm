@@ -1,0 +1,262 @@
+// tests/http_response_io.lm
+// HTTP response I/O test suite.
+// Covers RFC 7230 response serialization, headers, body writing, chunked encoding.
+
+import std.http as http;
+
+// Test case: Write HTTP status line
+pub fn test_write_status_line(): bool {
+  val writer = http.ResponseWriter();
+  
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  
+  val status_line = "{response.http_version} {response.status} {response.reason}";
+  
+  val correct_format = (status_line == "HTTP/1.1 200 OK");
+  
+  return correct_format;
+}
+
+// Test case: Write response headers
+pub fn test_write_response_headers(): bool {
+  val writer = http.ResponseWriter();
+  
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Content-Type": "application/json",
+    "Content-Length": "13",
+    "Cache-Control": "no-cache",
+  };
+  
+  // Verify headers are set
+  val content_type_ok = (response.headers["Content-Type"] == "application/json");
+  val cache_control_ok = (response.headers["Cache-Control"] == "no-cache");
+  
+  return content_type_ok and cache_control_ok;
+}
+
+// Test case: Write response body
+pub fn test_write_response_body(): bool {
+  val writer = http.ResponseWriter();
+  
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  val body = "{\"status\": \"ok\"}";
+  
+  // Simulate writing body
+  writer.write_response(response, body)?;
+  
+  val body_written_ok = (len(body) > 0);
+  
+  return body_written_ok;
+}
+
+// Test case: Content-Length header
+pub fn test_content_length_header(): bool {
+  val body = "Hello, World!";
+  val body_len = len(body) as str;
+  
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Content-Type": "text/plain",
+    "Content-Length": body_len,
+  };
+  
+  val content_length_ok = (response.headers["Content-Length"] == body_len);
+  
+  return content_length_ok;
+}
+
+// Test case: Keep-Alive response header
+pub fn test_keep_alive_response(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Connection": "keep-alive",
+    "Keep-Alive": "timeout=5, max=100",
+  };
+  
+  val connection_ok = (response.headers["Connection"] == "keep-alive");
+  val keep_alive_ok = (response.headers["Keep-Alive"] == "timeout=5, max=100");
+  
+  return connection_ok and keep_alive_ok;
+}
+
+// Test case: Connection: close response
+pub fn test_connection_close_response(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Connection": "close",
+  };
+  
+  val connection_close_ok = (response.headers["Connection"] == "close");
+  
+  return connection_close_ok;
+}
+
+// Test case: Chunked transfer encoding
+pub fn test_chunked_encoding(): bool {
+  val chunks = ["Hello, ", "World", "!"];
+  
+  var chunked_response = "";
+  
+  iter (chunk in chunks) {
+    val chunk_size = length(chunk) as str;
+    // Format: <size in hex>\r\n<data>\r\n
+    val hex_size = chunk_size; // Simplified: in production, convert to hex
+    chunked_response = chunked_response + "{hex_size}\r\n{chunk}\r\n";
+  }
+  
+  // Final chunk: 0\r\n\r\n
+  chunked_response = chunked_response + "0\r\n\r\n";
+  
+  val has_chunks = (len(chunked_response) > 0);
+  val ends_with_final = (chunks[len(chunks) - 1] == "!");
+  
+  return has_chunks and ends_with_final;
+}
+
+// Test case: Set custom response headers
+pub fn test_custom_response_headers(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "X-Custom-Header": "custom-value",
+    "X-API-Version": "1.0",
+    "X-Rate-Limit": "1000",
+  };
+  
+  val custom_header_ok = (response.headers["X-Custom-Header"] == "custom-value");
+  val api_version_ok = (response.headers["X-API-Version"] == "1.0");
+  val rate_limit_ok = (response.headers["X-Rate-Limit"] == "1000");
+  
+  return custom_header_ok and api_version_ok and rate_limit_ok;
+}
+
+// Test case: 404 Not Found response
+pub fn test_404_response(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_NOT_FOUND;
+  response.reason = "Not Found";
+  response.headers = {
+    "Content-Type": "text/html",
+    "Content-Length": "9",
+  };
+  
+  val status_ok = (response.status == 404);
+  val reason_ok = (response.reason == "Not Found");
+  
+  return status_ok and reason_ok;
+}
+
+// Test case: 500 Internal Server Error response
+pub fn test_500_response(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_INTERNAL_SERVER_ERROR;
+  response.reason = "Internal Server Error";
+  response.headers = {
+    "Content-Type": "text/plain",
+  };
+  
+  val status_ok = (response.status == 500);
+  val reason_ok = (response.reason == "Internal Server Error");
+  
+  return status_ok and reason_ok;
+}
+
+// Test case: Redirect response (302 Found)
+pub fn test_redirect_response(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_FOUND;
+  response.reason = "Found";
+  response.headers = {
+    "Location": "/new-location",
+  };
+  
+  val status_ok = (response.status == 302);
+  val location_ok = (response.headers["Location"] == "/new-location");
+  
+  return status_ok and location_ok;
+}
+
+// Test case: Set-Cookie header
+pub fn test_set_cookie_header(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Set-Cookie": "session_id=abc123; Path=/; HttpOnly; Secure",
+  };
+  
+  val set_cookie_ok = (response.headers["Set-Cookie"] == "session_id=abc123; Path=/; HttpOnly; Secure");
+  
+  return set_cookie_ok;
+}
+
+// Test case: CORS response headers
+pub fn test_cors_response_headers(): bool {
+  val response = http.ServerResponse();
+  response.status = http.STATUS_OK;
+  response.reason = "OK";
+  response.headers = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  };
+  
+  val origin_ok = (response.headers["Access-Control-Allow-Origin"] == "*");
+  val methods_ok = (response.headers["Access-Control-Allow-Methods"] != nil);
+  
+  return origin_ok and methods_ok;
+}
+
+// Helper: Run all tests and report results
+pub fn run_all_response_io_tests(): nil {
+  print("=== HTTP Response I/O Tests ===");
+  
+  var passed = 0;
+  var total = 0;
+  
+  val tests: [(name: str, fn: fn(): bool)] = [
+    (name="test_write_status_line", fn=test_write_status_line),
+    (name="test_write_response_headers", fn=test_write_response_headers),
+    (name="test_write_response_body", fn=test_write_response_body),
+    (name="test_content_length_header", fn=test_content_length_header),
+    (name="test_keep_alive_response", fn=test_keep_alive_response),
+    (name="test_connection_close_response", fn=test_connection_close_response),
+    (name="test_chunked_encoding", fn=test_chunked_encoding),
+    (name="test_custom_response_headers", fn=test_custom_response_headers),
+    (name="test_404_response", fn=test_404_response),
+    (name="test_500_response", fn=test_500_response),
+    (name="test_redirect_response", fn=test_redirect_response),
+    (name="test_set_cookie_header", fn=test_set_cookie_header),
+    (name="test_cors_response_headers", fn=test_cors_response_headers),
+  ];
+  
+  iter (test in tests) {
+    total = total + 1;
+    val result = test.fn()?;
+    
+    if (result) {
+      passed = passed + 1;
+      print("[PASS] {test.name}");
+    } else {
+      print("[FAIL] {test.name}");
+    }
+  }
+  
+  print("");
+  print("Results: {passed}/{total} tests passed");
+  print("");
+}

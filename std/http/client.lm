@@ -3,6 +3,7 @@
 import std.url.index as url;
 import std.net.dns as dns;
 import std.net.tcp as tcp;
+import std.time as time;
 import std.http.common as common;
 
 // ---- HTTP Request / Response frames ----
@@ -127,12 +128,74 @@ frame Response {
 
 // ---- HTTP Client ----
 
+// ConnectionPool - manages reusable TCP connections for HTTP keep-alive
+frame ConnectionPool {
+    pub var connections: {str: tcp.Socket};  // key = "host:port"
+    pub var max_per_host: int;
+    pub var keep_alive_timeout_ms: int;
+    pub var last_used: {str: time.Instant};
+    
+    pub init(max_per_host_: int = 10, keep_alive_ms: int = 30000) {
+        self.connections = {} as {str: tcp.Socket};
+        self.max_per_host = max_per_host_;
+        self.keep_alive_timeout_ms = keep_alive_ms;
+        self.last_used = {} as {str: time.Instant};
+    }
+    
+    // Get or create a connection
+    pub fn get_or_create(host: str, port: int): tcp.Socket | nil {
+        var key = host + ":" + (port as str);
+        
+        // Check if connection exists and is still alive
+        if (self.connections[key] != nil) {
+            var sock = self.connections[key];
+            var last = self.last_used[key];
+            if (last != nil) {
+                // Check if connection has exceeded keep-alive timeout
+                val elapsed = last.elapsed();
+                if (elapsed.to_milliseconds() < self.keep_alive_timeout_ms) {
+                    return sock;
+                }
+            }
+            // Connection expired, close it
+            sock.close();
+        }
+        
+        // Create new connection
+        var sock = tcp.Socket();
+        if (sock.connect(host, port)) {
+            self.connections[key] = sock;
+            self.last_used[key] = time.Instant.now();
+            return sock;
+        }
+        
+        return nil;
+    }
+    
+    // Mark connection as used
+    pub fn mark_used(host: str, port: int): nil {
+        var key = host + ":" + (port as str);
+        self.last_used[key] = time.Instant.now();
+    }
+    
+    // Close all connections
+    pub fn close_all(): nil {
+        iter (key, sock in self.connections) {
+            sock.close();
+        }
+        self.connections = {} as {str: tcp.Socket};
+        self.last_used = {} as {str: time.Instant};
+    }
+}
+
 frame Client {
+    pub var pool: ConnectionPool;
     pub var follow_redirects: bool;
     pub var max_redirects: int;
     pub var default_headers: {str: str};
 
     pub init() {
+        self.pool = ConnectionPool(max_per_host_=10, keep_alive_ms=30000);
         self.follow_redirects = true;
         self.max_redirects = 10;
         self.default_headers = {} as {str: str};
@@ -211,14 +274,23 @@ frame Client {
             }
         }
 
-        var sock = tcp.Socket();
-        sock.connect(host_ip, port)?;
+        // Use connection pool instead of creating new socket
+        var sock_opt = self.pool.get_or_create(host_ip, port);
+        if (sock_opt == nil) {
+            return err(Error(code="ConnectError", message="failed to connect"));
+        }
+        var sock = sock_opt as tcp.Socket;
 
         // Apply client default headers to request
         iter (dk, dv in self.default_headers) {
             if (req.headers[dk] == nil) {
                 req.headers[dk] = dv;
             }
+        }
+
+        // Use keep-alive by default (HTTP/1.1 semantics)
+        if (req.headers["connection"] == nil) {
+            req.set_header("connection", "keep-alive");
         }
 
         // Build request line
@@ -248,19 +320,19 @@ frame Client {
         }
         full_request = full_request + "\r\n" + req.body;
 
-        sock.send(full_request)?;
+        var wrote = sock.write(full_request);
+        if (wrote == nil) {
+            return err(Error(code="SendError", message="failed to send HTTP request"));
+        }
 
         var response_data = "";
         var reading = true;
         while (reading) {
-            var recv_res = sock.recv();
-            var chunk = "";
-            var got_chunk = false;
-            match (recv_res) {
-                val data => { chunk = data; got_chunk = true; },
-                _ => { reading = false; }
-            }
-            if (got_chunk) {
+            var recv_res = sock.read();
+            if (recv_res == nil) {
+                reading = false;
+            } else {
+                var chunk = recv_res as str;
                 if (len(chunk) == 0) {
                     reading = false;
                 } else {
@@ -268,10 +340,108 @@ frame Client {
                 }
             }
         }
-        sock.close()?;
-
+        
+        // Mark connection as used (for keep-alive timeout tracking)
+        self.pool.mark_used(host_ip, port);
+        
+        // Don't close socket - let pool manage it for reuse
         return ok(parse_http_response(response_data));
     }
+}
+
+// Parse HTTP status line: "HTTP/1.1 200 OK" → (1.1, 200, "OK")
+fn parse_status_line(line: str): (str, int, str) {
+    var parts: [str] = [];
+    var curr = "";
+    var i = 0;
+    while (i < len(line)) {
+        var ch = _builtin_substring(line, i, i + 1);
+        if (ch == " ") {
+            if (len(curr) > 0) {
+                parts.append(curr);
+                curr = "";
+            }
+        } else {
+            curr = curr + ch;
+        }
+        i = i + 1;
+    }
+    if (len(curr) > 0) parts.append(curr);
+    
+    if (len(parts) >= 3) {
+        var version = parts[0];  // HTTP/1.1
+        var code = parts[1] as int;
+        var reason = "";
+        var j = 2;
+        while (j < len(parts)) {
+            if (len(reason) > 0) reason = reason + " ";
+            reason = reason + parts[j];
+            j = j + 1;
+        }
+        return (version, code, reason);
+    }
+    return ("HTTP/1.1", 500, "Internal Error");
+}
+
+// Decode chunked transfer-encoding
+fn decode_chunked_response(data: str): str {
+    var result = "";
+    var pos = 0;
+    
+    while (pos < len(data)) {
+        val rest = _builtin_substring(data, pos, len(data));
+        var rel_nl = _builtin_string_index_of(rest, "\r\n");
+        var newline = -1;
+        if (rel_nl != -1) { newline = pos + rel_nl; }
+        if (newline == -1) {
+            val rel_lf = _builtin_string_index_of(rest, "\n");
+            if (rel_lf == -1) break;
+            newline = pos + rel_lf;
+            var chunk_size_hex = _builtin_substring(data, pos, newline);
+            var chunk_size = parse_hex_int(chunk_size_hex);
+            if (chunk_size == 0) break;
+            var chunk_start = newline + 1;
+            var chunk_end = chunk_start + chunk_size;
+            if (chunk_end <= len(data)) {
+                result = result + _builtin_substring(data, chunk_start, chunk_end);
+            }
+            pos = chunk_end + 1;
+        } else {
+            var chunk_size_hex = _builtin_substring(data, pos, newline);
+            var chunk_size = parse_hex_int(chunk_size_hex);
+            if (chunk_size == 0) break;
+            var chunk_start = newline + 2;
+            var chunk_end = chunk_start + chunk_size;
+            if (chunk_end <= len(data)) {
+                result = result + _builtin_substring(data, chunk_start, chunk_end);
+            }
+            pos = chunk_end + 2;
+        }
+    }
+    
+    return result;
+}
+
+// Helper: parse hex string to int
+fn parse_hex_int(hex: str): int {
+    var result = 0;
+    var i = 0;
+    while (i < len(hex)) {
+        var ch = _builtin_substring(hex, i, i + 1);
+        var digit = 0;
+        if (ch >= "0" and ch <= "9") {
+            digit = (ch as int) - ("0" as int);
+        } elif (ch >= "a" and ch <= "f") {
+            digit = (ch as int) - ("a" as int) + 10;
+        } elif (ch >= "A" and ch <= "F") {
+            digit = (ch as int) - ("A" as int) + 10;
+        } else {
+            break;
+        }
+        result = result * 16 + digit;
+        i = i + 1;
+    }
+    return result;
 }
 
 pub fn parse_http_response(raw: str): Response {
@@ -284,14 +454,28 @@ pub fn parse_http_response(raw: str): Response {
             return resp;
         }
         var header_sec = _builtin_substring(raw, 0, header_end);
-        resp.body = _builtin_substring(raw, header_end + 2, len(raw));
+        var body = _builtin_substring(raw, header_end + 2, len(raw));
         populate_response_headers(resp, header_sec);
+        
+        // Check for chunked encoding
+        var transfer_encoding = resp.header("transfer-encoding", "");
+        if (_builtin_string_contains(transfer_encoding, "chunked")) {
+            body = decode_chunked_response(body);
+        }
+        resp.body = body;
         return resp;
     }
 
     var header_section = _builtin_substring(raw, 0, header_end);
-    resp.body = _builtin_substring(raw, header_end + 4, len(raw));
+    var body = _builtin_substring(raw, header_end + 4, len(raw));
     populate_response_headers(resp, header_section);
+    
+    // Check for chunked encoding
+    var transfer_encoding = resp.header("transfer-encoding", "");
+    if (_builtin_string_contains(transfer_encoding, "chunked")) {
+        body = decode_chunked_response(body);
+    }
+    resp.body = body;
     return resp;
 }
 
@@ -389,32 +573,6 @@ frame Stream2 {
     }
 }
 
-frame Client3 {
-    pub var host: str;
-    pub var port: int;
-    pub var is_quic_connected: bool;
 
-    pub init(host: str = "", port: int = 443) {
-        self.host = host;
-        self.port = port;
-        self.is_quic_connected = false;
-    }
-
-    pub fn connect(): bool {
-        self.is_quic_connected = true;
-        return true;
-    }
-
-    pub fn request(req: Request): Response?Error {
-        if (!self.is_quic_connected) {
-            self.connect();
-        }
-        var resp = Response(200, "OK", "");
-        resp.protocol = "HTTP/3.0";
-        return ok(resp);
-    }
-
-    pub fn close(): nil {
-        self.is_quic_connected = false;
-    }
-}
+// HTTP/3 (QUIC) support is deferred - not implemented in MVP
+// See: docs/roadmaps.md for QUIC implementation timeline

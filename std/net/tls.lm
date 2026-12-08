@@ -155,10 +155,10 @@ frame TLSSocket {
     }
 }
 
-pub fn connect(host: str, port: int, config: TLSConfig = nil): TLSSocket? {
-    var cfg = config;
-    if (cfg == nil) {
-        cfg = TLSConfig();
+pub fn connect(host: str, port: int, config: TLSConfig | nil = nil): TLSSocket? {
+    var cfg: TLSConfig = TLSConfig();
+    if (config != nil) {
+        cfg = config as TLSConfig;
     }
     var sni = cfg.sni;
     if (sni == "") {
@@ -215,6 +215,265 @@ pub fn connect(host: str, port: int, config: TLSConfig = nil): TLSSocket? {
                 }
             }
         }
+    }
+    return err();
+}
+
+// TLS Server Support (HTTPS/WSS)
+
+frame TLSServerConfig {
+    pub var cert_file: str;             // Path to certificate PEM
+    pub var key_file: str;              // Path to private key PEM
+    pub var verify_client: bool;        // Require client certificate
+    pub var cipher_suites: str;         // Allowed ciphers (OpenSSL format)
+
+    pub init() {
+        self.cert_file = "";
+        self.key_file = "";
+        self.verify_client = false;
+        self.cipher_suites = "";
+    }
+
+    pub fn with_cert(cert_path: str, key_path: str): TLSServerConfig {
+        self.cert_file = cert_path;
+        self.key_file = key_path;
+        return self;
+    }
+
+    pub fn with_client_verification(require: bool): TLSServerConfig {
+        self.verify_client = require;
+        return self;
+    }
+
+    pub fn with_ciphers(ciphers: str): TLSServerConfig {
+        self.cipher_suites = ciphers;
+        return self;
+    }
+}
+
+frame TLSServerConnection {
+    pub var handle: any;
+    pub var session_id: str;
+    pub var cipher_suite: str;
+    pub var protocol_version: str;
+    pub var peer_verified: bool;
+    pub var is_open: bool;
+
+    pub init(h: any = nil, session_id: str = "") {
+        self.handle = h;
+        self.session_id = session_id;
+        self.cipher_suite = "";
+        self.protocol_version = "TLSv1.3";
+        self.peer_verified = false;
+        self.is_open = (h != nil and h != 0);
+    }
+
+    pub fn write(data: str): int {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return -1; }
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_write = ffi.library_get_symbol(lib, "tls_server_write");
+                if (fn_write != nil and fn_write != 0) {
+                    var cs = ffi.string_to_cstring(data);
+                    var bytes_written = ffi.foreign_call(
+                        fn_write,
+                        [self.handle, ffi.cstring_as_ptr(cs), len(data)],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    ffi.cstring_free(cs);
+                    return bytes_written;
+                }
+            }
+        }
+        return -1;
+    }
+
+    pub fn read(max_bytes: int = 4096): str {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_read = ffi.library_get_symbol(lib, "tls_server_read");
+                if (fn_read != nil and fn_read != 0) {
+                    var buf = ffi.alloc(max_bytes + 1);
+                    var n = ffi.foreign_call(
+                        fn_read,
+                        [self.handle, buf, max_bytes],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    if (n > 0) {
+                        var result = ffi.cstring_to_string(buf);
+                        ffi.free(buf);
+                        return result;
+                    }
+                    ffi.free(buf);
+                }
+            }
+        }
+        return "";
+    }
+
+    pub fn close(): nil {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return; }
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_close = ffi.library_get_symbol(lib, "tls_server_close");
+                if (fn_close != nil and fn_close != 0) {
+                    ffi.foreign_call(
+                        fn_close,
+                        [self.handle],
+                        ffi.TYPE_VOID,
+                        [ffi.TYPE_PTR]
+                    );
+                }
+            }
+        }
+        self.is_open = false;
+        self.handle = nil;
+    }
+}
+
+frame TLSServer {
+    pub var config: TLSServerConfig;
+    pub var handle: any;
+    pub var address: str;
+    pub var port: int;
+    pub var is_open: bool;
+
+    pub init(config_: TLSServerConfig | nil = nil) {
+        if (config_ == nil) {
+            self.config = TLSServerConfig();
+        } else {
+            self.config = config_ as TLSServerConfig;
+        }
+        self.handle = nil;
+        self.address = "";
+        self.port = 0;
+        self.is_open = false;
+    }
+
+    pub fn bind(address: str, port: int): bool {
+        self.address = address;
+        self.port = port;
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_bind = ffi.library_get_symbol(lib, "tls_server_bind");
+                if (fn_bind != nil and fn_bind != 0) {
+                    var cs_addr = ffi.string_to_cstring(address);
+                    var result = ffi.foreign_call(
+                        fn_bind,
+                        [ffi.cstring_as_ptr(cs_addr), port],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    ffi.cstring_free(cs_addr);
+                    return result == 1;
+                }
+            }
+        }
+        return false;
+    }
+
+    pub fn listen(backlog: int = 128): bool {
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_listen = ffi.library_get_symbol(lib, "tls_server_listen");
+                if (fn_listen != nil and fn_listen != 0) {
+                    var result = ffi.foreign_call(
+                        fn_listen,
+                        [self.handle, backlog],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    if (result == 1) {
+                        self.is_open = true;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    pub fn accept(): TLSServerConnection | nil {
+        if (not self.is_open) { return nil; }
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_accept = ffi.library_get_symbol(lib, "tls_server_accept");
+                if (fn_accept != nil and fn_accept != 0) {
+                    var raw_conn = ffi.foreign_call(
+                        fn_accept,
+                        [self.handle],
+                        ffi.TYPE_PTR,
+                        [ffi.TYPE_PTR]
+                    );
+                    if (raw_conn != nil and raw_conn != 0) {
+                        var session_id = "tls_sess_" + (self.port as str);
+                        return TLSServerConnection(raw_conn, session_id);
+                    }
+                }
+            }
+        }
+        return nil;
+    }
+
+    pub fn close(): nil {
+        if (self.handle != nil and self.handle != 0) {
+            unsafe {
+                var lib = hash._open_lib();
+                if (lib != nil and lib != 0) {
+                    var fn_close = ffi.library_get_symbol(lib, "tls_server_close");
+                    if (fn_close != nil and fn_close != 0) {
+                        ffi.foreign_call(
+                            fn_close,
+                            [self.handle],
+                            ffi.TYPE_VOID,
+                            [ffi.TYPE_PTR]
+                        );
+                    }
+                }
+            }
+        }
+        self.is_open = false;
+        self.handle = nil;
+    }
+
+    pub fn has_pending(): bool {
+        if (not self.is_open) { return false; }
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_poll = ffi.library_get_symbol(lib, "tls_server_poll");
+                if (fn_poll != nil and fn_poll != 0) {
+                    var result = ffi.foreign_call(
+                        fn_poll,
+                        [self.handle],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR]
+                    ) as int;
+                    return result == 1;
+                }
+            }
+        }
+        return false;
+    }
+}
+
+pub fn server_listen(config: TLSServerConfig, address: str, port: int): TLSServer? {
+    if (config.cert_file == "" or config.key_file == "") {
+        return err();
+    }
+
+    var srv = TLSServer(config);
+    if (srv.bind(address, port) and srv.listen(128)) {
+        return srv;
     }
     return err();
 }

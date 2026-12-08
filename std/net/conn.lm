@@ -1,0 +1,323 @@
+// std/net/conn.lm
+// Async connection handling with per-connection reader/writer workers,
+// timeouts, and bounded channel handoff using mixins and embeds.
+//
+// Usage: Each connection gets its own reader task, writer task, and timeout monitor.
+// Mixins provide shared state; embeds provide zero-cost I/O component access.
+
+import std.internal.runtime as rt;
+import std.resource as res;
+import std.resource { Reader, Writer, Pollable };
+import std.time as time;
+
+// ConnectionMetadata mixin - shared connection state (remote address, timing, activity)
+mixin ConnectionMetadata {
+    pub var remote_addr: str;
+    pub var remote_port: int;
+    pub var created_at: time.Instant;
+    pub var last_activity: time.Instant;
+    pub var closed: bool;
+}
+
+// ConnectionStats mixin - shared I/O statistics
+mixin ConnectionStats {
+    pub var bytes_read: int;
+    pub var bytes_written: int;
+}
+
+// ConnectionTimeouts mixin - shared deadline configuration
+mixin ConnectionTimeouts {
+    pub var read_timeout_ms: int;
+    pub var write_timeout_ms: int;
+}
+
+// Connection - async TCP connection with embedded Reader/Writer/Poller and mixed state
+frame Connection {
+    mixin ConnectionMetadata;
+    mixin ConnectionStats;
+    mixin ConnectionTimeouts;
+    
+    embed Reader;
+    embed Writer;
+    embed Pollable;
+    
+    pub var resource: res.Resource;
+    
+    pub init(r: res.Resource, addr: str = "", port: int = 0) {
+        self.resource = r;
+        self.remote_addr = addr;
+        self.remote_port = port;
+        self.created_at = time.Instant.now();
+        self.last_activity = time.Instant.now();
+        self.bytes_read = 0;
+        self.bytes_written = 0;
+        self.read_timeout_ms = 30000;  // 30 seconds default
+        self.write_timeout_ms = 30000;
+        self.closed = false;
+    }
+    
+    // Check if connection has data available (non-blocking)
+    pub fn has_data(): bool {
+        if (self.closed) { return false; }
+        return res._call(h=self.resource.handle, op=res.OP_POLL, args=[]) == true;
+    }
+    
+    // Read data (non-blocking, returns nil if no data available)
+    pub fn try_read(): str | nil {
+        if (not self.has_data()) {
+            return nil;
+        }
+        var raw = res._call(h=self.resource.handle, op=res.OP_READ, args=[]);
+        if (raw == nil) {
+            self.closed = true;
+            return nil;
+        }
+        var chunk = raw as str;
+        if (len(chunk) == 0) {
+            self.closed = true;
+            return nil;
+        }
+        self.bytes_read = self.bytes_read + len(chunk);
+        self.last_activity = time.Instant.now();
+        return chunk;
+    }
+    
+    // Write data (non-blocking, returns bytes written or nil on error)
+    pub fn try_write(data: str): int | nil {
+        var result = res._call(h=self.resource.handle, op=res.OP_WRITE, args=[data]);
+        if (result == true) {
+            self.bytes_written = self.bytes_written + len(data);
+            self.last_activity = time.Instant.now();
+            return len(data);
+        }
+        self.closed = true;
+        return nil;
+    }
+    
+    // Close the connection
+    pub fn close(): nil {
+        if (not self.closed) {
+            self.resource.close();
+            self.closed = true;
+        }
+    }
+    
+    // Check if connection is still open
+    pub fn is_open(): bool {
+        return self.resource.is_open() and not self.closed;
+    }
+}
+
+// ReaderWorker - dedicated task for reading from a connection
+frame ReaderWorker {
+    pub var conn: Connection;
+    pub var output_channel: channel;
+    pub var active: bool;
+    
+    pub init(c: Connection, ch: channel) {
+        self.conn = c;
+        self.output_channel = ch;
+        self.active = true;
+    }
+    
+    // Run the reader loop until timeout or error
+    pub fn run(): nil {
+        while (self.active and self.conn.is_open()) {
+            var data = self.conn.try_read();
+            if (data == nil) {
+                // No data available yet, yield
+                time.sleep_ms(1);
+                continue;
+            }
+            // Send data on channel (blocks if full)
+            val out_ch: channel = self.output_channel;
+            out_ch.send(data);
+        }
+        // Signal end of stream
+        val end_ch: channel = self.output_channel;
+        end_ch.send(nil);
+    }
+    
+    pub fn stop(): nil {
+        self.active = false;
+    }
+}
+
+// WriterWorker - dedicated task for writing to a connection
+frame WriterWorker {
+    pub var conn: Connection;
+    pub var input_channel: channel;
+    pub var active: bool;
+    
+    pub init(c: Connection, ch: channel) {
+        self.conn = c;
+        self.input_channel = ch;
+        self.active = true;
+    }
+    
+    // Run the writer loop until timeout or error
+    pub fn run(): nil {
+        while (self.active and self.conn.is_open()) {
+            val in_ch: channel = self.input_channel;
+            match (in_ch.recv()) {
+                nil => {
+                    self.active = false;
+                    break;
+                },
+                val data => {
+                    var msg = data as str;
+                    var sent = self.conn.try_write(msg);
+                    if (sent == nil) {
+                        self.active = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    
+    pub fn stop(): nil {
+        self.active = false;
+    }
+}
+
+// ConnectionPool - bounded pool of connections with limits
+frame ConnectionPool {
+    pub var max_connections: int;
+    pub var current_count: int;
+    pub var pool_channel: channel;
+    pub var created_at: time.Instant;
+    
+    pub init(max_conns: int = 100) {
+        self.max_connections = max_conns;
+        self.current_count = 0;
+        self.pool_channel = channel();
+        self.created_at = time.Instant.now();
+    }
+    
+    // Try to acquire a connection from the pool (non-blocking)
+    pub fn try_acquire(): Connection | nil {
+        // Non-blocking receive from pool channel
+        val pc: channel = self.pool_channel;
+        match (pc.recv()) {
+            nil => {
+                return nil;  // No connection available
+            },
+            val conn_any => {
+                var conn = conn_any as Connection;
+                if (conn.is_open()) {
+                    return conn;
+                }
+                self.current_count = self.current_count - 1;
+                return nil;
+            }
+        }
+    }
+    
+    // Release a connection back to the pool for reuse
+    pub fn release(conn: Connection): nil {
+        if (conn.is_open()) {
+            conn.bytes_read = 0;  // Reset counters for reuse
+            conn.bytes_written = 0;
+            val pc: channel = self.pool_channel;
+            pc.send(conn);
+            self.current_count = self.current_count + 1;
+        }
+    }
+    
+    // Get or create a connection (respects max_connections)
+    pub fn get_or_create(create_fn: fn(): Connection): Connection | nil {
+        if (self.current_count >= self.max_connections) {
+            // Pool is at max, return nil
+            return nil;
+        }
+        
+        var new_conn = create_fn();
+        if (new_conn.is_open()) {
+            self.current_count = self.current_count + 1;
+            return new_conn;
+        }
+        return nil;
+    }
+    
+    // Close all connections in the pool
+    pub fn close_all(): nil {
+        // Drain and close all pooled connections
+        while (true) {
+            val pc: channel = self.pool_channel;
+            match (pc.recv()) {
+                nil => { break; },
+                val conn => {
+                    var c = conn as Connection;
+                    c.close();
+                }
+            }
+        }
+        self.current_count = 0;
+    }
+}
+
+// DeadlineConfig mixin - shared deadline enforcement configuration
+mixin DeadlineConfig {
+    pub var read_deadline_ms: int;
+    pub var write_deadline_ms: int;
+    pub var idle_deadline_ms: int;
+}
+
+// TimeoutMonitor - monitors connection activity and enforces deadlines using mixins
+frame TimeoutMonitor {
+    mixin DeadlineConfig;
+    
+    pub var conn: Connection;
+    pub var deadline_check_interval_ms: int;
+    pub var active: bool;
+    
+    pub init(c: Connection, read_ms: int = 30000, write_ms: int = 30000, idle_ms: int = 60000) {
+        self.conn = c;
+        self.read_deadline_ms = read_ms;
+        self.write_deadline_ms = write_ms;
+        self.idle_deadline_ms = idle_ms;
+        self.deadline_check_interval_ms = 1000;  // Check every second
+        self.active = true;
+    }
+    
+    // Run the monitor loop
+    pub fn run(): nil {
+        var last_check = time.Instant.now();
+        
+        while (self.active and self.conn.is_open()) {
+            time.sleep_ms(self.deadline_check_interval_ms);
+            
+            var now = time.Instant.now();
+            var elapsed = last_check.elapsed();
+            var elapsed_ms = elapsed.to_milliseconds();
+            last_check = now;
+            
+            // Check read deadline
+            if (self.read_deadline_ms > 0 and elapsed_ms > self.read_deadline_ms) {
+                self.conn.close();
+                return;
+            }
+            
+            // Check write deadline
+            if (self.write_deadline_ms > 0 and elapsed_ms > self.write_deadline_ms) {
+                self.conn.close();
+                return;
+            }
+            
+            // Check idle deadline
+            if (self.idle_deadline_ms > 0) {
+                var idle = self.conn.last_activity.elapsed();
+                var idle_ms = idle.to_milliseconds();
+                if (idle_ms > self.idle_deadline_ms) {
+                    self.conn.close();
+                    return;
+                }
+            }
+        }
+    }
+    
+    pub fn stop(): nil {
+        self.active = false;
+    }
+}

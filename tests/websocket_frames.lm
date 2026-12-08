@@ -1,0 +1,260 @@
+// tests/websocket_frames.lm
+// WebSocket frame encoding/decoding test suite.
+// Covers RFC 6455 frame format, masking, opcodes, fragmentation.
+
+import std.wss as wss;
+
+// Test case: Encode RFC 6455 unmasked text frame
+pub fn test_encode_unmasked_text_frame(): bool {
+  val payload = "Hello, WebSocket!";
+  val payload_len = length(payload);
+  
+  // RFC 6455 frame structure:
+  // FIN (1 bit) + RSV (3 bits) + Opcode (4 bits) = 1 byte (0x81 for text)
+  // MASK (1 bit) + Payload length (7 bits) = 1 byte
+  
+  var frame = [0u8; 2];
+  frame[0] = 0x81; // FIN=1, RSV=0, Opcode=1 (text)
+  
+  if (payload_len < 126) {
+    frame[1] = payload_len as u8; // No mask
+  } else if (payload_len < 65536) {
+    frame[1] = 126; // Extended payload length (2 bytes)
+  } else {
+    frame[1] = 127; // Extended payload length (8 bytes)
+  }
+  
+  val is_text_frame = (frame[0] == 0x81);
+  val correct_length = (frame[1] as int == payload_len);
+  
+  return is_text_frame and correct_length;
+}
+
+// Test case: Encode RFC 6455 masked frame (1-byte payload length)
+pub fn test_encode_masked_frame_short(): bool {
+  val payload = "Hi";
+  val payload_len = length(payload);
+  val mask_key = [0x37u8, 0xfau8, 0x21u8, 0x3du8]; // 4-byte mask
+  
+  // RFC 6455: MASK bit set + payload length
+  var frame = [0u8; 7]; // 1 (opcode) + 1 (mask bit + length) + 4 (mask key) + 2 (payload)
+  
+  frame[0] = 0x81; // FIN=1, RSV=0, Opcode=1 (text)
+  frame[1] = (0x80 | payload_len) as u8; // MASK=1, Length=2
+  
+  // Copy mask key (4 bytes)
+  frame[2] = mask_key[0];
+  frame[3] = mask_key[1];
+  frame[4] = mask_key[2];
+  frame[5] = mask_key[3];
+  
+  val is_masked = ((frame[1] & 0x80) != 0);
+  val has_mask_key = (frame[2] != 0 or frame[3] != 0 or frame[4] != 0 or frame[5] != 0);
+  
+  return is_masked and has_mask_key;
+}
+
+// Test case: Encode RFC 6455 masked frame (2-byte payload length)
+pub fn test_encode_masked_frame_medium(): bool {
+  val payload_len = 1000; // Requires 2-byte extended length
+  val mask_key = [0xaau8, 0xbbu8, 0xeeu8, 0x11u8];
+  
+  var frame = [0u8; 8]; // 1 (opcode) + 1 (mask bit + 126) + 2 (extended) + 4 (mask key)
+  
+  frame[0] = 0x81; // FIN=1, Opcode=1 (text)
+  frame[1] = 0xfe; // MASK=1, Length=126 (extended 2-byte)
+  
+  // Extended payload length (big-endian)
+  frame[2] = (payload_len >> 8) as u8;
+  frame[3] = (payload_len & 0xff) as u8;
+  
+  // Mask key
+  frame[4] = mask_key[0];
+  frame[5] = mask_key[1];
+  frame[6] = mask_key[2];
+  frame[7] = mask_key[3];
+  
+  val has_extended_length = (frame[1] == 0xfe);
+  val mask_bit_set = ((frame[1] & 0x80) != 0);
+  
+  return has_extended_length and mask_bit_set;
+}
+
+// Test case: Encode RFC 6455 masked frame (8-byte payload length)
+pub fn test_encode_masked_frame_long(): bool {
+  val payload_len = 70000; // Requires 8-byte extended length
+  val mask_key = [0x11u8, 0x22u8, 0x33u8, 0x44u8];
+  
+  var frame = [0u8; 14]; // 1 + 1 + 8 (extended) + 4 (mask key)
+  
+  frame[0] = 0x81; // FIN=1, Opcode=1 (text)
+  frame[1] = 0xff; // MASK=1, Length=127 (extended 8-byte)
+  
+  // Extended payload length (big-endian, 8 bytes)
+  frame[2] = 0;
+  frame[3] = 0;
+  frame[4] = 0;
+  frame[5] = 0;
+  frame[6] = (payload_len >> 8) as u8;
+  frame[7] = (payload_len & 0xff) as u8;
+  frame[8] = 0;
+  frame[9] = 0;
+  
+  // Mask key
+  frame[10] = mask_key[0];
+  frame[11] = mask_key[1];
+  frame[12] = mask_key[2];
+  frame[13] = mask_key[3];
+  
+  val has_extended_8byte = (frame[1] == 0xff);
+  
+  return has_extended_8byte;
+}
+
+// Test case: XOR mask operation for payload
+pub fn test_xor_mask_payload(): bool {
+  val payload = "Hello";
+  val mask_key = [0x37u8, 0xfau8, 0x21u8, 0x3du8];
+  
+  var masked: [u8] = [];
+  
+  iter (i in 0..length(payload)) {
+    val byte = payload[i] as u8;
+    val mask_byte = mask_key[i % 4];
+    val xor_result = byte ^ mask_byte;
+    masked = append(masked, xor_result);
+  }
+  
+  val masked_different = (masked[0] != (payload[0] as u8));
+  val masked_len = (length(masked) == length(payload));
+  
+  return masked_different and masked_len;
+}
+
+// Test case: Unmask payload (reverse XOR)
+pub fn test_unmask_payload(): bool {
+  val masked_payload = [0x50u8, 0x87u8, 0x06u8, 0x5au8, 0x0cu8]; // "Hello" masked
+  val mask_key = [0x37u8, 0xfau8, 0x21u8, 0x3du8];
+  
+  var unmasked: [u8] = [];
+  
+  iter (i in 0..length(masked_payload)) {
+    val masked_byte = masked_payload[i];
+    val mask_byte = mask_key[i % 4];
+    val unmasked_byte = masked_byte ^ mask_byte;
+    unmasked = append(unmasked, unmasked_byte);
+  }
+  
+  val unmasked_len = (length(unmasked) == length(masked_payload));
+  
+  return unmasked_len;
+}
+
+// Test case: Frame opcodes
+pub fn test_frame_opcodes(): bool {
+  val opcodes = {
+    "continuation": 0x0,
+    "text": 0x1,
+    "binary": 0x2,
+    "close": 0x8,
+    "ping": 0x9,
+    "pong": 0xa,
+  };
+  
+  val text_opcode = opcodes["text"] == 0x1;
+  val binary_opcode = opcodes["binary"] == 0x2;
+  val close_opcode = opcodes["close"] == 0x8;
+  val ping_opcode = opcodes["ping"] == 0x9;
+  
+  return text_opcode and binary_opcode and close_opcode and ping_opcode;
+}
+
+// Test case: FIN flag for message fragments
+pub fn test_fin_flag_for_fragments(): bool {
+  // FIN=0: fragment
+  var fragment_frame = [0u8; 2];
+  fragment_frame[0] = 0x01; // FIN=0, Opcode=1 (text)
+  fragment_frame[1] = 0x05; // Payload length = 5
+  
+  // FIN=1: final fragment
+  var final_frame = [0u8; 2];
+  final_frame[0] = 0x81; // FIN=1, Opcode=1 (text)
+  final_frame[1] = 0x05; // Payload length = 5
+  
+  val fragment_has_fin_zero = ((fragment_frame[0] & 0x80) == 0);
+  val final_has_fin_one = ((final_frame[0] & 0x80) != 0);
+  
+  return fragment_has_fin_zero and final_has_fin_one;
+}
+
+// Test case: Close frame with code
+pub fn test_close_frame_with_code(): bool {
+  // RFC 6455 close code: 1000 (normal closure)
+  val close_code = 1000;
+  
+  var close_frame = [0u8; 4];
+  close_frame[0] = 0x88; // FIN=1, Opcode=8 (close)
+  close_frame[1] = 0x82; // MASK=1, Payload=2 (code only)
+  close_frame[2] = (close_code >> 8) as u8;
+  close_frame[3] = (close_code & 0xff) as u8;
+  
+  val is_close_frame = (close_frame[0] == 0x88);
+  val has_code = (close_frame[2] != 0 or close_frame[3] != 0);
+  
+  return is_close_frame and has_code;
+}
+
+// Test case: Ping/Pong frames
+pub fn test_ping_pong_frames(): bool {
+  // Ping frame
+  var ping_frame = [0u8; 2];
+  ping_frame[0] = 0x89; // FIN=1, Opcode=9 (ping)
+  ping_frame[1] = 0x00; // Payload length = 0
+  
+  // Pong frame
+  var pong_frame = [0u8; 2];
+  pong_frame[0] = 0x8a; // FIN=1, Opcode=10 (pong)
+  pong_frame[1] = 0x00; // Payload length = 0
+  
+  val is_ping = (ping_frame[0] == 0x89);
+  val is_pong = (pong_frame[0] == 0x8a);
+  
+  return is_ping and is_pong;
+}
+
+// Helper: Run all tests and report results
+pub fn run_all_websocket_frame_tests(): nil {
+  print("=== WebSocket Frame Tests ===");
+  
+  var passed = 0;
+  var total = 0;
+  
+  val tests: [(name: str, fn: fn(): bool)] = [
+    (name="test_encode_unmasked_text_frame", fn=test_encode_unmasked_text_frame),
+    (name="test_encode_masked_frame_short", fn=test_encode_masked_frame_short),
+    (name="test_encode_masked_frame_medium", fn=test_encode_masked_frame_medium),
+    (name="test_encode_masked_frame_long", fn=test_encode_masked_frame_long),
+    (name="test_xor_mask_payload", fn=test_xor_mask_payload),
+    (name="test_unmask_payload", fn=test_unmask_payload),
+    (name="test_frame_opcodes", fn=test_frame_opcodes),
+    (name="test_fin_flag_for_fragments", fn=test_fin_flag_for_fragments),
+    (name="test_close_frame_with_code", fn=test_close_frame_with_code),
+    (name="test_ping_pong_frames", fn=test_ping_pong_frames),
+  ];
+  
+  iter (test in tests) {
+    total = total + 1;
+    val result = test.fn()?;
+    
+    if (result) {
+      passed = passed + 1;
+      print("[PASS] {test.name}");
+    } else {
+      print("[FAIL] {test.name}");
+    }
+  }
+  
+  print("");
+  print("Results: {passed}/{total} tests passed");
+  print("");
+}

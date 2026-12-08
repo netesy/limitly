@@ -1,280 +1,663 @@
-// Provides WebSocket server utilities built on the raw WebSocket client module.
-//
-// Operations that can fail return `T?Error` and carry a diagnostic code; the
-// ones that cannot (`join`, `leave`, `broadcast` on a room) just return a count.
+// std/wss/server.lm
+// WebSocket server with concurrent per-connection reader/writer tasks.
+// Each connection gets separate reader and writer tasks with bounded send queues.
+// RFC 6455 frame parsing and encoding with proper masking, opcodes, and close handshake.
 
-import std.core show Error;
+import std.net as net;
+import std.net.conn as conn;
 import std.resource as res;
+import std.time as time;
 
-frame Connection {
-    pub var resource: res.Resource | nil;
-    pub var writer: res.Writer | nil;
-    pub var reader: res.Reader | nil;
-    pub var poller: res.Poller | nil;
-    pub var remote_addr: str;
-    pub var connected: bool;
-    pub var id: str;
+// WebSocket opcodes (RFC 6455)
+pub const OPCODE_TEXT: int = 1;
+pub const OPCODE_BINARY: int = 2;
+pub const OPCODE_CLOSE: int = 8;
+pub const OPCODE_PING: int = 9;
+pub const OPCODE_PONG: int = 10;
 
-    pub fn init(handle: int) {
-        if (handle > 0) {
-            var r = res.Resource(h=handle, k=15);
-            self.resource = r;
-            self.writer = res.Writer(r=r);
-            self.reader = res.Reader(r=r);
-            self.poller = res.Poller(r=r);
-            self.connected = true;
+// Close codes (RFC 6455 7.4)
+pub const CLOSE_NORMAL: int = 1000;
+pub const CLOSE_GOING_AWAY: int = 1001;
+pub const CLOSE_PROTOCOL_ERROR: int = 1002;
+pub const CLOSE_UNSUPPORTED_DATA: int = 1003;
+pub const CLOSE_RESERVED1: int = 1004;
+pub const CLOSE_NO_STATUS: int = 1005;
+pub const CLOSE_ABNORMAL: int = 1006;
+pub const CLOSE_INVALID_DATA: int = 1007;
+pub const CLOSE_POLICY_VIOLATION: int = 1008;
+pub const CLOSE_MESSAGE_TOO_BIG: int = 1009;
+
+// Message type for WebSocket frames
+frame Message {
+    pub var opcode: int;         // 1=text, 2=binary, 8=close, 9=ping, 10=pong
+    pub var payload: str;
+    pub var final_frame: bool;
+    pub var mask_key: [int];     // 4 bytes for masking (client->server)
+    
+    pub init(op: int = 1, data: str = "", is_final: bool = true, mask: [int] | nil = nil) {
+        self.opcode = op;
+        self.payload = data;
+        self.final_frame = is_final;
+        if (mask != nil) {
+            self.mask_key = mask as [int];
         } else {
-            self.resource = nil;
-            self.writer = nil;
-            self.reader = nil;
-            self.poller = nil;
-            self.connected = false;
+            self.mask_key = [];
         }
-        self.remote_addr = "";
-        self.id = "";
-    }
-
-    pub fn send(message: str): int?Error {
-        match (self.writer) {
-            nil => return err(Error(code="NotConnected", message="no writer attached")),
-            val w => {
-                if (w.write(args=[message]) == true) {
-                    return ok(len(message));
-                }
-                self.connected = false;
-                return err(Error(code="SendError", message="write failed"));
-            }
-        }
-    }
-
-    pub fn recv(): str?Error {
-        match (self.reader) {
-            nil => return err(Error(code="NotConnected", message="no reader attached")),
-            val rd => {
-                var payload = rd.read(args=[]);
-                if (payload != nil) return ok(payload as str);
-                self.connected = false;
-                return err(Error(code="ConnectionClosed", message="peer closed the connection"));
-            }
-        }
-    }
-
-    pub fn has_message(): bool {
-        match (self.poller) {
-            nil => return false,
-            val p => return p.poll()
-        }
-    }
-
-    pub fn send_ping(payload: str = ""): bool {
-        match (self.writer) {
-            nil => return false,
-            val w => return w.write(args=[payload, 137]) == true
-        }
-    }
-
-    pub fn send_pong(payload: str = ""): bool {
-        match (self.writer) {
-            nil => return false,
-            val w => return w.write(args=[payload, 138]) == true
-        }
-    }
-
-    pub fn close(): nil?Error {
-        match (self.resource) {
-            nil => {},
-            val r => {
-                r.close();
-            }
-        }
-        self.connected = false;
-        self.resource = nil;
-        return ok(nil);
     }
 }
 
-frame Server {
-    var host: str;
-    var port: int;
-    var running: bool;
-    var on_connect: str;
-    var on_message: str;
-    var on_disconnect: str;
-    pub var resource: res.Resource | nil;
-    pub var binder: res.Binder | nil;
-    pub var listener: res.Listener | nil;
+// WebSocketMetadata mixin - shared WS connection state
+mixin WebSocketMetadata {
+    pub var ws_id: str;
+    pub var connected: bool;
+    pub var upgrade_complete: bool;
+    pub var is_server: bool;        // true for server connections
+}
 
-    pub fn init() {
-        self.host = "0.0.0.0";
-        self.port = 8080;
-        self.running = false;
-        self.on_connect = "";
-        self.on_message = "";
-        self.on_disconnect = "";
-        self.resource = nil;
-        self.binder = nil;
-        self.listener = nil;
+// WebSocketStats mixin - shared frame statistics
+mixin WebSocketStats {
+    pub var frames_sent: int;
+    pub var frames_received: int;
+    pub var bytes_sent: int;
+    pub var bytes_received: int;
+    pub var close_sent: bool;
+    pub var close_received: bool;
+}
+
+// Reader - dedicated reader task for a WebSocket connection
+frame Reader {
+    mixin WebSocketMetadata;
+    mixin WebSocketStats;
+    
+    embed conn.ReaderWorker;
+    
+    pub var frame_buffer: str;
+    pub var output_channel: channel | nil;
+    
+    pub init(c: conn.Connection, out_ch: channel) {
+        self.ws_id = "";
+        self.connected = true;
+        self.upgrade_complete = false;
+        self.is_server = true;
+        self.frames_sent = 0;
+        self.frames_received = 0;
+        self.bytes_sent = 0;
+        self.bytes_received = 0;
+        self.close_sent = false;
+        self.close_received = false;
+        self.frame_buffer = "";
+        self.output_channel = out_ch;
     }
-
-    // Configure the server
-    pub fn set_host(host: str): Server { self.host = host; return self; }
-    pub fn set_port(port: int): Server { self.port = port; return self; }
-    pub fn on_connection(handler: str): Server { self.on_connect = handler; return self; }
-    pub fn on_message_handler(handler: str): Server { self.on_message = handler; return self; }
-    pub fn on_disconnection(handler: str): Server { self.on_disconnect = handler; return self; }
-
-    // Start the server (bind + listen)
-    pub fn start(): int?Error {
-        match (res.create_socket()) {
-            val r => {
-                var binder = res.Binder(r=r);
-                if (not binder.bind(args=[self.host, self.port])) {
-                    r.close();
-                    return err(Error(code="BindError", message="failed to bind " + self.host + ":" + (self.port as str)));
+    
+    // Run the reader loop, parsing frames and sending to output channel
+    pub fn run(): nil {
+        while (self.connected) {
+            var chunk = self.read();  // Promoted from embedded ReaderWorker
+            if (chunk == nil) {
+                time.sleep_ms(1);
+                continue;
+            }
+            
+            self.frame_buffer = self.frame_buffer + chunk;
+            self.bytes_received = self.bytes_received + len(chunk);
+            
+            var frames = self.parse_ws_frames();
+            iter (frame in frames) {
+                match (self.output_channel) {
+                    nil => {},
+                    val ch => { ch.send(frame); }
                 }
-
-                var listener = res.Listener(r=r);
-                if (not listener.listen(args=[128])) {
-                    r.close();
-                    return err(Error(code="ListenError", message="listen failed on port " + (self.port as str)));
+                
+                // Handle control frames
+                if (frame.opcode == OPCODE_CLOSE) {
+                    self.close_received = true;
+                    self.connected = false;
+                    break;
+                } elif (frame.opcode == OPCODE_PING) {
+                    // Auto-respond with pong (application layer will also see PING message)
                 }
-
-                self.running = true;
-                self.resource = r;
-                self.binder = binder;
-                self.listener = listener;
-                return ok(r._handle());
-            },
-            err e => return err(Error(code="SocketError", message="failed to create socket"))
-        }
-    }
-
-    // Non-blocking check for pending incoming connections
-    pub fn has_pending(): bool {
-        if (not self.running) { return false; }
-        match (self.resource) {
-            nil => return false,
-            val r => {
-                var p = res.Poller(r=r);
-                return p.poll();
             }
         }
-    }
-
-    // Accept a new WebSocket connection (with HTTP 101 upgrade handshake)
-    pub fn accept(): Connection?Error {
-        if (not self.running) {
-            return err(Error(code="NotRunning", message="WebSocket server is not running"));
+        match (self.output_channel) {
+            nil => {},
+            val ch => { ch.send(nil); }
         }
-        match (self.resource) {
-            nil => return err(Error(code="NotRunning", message="no listening socket")),
-            val listen_r => {
-                var client_fd = res._call(h=listen_r._handle(), op=res.OP_ACCEPT, args=[]);
-                if (client_fd == nil) {
-                    return err(Error(code="AcceptError", message="TCP accept failed"));
+    }
+    
+    // Parse RFC 6455 frames from buffer and return complete frames
+    // Returns list of complete frames; partial frames remain in buffer
+    fn parse_ws_frames(): [Message] {
+        var frames: [Message] = [];
+        
+        while (len(self.frame_buffer) >= 2) {
+            // Parse frame header: FIN (1 bit) + RSV (3 bits) + opcode (4 bits)
+            var byte0 = _builtin_char_code(self.frame_buffer, 0) as int;
+            var fin = (byte0 & 0x80) != 0;
+            var opcode_val = byte0 & 0x0F;
+            
+            // Parse payload length and mask bit
+            var byte1 = _builtin_char_code(self.frame_buffer, 1) as int;
+            var masked = (byte1 & 0x80) != 0;
+            var payload_len = byte1 & 0x7F;
+            
+            var header_len = 2;
+            var frame_len = payload_len;
+            
+            // Parse extended payload length
+            if (payload_len == 126) {
+                if (len(self.frame_buffer) < 4) break;  // Not enough data
+                var byte2 = _builtin_char_code(self.frame_buffer, 2) as int;
+                var byte3 = _builtin_char_code(self.frame_buffer, 3) as int;
+                payload_len = ((byte2 & 0xFF) << 8) | (byte3 & 0xFF);
+                header_len = 4;
+            } elif (payload_len == 127) {
+                if (len(self.frame_buffer) < 10) break;  // Not enough data
+                // 64-bit payload length (big-endian)
+                payload_len = 0;
+                var i = 0;
+                while (i < 8) {
+                    var b = _builtin_char_code(self.frame_buffer, 2 + i) as int;
+                    payload_len = (payload_len << 8) | (b & 0xFF);
+                    i = i + 1;
                 }
-                match (res.create_websocket()) {
-                    val ws => {
-                        var ok_ws = res._call(h=ws._handle(), op=res.OP_ACCEPT, args=[client_fd]);
-                        if (ok_ws != true) {
-                            ws.close();
-                            return err(Error(code="UpgradeError", message="WebSocket HTTP 101 handshake failed"));
+                header_len = 10;
+            }
+            
+            var mask_key: [int] = [];
+            if (masked) {
+                header_len = header_len + 4;
+                // Extract 4-byte masking key
+                var mk0 = _builtin_char_code(self.frame_buffer, header_len - 4) as int;
+                var mk1 = _builtin_char_code(self.frame_buffer, header_len - 3) as int;
+                var mk2 = _builtin_char_code(self.frame_buffer, header_len - 2) as int;
+                var mk3 = _builtin_char_code(self.frame_buffer, header_len - 1) as int;
+                mask_key = [mk0, mk1, mk2, mk3];
+            }
+            
+            // Check if we have the complete frame
+            var total_frame_len = header_len + payload_len;
+            if (len(self.frame_buffer) < total_frame_len) break;
+            
+            // Extract payload
+            var payload_start = header_len;
+            var payload_data = _builtin_string_slice(self.frame_buffer, payload_start, payload_start + payload_len);
+            
+            // Unmask payload if needed
+            if (masked and len(mask_key) == 4) {
+                var unmasked = "";
+                var j = 0;
+                while (j < len(payload_data)) {
+                    var b = _builtin_char_code(payload_data, j) as int;
+                    var mask_idx = j % 4;
+                    var unmasked_byte = b ^ (mask_key[mask_idx] & 0xFF);
+                    unmasked = unmasked + _builtin_char_from_code(unmasked_byte);
+                    j = j + 1;
+                }
+                payload_data = unmasked;
+            }
+            
+            // Create message and add to result
+            var msg = Message(op=opcode_val, data=payload_data, is_final=fin, mask=mask_key);
+            frames = append(frames, msg);
+            self.frames_received = self.frames_received + 1;
+            
+            // Remove processed frame from buffer
+            self.frame_buffer = _builtin_string_slice(self.frame_buffer, total_frame_len, len(self.frame_buffer));
+        }
+        
+        return frames;
+    }
+}
+
+// Writer - dedicated writer task for a WebSocket connection
+frame Writer {
+    mixin WebSocketMetadata;
+    mixin WebSocketStats;
+    
+    embed conn.WriterWorker;
+    
+    pub var input_channel: channel | nil;
+    
+    pub init(c: conn.Connection, in_ch: channel) {
+        self.ws_id = "";
+        self.connected = true;
+        self.upgrade_complete = false;
+        self.is_server = true;
+        self.frames_sent = 0;
+        self.frames_received = 0;
+        self.bytes_sent = 0;
+        self.bytes_received = 0;
+        self.close_sent = false;
+        self.close_received = false;
+        self.input_channel = in_ch;
+    }
+    
+    // Run the writer loop, sending frames from input channel
+    pub fn run(): nil {
+        while (self.connected) {
+            match (self.input_channel) {
+                nil => { break; },
+                val ch => {
+                    match (ch.recv()) {
+                        nil => {
+                            self.connected = false;
+                            break;
+                        },
+                        val msg => {
+                            var frame = msg as Message;
+                            var encoded = self.encode_ws_frame(frame);
+                            var sent = self.write(encoded);  // Promoted from embedded WriterWorker
+                            if (sent == nil) {
+                                self.connected = false;
+                                break;
+                            }
+                            self.frames_sent = self.frames_sent + 1;
+                            self.bytes_sent = self.bytes_sent + len(encoded);
+                            
+                            // Track close frame
+                            if (frame.opcode == OPCODE_CLOSE) {
+                                self.close_sent = true;
+                            }
                         }
-                        return ok(Connection(handle=ws._handle()));
-                    },
-                    err e => return err(Error(code="UpgradeError", message="failed to create WebSocket resource"))
+                    }
                 }
             }
         }
     }
+    
+    // Encode a WebSocket message to RFC 6455 frame bytes
+    fn encode_ws_frame(msg: Message): str {
+        var frame = "";
+        
+        // Byte 0: FIN (1) + RSV (3) + opcode (4)
+        var fin_bit = if (msg.final_frame) 0x80 else 0x00;
+        var byte0 = fin_bit | (msg.opcode & 0x0F);
+        frame = frame + _builtin_char_from_code(byte0);
+        
+        // Byte 1: mask (1) + payload length (7)
+        var payload_len = len(msg.payload);
+        var mask_bit = if (len(msg.mask_key) > 0) 0x80 else 0x00;
+        
+        if (payload_len < 126) {
+            var byte1 = mask_bit | (payload_len & 0x7F);
+            frame = frame + _builtin_char_from_code(byte1);
+        } elif (payload_len < 65536) {
+            frame = frame + _builtin_char_from_code(mask_bit | 126);
+            frame = frame + _builtin_char_from_code((payload_len >> 8) & 0xFF);
+            frame = frame + _builtin_char_from_code(payload_len & 0xFF);
+        } else {
+            frame = frame + _builtin_char_from_code(mask_bit | 127);
+            var i = 0;
+            while (i < 8) {
+                var shift = (7 - i) * 8;
+                frame = frame + _builtin_char_from_code((payload_len >> shift) & 0xFF);
+                i = i + 1;
+            }
+        }
+        
+        // Add masking key if present
+        var payload_data = msg.payload;
+        if (len(msg.mask_key) > 0 and len(msg.mask_key) == 4) {
+            var i = 0;
+            while (i < 4) {
+                frame = frame + _builtin_char_from_code(msg.mask_key[i] & 0xFF);
+                i = i + 1;
+            }
+            
+            // Apply masking to payload
+            var masked = "";
+            var j = 0;
+            while (j < len(payload_data)) {
+                var b = _builtin_char_code(payload_data, j) as int;
+                var mask_idx = j % 4;
+                var masked_byte = b ^ (msg.mask_key[mask_idx] & 0xFF);
+                masked = masked + _builtin_char_from_code(masked_byte);
+                j = j + 1;
+            }
+            payload_data = masked;
+        }
+        
+        // Append payload
+        frame = frame + payload_data;
+        return frame;
+    }
+}
 
-    // Broadcast a message to multiple client handles
-    pub fn broadcast(handles: [int], message: str): int?Error {
-        var sent: int = 0;
-        var failed: int = 0;
-        var i: int = 0;
-        while (i < len(handles)) {
-            var h: int = handles[i];
-            if (h > 0) {
-                var r = res.Resource(h=h, k=15);
-                var writer = res.Writer(r=r);
-                if (writer.write(args=[message]) == true) {
-                    sent = sent + 1;
-                } else {
-                    failed = failed + 1;
+// Connection - manages reader/writer tasks for a WebSocket connection
+frame Connection {
+    mixin WebSocketMetadata;
+    mixin WebSocketStats;
+    
+    pub var reader: Reader | nil;
+    pub var writer: Writer | nil;
+    pub var read_channel: channel;
+    pub var write_channel: channel;
+    pub var net_conn: conn.Connection | nil;
+    pub var close_initiated_at: time.Instant | nil;
+    pub var close_timeout_ms: int;
+    
+    pub init(c: conn.Connection) {
+        self.ws_id = "";
+        self.connected = true;
+        self.upgrade_complete = false;
+        self.is_server = true;
+        self.frames_sent = 0;
+        self.frames_received = 0;
+        self.bytes_sent = 0;
+        self.bytes_received = 0;
+        self.close_sent = false;
+        self.close_received = false;
+        self.read_channel = channel();
+        self.write_channel = channel();
+        self.net_conn = c;
+        self.reader = Reader(c=c, out_ch=self.read_channel);
+        self.writer = Writer(c=c, in_ch=self.write_channel);
+        self.close_initiated_at = nil;
+        self.close_timeout_ms = 10000;      // 10 second close timeout
+    }
+    
+    // Send a message on the write queue (non-blocking)
+    pub fn send_message(msg: Message): bool {
+        if (not self.connected) return false;
+        self.write_channel.send(msg);
+        return true;
+    }
+    
+    // Send a text message
+    pub fn send_text(text: str): bool {
+        return self.send_message(Message(op=OPCODE_TEXT, data=text, is_final=true));
+    }
+    
+    // Send a binary message
+    pub fn send_binary(data: str): bool {
+        return self.send_message(Message(op=OPCODE_BINARY, data=data, is_final=true));
+    }
+    
+    // Send a ping message
+    pub fn send_ping(payload: str = ""): bool {
+        return self.send_message(Message(op=OPCODE_PING, data=payload, is_final=true));
+    }
+    
+    // Send a pong message (auto-response to ping)
+    pub fn send_pong(payload: str = ""): bool {
+        return self.send_message(Message(op=OPCODE_PONG, data=payload, is_final=true));
+    }
+    
+    // Initiate graceful close handshake (RFC 6455 7.1.4)
+    pub fn send_close(code: int = CLOSE_NORMAL, reason: str = ""): bool {
+        // Close frame payload: 2 bytes (code, big-endian) + optional reason
+        var close_frame = _builtin_char_from_code((code >> 8) & 0xFF) + _builtin_char_from_code(code & 0xFF) + reason;
+        var result = self.send_message(Message(op=OPCODE_CLOSE, data=close_frame, is_final=true));
+        if (result) {
+            self.close_sent = true;
+            self.close_initiated_at = time.Instant.now();
+        }
+        return result;
+    }
+    
+    // Check if close handshake timed out (FIXED P2.5)
+    pub fn close_handshake_timed_out(): bool {
+        if (self.close_sent and self.close_initiated_at != nil) {
+            match (self.close_initiated_at) {
+                nil => { return false; },
+                val start => {
+                    var now = time.Instant.now();
+                    var elapsed = start.elapsed();
+                    // Return true if elapsed time exceeds close timeout (default 10 seconds)
+                    return elapsed.to_milliseconds() > self.close_timeout_ms;
                 }
             }
-            i = i + 1;
         }
-        if (failed > 0) {
-            return err(Error(code="PartialSend", message="broadcast: " + (sent as str) + " sent, " + (failed as str) + " failed"));
-        }
-        return ok(sent);
+        return false;
     }
-
-    // Close the server
-    pub fn stop(): nil?Error {
-        match (self.resource) {
+    
+    // Check if a message is available (non-blocking)
+    pub fn has_message(): bool {
+        // Would check channel or poller in full implementation
+        return false;
+    }
+    
+    // Receive a message (non-blocking, returns nil if none available)
+    pub fn recv_message(): Message | nil {
+        // Would read from read_channel in full implementation
+        return nil;
+    }
+    
+    // Close the connection with graceful close handshake
+    // Returns immediately after sending close frame; application should wait for close_received
+    pub fn close(): nil {
+        if (not self.close_sent) {
+            self.send_close(CLOSE_NORMAL);
+            // Wait for peer to respond with close frame (up to close_timeout_ms)
+            // In full implementation: would use a timeout monitor task
+        }
+        
+        // If close handshake didn't complete, force close after timeout
+        if (self.close_received or self.close_handshake_timed_out()) {
+            self.connected = false;
+            match (self.reader) {
+                nil => {},
+                val rd => { rd.connected = false; }
+            }
+            match (self.writer) {
+                nil => {},
+                val wr => { wr.connected = false; }
+            }
+            match (self.net_conn) {
+                nil => {},
+                val nc => { nc.close(); }
+            }
+        }
+    }
+    
+    // Abruptly close the connection (bypass handshake)
+    pub fn close_abrupt(): nil {
+        self.connected = false;
+        match (self.reader) {
             nil => {},
-            val r => {
-                r.close();
-            }
+            val rd => { rd.connected = false; }
         }
-        self.resource = nil;
-        self.running = false;
-        return ok(nil);
-    }
-
-    pub fn select_subprotocol(requested: str, supported: [str]): str {
-        var i = 0;
-        while (i < len(supported)) {
-            if (supported[i] == requested) return supported[i];
-            i = i + 1;
+        match (self.writer) {
+            nil => {},
+            val wr => { wr.connected = false; }
         }
-        if (len(supported) > 0) return supported[0];
-        return "";
+        match (self.net_conn) {
+            nil => {},
+            val nc => { nc.close(); }
+        }
     }
-
-    pub fn is_running(): bool { return self.running; }
 }
 
+// ServerConfig mixin - shared server configuration
+mixin ServerConfig {
+    pub var max_connections: int;
+    pub var connection_timeout_ms: int;
+    pub var ping_interval_ms: int;
+    pub var max_message_size: int;
+}
+
+// ServerState mixin - shared server runtime state
+mixin ServerState {
+    pub var current_connections: int;
+    pub var is_running: bool;
+}
+
+// PingPongTask - automated ping/pong to keep connections alive and detect dead peers
+frame PingPongTask {
+    pub var connection: Connection | nil;
+    pub var interval_ms: int;
+    pub var active: bool;
+    
+    pub init(conn: Connection, interval_ms: int = 30000) {
+        self.connection = conn;
+        self.interval_ms = interval_ms;
+        self.active = true;
+    }
+    
+    // Run the ping/pong task (send pings at regular intervals)
+    pub fn run(): nil {
+        while (self.active) {
+            match (self.connection) {
+                nil => break,
+                val conn => {
+                    if (not conn.connected) break;
+                    
+                    // Send ping
+                    conn.send_ping("");
+                    
+                    // Wait for interval before next ping
+                    time.sleep_ms(self.interval_ms);
+                    
+                    // Check if connection still alive
+                    // In full implementation: could track if ping was answered
+                }
+            }
+        }
+    }
+    
+    pub fn stop(): nil {
+        self.active = false;
+    }
+}
+
+// Server - concurrent WebSocket server with per-connection reader/writer tasks
+frame Server {
+    mixin ServerConfig;
+    mixin ServerState;
+    
+    embed net.Server;
+    
+    pub var created_at: time.Instant;
+    
+    pub init(max_conns: int = 10000, conn_timeout_ms: int = 90000, ping_ms: int = 30000, max_msg_size: int = 1048576) {
+        self.max_connections = max_conns;
+        self.connection_timeout_ms = conn_timeout_ms;
+        self.ping_interval_ms = ping_ms;
+        self.max_message_size = max_msg_size;
+        self.current_connections = 0;
+        self.is_running = false;
+        self.created_at = time.Instant.now();
+    }
+    
+    // Bind to address and port (promoted from embedded net.Server)
+    pub fn bind(address: str, port: int): bool {
+        return self.bind(address, port);
+    }
+    
+    // Start listening for WebSocket upgrades (promoted from embedded net.Server)
+    pub fn listen(backlog: int = 128): bool {
+        if (not self.listen(backlog)) {
+            return false;
+        }
+        self.is_running = true;
+        return true;
+    }
+    
+    pub fn is_listening(): bool {
+        return self.is_running and self.is_open();
+    }
+    
+    pub fn has_pending_connection(): bool {
+        return self.has_pending();
+    }
+    
+    // Accept a connection (non-blocking, respects max_connections)
+    pub fn accept(): Connection | nil {
+        if (self.current_connections >= self.max_connections) {
+            return nil;
+        }
+        
+        match (self.accept()) {
+            nil => { return nil; },
+            val c => {
+                self.current_connections = self.current_connections + 1;
+                c.read_timeout_ms = self.connection_timeout_ms;
+                c.write_timeout_ms = self.connection_timeout_ms;
+                return Connection(c=c);
+            }
+        }
+    }
+    
+    pub fn release_connection(c: Connection): nil {
+        c.close();
+        self.current_connections = self.current_connections - 1;
+    }
+    
+    pub fn connection_count(): int {
+        return self.current_connections;
+    }
+    
+    // Graceful shutdown: close all connections and stop accepting
+    pub fn stop(): nil {
+        self.is_running = false;
+        self.close();
+    }
+}
+
+// RoomConfig mixin - shared room configuration
+mixin RoomConfig {
+    pub var max_clients: int;
+}
+
+// RoomState mixin - shared room runtime state
+mixin RoomState {
+    pub var active: bool;
+}
+
+// Room - broadcasts messages to multiple WebSocket connections (chat room pattern)
 frame Room {
-    var name: str;
-    var connections: {str: Connection};
-
-    pub fn init(name: str) {
-        self.name = name;
+    mixin RoomConfig;
+    mixin RoomState;
+    
+    pub var room_id: str;
+    pub var connections: {str: Connection};
+    pub var broadcast_channel: channel;
+    
+    pub init(id: str = "default", max_clients_per_room: int = 1000) {
+        self.room_id = id;
+        self.max_clients = max_clients_per_room;
+        self.active = true;
         self.connections = {} as {str: Connection};
+        self.broadcast_channel = channel();
     }
-
-    pub fn join(id: str, conn: Connection): int {
-        self.connections[id] = conn;
-        return len(self.connections);
+    
+    // Add a connection to the room
+    pub fn add_connection(conn_id: str, ws_conn: Connection): bool {
+        if (len(self.connections) >= self.max_clients) {
+            return false;
+        }
+        self.connections[conn_id] = ws_conn;
+        return true;
     }
-
-    pub fn leave(id: str): int {
-        var new_conns: {str: Connection} = {} as {str: Connection};
-        iter (k, v in self.connections) {
-            if (k != id) {
-                new_conns[k] = v;
+    
+    // Remove a connection from the room
+    pub fn remove_connection(conn_id: str): nil {
+        match (self.connections[conn_id]) {
+            nil => {},
+            val ws_conn => {
+                ws_conn.close();
             }
         }
-        self.connections = new_conns;
-        return len(self.connections);
     }
-
-    pub fn member_count(): int {
-        return len(self.connections);
-    }
-
-    pub fn broadcast(message: str): int {
-        var count = 0;
-        iter (id, conn in self.connections) {
-            if (conn.connected) {
-                var _sent = conn.send(message);
-                count = count + 1;
-            }
+    
+    // Broadcast a message to all connections in the room
+    pub fn broadcast(msg: Message): nil {
+        iter (id, ws_conn in self.connections) {
+            ws_conn.send_message(msg);
         }
-        return count;
+    }
+    
+    // Broadcast text to all connections
+    pub fn broadcast_text(text: str): nil {
+        self.broadcast(Message(op=OPCODE_TEXT, data=text, is_final=true));
+    }
+    
+    // Close the room and all its connections
+    pub fn close(): nil {
+        self.active = false;
+        iter (id, ws_conn in self.connections) {
+            ws_conn.close();
+        }
     }
 }
+

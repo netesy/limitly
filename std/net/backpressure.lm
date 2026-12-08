@@ -1,0 +1,311 @@
+// std/net/backpressure.lm
+// Backpressure detection and adaptive flow control.
+// Monitors socket buffers and connection queues to prevent overload.
+
+import std.time as time;
+
+// BackpressureLevel - severity of buffer pressure
+pub const BACKPRESSURE_NONE: int = 0;      // Normal
+pub const BACKPRESSURE_LOW: int = 1;       // Buffer 25% full
+pub const BACKPRESSURE_MEDIUM: int = 2;    // Buffer 50% full
+pub const BACKPRESSURE_HIGH: int = 3;      // Buffer 75% full
+pub const BACKPRESSURE_CRITICAL: int = 4;  // Buffer >90% full
+
+// BackpressureConfig mixin - backpressure settings
+mixin BackpressureConfig {
+    pub var backpressure_monitoring: bool;
+    pub var buffer_size_max: int;           // Max allowed buffer size
+    pub var queue_depth_threshold: int;     // Start throttling at this depth
+    pub var throttle_enabled: bool;         // Enable adaptive throttling
+}
+
+// BackpressureStats mixin - backpressure metrics
+mixin BackpressureStats {
+    pub var peak_buffer_level: int;
+    pub var current_queue_depth: int;
+    pub var throttle_events: int;
+    pub var dropped_packets: int;
+    pub var backpressure_triggered_at: time.Instant | nil;
+}
+
+// BackpressureMonitor - detects and responds to buffer pressure
+frame BackpressureMonitor {
+    mixin BackpressureConfig;
+    mixin BackpressureStats;
+    
+    pub var alert_callbacks: [fn(int): nil];  // Backpressure level callbacks
+    
+    pub init() {
+        self.backpressure_monitoring = true;
+        self.buffer_size_max = 10485760;    // 10 MB max
+        self.queue_depth_threshold = 1000;  // Start throttle at 1000 items
+        self.throttle_enabled = true;
+        self.peak_buffer_level = 0;
+        self.current_queue_depth = 0;
+        self.throttle_events = 0;
+        self.dropped_packets = 0;
+        self.backpressure_triggered_at = nil;
+        self.alert_callbacks = [];
+    }
+    
+    // Check current backpressure level (0-4)
+    pub fn check_backpressure(): int {
+        if (not self.backpressure_monitoring) {
+            return BACKPRESSURE_NONE;
+        }
+        
+        // Calculate pressure as percentage of max buffer
+        if (self.buffer_size_max == 0) {
+            return BACKPRESSURE_NONE;
+        }
+        
+        var pressure_pct = (self.current_queue_depth * 100) / self.buffer_size_max;
+        
+        if (pressure_pct > 90) {
+            return BACKPRESSURE_CRITICAL;
+        } elif (pressure_pct > 75) {
+            return BACKPRESSURE_HIGH;
+        } elif (pressure_pct > 50) {
+            return BACKPRESSURE_MEDIUM;
+        } elif (pressure_pct > 25) {
+            return BACKPRESSURE_LOW;
+        } else {
+            return BACKPRESSURE_NONE;
+        }
+    }
+    
+    // Update queue depth (called after each send)
+    pub fn update_queue_depth(new_depth: int): nil {
+        self.current_queue_depth = new_depth;
+        
+        if (new_depth > self.peak_buffer_level) {
+            self.peak_buffer_level = new_depth;
+        }
+    }
+    
+    // Check if should throttle (adaptive flow control)
+    pub fn should_throttle(): bool {
+        if (not self.throttle_enabled) {
+            return false;
+        }
+        
+        // Throttle when queue exceeds threshold
+        if (self.current_queue_depth > self.queue_depth_threshold) {
+            if (self.backpressure_triggered_at == nil) {
+                self.backpressure_triggered_at = time.Instant.now();
+            }
+            self.throttle_events = self.throttle_events + 1;
+            return true;
+        } else {
+            self.backpressure_triggered_at = nil;
+        }
+        
+        return false;
+    }
+    
+    // Get adaptive throttle delay (milliseconds)
+    pub fn get_throttle_delay(): int {
+        var pressure = self.check_backpressure();
+        
+        match (pressure) {
+            BACKPRESSURE_CRITICAL => {
+                return 100;  // 100 ms delay
+            },
+            BACKPRESSURE_HIGH => {
+                return 50;   // 50 ms delay
+            },
+            BACKPRESSURE_MEDIUM => {
+                return 10;   // 10 ms delay
+            },
+            BACKPRESSURE_LOW => {
+                return 1;    // 1 ms delay
+            },
+            _ => {
+                return 0;    // No delay
+            }
+        }
+    }
+    
+    // Drop packets if critical (called when buffer full)
+    pub fn drop_if_critical(): bool {
+        var pressure = self.check_backpressure();
+        
+        if (pressure == BACKPRESSURE_CRITICAL) {
+            self.dropped_packets = self.dropped_packets + 1;
+            return true;
+        }
+        
+        return false;
+    }
+    
+    // Register callback for backpressure events
+    pub fn on_backpressure(callback: fn(int): nil): nil {
+        var new_callbacks: [fn(int): nil] = [];
+        iter (cb in self.alert_callbacks) {
+            new_callbacks.append(cb);
+        }
+        new_callbacks.append(callback);
+        self.alert_callbacks = new_callbacks;
+    }
+    
+    // Trigger callbacks when pressure level changes
+    pub fn check_and_alert(): nil {
+        var current_level = self.check_backpressure();
+        
+        iter (callback in self.alert_callbacks) {
+            callback(current_level);
+        }
+    }
+    
+    // Check if backpressure is active
+    pub fn is_active(): bool {
+        return self.check_backpressure() > BACKPRESSURE_NONE;
+    }
+    
+    // Get human-readable pressure level name
+    pub fn pressure_name(): str {
+        match (self.check_backpressure()) {
+            BACKPRESSURE_CRITICAL => { return "CRITICAL"; },
+            BACKPRESSURE_HIGH => { return "HIGH"; },
+            BACKPRESSURE_MEDIUM => { return "MEDIUM"; },
+            BACKPRESSURE_LOW => { return "LOW"; },
+            _ => { return "NONE"; }
+        }
+    }
+}
+
+// Policy constants for AdaptiveFlowControl
+pub const POLICY_DROP: int = 1;        // Drop packets when critical
+pub const POLICY_THROTTLE: int = 2;    // Delay sends (adaptive)
+pub const POLICY_CLOSE: int = 3;       // Close connection when critical
+
+// AdaptiveFlowControl - applies backpressure policies
+frame AdaptiveFlowControl {
+    mixin BackpressureConfig;
+    
+    pub var monitor: BackpressureMonitor;
+    pub var policy: int;  // DROP, THROTTLE, CLOSE (from policy constants above)
+    
+    pub init() {
+        self.backpressure_monitoring = true;
+        self.buffer_size_max = 10485760;
+        self.queue_depth_threshold = 1000;
+        self.throttle_enabled = true;
+        self.monitor = BackpressureMonitor();
+        self.policy = POLICY_THROTTLE;
+    }
+    
+    // Apply backpressure policy before sending data
+    pub fn apply_before_send(data_size: int): int {
+        self.monitor.update_queue_depth(self.monitor.current_queue_depth + data_size);
+        
+        var pressure = self.monitor.check_backpressure();
+        
+        match (self.policy) {
+            POLICY_DROP => {
+                if (self.monitor.drop_if_critical()) {
+                    return -1;  // Drop packet
+                }
+                return 0;  // Send normally
+            },
+            POLICY_THROTTLE => {
+                var delay = self.monitor.get_throttle_delay();
+                return delay;  // Return delay in ms (caller should apply)
+            },
+            POLICY_CLOSE => {
+                if (pressure == BACKPRESSURE_CRITICAL) {
+                    return -2;  // Signal connection close
+                }
+                return 0;  // Send normally
+            },
+            _ => {
+                return 0;
+            }
+        }
+    }
+    
+    // Apply backpressure policy after sending data
+    pub fn apply_after_send(bytes_sent: int): nil {
+        var new_depth = self.monitor.current_queue_depth - bytes_sent;
+        if (new_depth < 0) new_depth = 0;
+        self.monitor.update_queue_depth(new_depth);
+        self.monitor.check_and_alert();
+    }
+    
+    // Get current pressure level
+    pub fn pressure_level(): int {
+        return self.monitor.check_backpressure();
+    }
+    
+    // Get stats for monitoring
+    pub fn get_stats(): {str: int} {
+        var stats = {} as {str: int};
+        stats["queue_depth"] = self.monitor.current_queue_depth;
+        stats["peak_buffer"] = self.monitor.peak_buffer_level;
+        stats["throttle_events"] = self.monitor.throttle_events;
+        stats["dropped_packets"] = self.monitor.dropped_packets;
+        stats["pressure_level"] = self.monitor.check_backpressure();
+        return stats;
+    }
+}
+
+// ServerBackpressurePolicy - server-wide backpressure handling
+frame ServerBackpressurePolicy {
+    pub var per_connection_limit: int;      // Max bytes per connection
+    pub var global_buffer_limit: int;       // Max bytes across all connections
+    pub var slow_client_timeout_ms: int;    // Disconnect if not accepting for N ms
+    pub var current_global_buffer: int;
+    pub var slow_clients: [int];            // Connections marked as slow
+    
+    pub init() {
+        self.per_connection_limit = 1048576;  // 1 MB per connection
+        self.global_buffer_limit = 104857600; // 100 MB total
+        self.slow_client_timeout_ms = 30000;  // 30 seconds
+        self.current_global_buffer = 0;
+        self.slow_clients = [];
+    }
+    
+    // Check if can accept more data for a connection
+    pub fn can_accept_data(connection_id: int, data_size: int): bool {
+        // Check per-connection limit
+        // (In full impl: would track per-connection buffer)
+        
+        // Check global limit
+        if (self.current_global_buffer + data_size > self.global_buffer_limit) {
+            return false;
+        }
+        
+        return true;
+    }
+    
+    // Mark connection as slow (not accepting data)
+    pub fn mark_slow(connection_id: int): nil {
+        // Add to slow clients list if not already there
+        var found = false;
+        iter (cid in self.slow_clients) {
+            if (cid == connection_id) {
+                found = true;
+                break;
+            }
+        }
+        if (not found) {
+            self.slow_clients.append(connection_id);
+        }
+    }
+    
+    // Unmark connection as slow (accepting data again)
+    pub fn unmark_slow(connection_id: int): nil {
+        var new_list: [int] = [];
+        iter (cid in self.slow_clients) {
+            if (cid != connection_id) {
+                new_list.append(cid);
+            }
+        }
+        self.slow_clients = new_list;
+    }
+    
+    // Get count of slow clients
+    pub fn slow_client_count(): int {
+        return len(self.slow_clients);
+    }
+}

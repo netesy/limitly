@@ -1,0 +1,18 @@
+// Quick compilation test for async net module
+import std.net as net;
+
+fn main(): int {
+    print("std.net async module imports successfully");
+    
+    var server = net.AsyncServer();
+    if (server.bind("127.0.0.1", 8080)) {
+        print("Bound to 127.0.0.1:8080");
+        if (server.listen(128)) {
+            print("Listening with backlog 128");
+        }
+        server.close();
+    }
+    
+    return 0;
+}
+

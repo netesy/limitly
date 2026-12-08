@@ -1,34 +1,66 @@
 // std/net/index.lm
-// Async networking facade: TCP client/server sockets, UDP datagrams, DNS resolution.
-// All operations use resource-based async I/O and work inside concurrent blocks.
+// Networking facade: TCP client/server sockets, UDP datagrams, DNS resolution, socket options.
+// All operations are non-blocking and work inside concurrent blocks.
 //
 // @tip Import `std.net as net;` to access networking primitives.
 // @example
 //   import std.net as net;
+//   var server = net.Server();
+//   server.apply_options(net.socket_options.low_latency_socket_options());
+//   server.bind("0.0.0.0", 8080);
+//   server.listen(128);
+//   
 //   concurrent(cores=4) {
-//     var server = net.Server();
-//     server.bind("0.0.0.0", 8080)?;
-//     server.listen(128)?;
-//     
-//     while (server.poll_listen()) {
-//       match (server.try_accept()?) {
-//         nil => {},  // No pending connections
-//         val sock => {
-//           task {
-//             handle_connection(sock);
+//     while (server.is_open()) {
+//       if (server.has_pending()) {
+//         match (server.accept()) {
+//           nil => {},
+//           val conn => {
+//             task(id in 0..1) {
+//               handle_connection(conn);
+//             }
 //           }
 //         }
 //       }
 //     }
 //   }
 
-// Core networking modules
-pub import std.net.tcp as tcp;
-pub import std.net.udp as udp;
-pub import std.net.dns as dns;
-pub import std.net.tls as tls;
-pub import std.net.concurrent as concurrent;
+// Connection handling with timeouts and bounded channels
+pub import std.net.conn show 
+    Connection, ReaderWorker, WriterWorker, 
+    ConnectionPool, TimeoutMonitor;
 
-// Re-export at namespace level
-pub import std.net.tcp show Socket, Server;
-pub import std.net.concurrent show ConnectionEnvelope, DatagramEnvelope, DNSRequest, DNSResponse, ConnectionHandler, DatagramHandler, DNSHandler;
+// TCP non-blocking primitives (work in concurrent blocks)
+pub import std.net.tcp show Socket, Server, SocketKind;
+
+// Socket options configuration (TCP_NODELAY, SO_REUSEADDR, keep-alive, buffer tuning)
+pub import std.net.socket_options as socket_options show 
+    SocketOptions,
+    server_socket_options, client_socket_options,
+    high_throughput_socket_options, low_latency_socket_options,
+    SOL_SOCKET, IPPROTO_TCP, SO_REUSEADDR, SO_REUSEPORT, SO_KEEPALIVE, 
+    SO_SNDBUF, SO_RCVBUF, SO_LINGER, TCP_NODELAY, 
+    TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT;
+
+// UDP non-blocking primitives (work in concurrent blocks)
+pub import std.net.udp as udp;
+
+// IPv6 and dual-stack support
+pub import std.net.ipv6 as ipv6 show 
+    AddressFamily, DualStackServer,
+    dual_stack_enabled, ipv6_only, ipv4_only,
+    AF_INET, AF_INET6, IPV6_V6ONLY;
+
+// Backpressure detection and adaptive flow control
+pub import std.net.backpressure as backpressure show 
+    BackpressureMonitor, AdaptiveFlowControl, ServerBackpressurePolicy,
+    BACKPRESSURE_NONE, BACKPRESSURE_LOW, BACKPRESSURE_MEDIUM, 
+    BACKPRESSURE_HIGH, BACKPRESSURE_CRITICAL;
+
+// TLS/SSL support (client and server)
+pub import std.net.tls as tls show 
+    TLSSocket, TLSConfig, TLSServer, TLSServerConfig, TLSServerConnection,
+    connect, server_listen;
+
+// Core networking modules
+pub import std.net.dns as dns;

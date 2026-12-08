@@ -1,20 +1,13 @@
-// WebSocket umbrella: re-exports the client and server submodules plus the
-// RFC 6455 close codes as module-level constants.
-//
-// Usage:
-//   import std.wss as wss;
-//   var client = wss.Client();
-//   client.connect("ws://localhost:8080/ws");
-//   client.send_text("Hello");
-//   var msg = client.recv();
+// std/wss/index.lm
+// WebSocket client/server with RFC 6455 close codes as module-level constants.
 
 pub import std.wss.client as client;
 pub import std.wss.server as server;
 
 pub import std.wss.client show Client;
-pub import std.wss.server show Server, Connection, Room;
+pub import std.wss.server show Server, Connection, Room, Message, Reader, Writer;
 
-// WebSocket Close Code Enumeration (RFC 6455 section 7.4.1)
+// WebSocket Close Code Enumeration (RFC 6455)
 enum CloseCode {
     Normal,
     GoingAway,

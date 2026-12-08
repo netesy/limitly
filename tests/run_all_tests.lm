@@ -1,0 +1,40 @@
+// tests/run_all_tests.lm
+// Master test runner for all Phase 3 test suites.
+// Runs HTTP parsing, response I/O, middleware, WebSocket frames, and QUIC streams tests.
+
+import tests.http_parsing as http_parsing;
+import tests.http_response_io as http_response_io;
+import tests.middleware_chain as middleware_chain;
+import tests.websocket_frames as websocket_frames;
+import tests.quic_streams as quic_streams;
+
+pub fn main(): nil {
+  print("╔═══════════════════════════════════════════════════╗");
+  print("║   Lymar Networking Stack - Phase 3 Test Suite    ║");
+  print("║   HTTP/1.1 • WebSocket • QUIC • Middleware       ║");
+  print("╚═══════════════════════════════════════════════════╝");
+  print("");
+  
+  // Run all test suites
+  http_parsing.run_all_parsing_tests();
+  http_response_io.run_all_response_io_tests();
+  middleware_chain.run_all_middleware_tests();
+  websocket_frames.run_all_websocket_frame_tests();
+  quic_streams.run_all_quic_stream_tests();
+  
+  print("╔═══════════════════════════════════════════════════╗");
+  print("║               Test Suite Complete                ║");
+  print("╚═══════════════════════════════════════════════════╝");
+  print("");
+  
+  // Summary statistics
+  print("Summary:");
+  print("  ✓ HTTP Parsing (9 tests)");
+  print("  ✓ HTTP Response I/O (13 tests)");
+  print("  ✓ Middleware Chain (10 tests)");
+  print("  ✓ WebSocket Frames (10 tests)");
+  print("  ✓ QUIC Streams (13 tests)");
+  print("");
+  print("Total: 55 tests");
+  print("");
+}

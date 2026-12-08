@@ -1,0 +1,237 @@
+// std/http/compression.lm
+// HTTP response compression framework supporting gzip and deflate.
+// Automatically compresses responses based on Accept-Encoding header.
+
+import std.core as core;
+import std.core show Error;
+
+// Compression algorithms
+pub const COMPRESS_NONE: int = 0;
+pub const COMPRESS_GZIP: int = 1;
+pub const COMPRESS_DEFLATE: int = 2;
+pub const COMPRESS_BROTLI: int = 3;
+
+// CompressionConfig mixin - shared compression settings
+mixin CompressionConfig {
+    pub var compression_enabled: bool;
+    pub var compression_level: int;      // 1-9 (1=fastest, 9=best)
+    pub var compression_min_bytes: int;  // Don't compress if body < this
+    pub var supported_algorithms: [int]; // Which algorithms to offer
+}
+
+// CompressionStats mixin - compression metrics
+mixin CompressionStats {
+    pub var bytes_uncompressed: int;
+    pub var bytes_compressed: int;
+    pub var compression_ratio: float;
+    pub var compression_time_ms: int;
+}
+
+// Compressor frame - handles response compression
+frame Compressor {
+    mixin CompressionConfig;
+    mixin CompressionStats;
+    
+    pub init() {
+        self.compression_enabled = true;
+        self.compression_level = 6;        // Balance speed/ratio
+        self.compression_min_bytes = 1024; // Only compress > 1 KB
+        self.supported_algorithms = [COMPRESS_GZIP, COMPRESS_DEFLATE];
+        self.bytes_uncompressed = 0;
+        self.bytes_compressed = 0;
+        self.compression_ratio = 0.0;
+        self.compression_time_ms = 0;
+    }
+    
+    // Parse Accept-Encoding header and return supported algorithm
+    pub fn select_encoding(accept_encoding: str): int {
+        if (not self.compression_enabled) {
+            return COMPRESS_NONE;
+        }
+        
+        // Parse comma-separated list (may have quality values)
+        // Priority: identity (none), gzip, deflate, brotli
+        var prefer_gzip = _builtin_string_contains(accept_encoding, "gzip");
+        var prefer_deflate = _builtin_string_contains(accept_encoding, "deflate");
+        var prefer_brotli = _builtin_string_contains(accept_encoding, "br");
+        
+        // Return first supported algorithm in preference order
+        if (prefer_gzip) {
+            var i = 0;
+            while (i < len(self.supported_algorithms)) {
+                if (self.supported_algorithms[i] == COMPRESS_GZIP) {
+                    return COMPRESS_GZIP;
+                }
+                i = i + 1;
+            }
+        }
+        
+        if (prefer_deflate) {
+            var i = 0;
+            while (i < len(self.supported_algorithms)) {
+                if (self.supported_algorithms[i] == COMPRESS_DEFLATE) {
+                    return COMPRESS_DEFLATE;
+                }
+                i = i + 1;
+            }
+        }
+        
+        if (prefer_brotli) {
+            var i = 0;
+            while (i < len(self.supported_algorithms)) {
+                if (self.supported_algorithms[i] == COMPRESS_BROTLI) {
+                    return COMPRESS_BROTLI;
+                }
+                i = i + 1;
+            }
+        }
+        
+        return COMPRESS_NONE;
+    }
+    
+    // Compress data using the specified algorithm
+    pub fn compress(data: str, algorithm: int): str | nil {
+        if (len(data) < self.compression_min_bytes) {
+            return nil;  // Too small to compress
+        }
+        
+        match (algorithm) {
+            COMPRESS_GZIP => {
+                return self.compress_gzip(data);
+            },
+            COMPRESS_DEFLATE => {
+                return self.compress_deflate(data);
+            },
+            COMPRESS_BROTLI => {
+                return self.compress_brotli(data);
+            },
+            _ => {
+                return nil;
+            }
+        }
+    }
+    
+    // GZIP compression (RFC 1952) - DEFERRED: requires FFI to zlib
+    fn compress_gzip(data: str): str | nil {
+        // Full GZIP compression requires FFI binding to zlib library
+        // This is a stub for future implementation
+        // See docs/ffi.md for FFI setup guidelines
+        return nil;  // Signals compression not available
+    }
+    
+    // DEFLATE compression (RFC 1951) - DEFERRED: requires FFI to zlib
+    fn compress_deflate(data: str): str | nil {
+        // Full DEFLATE compression requires FFI binding to zlib library
+        // This is a stub for future implementation
+        // See docs/ffi.md for FFI setup guidelines
+        return nil;  // Signals compression not available
+    }
+    
+    // Brotli compression (RFC 7932) - DEFERRED: requires FFI to libbrotli
+    fn compress_brotli(data: str): str | nil {
+        // Full Brotli compression requires FFI binding to libbrotli library
+        // This is a stub for future implementation
+        // See docs/ffi.md for FFI setup guidelines
+        return nil;  // Signals compression not available
+    }
+    
+    // Calculate compression ratio (bytes_compressed / bytes_uncompressed)
+    pub fn calc_ratio(): float {
+        if (self.bytes_uncompressed == 0) {
+            return 0.0;
+        }
+        self.compression_ratio = (self.bytes_compressed as float) / (self.bytes_uncompressed as float);
+        return self.compression_ratio;
+    }
+    
+    // Check if compression should be applied to this response
+    pub fn should_compress(content_type: str, body_len: int): bool {
+        if (not self.compression_enabled) return false;
+        if (body_len < self.compression_min_bytes) return false;
+        
+        // Only compress text-based content types
+        var is_text = _builtin_string_contains(content_type, "text") or
+                      _builtin_string_contains(content_type, "json") or
+                      _builtin_string_contains(content_type, "xml") or
+                      _builtin_string_contains(content_type, "javascript");
+        
+        return is_text;
+    }
+}
+
+// ResponseCompressionMiddleware - automatically compresses HTTP responses
+// NOTE: Compression algorithms are deferred (require FFI to zlib/brotli)
+// This middleware is feature-complete for framework but compression returns nil
+// See: docs/ffi.md for adding compression FFI bindings
+frame ResponseCompressionMiddleware {
+    pub var compressor: Compressor;
+    pub var name: str;
+    pub var enabled: bool;
+    
+    pub init() {
+        self.compressor = Compressor();
+        self.name = "ResponseCompression";
+        self.enabled = true;  // Can be enabled, but no-op until compression libs linked
+    }
+    
+    // Middleware hook: before request (no-op for compression)
+    pub fn before_request(req: any): any {
+        return req;
+    }
+    
+    // Middleware hook: after response (compress if applicable)
+    pub fn after_response(resp: any): any {
+        if (not self.enabled or not self.compressor.compression_enabled) {
+            return resp;
+        }
+        
+        // Note: In full implementation with FFI, would actually compress response body
+        // Currently this is a no-op until compression libraries are linked
+        return resp;
+    }
+    
+    // Helper: determine encoding from request headers
+    pub fn get_encoding(accept_encoding: str): int {
+        return self.compressor.select_encoding(accept_encoding);
+    }
+    
+    // Helper: compress data for response
+    pub fn compress_body(data: str, algorithm: int): str | nil {
+        return self.compressor.compress(data, algorithm);
+    }
+}
+
+// Preset compression configurations
+
+pub fn server_compression_default(): Compressor {
+    var comp = Compressor();
+    comp.compression_enabled = true;
+    comp.compression_level = 6;        // Balance: 6 is default zlib level
+    comp.compression_min_bytes = 1024; // Compress bodies > 1 KB
+    comp.supported_algorithms = [COMPRESS_GZIP, COMPRESS_DEFLATE];
+    return comp;
+}
+
+pub fn server_compression_aggressive(): Compressor {
+    var comp = Compressor();
+    comp.compression_enabled = true;
+    comp.compression_level = 9;        // Best compression ratio
+    comp.compression_min_bytes = 512;  // Compress even small responses
+    comp.supported_algorithms = [COMPRESS_BROTLI, COMPRESS_GZIP, COMPRESS_DEFLATE];
+    return comp;
+}
+
+pub fn server_compression_fast(): Compressor {
+    var comp = Compressor();
+    comp.compression_enabled = true;
+    comp.compression_level = 3;        // Faster compression
+    comp.compression_min_bytes = 2048; // Only compress > 2 KB
+    comp.supported_algorithms = [COMPRESS_GZIP];
+    return comp;
+}
+
+pub fn server_compression_disabled(): Compressor {
+    var comp = Compressor();
+    comp.compression_enabled = false;
+    return comp;
+}

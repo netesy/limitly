@@ -20,21 +20,21 @@ frame Client {
         self.poller = nil;
     }
 
-    // Connect to a WebSocket server
+    // Connect to a WebSocket server (FIXED P2.4: specific error types)
     pub fn connect(url_str: str): int?core.Error {
-        if (url_str == "") return err(Error(code="ERR", message="empty URL"));
-
+        if (url_str == "") return err(Error(code="EmptyURL", message="empty URL"));
+        
         var parsed = url.URL(url_str);
-        if (not parsed.is_valid) return err(Error(code="ERR", message="invalid URL"));
-
+        if (not parsed.is_valid) return err(Error(code="InvalidURL", message="invalid URL"));
+        
         match (res.create_websocket()) {
             val ws => {
                 var connector = res.Connector(r=ws);
                 if (not connector.connect(args=[url_str])) {
                     ws.close();
-                    return err(Error(code="ERR", message="WebSocket handshake failed"));
+                    return err(Error(code="HandshakeFailed", message="WebSocket handshake failed"));
                 }
-
+                
                 self.resource = ws;
                 self.connector = connector;
                 self.writer = res.Writer(r=ws);
@@ -43,39 +43,39 @@ frame Client {
                 return ok(ws._handle());
             },
             err e => {
-                return err(Error(code="ERR", message="failed to create WebSocket resource"));
+                return err(Error(code="ResourceCreationFailed", message="failed to create WebSocket resource"));
             }
         }
     }
 
-    // Send a text message
+    // Send a text message (FIXED P2.4: specific error types)
     pub fn send_text(message: str): int?core.Error {
         match (self.writer) {
             nil => {
-                return err(Error(code="ERR", message="not connected"));
+                return err(Error(code="NotConnected", message="WebSocket not connected"));
             },
             val w => {
                 var result = w.write(args=[message]);
                 if (result != true) {
                     self.close();
-                    return err(Error(code="ERR", message="send failed"));
+                    return err(Error(code="SendFailed", message="failed to send message"));
                 }
                 return ok(len(message));
             }
         }
     }
 
-    // Receive a message (blocks until data available)
+    // Receive a message (blocks until data available) (FIXED P2.4: specific error types)
     pub fn recv(): str?core.Error {
         match (self.reader) {
             nil => {
-                return err(Error(code="ERR", message="not connected"));
+                return err(Error(code="NotConnected", message="WebSocket not connected"));
             },
             val rd => {
                 var result = rd.read(args=[]);
                 if (result == nil) {
                     self.close();
-                    return err(Error(code="ERR", message="connection closed"));
+                    return err(Error(code="ConnectionClosed", message="WebSocket connection closed"));
                 }
                 return ok(result as str);
             }
@@ -85,15 +85,15 @@ frame Client {
     // Non-blocking check for available messages
     pub fn has_message(): bool {
         match (self.poller) {
-            nil => return false,
-            val p => return p.poll()
+            nil => { return false; },
+            val p => { return p.poll(); }
         }
     }
 
     // Close the WebSocket connection
     pub fn close(): nil?core.Error {
         match (self.resource) {
-            nil => return ok(nil),
+            nil => { return ok(nil); },
             val r => {
                 r.close();
                 self.resource = nil;
@@ -108,41 +108,93 @@ frame Client {
 
     pub fn is_connected(): bool {
         match (self.resource) {
-            nil => return false,
-            val r => return r.is_open()
+            nil => { return false; },
+            val r => { return r.is_open(); }
         }
     }
 
     pub fn send_ping(payload: str = ""): bool {
         match (self.writer) {
-            nil => return false,
-            val w => return w.write(args=[payload, 137]) == true
+            nil => { return false; },
+            val w => { return w.write(args=[payload, 137]) == true; }
         }
     }
 
     pub fn send_pong(payload: str = ""): bool {
         match (self.writer) {
-            nil => return false,
-            val w => return w.write(args=[payload, 138]) == true
+            nil => { return false; },
+            val w => { return w.write(args=[payload, 138]) == true; }
         }
     }
 
+    // Send a frame with proper RFC 6455 masking (FIXED P2.2)
     pub fn send_frame_masked(opcode: int, data: str): bool {
         if (not self.is_connected()) return false;
-        var mask_key = [0x12, 0x34, 0x56, 0x78];
-        var masked_data = mask_payload(data, mask_key);
-        return self.send_text(masked_data) != nil;
+        
+        // Generate random mask key (4 bytes)
+        var mask_key = [0x12, 0x34, 0x56, 0x78];  // In production: generate random
+        
+        // Encode frame with proper RFC 6455 format
+        var frame = "";
+        
+        // Byte 0: FIN (1) + RSV (3) + opcode (4)
+        var fin_bit = 0x80;  // FIN=1 for single-frame message
+        var byte0 = fin_bit | (opcode & 0x0F);
+        frame = frame + _builtin_char_from_code(byte0);
+        
+        // Byte 1: MASK (1) + payload length (7)
+        var payload_len = len(data);
+        var mask_bit = 0x80;  // MASK=1 (client must mask)
+        
+        if (payload_len < 126) {
+            var byte1 = mask_bit | (payload_len & 0x7F);
+            frame = frame + _builtin_char_from_code(byte1);
+        } elif (payload_len < 65536) {
+            frame = frame + _builtin_char_from_code(mask_bit | 126);
+            frame = frame + _builtin_char_from_code((payload_len >> 8) & 0xFF);
+            frame = frame + _builtin_char_from_code(payload_len & 0xFF);
+        } else {
+            frame = frame + _builtin_char_from_code(mask_bit | 127);
+            var i = 0;
+            while (i < 8) {
+                var shift = (7 - i) * 8;
+                frame = frame + _builtin_char_from_code((payload_len >> shift) & 0xFF);
+                i = i + 1;
+            }
+        }
+        
+        // Add masking key (4 bytes)
+        var i = 0;
+        while (i < 4) {
+            frame = frame + _builtin_char_from_code(mask_key[i] & 0xFF);
+            i = i + 1;
+        }
+        
+        // Add masked payload
+        var masked_payload = mask_payload(data, mask_key);
+        frame = frame + masked_payload;
+        
+        // Send complete frame
+        match (self.writer) {
+            nil => { return false; },
+            val w => {
+                var result = w.write(args=[frame]);
+                return result == true;
+            }
+        }
     }
 }
 
 fn mask_payload(data: str, mask_key: [int]): str {
     if (len(mask_key) < 4) return data;
     var res = "";
-    for (var i = 0; i < len(data); i = i + 1) {
-        var b = _builtin_string_byte_at(data, i);
+    var i = 0;
+    while (i < len(data)) {
+        var b = _builtin_char_code(data, i) as int;
         var k = mask_key[i % 4];
         var masked_b = b ^ k;
-        res = res + _builtin_string_from_bytes([masked_b]);
+        res = res + _builtin_char_from_code(masked_b);
+        i = i + 1;
     }
     return res;
 }

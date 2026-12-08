@@ -1,8 +1,7 @@
 // src/main.lm
 // Lyvel HTTP server entry point (mirrors public/index.php).
 //
-// Run from the project root:  lyra run
-// (lyra invokes the Lymar compiler with the project include paths.)
+// Run from examples/lyvel:  ..\..\bin\lymar_boot.exe run -I ../.. src/main.lm
 
 import std.http as http;
 import std.time as time;
@@ -16,56 +15,16 @@ fn serve_once(application: bootstrap.Application, method: str, path: str, body: 
     return "HTTP {res.status_code}: {res.body}";
 }
 
-// Handle a single connection in its own task
-// This function takes ownership of the connection and processes all its requests
-fn handle_connection(connection: http.Connection, app: bootstrap.Application): nil {
-    val conn = connection;
-    val app2 = app;
-    
-    while (not conn.closed) {
-        // Pump data from socket
-        val buf_before = len(conn.buf);
-        conn.pump();
-        if (len(conn.buf) == buf_before and not conn.closed) {
-            // No new data, wait a bit
-            time.sleep_ms(1);
-            continue;
-        }
-        
-        if (conn.closed) break;
-        
-        // Check for complete requests
-        val rr = conn.next_request();
-        if (rr.status == http.REQ_GOT) {
-            val sreq = rr.request as http.ServerRequest;
-            val res = app2.http.dispatch_request(request.from_server(sreq));
-            val keep = not conn.wants_close(sreq);
-            conn.server.send_response(conn.client, res.to_server_response(), keep);
-            conn.consume(rr.leftover);
-            if (not keep) {
-                conn.close();
-            }
-        } elif (rr.status == http.REQ_CLOSED) {
-            conn.close();
-            break;
-        }
-        // REQ_NEED_MORE means we need more data - continue loop
-    }
-}
-
 fn main(): int {
     val app = bootstrap.create_app();
     app.migrate();
     app.seed();
 
-    val srv = http.Server();
     val host = "127.0.0.1";
     val port = app.config.port;
+    val srv = http.Server(host=host, port=port);
 
-    // NOTE: `? else` treats `return` inside the else block as the
-    // block's value, not a function exit — match on the fallible
-    // result instead so the bind-failure path really terminates.
-    match (srv.listen(host, port)) {
+    match (srv.listen(128)) {
         err e => {
             print("Failed to bind {host}:{port}; running a sample request dispatch instead.");
             print(serve_once(app, "GET", "/api/health", "", {} as {str: str}));
@@ -73,22 +32,38 @@ fn main(): int {
         },
         val handle => {
             print("=== {app.config.name} HTTP Server Ready ({app.config.url}) ===");
-            print("Listening on http://{host}:{port} (socket {handle}; press Ctrl+C to stop)...");
+            print("Listening on http://{host}:{port} (socket {handle}, 4 workers)...");
 
-            // Concurrent request handling:
-            // Each accepted connection is handled by a separate task using concurrent block
-            // This allows multiple connections to be processed simultaneously
-            concurrent(cores=4, on_error=Continue) {
-                while (srv.poll_listen()) {
-                    val c = srv.try_accept();
-                    if (c != nil) {
-                        val conn = c as http.Connection;
-                        // Each connection is processed by a separate task
-                        // The connection's ownership is transferred to the task
-                        task {
-                            handle_connection(conn, app);
+            var conns_ch = channel();
+            var done_ch = channel();
+
+            concurrent(cores=4) {
+                worker(client_h in conns_ch) {
+                    val h = client_h as int;
+                    val sreq_opt = srv.read_handle(h);
+                    if (sreq_opt == nil) {
+                        srv.close_handle(h);
+                    } else {
+                        val sreq = sreq_opt as http.ServerRequest;
+                        done_ch.send((h, sreq));
+                    }
+                }
+
+                while (srv.is_running) {
+                    if (srv.poll_listen()) {
+                        val h = srv.try_accept_handle();
+                        if (h >= 0) {
+                            conns_ch.send(h);
                         }
                     }
+                    if (done_ch.poll() == true) {
+                        val item = done_ch.recv() as (int, http.ServerRequest);
+                        val h = item.0;
+                        val sreq = item.1;
+                        val lres = app.http.dispatch_request(request.from_server(sreq));
+                        srv.send_handle(h, lres.to_server_response(), false, true);
+                    }
+                    time.sleep_ms(1);
                 }
             }
         }

@@ -1,0 +1,184 @@
+// tests/http_parsing.lm
+// HTTP request parsing test suite.
+// Covers RFC 7230 request line, headers, body parsing.
+
+import std.http as http;
+
+// Test case: Parse valid GET request with headers
+pub fn test_parse_get_request(): bool {
+  val request_text = "GET /index.html HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\n\r\n";
+  
+  val handler = http.RequestHandler();
+  val req = handler.try_parse_request(request_text)?;
+  
+  // Verify method, path, version, headers
+  val method_ok = (req.method == http.METHOD_GET);
+  val path_ok = (req.path == "/index.html");
+  val host_ok = (req.headers["Host"] == "example.com");
+  val version_ok = (req.http_version == "1.1");
+  
+  return method_ok and path_ok and host_ok and version_ok;
+}
+
+// Test case: Parse POST request with body
+pub fn test_parse_post_request_with_body(): bool {
+  val body = "name=John&age=30";
+  val content_length = length(body) as str;
+  val request_text = "POST /api/users HTTP/1.1\r\nHost: example.com\r\nContent-Length: {content_length}\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n{body}";
+  
+  val handler = http.RequestHandler();
+  val req = handler.try_parse_request(request_text)?;
+  
+  val method_ok = (req.method == http.METHOD_POST);
+  val path_ok = (req.path == "/api/users");
+  val body_ok = (req.body == body);
+  val content_type_ok = (req.headers["Content-Type"] == "application/x-www-form-urlencoded");
+  
+  return method_ok and path_ok and body_ok and content_type_ok;
+}
+
+// Test case: Parse multiline headers (header continuation)
+pub fn test_parse_multiline_headers(): bool {
+  val request_text = "GET / HTTP/1.1\r\nHost: example.com\r\nX-Custom-Header: value1\r\n value2\r\n\r\n";
+  
+  val handler = http.RequestHandler();
+  val req = handler.try_parse_request(request_text)?;
+  
+  val method_ok = (req.method == http.METHOD_GET);
+  val has_custom = (req.headers["X-Custom-Header"] != nil);
+  
+  return method_ok and has_custom;
+}
+
+// Test case: Detect missing boundary (no \r\n\r\n)
+pub fn test_reject_incomplete_request(): bool {
+  val incomplete = "GET / HTTP/1.1\r\nHost: example.com\r\n";
+  
+  val handler = http.RequestHandler();
+  val result = handler.try_parse_request(incomplete)? else {
+    // Expected: error on incomplete request
+    return true;
+  };
+  
+  // Should have failed
+  return false;
+}
+
+// Test case: Parse query string correctly
+pub fn test_parse_query_string(): bool {
+  val request_text = "GET /search?q=test&limit=10&offset=0 HTTP/1.1\r\nHost: example.com\r\n\r\n";
+  
+  val handler = http.RequestHandler();
+  val req = handler.try_parse_request(request_text)?;
+  
+  val query_params = http.parse_query_string(req.query);
+  
+  val q_ok = (query_params["q"] == "test");
+  val limit_ok = (query_params["limit"] == "10");
+  val offset_ok = (query_params["offset"] == "0");
+  
+  return q_ok and limit_ok and offset_ok;
+}
+
+// Test case: Extract path and query separately
+pub fn test_extract_path_and_query(): bool {
+  val full_path = "/api/users?page=1&sort=name";
+  
+  // Find the ? boundary
+  var path_part = full_path;
+  var query_part = "";
+  
+  val parts = split(full_path, "?");
+  if (len(parts) > 0) {
+    path_part = parts[0];
+  }
+  if (len(parts) > 1) {
+    query_part = parts[1];
+  }
+  
+  val path_ok = (path_part == "/api/users");
+  val query_ok = (query_part == "page=1&sort=name");
+  
+  return path_ok and query_ok;
+}
+
+// Test case: Validate request line format
+pub fn test_reject_malformed_request_line(): bool {
+  val malformed = "INVALID_REQUEST_LINE_FORMAT\r\nHost: example.com\r\n\r\n";
+  
+  val handler = http.RequestHandler();
+  val result = handler.try_parse_request(malformed)? else {
+    // Expected: error on malformed request line
+    return true;
+  };
+  
+  // Should have failed
+  return false;
+}
+
+// Test case: Parse all standard HTTP methods
+pub fn test_parse_http_methods(): bool {
+  val methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
+  
+  iter (method_name in methods) {
+    val request_text = "{method_name} / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    val handler = http.RequestHandler();
+    val req = handler.try_parse_request(request_text)?;
+    
+    if (req.method != method_name) {
+      return false;
+    }
+  }
+  
+  return true;
+}
+
+// Test case: Parse case-insensitive header names
+pub fn test_parse_case_insensitive_headers(): bool {
+  val request_text = "GET / HTTP/1.1\r\nhost: example.com\r\nContent-TYPE: text/html\r\n\r\n";
+  
+  val handler = http.RequestHandler();
+  val req = handler.try_parse_request(request_text)?;
+  
+  // Headers should normalize to lowercase
+  val host_ok = (req.headers["host"] != nil or req.headers["Host"] != nil);
+  val content_type_ok = (req.headers["content-type"] != nil or req.headers["Content-Type"] != nil);
+  
+  return host_ok and content_type_ok;
+}
+
+// Helper: Run all tests and report results
+pub fn run_all_parsing_tests(): nil {
+  print("=== HTTP Parsing Tests ===");
+  
+  var passed = 0;
+  var total = 0;
+  
+  val tests: [(name: str, fn: fn(): bool)] = [
+    (name="test_parse_get_request", fn=test_parse_get_request),
+    (name="test_parse_post_request_with_body", fn=test_parse_post_request_with_body),
+    (name="test_parse_multiline_headers", fn=test_parse_multiline_headers),
+    (name="test_reject_incomplete_request", fn=test_reject_incomplete_request),
+    (name="test_parse_query_string", fn=test_parse_query_string),
+    (name="test_extract_path_and_query", fn=test_extract_path_and_query),
+    (name="test_reject_malformed_request_line", fn=test_reject_malformed_request_line),
+    (name="test_parse_http_methods", fn=test_parse_http_methods),
+    (name="test_parse_case_insensitive_headers", fn=test_parse_case_insensitive_headers),
+  ];
+  
+  iter (test in tests) {
+    total = total + 1;
+    val result = test.fn()?;
+    
+    if (result) {
+      passed = passed + 1;
+      print("[PASS] {test.name}");
+    } else {
+      print("[FAIL] {test.name}");
+    }
+  }
+  
+  print("");
+  print("Results: {passed}/{total} tests passed");
+  print("");
+}

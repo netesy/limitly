@@ -179,8 +179,7 @@ TypePtr TypeChecker::resolve_type_annotation(std::shared_ptr<LM::Frontend::AST::
                 // any is the top type
                 base_type = type_system.ANY_TYPE;
             } else if (annotation->typeName == "channel") {
-                // channel type is represented as any (channel handle)
-                base_type = type_system.ANY_TYPE;
+                base_type = type_system.CHANNEL_TYPE;
             } else if (annotation->typeName == "nil") {
                 base_type = type_system.NIL_TYPE;
             } else {
