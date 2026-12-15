@@ -15,14 +15,27 @@ fn serve_once(application: bootstrap.Application, method: str, path: str, body: 
     return "HTTP {res.status_code}: {res.body}";
 }
 
+fn dispatch_via_router(r: http.Router, application: bootstrap.Application, sreq: http.ServerRequest): http.ServerResponse {
+    if (sreq.path == "/ping" and r.can_handle(sreq.method, sreq.path)) {
+        return http.ServerResponse(status=200, status_text="OK", body="pong");
+    }
+    val lres = application.http.dispatch_request(request.from_server(sreq));
+    return lres.to_server_response();
+}
+
 fn main(): int {
     val app = bootstrap.create_app();
     app.migrate();
     app.seed();
 
+    val r = http.router();
+    r.get("/ping", fn(_req: http.RouteRequest): http.RouteResponse {
+        return http.RouteResponse(200, "pong");
+    });
+
     val host = "127.0.0.1";
     val port = app.config.port;
-    val srv = http.Server(host=host, port=port);
+    val srv = http.Server(host_=host, port_=port);
 
     match (srv.listen(128)) {
         err e => {
@@ -32,39 +45,37 @@ fn main(): int {
         },
         val handle => {
             print("=== {app.config.name} HTTP Server Ready ({app.config.url}) ===");
-            print("Listening on http://{host}:{port} (socket {handle}, 4 workers)...");
+            print("Listening on http://{host}:{port} (HTTP/3 + HTTP/2 + HTTP/1.1, socket {handle}, non-blocking event loop)...");
 
-            var conns_ch = channel();
-            var done_ch = channel();
-
-            concurrent(cores=4) {
-                worker(client_h in conns_ch) {
-                    val h = client_h as int;
-                    val sreq_opt = srv.read_handle(h);
-                    if (sreq_opt == nil) {
-                        srv.close_handle(h);
-                    } else {
-                        val sreq = sreq_opt as http.ServerRequest;
-                        done_ch.send((h, sreq));
+            while (srv.is_running) {
+                if (srv.poll_h3()) {
+                    val h3_opt = srv.read_h3_request();
+                    if (h3_opt != nil) {
+                        val h3_req = h3_opt as http.ServerRequest;
+                        val sresp = dispatch_via_router(r, app, h3_req);
+                        srv.send_h3_response(h3_req, sresp);
                     }
                 }
-
-                while (srv.is_running) {
-                    if (srv.poll_listen()) {
-                        val h = srv.try_accept_handle();
-                        if (h >= 0) {
-                            conns_ch.send(h);
+                if (srv.poll_listen()) {
+                    val h = srv.try_accept_handle();
+                    if (h >= 0) {
+                        var sreq_opt = srv.read_handle(h);
+                        var tries = 0;
+                        while (tries < 25 and sreq_opt == nil) {
+                            time.sleep_ms(2);
+                            sreq_opt = srv.read_handle(h);
+                            tries = tries + 1;
+                        }
+                        if (sreq_opt == nil) {
+                            srv.close_handle(h);
+                        } else {
+                            val sreq = sreq_opt as http.ServerRequest;
+                            val sresp = dispatch_via_router(r, app, sreq);
+                            srv.send_handle(h, sresp, false, true, sreq.h2_stream_id);
                         }
                     }
-                    if (done_ch.poll() == true) {
-                        val item = done_ch.recv() as (int, http.ServerRequest);
-                        val h = item.0;
-                        val sreq = item.1;
-                        val lres = app.http.dispatch_request(request.from_server(sreq));
-                        srv.send_handle(h, lres.to_server_response(), false, true);
-                    }
-                    time.sleep_ms(1);
                 }
+                time.sleep_ms(1);
             }
         }
     }

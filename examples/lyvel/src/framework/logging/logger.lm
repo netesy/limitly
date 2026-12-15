@@ -1,0 +1,76 @@
+// src/framework/logging/logger.lm
+// Structured logger for Lyvel. Emits plain text lines by default, or
+// one JSON object per line (12-factor / OpenTelemetry-friendly) when
+// constructed with json_format = true.
+
+import std.io as io;
+import std.json as json;
+import std.time.datetime as dt;
+
+fn _jesc(s: str): str {
+    var out = "";
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        if (ch == "\\") { out = out + "\\\\"; }
+        elif (ch == "\"") { out = out + "\\\""; }
+        elif (ch == "\n") { out = out + "\\n"; }
+        elif (ch == "\r") { out = out + "\\r"; }
+        elif (ch == "\t") { out = out + "\\t"; }
+        else { out = out + ch; }
+        i = i + 1;
+    }
+    return out;
+}
+
+frame Logger {
+    pub var path: str;
+    pub var entries: [str];
+    pub var json_format: bool;
+    pub var service: str;
+
+    pub init(path: str = "storage/logs/lyvel.log", json_format: bool = false, service: str = "lyvel") {
+        self.path = path;
+        self.entries = [] as [str];
+        self.json_format = json_format;
+        self.service = service;
+    }
+
+    pub fn log(level: str, message: str): nil {
+        self.log_ctx(level, message, "");
+    }
+
+    // Structured variant: context must already be a JSON object string
+    // (e.g. produced by json.encode_object), or "" for none.
+    pub fn log_ctx(level: str, message: str, context_json: str): nil {
+        var line: str;
+        if (self.json_format) {
+            val keys: [str] = ["ts", "level", "service", "msg"];
+            val vals: [str] = [_jesc(dt.DateTime.now().to_iso8601()), _builtin_string_to_upper(level), _jesc(self.service), _jesc(message)];
+            var body = json.encode_object(keys, vals);
+            if (len(context_json) > 0) {
+                val inner = _builtin_substring(context_json, 1, len(context_json) - 1);
+                if (len(inner) > 0) {
+                    body = _builtin_substring(body, 0, len(body) - 1) + "," + inner + "}";
+                }
+            }
+            line = body;
+        } else {
+            line = "[" + _builtin_string_to_upper(level) + "] " + message;
+        }
+        self.entries.append(line);
+        match (io.open(self.path, "a")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(line + "\n");
+                f.close();
+            },
+            err _e => {}
+        }
+    }
+
+    pub fn debug(message: str): nil { self.log("DEBUG", message); }
+    pub fn info(message: str): nil { self.log("INFO", message); }
+    pub fn warn(message: str): nil { self.log("WARN", message); }
+    pub fn error(message: str): nil { self.log("ERROR", message); }
+}

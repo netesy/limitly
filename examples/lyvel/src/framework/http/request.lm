@@ -69,10 +69,23 @@ frame Request {
         self.user_name = "";
         self.response_headers = {} as {str: str};
         self._parse_json_body();
+        self._parse_form_body();
         self._parse_multipart();
     }
 
-    fn _parse_json_body(): nil {
+    // application/x-www-form-urlencoded bodies merge into `query` so
+    // input() sees them (Laravel's $request->input covers form posts).
+    pub fn _parse_form_body(): nil {
+        val ct = self.header("content-type", "");
+        if (not _builtin_string_contains(ct, "application/x-www-form-urlencoded")) { return; }
+        if (len(self.body) == 0) { return; }
+        val pairs = http.parse_query_string(self.body);
+        iter (k, v in pairs) {
+            self.query[k] = v;
+        }
+    }
+
+    pub fn _parse_json_body(): nil {
         if (len(self.body) == 0) { return; }
         val parsed = json.parse(self.body)? else { return; };
         if (not parsed.is_object()) { return; }
@@ -173,7 +186,7 @@ frame Request {
 
     // Minimal multipart/form-data parser: text parts land in params,
     // file parts (with filename=) land in files.
-    fn _parse_multipart(): nil {
+    pub fn _parse_multipart(): nil {
         if (len(self.body) == 0) { return; }
         val ct = self.headers["content-type"];
         if (ct == nil) { return; }

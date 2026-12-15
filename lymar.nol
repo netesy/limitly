@@ -1,5 +1,0 @@
-package = "test_conn"
-name = "test_conn"
-version = "0.1.0"
-authors = ["Lymar Team"]
-edition = "2024"

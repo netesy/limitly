@@ -4,6 +4,8 @@
 
 import std.core as core;
 import std.core show Error;
+import std.compress.zlib as zlib;
+import std.compress.brotli as brotli;
 
 // Compression algorithms
 pub const COMPRESS_NONE: int = 0;
@@ -36,7 +38,7 @@ frame Compressor {
         self.compression_enabled = true;
         self.compression_level = 6;        // Balance speed/ratio
         self.compression_min_bytes = 1024; // Only compress > 1 KB
-        self.supported_algorithms = [COMPRESS_GZIP, COMPRESS_DEFLATE];
+        self.supported_algorithms = [COMPRESS_BROTLI, COMPRESS_GZIP, COMPRESS_DEFLATE];
         self.bytes_uncompressed = 0;
         self.bytes_compressed = 0;
         self.compression_ratio = 0.0;
@@ -111,28 +113,22 @@ frame Compressor {
         }
     }
     
-    // GZIP compression (RFC 1952) - DEFERRED: requires FFI to zlib
+    // GZIP compression (backed by std.compress.zlib)
     fn compress_gzip(data: str): str | nil {
-        // Full GZIP compression requires FFI binding to zlib library
-        // This is a stub for future implementation
-        // See docs/ffi.md for FFI setup guidelines
-        return nil;  // Signals compression not available
+        return zlib.compress_hex(data, self.compression_level);
     }
     
-    // DEFLATE compression (RFC 1951) - DEFERRED: requires FFI to zlib
+    // DEFLATE compression (backed by std.compress.zlib)
     fn compress_deflate(data: str): str | nil {
-        // Full DEFLATE compression requires FFI binding to zlib library
-        // This is a stub for future implementation
-        // See docs/ffi.md for FFI setup guidelines
-        return nil;  // Signals compression not available
+        return zlib.compress_hex(data, self.compression_level);
     }
     
-    // Brotli compression (RFC 7932) - DEFERRED: requires FFI to libbrotli
+    // Brotli compression (backed by std.compress.brotli)
     fn compress_brotli(data: str): str | nil {
-        // Full Brotli compression requires FFI binding to libbrotli library
-        // This is a stub for future implementation
-        // See docs/ffi.md for FFI setup guidelines
-        return nil;  // Signals compression not available
+        var q = self.compression_level;
+        if (q > 11) { q = 11; }
+        if (q < 0) { q = 0; }
+        return brotli.compress_hex(data, q);
     }
     
     // Calculate compression ratio (bytes_compressed / bytes_uncompressed)

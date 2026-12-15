@@ -3,8 +3,13 @@
 import std.url.index as url;
 import std.net.dns as dns;
 import std.net.tcp as tcp;
+import std.net.tls as tls;
+import std.resource as res;
 import std.time as time;
 import std.http.common as common;
+import std.http.h2 as h2;
+import std.http.h3 as h3;
+import std.core show Error;
 
 // ---- HTTP Request / Response frames ----
 
@@ -68,6 +73,7 @@ frame Response {
     pub var headers: {str: str};
     pub var body: str;
     pub var protocol: str;
+    pub var negotiated_version: common.HttpVersion;
 
     pub init(status: int = 200, text: str = "OK", body_str: str = "") {
         self.status_code = status;
@@ -75,6 +81,7 @@ frame Response {
         self.headers = {} as {str: str};
         self.body = body_str;
         self.protocol = "HTTP/1.1";
+        self.negotiated_version = common.HttpVersion.Http1_1;
     }
 
     pub fn is_success(): bool {
@@ -128,15 +135,15 @@ frame Response {
 
 // ---- HTTP Client ----
 
-// ConnectionPool - manages reusable TCP connections for HTTP keep-alive
-frame ConnectionPool {
-    pub var connections: {str: tcp.Socket};  // key = "host:port"
+// TcpConnectionPool - manages reusable TCP connections for HTTP keep-alive
+frame TcpConnectionPool {
+    pub var connections: {str: int};  // key = "host:port", value = socket handle
     pub var max_per_host: int;
     pub var keep_alive_timeout_ms: int;
     pub var last_used: {str: time.Instant};
     
     pub init(max_per_host_: int = 10, keep_alive_ms: int = 30000) {
-        self.connections = {} as {str: tcp.Socket};
+        self.connections = {} as {str: int};
         self.max_per_host = max_per_host_;
         self.keep_alive_timeout_ms = keep_alive_ms;
         self.last_used = {} as {str: time.Instant};
@@ -148,7 +155,8 @@ frame ConnectionPool {
         
         // Check if connection exists and is still alive
         if (self.connections[key] != nil) {
-            var sock = self.connections[key];
+            val h = self.connections[key] as int;
+            var sock = tcp.Socket(r=res.Resource(h=h, k=res.KIND_SOCKET));
             var last = self.last_used[key];
             if (last != nil) {
                 // Check if connection has exceeded keep-alive timeout
@@ -163,8 +171,9 @@ frame ConnectionPool {
         
         // Create new connection
         var sock = tcp.Socket();
-        if (sock.connect(host, port)) {
-            self.connections[key] = sock;
+        if (sock.connect(host, port) and sock.resource != nil) {
+            val r = sock.resource as res.Resource;
+            self.connections[key] = r.handle;
             self.last_used[key] = time.Instant.now();
             return sock;
         }
@@ -180,25 +189,39 @@ frame ConnectionPool {
     
     // Close all connections
     pub fn close_all(): nil {
-        iter (key, sock in self.connections) {
-            sock.close();
+        iter (key, h in self.connections) {
+            val r = res.Resource(h=h, k=res.KIND_SOCKET);
+            r.close();
         }
-        self.connections = {} as {str: tcp.Socket};
+        self.connections = {} as {str: int};
         self.last_used = {} as {str: time.Instant};
     }
 }
 
 frame Client {
-    pub var pool: ConnectionPool;
+    pub var pool: TcpConnectionPool;
     pub var follow_redirects: bool;
     pub var max_redirects: int;
     pub var default_headers: {str: str};
+    pub var policy: common.VersionPolicy;
+    pub var peer_capabilities: {str: common.HttpVersion};
+    pub var h3_timeout_ms: int;
 
-    pub init() {
-        self.pool = ConnectionPool(max_per_host_=10, keep_alive_ms=30000);
+    pub init(version: any = nil, locked: bool = false) {
+        self.pool = TcpConnectionPool(max_per_host_=10, keep_alive_ms=30000);
         self.follow_redirects = true;
         self.max_redirects = 10;
         self.default_headers = {} as {str: str};
+        var ver = common.HttpVersion.Auto;
+        if (version != nil) { ver = version as common.HttpVersion; }
+        self.policy = common.VersionPolicy(version=ver, locked=locked);
+        self.peer_capabilities = {} as {str: common.HttpVersion};
+        self.h3_timeout_ms = 250;
+    }
+
+    pub fn set_version(version: common.HttpVersion, locked: bool = false): Client {
+        self.policy = common.VersionPolicy(version=version, locked=locked);
+        return self;
     }
 
     pub fn set_header(name: str, value: str): Client {
@@ -207,37 +230,58 @@ frame Client {
         return self;
     }
 
-    pub fn get(url_str: str): Response?Error {
-        var req = Request("GET", url_str);
+    pub fn send(req: Request): Response?Error {
         return self.execute(req);
+    }
+
+    pub fn request(method: any, url_str: str, body: str = "", content_type: str = ""): Response?Error {
+        var req = Request(method, url_str);
+        if (len(body) > 0) {
+            req.set_body(body, content_type);
+        }
+        return self.send(req);
+    }
+
+    pub fn get(url_str: str): Response?Error {
+        return self.send(Request(common.Method.GET, url_str));
     }
 
     pub fn post(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request("POST", url_str);
+        var req = Request(common.Method.POST, url_str);
         req.set_body(body, content_type);
-        return self.execute(req);
+        return self.send(req);
     }
 
     pub fn put(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request("PUT", url_str);
+        var req = Request(common.Method.PUT, url_str);
         req.set_body(body, content_type);
-        return self.execute(req);
+        return self.send(req);
     }
 
     pub fn delete(url_str: str): Response?Error {
-        var req = Request("DELETE", url_str);
-        return self.execute(req);
+        return self.send(Request(common.Method.DELETE, url_str));
     }
 
     pub fn patch(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request("PATCH", url_str);
+        var req = Request(common.Method.PATCH, url_str);
         req.set_body(body, content_type);
-        return self.execute(req);
+        return self.send(req);
     }
 
     pub fn head(url_str: str): Response?Error {
-        var req = Request("HEAD", url_str);
-        return self.execute(req);
+        return self.send(Request(common.Method.HEAD, url_str));
+    }
+
+    pub fn options(url_str: str): Response?Error {
+        return self.send(Request(common.Method.OPTIONS, url_str));
+    }
+
+    pub fn trace(url_str: str): Response?Error {
+        return self.send(Request(common.Method.TRACE, url_str));
+    }
+
+    pub fn connect(url_str: str): Response?Error {
+        return self.send(Request(common.Method.CONNECT, url_str));
     }
 
     pub fn execute(req: Request): Response?Error {
@@ -274,19 +318,102 @@ frame Client {
             }
         }
 
-        // Use connection pool instead of creating new socket
-        var sock_opt = self.pool.get_or_create(host_ip, port);
-        if (sock_opt == nil) {
-            return err(Error(code="ConnectError", message="failed to connect"));
-        }
-        var sock = sock_opt as tcp.Socket;
-
         // Apply client default headers to request
         iter (dk, dv in self.default_headers) {
             if (req.headers[dk] == nil) {
                 req.headers[dk] = dv;
             }
         }
+
+        val cap_key = parsed.host + ":" + (port as str);
+        var path_str = parsed.path;
+        if (path_str == "") path_str = "/";
+        if (parsed.query != "") path_str = path_str + "?" + parsed.query;
+
+        val cached_ver = self.peer_capabilities[cap_key];
+        var skip_h3 = false;
+        var skip_h2 = false;
+        if (self.policy.version == common.HttpVersion.Auto and cached_ver != nil) {
+            if (cached_ver == common.HttpVersion.Http2) { skip_h3 = true; }
+            elif (cached_ver == common.HttpVersion.Http1_1) { skip_h3 = true; skip_h2 = true; }
+        }
+
+        // 1. Try HTTP/3 (QUIC over UDP)
+        if (self.policy.allows_h3() and !skip_h3) {
+            match (h3.exchange_over_udp(host_ip, port, req.method, path_str, req.headers, req.body, self.h3_timeout_ms)) {
+                val h3_resp => {
+                    var resp = Response(h3_resp.status, common.status_text(h3_resp.status), h3_resp.body);
+                    resp.headers = h3_resp.headers;
+                    resp.protocol = "HTTP/3";
+                    resp.negotiated_version = common.HttpVersion.Http3;
+                    self.peer_capabilities[cap_key] = common.HttpVersion.Http3;
+                    return ok(resp);
+                },
+                err _e => {
+                    if (self.policy.is_locked()) {
+                        return err(Error(code="ProtocolError", message="HTTP/3 required (locked) but peer did not respond over QUIC/UDP"));
+                    }
+                }
+            }
+        }
+
+        // 2. Try HTTP/2 (over TLS ALPN or cleartext h2c TCP)
+        if (self.policy.allows_h2() and !skip_h2) {
+            var h2_ok = false;
+            var h2_resp = h2.H2Response();
+            if (parsed.scheme == "https") {
+                val cfg = tls.TLSConfig().with_sni(parsed.host).with_alpn(["h2", "http/1.1"]);
+                match (tls.connect(host_ip, port, cfg)) {
+                    val tsock => {
+                        val alpn = tsock.negotiated_alpn();
+                        if (alpn == "" or alpn == "h2") {
+                            match (h2.exchange_over_tls(tsock, parsed.host, port, req.method, path_str, req.headers, req.body)) {
+                                val r2 => { h2_resp = r2; h2_ok = true; },
+                                err _e2 => {}
+                            }
+                        }
+                        tsock.close();
+                    },
+                    err _et => {}
+                }
+            } else {
+                var sock = tcp.Socket();
+                if (sock.connect(host_ip, port) and sock.resource != nil) {
+                    match (h2.exchange_over_tcp(sock.resource as res.Resource, parsed.host, port, req.method, path_str, req.headers, req.body)) {
+                        val r2 => { h2_resp = r2; h2_ok = true; },
+                        err _e2 => {}
+                    }
+                    sock.close();
+                }
+            }
+
+            if (h2_ok) {
+                var resp = Response(h2_resp.status, common.status_text(h2_resp.status), h2_resp.body);
+                resp.headers = h2_resp.headers;
+                resp.protocol = "HTTP/2";
+                resp.negotiated_version = common.HttpVersion.Http2;
+                self.peer_capabilities[cap_key] = common.HttpVersion.Http2;
+                return ok(resp);
+            }
+            if (self.policy.is_locked() and self.policy.version == common.HttpVersion.Http2) {
+                return err(Error(code="ProtocolError", message="HTTP/2 required (locked) but peer did not negotiate HTTP/2"));
+            }
+        }
+
+        // 3. Fallback to HTTP/1.1 (untouched wire path)
+        if (!self.policy.allows_h1()) {
+            return err(Error(code="ProtocolError", message="Requested HTTP version is locked and unavailable"));
+        }
+        return self._send_h1(parsed, host_ip, port, req);
+    }
+
+    fn _send_h1(parsed: url.URL, host_ip: str, port: int, req: Request): Response?Error {
+        // Use connection pool instead of creating new socket
+        var sock_opt = self.pool.get_or_create(host_ip, port);
+        if (sock_opt == nil) {
+            return err(Error(code="ConnectError", message="failed to connect"));
+        }
+        var sock = sock_opt as tcp.Socket;
 
         // Use keep-alive by default (HTTP/1.1 semantics)
         if (req.headers["connection"] == nil) {
@@ -320,25 +447,42 @@ frame Client {
         }
         full_request = full_request + "\r\n" + req.body;
 
-        var wrote = sock.write(full_request);
-        if (wrote == nil) {
+        if (sock.resource == nil) {
+            return err(Error(code="SendError", message="socket has no resource"));
+        }
+        val r = sock.resource as res.Resource;
+        if (res._call(r.handle, res.OP_SEND, [full_request]) != true) {
             return err(Error(code="SendError", message="failed to send HTTP request"));
         }
 
         var response_data = "";
         var reading = true;
+        var empty_polls = 0;
         while (reading) {
-            var recv_res = sock.read();
+            var recv_res = res._call(r.handle, res.OP_RECEIVE, []);
             if (recv_res == nil) {
-                reading = false;
+                if (len(response_data) == 0 and empty_polls < 50) {
+                    empty_polls = empty_polls + 1;
+                    time.sleep_ms(5);
+                } else {
+                    reading = false;
+                }
             } else {
                 var chunk = recv_res as str;
                 if (len(chunk) == 0) {
-                    reading = false;
+                    if (len(response_data) == 0 and empty_polls < 50) {
+                        empty_polls = empty_polls + 1;
+                        time.sleep_ms(5);
+                    } else {
+                        reading = false;
+                    }
                 } else {
                     response_data = response_data + chunk;
                 }
             }
+        }
+        if (len(response_data) == 0) {
+            return err(Error(code="ReceiveError", message="empty HTTP/1.1 response"));
         }
         
         // Mark connection as used (for keep-alive timeout tracking)
@@ -518,6 +662,12 @@ fn populate_response_headers(resp: Response, header_section: str) {
     }
 }
 
+pub fn send(req: Request): Response?Error {
+    if (req.url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.send(req);
+}
+
 pub fn get(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
     var client = Client();
@@ -536,10 +686,40 @@ pub fn put(url_str: str, body: str, content_type: str = "application/json"): Res
     return client.put(url_str, body, content_type);
 }
 
+pub fn patch(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
+    if (url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.patch(url_str, body, content_type);
+}
+
 pub fn delete(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
     var client = Client();
     return client.delete(url_str);
+}
+
+pub fn head(url_str: str): Response?Error {
+    if (url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.head(url_str);
+}
+
+pub fn options(url_str: str): Response?Error {
+    if (url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.options(url_str);
+}
+
+pub fn trace(url_str: str): Response?Error {
+    if (url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.trace(url_str);
+}
+
+pub fn connect(url_str: str): Response?Error {
+    if (url_str == "") return err(Error(code="URLError", message="empty URL"));
+    var client = Client();
+    return client.connect(url_str);
 }
 
 frame Stream2 {

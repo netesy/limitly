@@ -11,6 +11,7 @@ frame TLSConfig {
     pub var verify_peer: bool;
     pub var sni: str;
     pub var timeout_ms: int;
+    pub var alpn_protocols: [str];
 
     pub init() {
         self.cert_file = "";
@@ -19,6 +20,7 @@ frame TLSConfig {
         self.verify_peer = true;
         self.sni = "";
         self.timeout_ms = 5000;
+        self.alpn_protocols = ["h2", "http/1.1"];
     }
 
     pub fn with_verify(verify: bool): TLSConfig {
@@ -44,6 +46,11 @@ frame TLSConfig {
 
     pub fn with_timeout(ms: int): TLSConfig {
         self.timeout_ms = ms;
+        return self;
+    }
+
+    pub fn with_alpn(protos: [str]): TLSConfig {
+        self.alpn_protocols = protos;
         return self;
     }
 }
@@ -132,6 +139,31 @@ frame TLSSocket {
             }
         }
         return result_str;
+    }
+
+    pub fn negotiated_alpn(): str {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
+        var proto = "";
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_alpn = ffi.library_get_symbol(lib, "tls_get_alpn");
+                if (fn_alpn != nil and fn_alpn != 0) {
+                    var buf = ffi.alloc(64);
+                    var n = ffi.foreign_call(
+                        fn_alpn,
+                        [self.handle, buf, 64],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    if (n > 0) {
+                        proto = ffi.cstring_to_string(buf);
+                    }
+                    ffi.free(buf);
+                }
+            }
+        }
+        return proto;
     }
 
     pub fn close(): nil {
@@ -226,12 +258,19 @@ frame TLSServerConfig {
     pub var key_file: str;              // Path to private key PEM
     pub var verify_client: bool;        // Require client certificate
     pub var cipher_suites: str;         // Allowed ciphers (OpenSSL format)
+    pub var alpn_protocols: [str];      // Advertised ALPN protocols
 
     pub init() {
         self.cert_file = "";
         self.key_file = "";
         self.verify_client = false;
         self.cipher_suites = "";
+        self.alpn_protocols = ["h2", "http/1.1"];
+    }
+
+    pub fn with_alpn(protos: [str]): TLSServerConfig {
+        self.alpn_protocols = protos;
+        return self;
     }
 
     pub fn with_cert(cert_path: str, key_path: str): TLSServerConfig {
@@ -314,6 +353,31 @@ frame TLSServerConnection {
             }
         }
         return "";
+    }
+
+    pub fn negotiated_alpn(): str {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
+        var proto = "";
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_alpn = ffi.library_get_symbol(lib, "tls_get_alpn");
+                if (fn_alpn != nil and fn_alpn != 0) {
+                    var buf = ffi.alloc(64);
+                    var n = ffi.foreign_call(
+                        fn_alpn,
+                        [self.handle, buf, 64],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    if (n > 0) {
+                        proto = ffi.cstring_to_string(buf);
+                    }
+                    ffi.free(buf);
+                }
+            }
+        }
+        return proto;
     }
 
     pub fn close(): nil {
@@ -422,6 +486,31 @@ frame TLSServer {
             }
         }
         return nil;
+    }
+
+    pub fn negotiated_alpn(): str {
+        if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
+        var proto = "";
+        unsafe {
+            var lib = hash._open_lib();
+            if (lib != nil and lib != 0) {
+                var fn_alpn = ffi.library_get_symbol(lib, "tls_get_alpn");
+                if (fn_alpn != nil and fn_alpn != 0) {
+                    var buf = ffi.alloc(64);
+                    var n = ffi.foreign_call(
+                        fn_alpn,
+                        [self.handle, buf, 64],
+                        ffi.TYPE_I32,
+                        [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32]
+                    ) as int;
+                    if (n > 0) {
+                        proto = ffi.cstring_to_string(buf);
+                    }
+                    ffi.free(buf);
+                }
+            }
+        }
+        return proto;
     }
 
     pub fn close(): nil {

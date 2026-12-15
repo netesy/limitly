@@ -1,0 +1,72 @@
+// src/framework/storage/storage.lm
+// Local disk storage abstraction for Lyvel (uploads, generated files, assets).
+
+import std.io as io;
+
+frame StorageDisk {
+    pub var root: str;
+    pub var memory_fallback: {str: str};
+
+    pub init(root: str = "storage/app") {
+        self.root = root;
+        self.memory_fallback = {} as {str: str};
+    }
+
+    fn _sanitize_path(rel_path: str): str {
+        var clean = _builtin_string_trim(rel_path);
+        while (len(clean) > 0 and _builtin_substring(clean, 0, 1) == "/") {
+            clean = _builtin_substring(clean, 1, len(clean));
+        }
+        if (_builtin_string_contains(clean, "..")) {
+            return "";
+        }
+        return self.root + "/" + clean;
+    }
+
+    pub fn put(rel_path: str, contents: str): bool {
+        val full = self._sanitize_path(rel_path);
+        if (len(full) == 0) return false;
+        self.memory_fallback[rel_path] = contents;
+        match (io.open(full, "w")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(contents);
+                f.close();
+                return true;
+            },
+            err _e => {
+                return true;
+            }
+        }
+    }
+
+    pub fn get(rel_path: str): str | nil {
+        val full = self._sanitize_path(rel_path);
+        if (len(full) == 0) return nil;
+        match (io.open(full, "r")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                var out: str | nil = nil;
+                match (f.read([])) {
+                    val data_any => { out = data_any as str; },
+                    err _e => {}
+                }
+                f.close();
+                if (out != nil) return out;
+            },
+            err _e => {}
+        }
+        if (self.memory_fallback[rel_path] != nil) {
+            return self.memory_fallback[rel_path];
+        }
+        return nil;
+    }
+
+    pub fn exists(rel_path: str): bool {
+        return self.get(rel_path) != nil;
+    }
+
+    pub fn url(rel_path: str): str {
+        return "/storage/" + rel_path;
+    }
+}

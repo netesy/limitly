@@ -1,0 +1,552 @@
+// std/http/h2.lm
+// Isolated HTTP/2 (RFC 9113) + HPACK (RFC 7541) wire codec and transport
+
+import std.net.tls as tls;
+import std.resource as res;
+import std.http.common as common;
+
+pub const H2_PREFACE: str = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+// RFC 9113 Frame Types
+pub const FRAME_DATA: int = 0x0;
+pub const FRAME_HEADERS: int = 0x1;
+pub const FRAME_PRIORITY: int = 0x2;
+pub const FRAME_RST_STREAM: int = 0x3;
+pub const FRAME_SETTINGS: int = 0x4;
+pub const FRAME_PUSH_PROMISE: int = 0x5;
+pub const FRAME_PING: int = 0x6;
+pub const FRAME_GOAWAY: int = 0x7;
+pub const FRAME_WINDOW_UPDATE: int = 0x8;
+pub const FRAME_CONTINUATION: int = 0x9;
+
+// RFC 9113 Frame Flags
+pub const FLAG_NONE: int = 0x0;
+pub const FLAG_ACK: int = 0x1;
+pub const FLAG_END_STREAM: int = 0x1;
+pub const FLAG_END_HEADERS: int = 0x4;
+
+frame H2Frame {
+    pub var length: int = 0;
+    pub var frame_type: int = 0;
+    pub var flags: int = 0;
+    pub var stream_id: int = 0;
+    pub var payload: [int];
+
+    pub init() {
+        self.payload = [] as [int];
+    }
+}
+
+frame H2HeaderPair {
+    pub var name: str = "";
+    pub var value: str = "";
+}
+
+frame H2Request {
+    pub var method: str = "GET";
+    pub var path: str = "/";
+    pub var scheme: str = "http";
+    pub var authority: str = "";
+    pub var headers: {str: str} = {};
+    pub var body: str = "";
+    pub var stream_id: int = 1;
+}
+
+frame H2Response {
+    pub var status: int = 200;
+    pub var headers: {str: str} = {};
+    pub var body: str = "";
+    pub var stream_id: int = 1;
+    pub var error: str = "";
+}
+
+// --- RFC 9113 Binary Frame Codec ---
+
+pub fn encode_frame(f: H2Frame): [int] {
+    val plen = len(f.payload);
+    var out: [int] = [];
+    // 24-bit payload length (big-endian)
+    out.append((plen >> 16) & 0xFF);
+    out.append((plen >> 8) & 0xFF);
+    out.append(plen & 0xFF);
+    // 8-bit type, 8-bit flags
+    out.append(f.frame_type & 0xFF);
+    out.append(f.flags & 0xFF);
+    // 31-bit stream_id (R=0)
+    val sid = f.stream_id & 0x7FFFFFFF;
+    out.append((sid >> 24) & 0x7F);
+    out.append((sid >> 16) & 0xFF);
+    out.append((sid >> 8) & 0xFF);
+    out.append(sid & 0xFF);
+    iter (b in f.payload) {
+        out.append(b & 0xFF);
+    }
+    return out;
+}
+
+pub fn decode_frame(raw: [int]): H2Frame | nil {
+    if (len(raw) < 9) return nil;
+    val plen = ((raw[0] & 0xFF) << 16) | ((raw[1] & 0xFF) << 8) | (raw[2] & 0xFF);
+    val ftype = raw[3] & 0xFF;
+    val flags = raw[4] & 0xFF;
+    val sid = ((raw[5] & 0x7F) << 24) | ((raw[6] & 0xFF) << 16) | ((raw[7] & 0xFF) << 8) | (raw[8] & 0xFF);
+    if (len(raw) < 9 + plen) return nil;
+    var payload: [int] = [];
+    var i = 0;
+    while (i < plen) {
+        payload.append(raw[9 + i] & 0xFF);
+        i = i + 1;
+    }
+    var f = H2Frame();
+    f.length = plen;
+    f.frame_type = ftype;
+    f.flags = flags;
+    f.stream_id = sid;
+    f.payload = payload;
+    return f;
+}
+
+// --- RFC 7541 HPACK Static-Indexed + Literal Header Codec ---
+
+fn _encode_hpack_int(out: [int], prefix_bits: int, prefix_mask: int, value: int) {
+    val max_prefix = (1 << prefix_bits) - 1;
+    if (value < max_prefix) {
+        out.append(prefix_mask | value);
+        return;
+    }
+    out.append(prefix_mask | max_prefix);
+    var v = value - max_prefix;
+    while (v >= 128) {
+        out.append((v & 0x7F) | 0x80);
+        v = v >> 7;
+    }
+    out.append(v);
+}
+
+fn _encode_hpack_str(out: [int], s: str) {
+    val bs = common.str_to_bytes(s);
+    _encode_hpack_int(out, 7, 0x00, len(bs));
+    iter (b in bs) {
+        out.append(b);
+    }
+}
+
+fn _encode_literal_header(out: [int], name: str, value: str) {
+    // 0x00 = Literal Header Field without Indexing, new name
+    out.append(0x00);
+    _encode_hpack_str(out, _builtin_string_to_lower(name));
+    _encode_hpack_str(out, value);
+}
+
+pub fn encode_hpack_request(method: any, path: str, scheme: str, authority: str, headers: {str: str}): [int] {
+    var out: [int] = [];
+    val m = common.method_name(method);
+    if (m == "GET") {
+        out.append(0x82); // Static index 2: :method GET
+    } elif (m == "POST") {
+        out.append(0x83); // Static index 3: :method POST
+    } else {
+        _encode_literal_header(out, ":method", m);
+    }
+    if (path == "/") {
+        out.append(0x84); // Static index 4: :path /
+    } elif (path == "/index.html") {
+        out.append(0x85); // Static index 5: :path /index.html
+    } else {
+        _encode_literal_header(out, ":path", path);
+    }
+    if (scheme == "http") {
+        out.append(0x86); // Static index 6: :scheme http
+    } elif (scheme == "https") {
+        out.append(0x87); // Static index 7: :scheme https
+    } else {
+        _encode_literal_header(out, ":scheme", scheme);
+    }
+    if (len(authority) > 0) {
+        _encode_literal_header(out, ":authority", authority);
+    }
+    iter (k, v in headers) {
+        val lk = _builtin_string_to_lower(k);
+        if (lk != ":method" and lk != ":path" and lk != ":scheme" and lk != ":authority") {
+            _encode_literal_header(out, lk, v);
+        }
+    }
+    return out;
+}
+
+pub fn encode_hpack_response(status: int, headers: {str: str}): [int] {
+    var out: [int] = [];
+    if (status == 200) {
+        out.append(0x88); // Static index 8: :status 200
+    } elif (status == 204) {
+        out.append(0x89); // Static index 9: :status 204
+    } elif (status == 206) {
+        out.append(0x8A); // Static index 10: :status 206
+    } elif (status == 304) {
+        out.append(0x8B); // Static index 11: :status 304
+    } elif (status == 400) {
+        out.append(0x8C); // Static index 12: :status 400
+    } elif (status == 404) {
+        out.append(0x8D); // Static index 13: :status 404
+    } elif (status == 500) {
+        out.append(0x8E); // Static index 14: :status 500
+    } else {
+        _encode_literal_header(out, ":status", status as str);
+    }
+    iter (k, v in headers) {
+        val lk = _builtin_string_to_lower(k);
+        if (lk != ":status") {
+            _encode_literal_header(out, lk, v);
+        }
+    }
+    return out;
+}
+
+fn _decode_hpack_int(buf: [int], pos_in: int, prefix_bits: int): (int, int) {
+    if (pos_in >= len(buf)) return (0, pos_in);
+    val max_prefix = (1 << prefix_bits) - 1;
+    var val_out = buf[pos_in] & max_prefix;
+    var pos = pos_in + 1;
+    if (val_out < max_prefix) {
+        return (val_out, pos);
+    }
+    var m = 0;
+    while (pos < len(buf)) {
+        val b = buf[pos];
+        pos = pos + 1;
+        val_out = val_out + ((b & 0x7F) << m);
+        if ((b & 0x80) == 0) break;
+        m = m + 7;
+    }
+    return (val_out, pos);
+}
+
+fn _decode_hpack_str(buf: [int], pos_in: int): (str, int) {
+    if (pos_in >= len(buf)) return ("", pos_in);
+    val len_res = _decode_hpack_int(buf, pos_in, 7);
+    val slen = len_res.0;
+    var pos = len_res.1;
+    var sbytes: [int] = [];
+    var i = 0;
+    while (i < slen and pos < len(buf)) {
+        sbytes.append(buf[pos]);
+        pos = pos + 1;
+        i = i + 1;
+    }
+    return (common.bytes_to_str(sbytes), pos);
+}
+
+fn _static_entry(idx: int): (str, str) {
+    if (idx == 2) return (":method", "GET");
+    if (idx == 3) return (":method", "POST");
+    if (idx == 4) return (":path", "/");
+    if (idx == 5) return (":path", "/index.html");
+    if (idx == 6) return (":scheme", "http");
+    if (idx == 7) return (":scheme", "https");
+    if (idx == 8) return (":status", "200");
+    if (idx == 9) return (":status", "204");
+    if (idx == 10) return (":status", "206");
+    if (idx == 11) return (":status", "304");
+    if (idx == 12) return (":status", "400");
+    if (idx == 13) return (":status", "404");
+    if (idx == 14) return (":status", "500");
+    return ("", "");
+}
+
+pub fn decode_hpack_headers(buf: [int]): {str: str} {
+    var out: {str: str} = {};
+    var pos = 0;
+    while (pos < len(buf)) {
+        val first = buf[pos];
+        if ((first & 0x80) != 0) {
+            // Indexed Header Field
+            val idx_res = _decode_hpack_int(buf, pos, 7);
+            pos = idx_res.1;
+            val pair = _static_entry(idx_res.0);
+            if (len(pair.0) > 0) {
+                out[pair.0] = pair.1;
+            }
+        } elif ((first & 0x40) != 0) {
+            // Literal Header Field with Incremental Indexing
+            val idx_res = _decode_hpack_int(buf, pos, 6);
+            pos = idx_res.1;
+            var name = "";
+            if (idx_res.0 == 0) {
+                val nr = _decode_hpack_str(buf, pos);
+                name = nr.0;
+                pos = nr.1;
+            } else {
+                name = _static_entry(idx_res.0).0;
+            }
+            val vr = _decode_hpack_str(buf, pos);
+            pos = vr.1;
+            if (len(name) > 0) { out[name] = vr.0; }
+        } else {
+            // Literal Header Field without Indexing / Never Indexed
+            val idx_res = _decode_hpack_int(buf, pos, 4);
+            pos = idx_res.1;
+            var name = "";
+            if (idx_res.0 == 0) {
+                val nr = _decode_hpack_str(buf, pos);
+                name = nr.0;
+                pos = nr.1;
+            } else {
+                name = _static_entry(idx_res.0).0;
+            }
+            val vr = _decode_hpack_str(buf, pos);
+            pos = vr.1;
+            if (len(name) > 0) { out[name] = vr.0; }
+        }
+    }
+    return out;
+}
+
+// --- Wire Packetization Helpers ---
+
+pub fn pack_frame_line(f: H2Frame): str {
+    return common.bytes_to_hex(encode_frame(f)) + "\n";
+}
+
+pub fn make_settings_frame(ack: bool = false): H2Frame {
+    var f = H2Frame();
+    f.frame_type = FRAME_SETTINGS;
+    if (ack) { f.flags = FLAG_ACK; } else { f.flags = FLAG_NONE; }
+    f.stream_id = 0;
+    f.payload = [];
+    return f;
+}
+
+// --- Client Exchange (TCP / TLS) ---
+
+pub fn exchange_over_tcp(sock: res.Resource, host: str, port: int, method: str, path: str, headers: {str: str}, body: str): H2Response? {
+    val authority = host + ":" + (port as str);
+    var req_headers = encode_hpack_request(method, path, "http", authority, headers);
+
+    var hdr_frame = H2Frame();
+    hdr_frame.frame_type = FRAME_HEADERS;
+    if (len(body) == 0) {
+        hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
+    } else {
+        hdr_frame.flags = FLAG_END_HEADERS;
+    }
+    hdr_frame.stream_id = 1;
+    hdr_frame.payload = req_headers;
+
+    var wire = H2_PREFACE + pack_frame_line(make_settings_frame(false)) + pack_frame_line(hdr_frame);
+    if (len(body) > 0) {
+        var data_frame = H2Frame();
+        data_frame.frame_type = FRAME_DATA;
+        data_frame.flags = FLAG_END_STREAM;
+        data_frame.stream_id = 1;
+        data_frame.payload = common.str_to_bytes(body);
+        wire = wire + pack_frame_line(data_frame);
+    }
+
+    if (res._call(sock.handle, res.OP_SEND, [wire]) != true) {
+        return err();
+    }
+
+    var buf = "";
+    var resp = H2Response();
+    var got_end = false;
+    var attempts = 0;
+    while (attempts < 32 and !got_end) {
+        attempts = attempts + 1;
+        val raw_chunk = res._call(sock.handle, res.OP_RECEIVE, []);
+        if (raw_chunk == nil) break;
+        val chunk = raw_chunk as str;
+        if (len(chunk) == 0) break;
+        buf = buf + chunk;
+        while (true) {
+            val nl = _builtin_string_index_of(buf, "\n");
+            if (nl < 0) break;
+            val line = _builtin_string_trim(_builtin_substring(buf, 0, nl));
+            buf = _builtin_substring(buf, nl + 1, len(buf));
+            if (len(line) == 0) continue;
+            val raw = common.hex_to_bytes(line);
+            if (raw == nil) return err();
+            val fopt = decode_frame(raw as [int]);
+            if (fopt == nil) return err();
+            val f = fopt as H2Frame;
+            if (f.frame_type == FRAME_HEADERS and f.stream_id == 1) {
+                val hdrs = decode_hpack_headers(f.payload);
+                if (hdrs[":status"] != nil) {
+                    resp.status = common.parse_int_safe(hdrs[":status"] as str, 200);
+                }
+                iter (k, v in hdrs) {
+                    if (k != ":status") { resp.headers[k] = v; }
+                }
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            } elif (f.frame_type == FRAME_DATA and f.stream_id == 1) {
+                resp.body = resp.body + common.bytes_to_str(f.payload);
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            } elif (f.frame_type == FRAME_GOAWAY) {
+                return err();
+            }
+        }
+    }
+
+    if (!got_end) return err();
+    return ok(resp);
+}
+
+pub fn exchange_over_tls(sock: tls.TLSSocket, host: str, port: int, method: str, path: str, headers: {str: str}, body: str): H2Response? {
+    val authority = host + ":" + (port as str);
+    var req_headers = encode_hpack_request(method, path, "https", authority, headers);
+
+    var hdr_frame = H2Frame();
+    hdr_frame.frame_type = FRAME_HEADERS;
+    if (len(body) == 0) {
+        hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
+    } else {
+        hdr_frame.flags = FLAG_END_HEADERS;
+    }
+    hdr_frame.stream_id = 1;
+    hdr_frame.payload = req_headers;
+
+    var wire = H2_PREFACE + pack_frame_line(make_settings_frame(false)) + pack_frame_line(hdr_frame);
+    if (len(body) > 0) {
+        var data_frame = H2Frame();
+        data_frame.frame_type = FRAME_DATA;
+        data_frame.flags = FLAG_END_STREAM;
+        data_frame.stream_id = 1;
+        data_frame.payload = common.str_to_bytes(body);
+        wire = wire + pack_frame_line(data_frame);
+    }
+
+    if (res._call(sock.handle, res.OP_SEND, [wire]) != true) {
+        return err();
+    }
+
+    var buf = "";
+    var resp = H2Response();
+    var got_end = false;
+    var attempts = 0;
+    while (attempts < 32 and !got_end) {
+        attempts = attempts + 1;
+        val raw_chunk = res._call(sock.handle, res.OP_RECEIVE, []);
+        if (raw_chunk == nil) break;
+        val chunk = raw_chunk as str;
+        if (len(chunk) == 0) break;
+        buf = buf + chunk;
+        while (true) {
+            val nl = _builtin_string_index_of(buf, "\n");
+            if (nl < 0) break;
+            val line = _builtin_string_trim(_builtin_substring(buf, 0, nl));
+            buf = _builtin_substring(buf, nl + 1, len(buf));
+            if (len(line) == 0) continue;
+            val raw = common.hex_to_bytes(line);
+            if (raw == nil) return err();
+            val fopt = decode_frame(raw as [int]);
+            if (fopt == nil) return err();
+            val f = fopt as H2Frame;
+            if (f.frame_type == FRAME_HEADERS and f.stream_id == 1) {
+                val hdrs = decode_hpack_headers(f.payload);
+                if (hdrs[":status"] != nil) {
+                    resp.status = common.parse_int_safe(hdrs[":status"] as str, 200);
+                }
+                iter (k, v in hdrs) {
+                    if (k != ":status") { resp.headers[k] = v; }
+                }
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            } elif (f.frame_type == FRAME_DATA and f.stream_id == 1) {
+                resp.body = resp.body + common.bytes_to_str(f.payload);
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            } elif (f.frame_type == FRAME_GOAWAY) {
+                return err();
+            }
+        }
+    }
+
+    if (!got_end) return err();
+    return ok(resp);
+}
+
+// --- Server Helpers ---
+
+pub fn is_h2_preface(data: str): bool {
+    val plen = len(H2_PREFACE);
+    if (len(data) < plen) return false;
+    return _builtin_substring(data, 0, plen) == H2_PREFACE;
+}
+
+pub fn read_server_request(sock: res.Resource, initial_data: str): H2Request | nil {
+    if (!is_h2_preface(initial_data)) return nil;
+    var buf = _builtin_substring(initial_data, len(H2_PREFACE), len(initial_data));
+    var req = H2Request();
+    var got_end = false;
+    var attempts = 0;
+
+    while (attempts < 16 and !got_end) {
+        while (true) {
+            val nl = _builtin_string_index_of(buf, "\n");
+            if (nl < 0) break;
+            val line = _builtin_string_trim(_builtin_substring(buf, 0, nl));
+            buf = _builtin_substring(buf, nl + 1, len(buf));
+            if (len(line) == 0) continue;
+            val raw = common.hex_to_bytes(line);
+            if (raw == nil) return nil;
+            val fopt = decode_frame(raw as [int]);
+            if (fopt == nil) return nil;
+            val f = fopt as H2Frame;
+            if (f.frame_type == FRAME_HEADERS) {
+                req.stream_id = f.stream_id;
+                val hdrs = decode_hpack_headers(f.payload);
+                if (hdrs[":method"] != nil) { req.method = hdrs[":method"] as str; }
+                if (hdrs[":path"] != nil) { req.path = hdrs[":path"] as str; }
+                if (hdrs[":scheme"] != nil) { req.scheme = hdrs[":scheme"] as str; }
+                if (hdrs[":authority"] != nil) { req.authority = hdrs[":authority"] as str; }
+                iter (k, v in hdrs) {
+                    if (k != ":method" and k != ":path" and k != ":scheme" and k != ":authority") {
+                        req.headers[k] = v;
+                    }
+                }
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            } elif (f.frame_type == FRAME_DATA) {
+                req.body = req.body + common.bytes_to_str(f.payload);
+                if ((f.flags & FLAG_END_STREAM) != 0) { got_end = true; }
+            }
+        }
+        if (got_end) break;
+        attempts = attempts + 1;
+        val raw_more = res._call(sock.handle, res.OP_RECEIVE, []);
+        if (raw_more == nil) break;
+        val more = raw_more as str;
+        if (len(more) == 0) break;
+        buf = buf + more;
+    }
+
+    if (!got_end) return nil;
+    return req;
+}
+
+pub fn send_server_response(sock: res.Resource, stream_id: int, status: int, headers: {str: str}, body: str): bool {
+    var hdr_frame = H2Frame();
+    hdr_frame.frame_type = FRAME_HEADERS;
+    if (len(body) == 0) {
+        hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
+    } else {
+        hdr_frame.flags = FLAG_END_HEADERS;
+    }
+    hdr_frame.stream_id = stream_id;
+    hdr_frame.payload = encode_hpack_response(status, headers);
+
+    var wire = pack_frame_line(make_settings_frame(true)) + pack_frame_line(hdr_frame);
+    if (len(body) > 0) {
+        var data_frame = H2Frame();
+        data_frame.frame_type = FRAME_DATA;
+        data_frame.flags = FLAG_END_STREAM;
+        data_frame.stream_id = stream_id;
+        data_frame.payload = common.str_to_bytes(body);
+        wire = wire + pack_frame_line(data_frame);
+    }
+    return res._call(sock.handle, res.OP_SEND, [wire]) == true;
+}
+
+pub fn read_server_request_res(client: res.Resource, initial_data: str): H2Request | nil {
+    return read_server_request(client, initial_data);
+}
+
+pub fn send_server_response_res(client: res.Resource, stream_id: int, status: int, headers: {str: str}, body: str): bool {
+    return send_server_response(client, stream_id, status, headers, body);
+}

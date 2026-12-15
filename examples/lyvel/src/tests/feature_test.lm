@@ -17,6 +17,12 @@ import src.framework.database.store as store_mod;
 import src.bootstrap.app as bootstrap;
 import src.framework.testing.test_case show FeatureTest;
 import src.framework.database.model as orm;
+import src.framework.lycan.lycan show LycanEngine;
+import src.framework.security.security as sec;
+import src.framework.storage.storage show StorageDisk;
+import src.framework.mail.mailer show Mailer, Mailable;
+import src.framework.logging.logger show Logger;
+import src.framework.view.view show ViewEngine;
 import src.framework.http.response as resp;
 import src.framework.validation.validator as validator;
 import src.app.models.post as post_model;
@@ -323,6 +329,63 @@ pub fn run_suite(): int {
     val ok_req = req_mod.Request("POST", "/api/users", resp.json_obj({"name": "Valid Name", "email": "v@x.io"}));
     val ok_fr = user_req.StoreUserRequest(ok_req);
     ft.t.check_true(ok_fr.validate().validate(), "StoreUserRequest accepts valid input");
+
+    // 15. Lycan Server-Side Reactive Components
+    val lyc_home = ft.get("/");
+    ft.assert_status(lyc_home, 200, "GET / renders Lycan components");
+    ft.assert_body_contains(lyc_home, "lycan:id=", "welcome page mounts lycan:id");
+    ft.assert_body_contains(lyc_home, "lycan:snapshot=", "welcome page mounts lycan:snapshot");
+    ft.assert_body_contains(lyc_home, "/lycan/lycan.js", "layout includes @lycanScripts");
+    ft.assert_body_contains(lyc_home, "csrf-token", "layout includes CSRF meta tag");
+
+    val lyc_js = ft.get("/lycan/lycan.js");
+    ft.assert_status(lyc_js, 200, "GET /lycan/lycan.js serves runtime");
+    ft.assert_body_contains(lyc_js, "/lycan/update", "lycan.js posts to /lycan/update");
+
+    val snap_counter = app.lycan.encode_snapshot("lycan-counter-test", "counter", {"count": "0", "step": "3", "error": "", "_dispatch": ""});
+    val ob = "{";
+    val cb = "}";
+    val lyc_inc_body = ob + "\"snapshot\":" + snap_counter + ",\"method\":\"increment\",\"param\":\"\",\"updates\":" + ob + cb + cb;
+    val lyc_inc_res = ft.post("/lycan/update", lyc_inc_body);
+    ft.assert_status(lyc_inc_res, 200, "POST /lycan/update increment returns 200");
+    ft.assert_body_contains(lyc_inc_res, "counter-updated", "Lycan dispatches counter-updated event");
+
+    val snap_search = app.lycan.encode_snapshot("lycan-search-test", "user-search", {"query": ""});
+    val lyc_search_body = ob + "\"snapshot\":" + snap_search + ",\"method\":\"__sync\",\"param\":\"query\",\"updates\":" + ob + "\"query\":\"ada\"" + cb + cb;
+    val lyc_search_res = ft.post("/lycan/update", lyc_search_body);
+    ft.assert_status(lyc_search_res, 200, "POST /lycan/update user-search returns 200");
+    ft.assert_body_contains(lyc_search_res, "ada@lyvel.dev", "user-search filters seeded users on server");
+
+    val bad_snap = ob + "\"id\":\"lycan-counter-test\",\"name\":\"counter\",\"state\":" + ob + "\"count\":\"999\"" + cb + ",\"checksum\":\"deadbeef\"" + cb;
+    val lyc_tamper_res = ft.post("/lycan/update", ob + "\"snapshot\":" + bad_snap + ",\"method\":\"increment\"" + cb);
+    ft.assert_status(lyc_tamper_res, 419, "POST /lycan/update rejects tampered snapshot checksum");
+
+    val upload_res = ft.post("/lycan/upload", ob + "\"filename\":\"hello.txt\",\"content\":\"lycan_upload_ok\"" + cb);
+    ft.assert_status(upload_res, 200, "POST /lycan/upload stores file");
+    val stored_up = app.storage.get("uploads/hello.txt");
+    ft.t.check_true(stored_up != nil and (stored_up as str) == "lycan_upload_ok", "StorageDisk persisted uploaded file");
+
+    // 16. Production Security: Sessions, CSRF, Password Hashing, XSS Escaping
+    val pw_hash = sec.hash_password("hunter2");
+    ft.t.check_true(sec.verify_password("hunter2", pw_hash), "salted password verifies");
+    ft.t.check_false(sec.verify_password("wrong", pw_hash), "wrong password rejected");
+
+    val sid = app.sessions.start("");
+    val tok = app.sessions.csrf_token(sid);
+    ft.t.check_true(app.sessions.verify_csrf(sid, tok), "session CSRF token verifies");
+    ft.t.check_false(app.sessions.verify_csrf(sid, "bad_token"), "invalid CSRF token rejected");
+    app.sessions.login(sid, "1", "ada@lyvel.dev");
+    ft.t.check_true(app.sessions.is_authenticated(sid), "session login marks authenticated");
+
+    val xss_eng = ViewEngine();
+    val xss_out = xss_eng.render("lycan.counter", {"count": "<script>alert(1)</script>", "step": "1", "error": ""});
+    ft.t.check_true(_builtin_string_contains(xss_out, "&lt;script&gt;"), "ViewEngine escapes HTML in {{ }}");
+
+    // 17. Ecosystem: Mailer & Logger
+    app.mailer.send(Mailable("ada@lyvel.dev", "Welcome", "Hello!"));
+    ft.t.check_true(app.mailer.sent_count() >= 1, "Mailer records sent mail");
+    app.logger.info("Lyvel + Lycan suite complete");
+    ft.t.check_true(len(app.logger.entries) >= 1, "Logger records structured entries");
 
     if (ft.summary("Lyvel Feature Test Suite")) {
         return 0;

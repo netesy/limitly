@@ -1,5 +1,8 @@
 // HTTP Common: shared types, constants, and utilities for the HTTP module.
 
+import std.ffi as ffi;
+import std.native.buffer as nbuf;
+
 /// HTTP request method enum.
 enum Method {
     GET,
@@ -371,4 +374,154 @@ pub fn parse_cookies(cookie_header: str): {str: str} {
         i = i + 1;
     }
     return cookies;
+}
+
+// HTTP protocol version negotiation and locking policy
+enum HttpVersion {
+    Auto,
+    Http3,
+    Http2,
+    Http1_1
+}
+
+frame VersionPolicy {
+    pub var version: HttpVersion = HttpVersion.Auto;
+    pub var locked: bool = false;
+
+    pub init(version: HttpVersion = HttpVersion.Auto, locked: bool = false) {
+        self.version = version;
+        self.locked = locked;
+    }
+
+    pub fn is_locked(): bool {
+        return self.locked and self.version != HttpVersion.Auto;
+    }
+
+    pub fn allows_h3(): bool {
+        return self.version == HttpVersion.Auto or self.version == HttpVersion.Http3;
+    }
+
+    pub fn allows_h2(): bool {
+        if (self.version == HttpVersion.Http2) return true;
+        if (self.version == HttpVersion.Auto) return true;
+        if (self.version == HttpVersion.Http3 and !self.locked) return true;
+        return false;
+    }
+
+    pub fn allows_h1(): bool {
+        if (self.version == HttpVersion.Http1_1) return true;
+        if (self.version == HttpVersion.Auto) return true;
+        if (!self.locked and (self.version == HttpVersion.Http3 or self.version == HttpVersion.Http2)) return true;
+        return false;
+    }
+}
+
+pub fn http_version_name(v: HttpVersion): str {
+    match (v) {
+        HttpVersion.Auto => { return "auto"; },
+        HttpVersion.Http3 => { return "HTTP/3"; },
+        HttpVersion.Http2 => { return "HTTP/2"; },
+        HttpVersion.Http1_1 => { return "HTTP/1.1"; }
+    }
+}
+
+// Parse Alt-Svc header for h3=":port" (returns port > 0, or -1 if absent)
+pub fn parse_alt_svc_h3(header: str): int {
+    if (len(header) == 0) return -1;
+    val idx = _builtin_string_index_of(header, "h3=\":");
+    if (idx < 0) return -1;
+    val rest = _builtin_substring(header, idx + 5, len(header));
+    val end_quote = _builtin_string_index_of(rest, "\"");
+    if (end_quote <= 0) return -1;
+    val port_str = _builtin_substring(rest, 0, end_quote);
+    val port = parse_int_safe(port_str, -1);
+    if (port <= 0) return -1;
+    return port;
+}
+
+// --- Shared Byte, Hex & Integer Helpers ---
+
+pub fn parse_int_safe(s: str, default_val: int = 0): int {
+    if (len(s) == 0) return default_val;
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val d = _builtin_string_index_of("0123456789", _builtin_substring(s, i, i + 1));
+        if (d < 0) return default_val;
+        acc = acc * 10 + d;
+        i = i + 1;
+    }
+    return acc;
+}
+
+pub fn str_to_bytes(s: str): [int] {
+    var out: [int] = [] as [int];
+    val n = len(s);
+    if (n == 0) return out;
+    unsafe {
+        val cs = ffi.string_to_cstring(s);
+        val view = nbuf.view(ffi.cstring_as_ptr(cs), n);
+        var i = 0;
+        while (i < n) {
+            out.append(view.read_u8(i));
+            i = i + 1;
+        }
+        ffi.cstring_free(cs);
+    }
+    return out;
+}
+
+pub fn bytes_to_str(bs: [int]): str {
+    val n = len(bs);
+    if (n == 0) return "";
+    var out = "";
+    unsafe {
+        val buf = ffi.alloc(n + 1);
+        val view = nbuf.view(buf, n + 1);
+        var i = 0;
+        while (i < n) {
+            var b = bs[i] & 0xFF;
+            if (b == 0) { b = 32; }
+            view.write_u8(i, b);
+            i = i + 1;
+        }
+        view.write_u8(n, 0);
+        out = ffi.cstring_to_string(buf);
+        ffi.free(buf);
+    }
+    return out;
+}
+
+fn _nibble_hex(n: int): str {
+    val digits = "0123456789abcdef";
+    return _builtin_substring(digits, n & 0xF, (n & 0xF) + 1);
+}
+
+fn _hex_nibble(ch: str): int {
+    val a = _builtin_string_index_of("0123456789abcdef", ch);
+    if (a >= 0) return a;
+    return _builtin_string_index_of("0123456789ABCDEF", ch);
+}
+
+pub fn bytes_to_hex(bs: [int]): str {
+    var out = "";
+    iter (b in bs) {
+        out = out + _nibble_hex(b >> 4) + _nibble_hex(b & 0xF);
+    }
+    return out;
+}
+
+pub fn hex_to_bytes(hex: str): [int] | nil {
+    val n = len(hex);
+    if ((n % 2) != 0) return nil;
+    var out: [int] = [] as [int];
+    var i = 0;
+    while (i < n) {
+        val hi = _hex_nibble(_builtin_substring(hex, i, i + 1));
+        val lo = _hex_nibble(_builtin_substring(hex, i + 1, i + 2));
+        if (hi < 0 or lo < 0) return nil;
+        out.append((hi << 4) | lo);
+        i = i + 2;
+    }
+    return out;
 }

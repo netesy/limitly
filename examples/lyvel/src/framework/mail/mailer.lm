@@ -1,0 +1,82 @@
+// src/framework/mail/mailer.lm
+// Mailer and Mailable frames with queue integration for Lyvel.
+
+import std.io as io;
+import src.framework.queue.queue show Queue, QueueJob;
+
+frame Mailable {
+    pub var to: str;
+    pub var subject: str;
+    pub var body: str;
+    pub var is_html: bool;
+
+    pub init(to: str, subject: str, body: str, is_html: bool = true) {
+        self.to = to;
+        self.subject = subject;
+        self.body = body;
+        self.is_html = is_html;
+    }
+}
+
+frame SendMailJob: QueueJob {
+    pub var mail: Mailable;
+    pub var from_addr: str;
+    pub var log_path: str;
+
+    pub init(mail: Mailable, from_addr: str, log_path: str) {
+        self.mail = mail;
+        self.from_addr = from_addr;
+        self.log_path = log_path;
+    }
+
+    pub fn job_name(): str {
+        return "mail.send";
+    }
+
+    pub fn handle(): bool {
+        val entry = "[MAIL] from=" + self.from_addr + " to=" + self.mail.to + " subject=" + self.mail.subject + "\n";
+        match (io.open(self.log_path, "a")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(entry);
+                f.close();
+            },
+            err _e => {}
+        }
+        return true;
+    }
+}
+
+frame Mailer {
+    pub var from_addr: str;
+    pub var log_path: str;
+    pub var sent_log: [Mailable];
+
+    pub init(from_addr: str = "noreply@lyvel.local", log_path: str = "storage/logs/mail.log") {
+        self.from_addr = from_addr;
+        self.log_path = log_path;
+        self.sent_log = [] as [Mailable];
+    }
+
+    pub fn send(mail: Mailable): bool {
+        self.sent_log.append(mail);
+        val entry = "[MAIL] from=" + self.from_addr + " to=" + mail.to + " subject=" + mail.subject + "\n";
+        match (io.open(self.log_path, "a")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(entry);
+                f.close();
+            },
+            err _e => {}
+        }
+        return true;
+    }
+
+    pub fn queue(q: Queue, mail: Mailable): nil {
+        q.push(SendMailJob(mail, self.from_addr, self.log_path));
+    }
+
+    pub fn sent_count(): int {
+        return len(self.sent_log);
+    }
+}

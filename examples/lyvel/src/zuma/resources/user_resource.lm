@@ -1,0 +1,69 @@
+// src/zuma/resources/user_resource.lm
+// First Zuma resource: users table CRUD over the existing ORM.
+// Implements AdminResource — the compiler enforces every method signature.
+
+import src.zuma.resource show AdminResource, attrs_from_json;
+import src.zuma.schema show TableColumn, FormField, Action;
+import src.zuma.schema show col, field, act;
+import src.zuma.engine show ZumaEngine;
+import src.framework.database.store show Database, WhereOp;
+import src.framework.database.model as orm;
+
+pub const USERS_TABLE: str = "users";
+
+frame UserResource: AdminResource {
+    pub fn slug(): str { return "users"; }
+    pub fn title(): str { return "Users"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(col("id", "#"));
+        cols.append(col("name", "Name"));
+        cols.append(col("email", "Email"));
+        cols.append(col("role", "Role").badge());
+        cols.append(TableColumn("created_at", "Created", "text").no_sort());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] {
+        var fs: [FormField] = [] as [FormField];
+        fs.append(field("name", "Name").required());
+        fs.append(field("email", "Email").required().email());
+        fs.append(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
+        return fs;
+    }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("Edit", "edit"));
+        acts.append(act("Delete", "delete").danger().with_confirm("Delete this user?"));
+        return acts;
+    }
+
+    pub fn rows(db: Database): [{str: str}] {
+        val qb = orm.table(db, USERS_TABLE);
+        return qb.order_by("name", "ASC").get();
+    }
+
+    pub fn save(db: Database, id: str, attrs_json: str): bool {
+        val attrs = attrs_from_json(attrs_json);
+        val qb = orm.table(db, USERS_TABLE);
+        if (len(id) == 0) {
+            val res = qb.create(attrs)? else { return false; };
+            return true;
+        }
+        qb.filter("id", WhereOp.Eq, id);
+        return qb.update(attrs) > 0;
+    }
+
+    pub fn remove(db: Database, id: str): bool {
+        val qb = orm.table(db, USERS_TABLE);
+        qb.where_eq("id", id);
+        return qb.delete() > 0;
+    }
+}
+
+/// Boot registration — called from bootstrap/app.lm.
+pub fn register(z: ZumaEngine): nil {
+    z.register(UserResource());
+}

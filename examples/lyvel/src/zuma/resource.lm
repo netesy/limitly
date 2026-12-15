@@ -1,0 +1,85 @@
+// src/zuma/resource.lm
+// Zuma resource contract + registry. A resource is a frame implementing
+// AdminResource; the registry collects them for navigation and dispatch —
+// compile-time checked, no string-convention scanning like Filament's.
+
+import src.zuma.schema show TableColumn, FormField, Action;
+import src.framework.database.store show Database;
+import std.json as json;
+
+/// Decode a flat {str: str} attribute map encoded as a JSON object string.
+/// Trait dispatch cannot carry managed dict arguments, so resource save()
+/// takes attrs_json and decodes here — one boundary, all resources share it.
+pub fn attrs_from_json(raw: str): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    val parsed = json.parse(raw)? else { return out; };
+    if (not parsed.is_object()) { return out; }
+    var i = 0;
+    while (i < len(parsed.obj_keys)) {
+        val node = parsed.obj_vals[i] as json.Value;
+        if (node != nil and node.is_string()) {
+            out[parsed.obj_keys[i]] = node.str_val;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Contract every admin resource satisfies. Methods are requirements —
+/// the compiler enforces signatures, unlike PHP's duck-typed conventions.
+trait AdminResource {
+    /// URL segment, e.g. "users" -> /zuma/users
+    fn slug(): str;
+    /// Plural display name for nav, e.g. "Users"
+    fn title(): str;
+    /// Table columns in display order
+    fn columns(): [TableColumn];
+    /// Form schema for create/edit
+    fn fields(): [FormField];
+    /// Row actions (edit, delete, custom)
+    fn actions(): [Action];
+    /// All rows as {field: value} dicts (Zuma's "table data" boundary —
+    /// models adapt to this once, resources stay storage-agnostic)
+    fn rows(db: Database): [{str: str}];
+    /// Persist validated attributes (JSON object string); id="" means create
+    fn save(db: Database, id: str, attrs_json: str): bool;
+    /// Delete by id
+    fn remove(db: Database, id: str): bool;
+}
+
+/// Registry of admin resources. Resources self-register via
+/// `zuma.register(MyResource())` at boot — explicit, ordered, typed.
+frame ResourceRegistry {
+    var resources: [AdminResource];
+
+    pub init() {
+        self.resources = [] as [AdminResource];
+    }
+
+    pub fn register(r: AdminResource): nil {
+        self.resources.append(r);
+    }
+
+    pub fn find(slug: str): AdminResource | nil {
+        iter (r in self.resources) {
+            if (r.slug() == slug) { return r; }
+        }
+        return nil;
+    }
+
+    pub fn all(): [AdminResource] {
+        return self.resources;
+    }
+
+    /// Navigation model: [{label, url}] for the admin sidebar.
+    pub fn nav(): [{str: str}] {
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (r in self.resources) {
+            var item: {str: str} = {} as {str: str};
+            item["label"] = r.title();
+            item["url"] = "/zuma/" + r.slug();
+            out.append(item);
+        }
+        return out;
+    }
+}

@@ -115,8 +115,45 @@ fn _unquote(s: str): str {
     return t;
 }
 
-// Interpolate {{ key }} placeholders. Unknown keys render as empty string.
-fn _interpolate(tpl: str, data: {str: str}): str {
+fn _escape_html(s: str): str {
+    var out = "";
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        if (ch == "&") { out = out + "&amp;"; }
+        elif (ch == "<") { out = out + "&lt;"; }
+        elif (ch == ">") { out = out + "&gt;"; }
+        elif (ch == "\"") { out = out + "&quot;"; }
+        elif (ch == "'") { out = out + "&#39;"; }
+        else { out = out + ch; }
+        i = i + 1;
+    }
+    return out;
+}
+
+// Interpolate {!! raw_key !!} (unescaped) and {{ key }} (HTML-escaped). Unknown keys render as empty string.
+fn _interpolate(tpl_in: str, data: {str: str}): str {
+    var tpl = "";
+    var rpos = 0;
+    while (true) {
+        val rstart = _index_of_from(tpl_in, "{" + "!!", rpos);
+        if (rstart == -1) {
+            tpl = tpl + _builtin_substring(tpl_in, rpos, len(tpl_in));
+            break;
+        }
+        val rend = _index_of_from(tpl_in, "!!" + "}", rstart + 3);
+        if (rend == -1) {
+            tpl = tpl + _builtin_substring(tpl_in, rpos, len(tpl_in));
+            break;
+        }
+        tpl = tpl + _builtin_substring(tpl_in, rpos, rstart);
+        val rkey = _builtin_string_trim(_builtin_substring(tpl_in, rstart + 3, rend));
+        if (data[rkey] != nil) {
+            tpl = tpl + data[rkey];
+        }
+        rpos = rend + 3;
+    }
+
     var out = "";
     var pos = 0;
     while (true) {
@@ -133,7 +170,7 @@ fn _interpolate(tpl: str, data: {str: str}): str {
         out = out + _builtin_substring(tpl, pos, start);
         val key = _builtin_string_trim(_builtin_substring(tpl, start + 2, end));
         if (data[key] != nil) {
-            out = out + data[key];
+            out = out + _escape_html(data[key]);
         }
         pos = end + 2;
     }
@@ -445,7 +482,8 @@ frame ViewEngine {
         }
         val with_includes = self._expand_includes(src, merged);
         val with_foreach = self._expand_foreach(with_includes, merged);
-        return render_blocks(with_foreach, merged);
+        val rendered = render_blocks(with_foreach, merged);
+        return self._expand_lycan(rendered, merged);
     }
 
     // Child template: parse @extends + @section pairs, render the parent with
@@ -494,6 +532,47 @@ frame ViewEngine {
                         out = out + replacement;
                         scan = y_args.1;
                     }
+                }
+            }
+        }
+        return out;
+    }
+
+    // Expand @lycanScripts and @lycan("name") directives.
+    fn _expand_lycan(src_in: str, data: {str: str}): str {
+        var src = src_in;
+        val s_pos = _index_of_from(src, "@lycanScripts", 0);
+        if (s_pos != -1) {
+            var tag = "<script src=\"/lycan/lycan.js\"></script>";
+            if (data["lycan_scripts"] != nil) {
+                tag = data["lycan_scripts"];
+            }
+            src = _builtin_substring(src, 0, s_pos) + tag + _builtin_substring(src, s_pos + 13, len(src));
+        }
+
+        var out = "";
+        var pos = 0;
+        var scanning = true;
+        while (scanning) {
+            val l_pos = _index_of_from(src, "@lycan", pos);
+            if (l_pos == -1) {
+                out = out + _builtin_substring(src, pos, len(src));
+                scanning = false;
+            } else {
+                out = out + _builtin_substring(src, pos, l_pos);
+                val l_args = _directive_args(src, l_pos + 6);
+                if (l_args.1 == -1) {
+                    out = out + "@lycan";
+                    pos = l_pos + 6;
+                } else {
+                    val l_parts = _arg_list(l_args.0);
+                    if (len(l_parts) > 0) {
+                        val key = "__lycan_" + l_parts[0];
+                        if (data[key] != nil) {
+                            out = out + data[key];
+                        }
+                    }
+                    pos = l_args.1;
                 }
             }
         }

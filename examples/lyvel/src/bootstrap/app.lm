@@ -14,6 +14,12 @@ import src.app.http.kernel show HttpKernel;
 import src.app.http.controllers.user_controller show UserController;
 import src.app.services.user_service show UserService;
 import src.framework.view.view show ViewEngine;
+import src.framework.lycan.lycan as lyc;
+import src.framework.lycan.lycan show LycanEngine;
+import src.framework.security.security show SessionStore;
+import src.framework.storage.storage show StorageDisk;
+import src.framework.mail.mailer show Mailer;
+import src.framework.logging.logger show Logger;
 import src.framework.auth.guard show AuthGuard;
 import src.app.models.user as user_model;
 import src.app.events.user_registered as user_ev;
@@ -23,6 +29,9 @@ import src.database.migrations.create_posts_table as mig_posts;
 import src.database.seeders.user_seeder as user_seeder;
 import src.routes.web as web_routes;
 import src.routes.api as api_routes;
+import std.env as env;
+import src.zuma.engine show ZumaEngine;
+import src.zuma.resources.user_resource as zuma_users;
 
 frame Application {
     pub var config: AppConfig;
@@ -37,6 +46,12 @@ frame Application {
     pub var users_ctrl: UserController;
     pub var user_svc: UserService;
     pub var view: ViewEngine;
+    pub var lycan: LycanEngine;
+    pub var zuma: ZumaEngine;
+    pub var sessions: SessionStore;
+    pub var storage: StorageDisk;
+    pub var mailer: Mailer;
+    pub var logger: Logger;
     pub var auth_guard: AuthGuard;
     pub var event_log: [str];
     pub var email_log: [str];
@@ -59,7 +74,20 @@ frame Application {
         self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log);
         self.users_ctrl = UserController(self.user_svc, self.router, self.view);
         self.auth_guard = AuthGuard();
-        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth_guard);
+        self.sessions = SessionStore();
+        self.storage = StorageDisk();
+        self.mailer = Mailer();
+        self.logger = Logger();
+        self.lycan = LycanEngine(self.view, "lyvel-lycan-secret", self.storage);
+        self._register_lycan();
+        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth_guard);
+        zuma_users.register(self.zuma);
+        // Panel credentials: provisioned via env, never hardcoded.
+        val admin_pw = env.get_or("ZUMA_ADMIN_PASSWORD", "");
+        if (len(admin_pw) > 0) {
+            self.auth_guard.set_password(env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev"), admin_pw);
+        }
+        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth_guard, self.lycan, self.sessions, self.zuma);
 
         self._register_bindings();
         self._register_model_binders();
@@ -76,6 +104,66 @@ frame Application {
         self.view.share("env", self.config.env);
         self.view.share("url_home", self.router.route_url("home"));
         self.view.share("url_users", self.router.route_url("users.page"));
+        self.view.share("csrf_token", "");
+        self.lycan.mount_all();
+    }
+
+    fn _register_lycan(): nil {
+        self.lycan.register("counter", "lycan.counter", {"count": "0", "step": "1", "error": "", "_dispatch": ""}, fn(raw_state: str, action: str, _param: str): str {
+            var st = lyc.parse_state(raw_state);
+            var count = 0;
+            if (st["count"] != nil and len(st["count"]) > 0) { count = st["count"] as int; }
+            var step = 1;
+            if (st["step"] != nil and len(st["step"]) > 0) { step = st["step"] as int; }
+            st["error"] = "";
+            st["_dispatch"] = "";
+            if (step < 1 or step > 100) {
+                st["error"] = "Step must be between 1 and 100";
+                step = 1;
+            }
+            if (action == "increment") {
+                count = count + step;
+                st["_dispatch"] = "counter-updated";
+            } elif (action == "decrement") {
+                count = count - step;
+                st["_dispatch"] = "counter-updated";
+            } elif (action == "reset") {
+                count = 0;
+                st["_dispatch"] = "counter-reset";
+            }
+            st["count"] = "{count}";
+            st["step"] = "{step}";
+            return lyc.state_to_json(st);
+        });
+
+        val svc_ref = self.user_svc;
+        self.lycan.register(
+            "user-search",
+            "lycan.user_search",
+            {"query": ""},
+            nil,
+            fn(raw_state: str): str {
+                val st = lyc.parse_state(raw_state);
+                var q = "";
+                if (st["query"] != nil) { q = _builtin_string_to_lower(_builtin_string_trim(st["query"])); }
+                val all_users = svc_ref.list();
+                var items_json = "[";
+                var first = true;
+                var matches = 0;
+                iter (u in all_users) {
+                    val n_low = _builtin_string_to_lower(u.name);
+                    val e_low = _builtin_string_to_lower(u.email);
+                    if (len(q) == 0 or _builtin_string_contains(n_low, q) or _builtin_string_contains(e_low, q)) {
+                        if (not first) { items_json = items_json + ","; }
+                        first = false;
+                        items_json = items_json + u.to_json();
+                        matches = matches + 1;
+                    }
+                }
+                items_json = items_json + "]";
+                return items_json + "\n" + "{matches}";
+            }
+        );
     }
 
     fn _register_bindings(): nil {
@@ -138,7 +226,9 @@ frame Application {
     }
 
     pub fn seed(): int {
-        return user_seeder.run(self.db);
+        val count = user_seeder.run(self.db);
+        self.lycan.mount_all();
+        return count;
     }
 }
 

@@ -1248,14 +1248,23 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 }
             }
         }
-        auto frame_it = frame_declarations.find(target_name);
-        if (frame_it != frame_declarations.end()) {
-            target_name = target_name + ".init";
+        // Bare frame names must prefer this module's own declaration: dependency
+        // merges can leave a same-named frame from another module under the bare
+        // key, and resolving to it truncates positional args to that frame's
+        // init signature. lookup_frame_info applies the module-first rule.
+        const FrameInfo* ctor_frame = lookup_frame_info(target_name);
+        if (ctor_frame) {
+            target_name = (ctor_frame->name.empty() ? target_name : ctor_frame->name) + ".init";
         } else {
-            auto import_it = current_program_->imported_symbols.find(target_name);
-            if (import_it != current_program_->imported_symbols.end()) {
-                if (std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(import_it->second)) {
-                    target_name = target_name + ".init";
+            auto frame_it = frame_declarations.find(target_name);
+            if (frame_it != frame_declarations.end()) {
+                target_name = target_name + ".init";
+            } else {
+                auto import_it = current_program_->imported_symbols.find(target_name);
+                if (import_it != current_program_->imported_symbols.end()) {
+                    if (std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(import_it->second)) {
+                        target_name = target_name + ".init";
+                    }
                 }
             }
         }
@@ -1501,7 +1510,11 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         }
     }
 
-    if (!in_unsafe_block && !target_name.empty()) {
+    // Frame constructors lower to "<frame>.init"; they are object creation, not
+    // raw FFI calls, even when the frame lives under std.ffi.
+    const bool is_frame_ctor = target_name.size() >= 5 &&
+        target_name.compare(target_name.size() - 5, 5, ".init") == 0;
+    if (!in_unsafe_block && !target_name.empty() && !is_frame_ctor) {
         if (target_name == "ffi_alloc" || target_name == "ffi_free" || target_name == "ffi_realloc" ||
             target_name == "ffi_memset" || target_name == "ffi_memcpy" ||
             target_name == "resource_create" || target_name == "resource_destroy" || target_name == "resource_call" ||
@@ -1598,8 +1611,18 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
     
     // Check if callee is a variable (could be function or frame name)
     if (auto var_expr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr->callee)) {
-        // Check if it's a frame instantiation
-        auto frame_it = frame_declarations.find(var_expr->name);
+        // Check if it's a frame instantiation. Resolve through lookup_frame_info
+        // so a bare name inside a module binds that module's own frame rather
+        // than a same-named frame merged in from a dependency.
+        const FrameInfo* resolved_frame = lookup_frame_info(var_expr->name);
+        auto frame_it = frame_declarations.end();
+        if (resolved_frame) {
+            auto fit = frame_declarations.find(resolved_frame->name);
+            if (fit != frame_declarations.end()) frame_it = fit;
+        }
+        if (frame_it == frame_declarations.end()) {
+            frame_it = frame_declarations.find(var_expr->name);
+        }
         if (frame_it == frame_declarations.end()) {
             // Try lookup in imported symbols
             auto it = current_program_->imported_symbols.find(var_expr->name);
@@ -1612,8 +1635,11 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
 
         if (frame_it != frame_declarations.end() && (frame_it->second.declaration != nullptr || function_signatures.find(var_expr->name) == function_signatures.end())) {
             const FrameInfo& frame_info = frame_it->second;
-            std::string init_name = var_expr->name + ".init";
+            std::string init_name = (frame_info.name.empty() ? var_expr->name : frame_info.name) + ".init";
             auto sig_it = function_signatures.find(init_name);
+            if (sig_it == function_signatures.end() && init_name != var_expr->name + ".init") {
+                sig_it = function_signatures.find(var_expr->name + ".init");
+            }
 
             // Validate named arguments against both init parameters AND fields
             for (const auto& [arg_name, value] : expr->namedArgs) {

@@ -1,0 +1,243 @@
+// src/framework/security/security.lm
+// Production security primitives for Lyvel: Sessions, CSRF tokens, and salted password hashing.
+
+import std.crypto.hash as hash;
+import std.crypto.hmac as hmac;
+import std.crypto.cipher as cipher;
+import std.crypto.random as random;
+import std.encoding.base64 as b64;
+import std.time as time;
+import std.http.common as common;
+
+pub fn hash_password(plain: str, salt_in: str = ""): str {
+    var salt = salt_in;
+    if (len(salt) == 0) {
+        val now_ms = time.Instant.now().elapsed().to_milliseconds();
+        val raw_s = hash.sha256("lyvel-salt:" + (now_ms as str) + ":" + plain);
+        salt = _builtin_substring(raw_s, 0, 16);
+    }
+    var acc = salt + ":" + plain;
+    var i = 0;
+    while (i < 128) {
+        acc = hash.sha256(acc + ":" + salt);
+        i = i + 1;
+    }
+    return "s1$" + salt + "$" + acc;
+}
+
+pub fn verify_password(plain: str, stored: str): bool {
+    if (len(stored) < 4 or _builtin_substring(stored, 0, 3) != "s1$") {
+        return false;
+    }
+    val rest = _builtin_substring(stored, 3, len(stored));
+    val sep = _builtin_string_index_of(rest, "$");
+    if (sep <= 0) return false;
+    val salt = _builtin_substring(rest, 0, sep);
+    return hash_password(plain, salt) == stored;
+}
+
+frame SessionStore {
+    var data: {str: {str: str}};
+    var flashes: {str: {str: str}};
+    var counter: int;
+    pub var cookie_name: str;
+
+    pub init(cookie_name: str = "lyvel_session") {
+        self.data = {} as {str: {str: str}};
+        self.flashes = {} as {str: {str: str}};
+        self.counter = 1;
+        self.cookie_name = cookie_name;
+    }
+
+    pub fn extract_cookie_id(cookie_header: str): str {
+        if (len(cookie_header) == 0) return "";
+        val cookies = common.parse_cookies(cookie_header);
+        if (cookies[self.cookie_name] != nil) {
+            return cookies[self.cookie_name];
+        }
+        return "";
+    }
+
+    pub fn start(cookie_header: str = ""): str {
+        val existing = self.extract_cookie_id(cookie_header);
+        if (len(existing) > 0 and self.data[existing] != nil) {
+            return existing;
+        }
+        val sid_raw = hash.sha256("lyvel-sid:" + (self.counter as str) + ":" + (time.Instant.now().elapsed().to_milliseconds() as str));
+        self.counter = self.counter + 1;
+        val sid = _builtin_substring(sid_raw, 0, 32);
+        var bag: {str: str} = {} as {str: str};
+        val csrf_raw = hash.sha256("lyvel-csrf:" + sid + ":" + (self.counter as str));
+        bag["_csrf"] = _builtin_substring(csrf_raw, 0, 32);
+        self.data[sid] = bag;
+        self.flashes[sid] = {} as {str: str};
+        return sid;
+    }
+
+    pub fn set_cookie_header(sid: str): str {
+        return self.cookie_name + "=" + sid + "; HttpOnly; SameSite=Lax; Path=/";
+    }
+
+    pub fn get(sid: str, key: str, fallback: str = ""): str {
+        if (self.data[sid] == nil) return fallback;
+        val bag = self.data[sid];
+        if (bag[key] != nil) return bag[key];
+        return fallback;
+    }
+
+    pub fn put(sid: str, key: str, value: str): nil {
+        if (self.data[sid] == nil) {
+            self.data[sid] = {} as {str: str};
+        }
+        var bag = self.data[sid];
+        bag[key] = value;
+        self.data[sid] = bag;
+    }
+
+    pub fn forget(sid: str, key: str): nil {
+        if (self.data[sid] == nil) return;
+        var bag = self.data[sid];
+        bag[key] = "";
+        self.data[sid] = bag;
+    }
+
+    pub fn csrf_token(sid: str): str {
+        val tok = self.get(sid, "_csrf", "");
+        if (len(tok) > 0) return tok;
+        val fresh = _builtin_substring(hash.sha256("csrf:" + sid), 0, 32);
+        self.put(sid, "_csrf", fresh);
+        return fresh;
+    }
+
+    pub fn verify_csrf(sid: str, token: str): bool {
+        if (len(sid) == 0 or len(token) == 0) return false;
+        return self.csrf_token(sid) == token;
+    }
+
+    pub fn flash(sid: str, key: str, value: str): nil {
+        if (self.flashes[sid] == nil) {
+            self.flashes[sid] = {} as {str: str};
+        }
+        var f = self.flashes[sid];
+        f[key] = value;
+        self.flashes[sid] = f;
+    }
+
+    pub fn pull_flash(sid: str, key: str, fallback: str = ""): str {
+        if (self.flashes[sid] == nil) return fallback;
+        var f = self.flashes[sid];
+        if (f[key] == nil or len(f[key]) == 0) return fallback;
+        val v = f[key];
+        f[key] = "";
+        self.flashes[sid] = f;
+        return v;
+    }
+
+    pub fn login(sid: str, user_id: str, user_email: str): nil {
+        self.put(sid, "_auth_id", user_id);
+        self.put(sid, "_auth_email", user_email);
+    }
+
+    pub fn logout(sid: str): nil {
+        self.forget(sid, "_auth_id");
+        self.forget(sid, "_auth_email");
+    }
+
+    pub fn auth_user_id(sid: str): str {
+        return self.get(sid, "_auth_id", "");
+    }
+
+    pub fn is_authenticated(sid: str): bool {
+        return len(self.auth_user_id(sid)) > 0;
+    }
+}
+
+// ============================================================
+// Signed & encrypted cookies (Laravel-style Cookie::make)
+// ============================================================
+
+fn _b64e(s: str): str {
+    return b64.encode_base64(common.str_to_bytes(s));
+}
+
+fn _b64d(s: str): str {
+    return common.bytes_to_str(b64.decode_base64(s));
+}
+
+fn _cookie_tail(max_age: int, secure: bool, http_only: bool, same_site: str): str {
+    var tail = "; Path=/";
+    if (max_age > 0) { tail = tail + "; Max-Age=" + (max_age as str); }
+    if (http_only) { tail = tail + "; HttpOnly"; }
+    if (secure) { tail = tail + "; Secure"; }
+    if (len(same_site) > 0) { tail = tail + "; SameSite=" + same_site; }
+    return tail;
+}
+
+/// Builds a `Set-Cookie` header value for a plain cookie.
+pub fn cookie_header(name: str, value: str, max_age: int = 0, secure: bool = false, http_only: bool = true, same_site: str = "Lax"): str {
+    return name + "=" + value + _cookie_tail(max_age, secure, http_only, same_site);
+}
+
+/// Builds a `Set-Cookie` header that expires `name` immediately.
+pub fn forget_cookie_header(name: str): str {
+    return name + "=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+}
+
+/// Signs `value` with HMAC-SHA256 keyed by `secret`, scoped to `name`.
+/// Wire format: base64(value) "." hex(hmac). Tampering or cross-cookie
+/// replay fails verification in `unsign_cookie_value`.
+pub fn sign_cookie_value(secret: str, name: str, value: str): str {
+    val sig = hmac.sha256(secret, name + "|" + value);
+    return _b64e(value) + "." + sig;
+}
+
+/// Verifies and decodes a value produced by `sign_cookie_value`.
+/// Returns the original value, or nil if the signature is invalid.
+pub fn unsign_cookie_value(secret: str, name: str, raw: str): str | nil {
+    if (len(raw) <= 65) return nil;
+    val sig = _builtin_substring(raw, len(raw) - 64, len(raw));
+    val payload = _builtin_substring(raw, 0, len(raw) - 65);
+    val value = _b64d(payload);
+    if (len(value) == 0 and len(payload) > 0) return nil;
+    val expected = hmac.sha256(secret, name + "|" + value);
+    if (sig != expected) return nil;
+    return value;
+}
+
+/// `Set-Cookie` for a signed cookie value.
+pub fn signed_cookie_header(secret: str, name: str, value: str, max_age: int = 0, secure: bool = false, http_only: bool = true, same_site: str = "Lax"): str {
+    return cookie_header(name, sign_cookie_value(secret, name, value), max_age, secure, http_only, same_site);
+}
+
+/// Encrypts `value` with AES-256-GCM. `key_hex` must be 64 hex chars (32 bytes).
+/// Wire format: iv_hex "." base64(ciphertext) "." base64(tag).
+pub fn encrypt_cookie_value(key_hex: str, value: str): str {
+    val iv_hex = random.random_hex(12);
+    val enc = cipher.encrypt_gcm(key_hex, iv_hex, value);
+    if (enc == nil) return "";
+    val c = enc as cipher.GcmCipher;
+    return iv_hex + "." + _b64e(c.ciphertext) + "." + _b64e(c.tag);
+}
+
+/// Decrypts a value produced by `encrypt_cookie_value`. Returns nil on
+/// authentication failure or malformed input.
+pub fn decrypt_cookie_value(key_hex: str, raw: str): str | nil {
+    val d1 = _builtin_string_index_of(raw, ".");
+    if (d1 <= 0) return nil;
+    val rest = _builtin_substring(raw, d1 + 1, len(raw));
+    val dot2 = _builtin_string_index_of(rest, ".");
+    if (dot2 <= 0) return nil;
+    val iv_hex = _builtin_substring(raw, 0, d1);
+    val ct_b64 = _builtin_substring(rest, 0, dot2);
+    val tag_b64 = _builtin_substring(rest, dot2 + 1, len(rest));
+    val ct = _b64d(ct_b64);
+    val tag = _b64d(tag_b64);
+    val plain = cipher.decrypt_gcm(key_hex, iv_hex, ct, tag);
+    if (plain == nil) return nil;
+    return plain as str;
+}
+
+/// `Set-Cookie` for an encrypted cookie value.
+pub fn encrypted_cookie_header(key_hex: str, name: str, value: str, max_age: int = 0, secure: bool = false, http_only: bool = true, same_site: str = "Lax"): str {
+    return cookie_header(name, encrypt_cookie_value(key_hex, value), max_age, secure, http_only, same_site);
+}

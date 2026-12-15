@@ -1,0 +1,195 @@
+// std/compress/brotli.lm
+// Brotli compression and decompression via C import (libbrotlienc / libbrotlidec)
+
+import "c:brotli/encode.h" from "libbrotlienc" as brotli_enc;
+import "c:brotli/decode.h" from "libbrotlidec" as brotli_dec;
+import std.ffi as ffi;
+import std.native.buffer as nbuf;
+
+var _enc_lib: ffi.pubptr = 0;
+var _dec_lib: ffi.pubptr = 0;
+
+fn _load_enc(): ffi.pubptr {
+    if (_enc_lib != 0) return _enc_lib;
+    unsafe {
+        var h = ffi.library_load("libbrotlienc.dll");
+        if (h == 0) { h = ffi.library_load("libbrotlienc"); }
+        if (h == 0) { h = ffi.library_load("libbrotlienc.so"); }
+        _enc_lib = h;
+    }
+    return _enc_lib;
+}
+
+fn _load_dec(): ffi.pubptr {
+    if (_dec_lib != 0) return _dec_lib;
+    unsafe {
+        var h = ffi.library_load("libbrotlidec.dll");
+        if (h == 0) { h = ffi.library_load("libbrotlidec"); }
+        if (h == 0) { h = ffi.library_load("libbrotlidec.so"); }
+        _dec_lib = h;
+    }
+    return _dec_lib;
+}
+
+fn _byte_to_hex(b: int): str {
+    val digits = "0123456789abcdef";
+    val hi = (b >> 4) & 0x0F;
+    val lo = b & 0x0F;
+    return _builtin_substring(digits, hi, hi + 1) + _builtin_substring(digits, lo, lo + 1);
+}
+
+fn _hex_nibble(ch: str): int {
+    val idx = _builtin_string_index_of("0123456789abcdef", ch);
+    if (idx >= 0) return idx;
+    return _builtin_string_index_of("0123456789ABCDEF", ch);
+}
+
+frame Brotli {
+    pub fn compress(data: str, quality: int = 6): str | nil {
+        return compress_hex(data, quality);
+    }
+
+    pub fn decompress(compressed_hex: str, max_limit: int = 10485760): str | nil {
+        return decompress_hex(compressed_hex, max_limit);
+    }
+
+    pub fn compress_hex(data: str, quality: int = 6): str | nil {
+        return compress_hex(data, quality);
+    }
+
+    pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
+        return decompress_hex(compressed_hex, max_limit);
+    }
+}
+
+pub fn compress_hex(data: str, quality: int = 6): str | nil {
+    contract(quality >= 0 and quality <= 11, "Brotli quality must be between 0 and 11");
+    if (len(data) == 0) return "";
+    unsafe {
+        val lib = _load_enc();
+        if (lib == 0) return nil;
+        val fn_comp = ffi.library_get_symbol(lib, "BrotliEncoderCompress");
+        if (fn_comp == 0) return nil;
+
+        val in_len = len(data);
+        var max_out = brotli_enc.BrotliEncoderMaxCompressedSize(in_len);
+        if (max_out <= 0) { max_out = in_len + 128; }
+
+        val cs_data = ffi.string_to_cstring(data);
+        val out_buf = ffi.alloc(max_out);
+        val out_size_buf = ffi.alloc(8);
+        val out_view = nbuf.view(out_buf, max_out);
+        val size_view = nbuf.view(out_size_buf, 8);
+        size_view.write_i64(0, max_out);
+
+        val ok_flag = ffi.foreign_call(
+            fn_comp,
+            [
+                quality,
+                22,
+                brotli_enc.BROTLI_MODE_GENERIC,
+                in_len,
+                ffi.cstring_as_ptr(cs_data),
+                size_view.addr(0),
+                out_view.addr(0)
+            ],
+            ffi.TYPE_I32,
+            [
+                ffi.TYPE_I32,
+                ffi.TYPE_I32,
+                ffi.TYPE_I32,
+                ffi.TYPE_I64,
+                ffi.TYPE_PTR,
+                ffi.TYPE_PTR,
+                ffi.TYPE_PTR
+            ]
+        ) as int;
+
+        var hex_out: str | nil = nil;
+        if (ok_flag == 1) {
+            val actual_len = size_view.read_i64(0);
+            var hex = "";
+            var i = 0;
+            while (i < actual_len) {
+                hex = hex + _byte_to_hex(out_view.read_u8(i));
+                i = i + 1;
+            }
+            hex_out = hex;
+        }
+
+        ffi.cstring_free(cs_data);
+        ffi.free(out_buf);
+        ffi.free(out_size_buf);
+        return hex_out;
+    }
+}
+
+pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
+    contract(max_limit > 0, "Decompression limit must be positive");
+    if (len(compressed_hex) == 0) return "";
+    if ((len(compressed_hex) % 2) != 0) return nil;
+
+    unsafe {
+        val lib = _load_dec();
+        if (lib == 0) return nil;
+        val fn_decomp = ffi.library_get_symbol(lib, "BrotliDecoderDecompress");
+        if (fn_decomp == 0) return nil;
+
+        val in_len = len(compressed_hex) / 2;
+        val in_buf = ffi.alloc(in_len + 1);
+        val in_view = nbuf.view(in_buf, in_len + 1);
+        var i = 0;
+        while (i < in_len) {
+            val hi = _hex_nibble(_builtin_substring(compressed_hex, i * 2, i * 2 + 1));
+            val lo = _hex_nibble(_builtin_substring(compressed_hex, i * 2 + 1, i * 2 + 2));
+            if (hi < 0 or lo < 0) {
+                ffi.free(in_buf);
+                return nil;
+            }
+            in_view.write_u8(i, (hi << 4) | lo);
+            i = i + 1;
+        }
+
+        var cap = in_len * 4;
+        if (cap < 4096) { cap = 4096; }
+        if (cap > max_limit) { cap = max_limit; }
+
+        var res: str | nil = nil;
+        var attempt = 0;
+        while (attempt < 6) {
+            attempt = attempt + 1;
+            val out_buf = ffi.alloc(cap + 1);
+            val out_size_buf = ffi.alloc(8);
+            val out_view = nbuf.view(out_buf, cap + 1);
+            val size_view = nbuf.view(out_size_buf, 8);
+            size_view.write_i64(0, cap);
+
+            val status = ffi.foreign_call(
+                fn_decomp,
+                [in_len, in_view.addr(0), size_view.addr(0), out_view.addr(0)],
+                ffi.TYPE_I32,
+                [ffi.TYPE_I64, ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR]
+            ) as int;
+
+            if (status == brotli_dec.BROTLI_DECODER_RESULT_SUCCESS) {
+                val decoded_len = size_view.read_i64(0);
+                out_view.write_u8(decoded_len, 0);
+                res = ffi.cstring_to_string(out_buf);
+                ffi.free(out_buf);
+                ffi.free(out_size_buf);
+                break;
+            }
+
+            ffi.free(out_buf);
+            ffi.free(out_size_buf);
+            if (status != brotli_dec.BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT or cap >= max_limit) {
+                break;
+            }
+            cap = cap * 4;
+            if (cap > max_limit) { cap = max_limit; }
+        }
+
+        ffi.free(in_buf);
+        return res;
+    }
+}

@@ -2,7 +2,7 @@
 // HTTP client, server, router, middleware, compression, and protocol standard library facade.
 
 // Client
-pub import std.http.client show Client, Request, Response, get, post, put, delete;
+pub import std.http.client show Client, Request, Response, send, get, post, put, patch, delete, head, options, trace, connect;
 
 // Server (concurrent per-request handling, non-blocking, middleware, graceful shutdown)
 pub import std.http.server show Server, ServerRequest, ServerResponse, RequestHandler, ResponseWriter, Middleware, MiddlewareChain, RequestLoggingMiddleware, parse_server_request;
@@ -21,12 +21,12 @@ pub import std.http.security as security show
     rate_limit_default, rate_limit_strict;
 
 // Router
-pub import std.http.router show Route, Router, router, make_router;
+pub import std.http.router show Route, Router, RouteRequest, RouteResponse, router, make_router;
 
 // Constants & Helpers
-pub import std.http.common show Method;
+pub import std.http.common show Method, HttpVersion, VersionPolicy;
 pub import std.http.common show
-method_name, status_text, is_success, is_redirect, is_client_error, is_server_error, is_error, is_valid_method,
+method_name, status_text, http_version_name, parse_alt_svc_h3, is_success, is_redirect, is_client_error, is_server_error, is_error, is_valid_method,
 parse_status_line, parse_query_string, build_query_string, parse_cookies,
 STATUS_OK, STATUS_CREATED, STATUS_ACCEPTED, STATUS_NO_CONTENT,
 STATUS_MOVED_PERMANENTLY, STATUS_FOUND, STATUS_NOT_MODIFIED,

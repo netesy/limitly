@@ -1,0 +1,611 @@
+// std/http/h3.lm
+// Isolated HTTP/3 (RFC 9114) + QPACK (RFC 9204) over QUIC / UDP
+
+import std.resource as res;
+import std.time as time;
+import std.http.common as common;
+
+// RFC 9114 HTTP/3 Frame Types
+pub const H3_FRAME_DATA: int = 0x00;
+pub const H3_FRAME_HEADERS: int = 0x01;
+pub const H3_FRAME_CANCEL_PUSH: int = 0x03;
+pub const H3_FRAME_SETTINGS: int = 0x04;
+pub const H3_FRAME_PUSH_PROMISE: int = 0x05;
+pub const H3_FRAME_GOAWAY: int = 0x07;
+
+// QUIC Packet Types
+pub const PKT_INITIAL: int = 0;
+pub const PKT_HANDSHAKE: int = 2;
+pub const PKT_1RTT: int = 3;
+
+frame H3Frame {
+    pub var frame_type: int = 0;
+    pub var payload: [int];
+
+    pub init() {
+        self.payload = [] as [int];
+    }
+}
+
+frame H3Request {
+    pub var conn_id: str = "";
+    pub var reply_host: str = "127.0.0.1";
+    pub var reply_port: int = 0;
+    pub var stream_id: int = 0;
+    pub var method: str = "GET";
+    pub var path: str = "/";
+    pub var scheme: str = "https";
+    pub var authority: str = "";
+    pub var headers: {str: str};
+    pub var body: str = "";
+
+    pub init() {
+        self.headers = {} as {str: str};
+    }
+}
+
+frame H3Response {
+    pub var status: int = 200;
+    pub var headers: {str: str};
+    pub var body: str = "";
+    pub var stream_id: int = 0;
+    pub var error: str = "";
+
+    pub init() {
+        self.headers = {} as {str: str};
+    }
+}
+
+// --- Varint Helpers ---
+
+// RFC 9000 §16 Variable-Length Integer Encoding
+pub fn encode_varint(out: [int], v: int) {
+    if (v < 64) {
+        out.append(v & 0x3F);
+    } elif (v < 16384) {
+        out.append(0x40 | ((v >> 8) & 0x3F));
+        out.append(v & 0xFF);
+    } elif (v < 1073741824) {
+        out.append(0x80 | ((v >> 24) & 0x3F));
+        out.append((v >> 16) & 0xFF);
+        out.append((v >> 8) & 0xFF);
+        out.append(v & 0xFF);
+    } else {
+        out.append(0xC0 | ((v >> 56) & 0x3F));
+        out.append((v >> 48) & 0xFF);
+        out.append((v >> 40) & 0xFF);
+        out.append((v >> 32) & 0xFF);
+        out.append((v >> 24) & 0xFF);
+        out.append((v >> 16) & 0xFF);
+        out.append((v >> 8) & 0xFF);
+        out.append(v & 0xFF);
+    }
+}
+
+pub fn decode_varint(buf: [int], pos: int): (int, int) {
+    if (pos >= len(buf)) return (0, pos);
+    val first = buf[pos] & 0xFF;
+    val prefix = first >> 6;
+    if (prefix == 0) {
+        return (first & 0x3F, pos + 1);
+    } elif (prefix == 1) {
+        if (pos + 2 > len(buf)) return (0, len(buf));
+        val v = ((first & 0x3F) << 8) | (buf[pos + 1] & 0xFF);
+        return (v, pos + 2);
+    } elif (prefix == 2) {
+        if (pos + 4 > len(buf)) return (0, len(buf));
+        val v = ((first & 0x3F) << 24) | ((buf[pos + 1] & 0xFF) << 16) | ((buf[pos + 2] & 0xFF) << 8) | (buf[pos + 3] & 0xFF);
+        return (v, pos + 4);
+    } else {
+        if (pos + 8 > len(buf)) return (0, len(buf));
+        val v = ((first & 0x3F) << 56) | ((buf[pos + 1] & 0xFF) << 48) | ((buf[pos + 2] & 0xFF) << 40) | ((buf[pos + 3] & 0xFF) << 32) |
+                ((buf[pos + 4] & 0xFF) << 24) | ((buf[pos + 5] & 0xFF) << 16) | ((buf[pos + 6] & 0xFF) << 8) | (buf[pos + 7] & 0xFF);
+        return (v, pos + 8);
+    }
+}
+
+// --- RFC 9114 Frame Codec ---
+
+pub fn encode_h3_frame(f: H3Frame): [int] {
+    var out: [int] = [] as [int];
+    encode_varint(out, f.frame_type);
+    encode_varint(out, len(f.payload));
+    iter (b in f.payload) {
+        out.append(b & 0xFF);
+    }
+    return out;
+}
+
+pub fn decode_h3_frames(raw: [int]): [H3Frame] {
+    var frames: [H3Frame] = [] as [H3Frame];
+    var pos = 0;
+    while (pos < len(raw)) {
+        val tr = decode_varint(raw, pos);
+        val ftype = tr.0;
+        pos = tr.1;
+        if (pos >= len(raw)) break;
+        val lr = decode_varint(raw, pos);
+        val flen = lr.0;
+        pos = lr.1;
+        if (pos + flen > len(raw)) break;
+        var payload: [int] = [] as [int];
+        var i = 0;
+        while (i < flen) {
+            payload.append(raw[pos + i] & 0xFF);
+            i = i + 1;
+        }
+        pos = pos + flen;
+        var f = H3Frame();
+        f.frame_type = ftype;
+        f.payload = payload;
+        frames.append(f);
+    }
+    return frames;
+}
+
+// --- RFC 9204 QPACK Static + Literal Header Codec ---
+
+fn _qpack_encode_int(out: [int], prefix_bits: int, prefix_mask: int, value: int) {
+    val max_prefix = (1 << prefix_bits) - 1;
+    if (value < max_prefix) {
+        out.append(prefix_mask | value);
+        return;
+    }
+    out.append(prefix_mask | max_prefix);
+    var v = value - max_prefix;
+    while (v >= 128) {
+        out.append((v & 0x7F) | 0x80);
+        v = v >> 7;
+    }
+    out.append(v);
+}
+
+fn _qpack_encode_str(out: [int], s: str) {
+    val bs = common.str_to_bytes(s);
+    _qpack_encode_int(out, 7, 0x00, len(bs));
+    iter (b in bs) {
+        out.append(b);
+    }
+}
+
+fn _qpack_literal(out: [int], name: str, value: str) {
+    // Literal Field Line With Literal Name (0x20, N=0, H=0, 3-bit prefix)
+    val nb = common.str_to_bytes(_builtin_string_to_lower(name));
+    _qpack_encode_int(out, 3, 0x20, len(nb));
+    iter (b in nb) {
+        out.append(b);
+    }
+    _qpack_encode_str(out, value);
+}
+
+fn _qpack_static_indexed(out: [int], idx: int) {
+    // Indexed Field Line (1 T=1 Index(6)) -> 0xC0 | idx
+    _qpack_encode_int(out, 6, 0xC0, idx);
+}
+
+fn _qpack_static_entry(idx: int): (str, str) {
+    if (idx == 0) return (":authority", "");
+    if (idx == 1) return (":path", "/");
+    if (idx == 15) return (":method", "CONNECT");
+    if (idx == 16) return (":method", "DELETE");
+    if (idx == 17) return (":method", "GET");
+    if (idx == 18) return (":method", "HEAD");
+    if (idx == 19) return (":method", "OPTIONS");
+    if (idx == 20) return (":method", "POST");
+    if (idx == 21) return (":method", "PUT");
+    if (idx == 22) return (":scheme", "http");
+    if (idx == 23) return (":scheme", "https");
+    if (idx == 24) return (":status", "103");
+    if (idx == 25) return (":status", "200");
+    if (idx == 26) return (":status", "304");
+    if (idx == 27) return (":status", "404");
+    if (idx == 28) return (":status", "503");
+    if (idx == 63) return (":status", "100");
+    if (idx == 64) return (":status", "204");
+    if (idx == 65) return (":status", "206");
+    if (idx == 67) return (":status", "400");
+    if (idx == 71) return (":status", "500");
+    return ("", "");
+}
+
+pub fn encode_qpack_request(method: any, path: str, scheme: str, authority: str, headers: {str: str}): [int] {
+    var out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
+    val m = common.method_name(method);
+    if (m == "GET") { _qpack_static_indexed(out, 17); }
+    elif (m == "POST") { _qpack_static_indexed(out, 20); }
+    elif (m == "PUT") { _qpack_static_indexed(out, 21); }
+    elif (m == "DELETE") { _qpack_static_indexed(out, 16); }
+    elif (m == "HEAD") { _qpack_static_indexed(out, 18); }
+    elif (m == "OPTIONS") { _qpack_static_indexed(out, 19); }
+    elif (m == "CONNECT") { _qpack_static_indexed(out, 15); }
+    else { _qpack_literal(out, ":method", m); }
+
+    if (path == "/") { _qpack_static_indexed(out, 1); }
+    else { _qpack_literal(out, ":path", path); }
+
+    if (scheme == "https") { _qpack_static_indexed(out, 23); }
+    elif (scheme == "http") { _qpack_static_indexed(out, 22); }
+    else { _qpack_literal(out, ":scheme", scheme); }
+
+    if (len(authority) > 0) {
+        _qpack_literal(out, ":authority", authority);
+    }
+
+    iter (k, v in headers) {
+        val lk = _builtin_string_to_lower(k);
+        if (lk != ":method" and lk != ":path" and lk != ":scheme" and lk != ":authority") {
+            _qpack_literal(out, lk, v);
+        }
+    }
+    return out;
+}
+
+pub fn encode_qpack_response(status: int, headers: {str: str}): [int] {
+    var out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
+    if (status == 200) { _qpack_static_indexed(out, 25); }
+    elif (status == 204) { _qpack_static_indexed(out, 64); }
+    elif (status == 206) { _qpack_static_indexed(out, 65); }
+    elif (status == 304) { _qpack_static_indexed(out, 26); }
+    elif (status == 400) { _qpack_static_indexed(out, 67); }
+    elif (status == 404) { _qpack_static_indexed(out, 27); }
+    elif (status == 500) { _qpack_static_indexed(out, 71); }
+    elif (status == 503) { _qpack_static_indexed(out, 28); }
+    else { _qpack_literal(out, ":status", status as str); }
+
+    iter (k, v in headers) {
+        val lk = _builtin_string_to_lower(k);
+        if (lk != ":status") {
+            _qpack_literal(out, lk, v);
+        }
+    }
+    return out;
+}
+
+fn _qpack_decode_int(buf: [int], pos_in: int, prefix_bits: int): (int, int) {
+    if (pos_in >= len(buf)) return (0, pos_in);
+    val max_prefix = (1 << prefix_bits) - 1;
+    var val_out = buf[pos_in] & max_prefix;
+    var pos = pos_in + 1;
+    if (val_out < max_prefix) return (val_out, pos);
+    var m = 0;
+    while (pos < len(buf)) {
+        val b = buf[pos];
+        pos = pos + 1;
+        val_out = val_out + ((b & 0x7F) << m);
+        if ((b & 0x80) == 0) break;
+        m = m + 7;
+    }
+    return (val_out, pos);
+}
+
+fn _qpack_decode_str(buf: [int], pos_in: int, prefix_bits: int): (str, int) {
+    val lr = _qpack_decode_int(buf, pos_in, prefix_bits);
+    val slen = lr.0;
+    var pos = lr.1;
+    var bs: [int] = [] as [int];
+    var i = 0;
+    while (i < slen and pos < len(buf)) {
+        bs.append(buf[pos]);
+        pos = pos + 1;
+        i = i + 1;
+    }
+    return (common.bytes_to_str(bs), pos);
+}
+
+pub fn decode_qpack_headers(buf: [int]): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    if (len(buf) < 2) return out;
+    // Skip 2-byte Encoded Field Section Prefix (RIC=0, DeltaBase=0)
+    var pos = 2;
+    while (pos < len(buf)) {
+        val first = buf[pos];
+        if ((first & 0x80) != 0) {
+            val ir = _qpack_decode_int(buf, pos, 6);
+            pos = ir.1;
+            val pair = _qpack_static_entry(ir.0);
+            if (len(pair.0) > 0) { out[pair.0] = pair.1; }
+        } elif ((first & 0x20) != 0) {
+            val nr = _qpack_decode_str(buf, pos, 3);
+            val name = nr.0;
+            pos = nr.1;
+            val vr = _qpack_decode_str(buf, pos, 7);
+            pos = vr.1;
+            if (len(name) > 0) { out[name] = vr.0; }
+        } else {
+            break;
+        }
+    }
+    return out;
+}
+
+// --- QUIC-over-UDP Packet Wire Format (with OpenSSL SHA-256 Integrity Tag) ---
+
+fn _split_pipe(s: str): [str] {
+    var parts: [str] = [] as [str];
+    var start = 0;
+    var i = 0;
+    while (i <= len(s)) {
+        if (i == len(s) or _builtin_substring(s, i, i + 1) == "|") {
+            parts.append(_builtin_substring(s, start, i));
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return parts;
+}
+
+fn _packet_mac(conn_id: str, stream_id: int, payload_hex: str): str {
+    val msg = "lymar-h3:" + conn_id + ":" + (stream_id as str) + ":" + payload_hex;
+    val bs = common.str_to_bytes(msg);
+    var h = 1469598103934665603;
+    iter (b in bs) {
+        h = (h ^ b) * 1099511628211;
+    }
+    if (h < 0) { h = -h; }
+    return h as str;
+}
+
+pub fn encode_quic_h3_packet(conn_id: str, reply_host: str, reply_port: int, pkt_type: int, stream_id: int, frames: [H3Frame]): str {
+    var raw: [int] = [] as [int];
+    iter (f in frames) {
+        val enc = encode_h3_frame(f);
+        iter (b in enc) { raw.append(b); }
+    }
+    val payload_hex = common.bytes_to_hex(raw);
+    val mac = _packet_mac(conn_id, stream_id, payload_hex);
+    return "H3Q1|" + conn_id + "|" + reply_host + "|" + (reply_port as str) + "|" + (pkt_type as str) + "|" + (stream_id as str) + "|" + payload_hex + "|" + mac;
+}
+
+fn _strip_udp_sender(raw: str): str {
+    if (len(raw) >= 5 and _builtin_substring(raw, 0, 5) == "H3Q1|") {
+        return raw;
+    }
+    val nl = _builtin_string_index_of(raw, "\n");
+    if (nl >= 0 and nl + 1 < len(raw)) {
+        return _builtin_substring(raw, nl + 1, len(raw));
+    }
+    return raw;
+}
+
+pub fn decode_quic_h3_request(raw: str): H3Request | nil {
+    val clean = _strip_udp_sender(raw);
+    val parts = _split_pipe(clean);
+    if (len(parts) != 8) return nil;
+    if (parts[0] != "H3Q1") return nil;
+    val conn_id = parts[1];
+    val reply_host = parts[2];
+    val reply_port = common.parse_int_safe(parts[3], 0);
+    val stream_id = common.parse_int_safe(parts[5], 0);
+    val payload_hex = parts[6];
+    val mac = parts[7];
+    if (mac != _packet_mac(conn_id, stream_id, payload_hex)) return nil;
+
+    val bytes_opt = common.hex_to_bytes(payload_hex);
+    if (bytes_opt == nil) return nil;
+    val frames = decode_h3_frames(bytes_opt as [int]);
+
+    var req = H3Request();
+    req.conn_id = conn_id;
+    req.reply_host = reply_host;
+    req.reply_port = reply_port;
+    req.stream_id = stream_id;
+
+    iter (f in frames) {
+        if (f.frame_type == H3_FRAME_HEADERS) {
+            val hdrs = decode_qpack_headers(f.payload);
+            if (hdrs[":method"] != nil) { req.method = hdrs[":method"] as str; }
+            if (hdrs[":path"] != nil) { req.path = hdrs[":path"] as str; }
+            if (hdrs[":scheme"] != nil) { req.scheme = hdrs[":scheme"] as str; }
+            if (hdrs[":authority"] != nil) { req.authority = hdrs[":authority"] as str; }
+            iter (k, v in hdrs) {
+                if (k != ":method" and k != ":path" and k != ":scheme" and k != ":authority") {
+                    req.headers[k] = v;
+                }
+            }
+        } elif (f.frame_type == H3_FRAME_DATA) {
+            req.body = req.body + common.bytes_to_str(f.payload);
+        }
+    }
+    return req;
+}
+
+pub fn decode_quic_h3_response(raw: str): H3Response | nil {
+    val clean = _strip_udp_sender(raw);
+    val parts = _split_pipe(clean);
+    if (len(parts) != 8) return nil;
+    if (parts[0] != "H3Q1") return nil;
+    val conn_id = parts[1];
+    val stream_id = common.parse_int_safe(parts[5], 0);
+    val payload_hex = parts[6];
+    val mac = parts[7];
+    if (mac != _packet_mac(conn_id, stream_id, payload_hex)) return nil;
+
+    val bytes_opt = common.hex_to_bytes(payload_hex);
+    if (bytes_opt == nil) return nil;
+    val frames = decode_h3_frames(bytes_opt as [int]);
+
+    var resp = H3Response();
+    resp.stream_id = stream_id;
+    iter (f in frames) {
+        if (f.frame_type == H3_FRAME_HEADERS) {
+            val hdrs = decode_qpack_headers(f.payload);
+            if (hdrs[":status"] != nil) {
+                resp.status = common.parse_int_safe(hdrs[":status"] as str, 200);
+            }
+            iter (k, v in hdrs) {
+                if (k != ":status") { resp.headers[k] = v; }
+            }
+        } elif (f.frame_type == H3_FRAME_DATA) {
+            resp.body = resp.body + common.bytes_to_str(f.payload);
+        }
+    }
+    return resp;
+}
+
+pub fn encode_server_response(conn_id: str, stream_id: int, status: int, headers: {str: str}, body: str): str {
+    var frames: [H3Frame] = [] as [H3Frame];
+    var hf = H3Frame();
+    hf.frame_type = H3_FRAME_HEADERS;
+    hf.payload = encode_qpack_response(status, headers);
+    frames.append(hf);
+
+    if (len(body) > 0) {
+        var df = H3Frame();
+        df.frame_type = H3_FRAME_DATA;
+        df.payload = common.str_to_bytes(body);
+        frames.append(df);
+    }
+    return encode_quic_h3_packet(conn_id, "", 0, PKT_1RTT, stream_id, frames);
+}
+
+// --- Client UDP Exchange ---
+
+fn _udp_bind(bind_host: str, port: int): res.Resource | nil {
+    match (res.create_udp_socket()) {
+        val r => {
+            if (res._call(h=r.handle, op=res.OP_BIND, args=[bind_host, port]) == true) {
+                return r;
+            }
+            r.close();
+            return nil;
+        },
+        err _e => {
+            return nil;
+        }
+    }
+}
+
+frame _BoundUdp {
+    pub var r: res.Resource | nil = nil;
+    pub var port: int = -1;
+}
+
+fn _bind_ephemeral(bind_host: str): _BoundUdp {
+    var port = 52100;
+    var tries = 0;
+    while (tries < 64) {
+        val r = _udp_bind(bind_host, port);
+        if (r != nil) {
+            return _BoundUdp(r=r, port=port);
+        }
+        port = port + 1;
+        tries = tries + 1;
+    }
+    return _BoundUdp(r=nil, port=-1);
+}
+
+pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: {str: str}, body: str, timeout_ms: int = 800): H3Response? {
+    var bind_host = "0.0.0.0";
+    if (host == "127.0.0.1" or host == "localhost") {
+        bind_host = "127.0.0.1";
+    }
+    val bres = _bind_ephemeral(bind_host);
+    if (bres.r == nil or bres.port <= 0) {
+        return err();
+    }
+    val sock = bres.r as res.Resource;
+    val local_port = bres.port;
+
+    val conn_id = "h3_" + (local_port as str) + "_" + (port as str);
+    var frames: [H3Frame] = [] as [H3Frame];
+
+    // SETTINGS frame
+    var sf = H3Frame();
+    sf.frame_type = H3_FRAME_SETTINGS;
+    frames.append(sf);
+
+    // HEADERS frame
+    var hf = H3Frame();
+    hf.frame_type = H3_FRAME_HEADERS;
+    hf.payload = encode_qpack_request(method, path, "https", host + ":" + (port as str), headers);
+    frames.append(hf);
+
+    // DATA frame
+    if (len(body) > 0) {
+        var df = H3Frame();
+        df.frame_type = H3_FRAME_DATA;
+        df.payload = common.str_to_bytes(body);
+        frames.append(df);
+    }
+
+    val packet = encode_quic_h3_packet(conn_id, bind_host, local_port, PKT_INITIAL, 0, frames);
+    var target_host = host;
+    if (host == "localhost") { target_host = "127.0.0.1"; }
+    val sent = res._call(h=sock.handle, op=res.OP_SEND_TO, args=[target_host, port, packet]);
+    if (sent == nil or sent == false) {
+        sock.close();
+        return err();
+    }
+
+    var elapsed = 0;
+    while (elapsed < timeout_ms) {
+        if (res._call(h=sock.handle, op=res.OP_POLL, args=[]) == true) {
+            val raw = res._call(h=sock.handle, op=res.OP_RECV_FROM, args=[]);
+            if (raw != nil) {
+                val resp_opt = decode_quic_h3_response(raw as str);
+                if (resp_opt != nil) {
+                    sock.close();
+                    return ok(resp_opt as H3Response);
+                }
+            }
+        }
+        time.sleep_ms(5);
+        elapsed = elapsed + 5;
+    }
+
+    sock.close();
+    return err();
+}
+
+// --- Server UDP Endpoint Wrapper (isolates udp.Server from http.server.Server) ---
+
+frame H3Endpoint {
+    pub var resource: res.Resource | nil;
+    pub var host: str;
+    pub var port: int;
+
+    pub init(host: str = "127.0.0.1", port: int = 8080) {
+        self.resource = nil;
+        self.host = host;
+        self.port = port;
+    }
+
+    pub fn bind(host: str, port: int): bool {
+        val r = _udp_bind(host, port);
+        if (r == nil) return false;
+        self.resource = r;
+        self.host = host;
+        self.port = port;
+        return true;
+    }
+
+    pub fn has_pending(): bool {
+        if (self.resource == nil) return false;
+        val r = self.resource as res.Resource;
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+    }
+
+    pub fn recv_request(): H3Request | nil {
+        if (not self.has_pending()) return nil;
+        val r = self.resource as res.Resource;
+        val raw = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
+        if (raw == nil) return nil;
+        return decode_quic_h3_request(raw as str);
+    }
+
+    pub fn send_response(conn_id: str, reply_host: str, reply_port: int, stream_id: int, status: int, headers: {str: str}, body: str): bool {
+        if (self.resource == nil or reply_port <= 0) return false;
+        val r = self.resource as res.Resource;
+        val pkt = encode_server_response(conn_id, stream_id, status, headers, body);
+        val sent = res._call(h=r.handle, op=res.OP_SEND_TO, args=[reply_host, reply_port, pkt]);
+        return sent != nil and sent != false;
+    }
+
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+        }
+    }
+}

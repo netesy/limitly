@@ -1,0 +1,101 @@
+// tests/stdlib/http3_negotiation_test.lm
+// Verifies HTTP/3 & HTTP/2 codecs, VersionPolicy, HttpVersion locking,
+// Alt-Svc parsing, all 9 RFC HTTP methods, and zlib/brotli compression.
+
+import std.http as http;
+import std.http.common as common;
+import std.http.h2 as h2;
+import std.http.h3 as h3;
+import std.http.server as srv;
+import std.compress as comp;
+
+print("=== HTTP/3 Negotiation, Policy & Codec Tests ===");
+
+// 1. Compression (zlib + brotli via c: import)
+val sample = "Lymar HTTP/3 QPACK & Brotli payload 1234567890!";
+val b_comp = comp.compress_brotli(sample, 6);
+assert(b_comp != nil, "Brotli compression should succeed");
+val b_dec = comp.decompress_brotli(b_comp as str);
+assert(b_dec != nil and (b_dec as str) == sample, "Brotli roundtrip failed");
+
+val z_comp = comp.compress_hex(sample, 6);
+assert(z_comp != nil, "Zlib compression should succeed");
+val z_dec = comp.decompress_hex(z_comp as str);
+assert(z_dec != nil and (z_dec as str) == sample, "Zlib roundtrip failed");
+print("[PASS] Compression (zlib + brotli)");
+
+// 2. VersionPolicy & Alt-Svc parsing
+val p_auto = common.VersionPolicy(version=common.HttpVersion.Auto, locked=false);
+assert(p_auto.allows_h3() and p_auto.allows_h2() and p_auto.allows_h1(), "Auto allows all versions");
+assert(not p_auto.is_locked(), "Auto is never locked");
+
+val p_h3_locked = common.VersionPolicy(version=common.HttpVersion.Http3, locked=true);
+assert(p_h3_locked.is_locked(), "Http3 locked");
+assert(p_h3_locked.allows_h3() and not p_h3_locked.allows_h2() and not p_h3_locked.allows_h1(), "Http3 locked rejects H2/H1.1");
+
+val p_h2_locked = common.VersionPolicy(version=common.HttpVersion.Http2, locked=true);
+assert(p_h2_locked.is_locked(), "Http2 locked");
+assert(not p_h2_locked.allows_h3() and p_h2_locked.allows_h2() and not p_h2_locked.allows_h1(), "Http2 locked rejects H3/H1.1");
+
+val p_h1_locked = common.VersionPolicy(version=common.HttpVersion.Http1_1, locked=true);
+assert(p_h1_locked.is_locked(), "Http1_1 locked");
+assert(not p_h1_locked.allows_h3() and not p_h1_locked.allows_h2() and p_h1_locked.allows_h1(), "Http1_1 locked rejects H3/H2");
+
+assert(common.parse_alt_svc_h3("h3=\":8443\"; ma=86400") == 8443, "Alt-Svc h3 port");
+assert(common.parse_alt_svc_h3("h2=\":443\"") == -1, "Alt-Svc without h3");
+print("[PASS] VersionPolicy & Alt-Svc parsing");
+
+// 3. HTTP/2 RFC 9113 frame + HPACK roundtrip
+var h2_hdrs: {str: str} = {} as {str: str};
+h2_hdrs["x-test"] = "h2";
+val hpack_req = h2.encode_hpack_request(common.Method.PATCH, "/users/1", "https", "example.com", h2_hdrs);
+val decoded_h2_req = h2.decode_hpack_headers(hpack_req);
+assert(decoded_h2_req[":method"] == "PATCH", "H2 HPACK method");
+assert(decoded_h2_req[":path"] == "/users/1", "H2 HPACK path");
+assert(decoded_h2_req["x-test"] == "h2", "H2 HPACK custom header");
+
+var f_in = h2.H2Frame();
+f_in.frame_type = h2.FRAME_HEADERS;
+f_in.flags = h2.FLAG_END_HEADERS | h2.FLAG_END_STREAM;
+f_in.stream_id = 3;
+f_in.payload = hpack_req;
+val f_out_opt = h2.decode_frame(h2.encode_frame(f_in));
+assert(f_out_opt != nil, "H2 frame decode");
+val f_out = f_out_opt as h2.H2Frame;
+assert(f_out.frame_type == h2.FRAME_HEADERS and f_out.stream_id == 3, "H2 frame fields");
+print("[PASS] HTTP/2 frame & HPACK codec");
+
+// 4. HTTP/3 RFC 9114 + QPACK + QUIC-UDP packet roundtrip
+var h3_hdrs: {str: str} = {} as {str: str};
+h3_hdrs["x-h3"] = "yes";
+var hf = h3.H3Frame();
+hf.frame_type = h3.H3_FRAME_HEADERS;
+hf.payload = h3.encode_qpack_request(common.Method.TRACE, "/trace", "https", "127.0.0.1:443", h3_hdrs);
+var df = h3.H3Frame();
+df.frame_type = h3.H3_FRAME_DATA;
+df.payload = common.str_to_bytes("hello_h3");
+val pkt = h3.encode_quic_h3_packet("cid1", "127.0.0.1", 52100, h3.PKT_INITIAL, 0, [hf, df]);
+val req_opt = h3.decode_quic_h3_request("127.0.0.1:52100\n" + pkt);
+assert(req_opt != nil, "H3 packet decode");
+val h3_req = req_opt as h3.H3Request;
+assert(h3_req.method == "TRACE" and h3_req.path == "/trace" and h3_req.body == "hello_h3", "H3 request roundtrip");
+
+val resp_pkt = h3.encode_server_response("cid1", 0, 200, {"content-type": "text/plain"}, "ok_h3");
+val resp_opt = h3.decode_quic_h3_response("127.0.0.1:443\n" + resp_pkt);
+assert(resp_opt != nil, "H3 response decode");
+val h3_resp = resp_opt as h3.H3Response;
+assert(h3_resp.status == 200 and h3_resp.body == "ok_h3", "H3 response roundtrip");
+print("[PASS] HTTP/3 QUIC packet & QPACK codec");
+
+// 5. Client & Server version initialization & set_version()
+var c = http.Client(version=common.HttpVersion.Http2, locked=true);
+assert(c.policy.version == common.HttpVersion.Http2 and c.policy.is_locked(), "Client init locked H2");
+c.set_version(common.HttpVersion.Http3, false);
+assert(c.policy.version == common.HttpVersion.Http3 and not c.policy.is_locked(), "Client set_version unlocked H3");
+
+var s = srv.Server(host_="127.0.0.1", port_=18955, version=common.HttpVersion.Auto, locked=false);
+assert(s.policy.allows_h3() and s.policy.allows_h2() and s.policy.allows_h1(), "Server Auto policy");
+s.set_version(common.HttpVersion.Http1_1, true);
+assert(s.policy.is_locked() and s.policy.allows_h1() and not s.policy.allows_h2(), "Server set_version locked H1.1");
+print("[PASS] Client & Server version configuration");
+print("=== All HTTP/3 Negotiation, Policy & Codec Tests Passed! ===");

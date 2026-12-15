@@ -6,6 +6,7 @@
 #include "../../frontend/ast.hh"
 #include "../../frontend/scanner.hh"
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <limits>
 

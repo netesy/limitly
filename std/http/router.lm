@@ -150,33 +150,65 @@ frame Router {
     }
 
     pub fn get(path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route("GET", path, handler));
+        self.routes.append(Route(common.method_name(common.Method.GET), path, handler));
         return self;
     }
 
     pub fn post(path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route("POST", path, handler));
+        self.routes.append(Route(common.method_name(common.Method.POST), path, handler));
         return self;
     }
 
     pub fn put(path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route("PUT", path, handler));
+        self.routes.append(Route(common.method_name(common.Method.PUT), path, handler));
         return self;
     }
 
     pub fn delete(path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route("DELETE", path, handler));
+        self.routes.append(Route(common.method_name(common.Method.DELETE), path, handler));
         return self;
     }
 
     pub fn patch(path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route("PATCH", path, handler));
+        self.routes.append(Route(common.method_name(common.Method.PATCH), path, handler));
         return self;
     }
 
-    pub fn route(method: str, path: str, handler: fn(RouteRequest): RouteResponse): Router {
-        self.routes.append(Route(method, path, handler));
+    pub fn head(path: str, handler: fn(RouteRequest): RouteResponse): Router {
+        self.routes.append(Route(common.method_name(common.Method.HEAD), path, handler));
         return self;
+    }
+
+    pub fn options(path: str, handler: fn(RouteRequest): RouteResponse): Router {
+        self.routes.append(Route(common.method_name(common.Method.OPTIONS), path, handler));
+        return self;
+    }
+
+    pub fn trace(path: str, handler: fn(RouteRequest): RouteResponse): Router {
+        self.routes.append(Route(common.method_name(common.Method.TRACE), path, handler));
+        return self;
+    }
+
+    pub fn connect(path: str, handler: fn(RouteRequest): RouteResponse): Router {
+        self.routes.append(Route(common.method_name(common.Method.CONNECT), path, handler));
+        return self;
+    }
+
+    pub fn route(method: any, path: str, handler: fn(RouteRequest): RouteResponse): Router {
+        self.routes.append(Route(common.method_name(method), path, handler));
+        return self;
+    }
+
+    pub fn can_handle(method: any, path: str): bool {
+        val m = common.method_name(method);
+        var i = 0;
+        while (i < len(self.routes)) {
+            if (self.routes[i].matches(m, path)) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
     }
 
     pub fn handle(req: RouteRequest): RouteResponse {

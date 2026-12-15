@@ -1,0 +1,23 @@
+<div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-left">
+    <div class="flex items-center justify-between">
+        <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-400">Lycan Server Component</span>
+            <h3 class="mt-1 text-lg font-bold text-slate-100">Reactive Counter</h3>
+        </div>
+        <span class="rounded-full bg-indigo-500/15 px-3 py-1 font-mono text-2xl font-extrabold text-indigo-300 ring-1 ring-indigo-500/30">{{ count }}</span>
+    </div>
+
+    @if(error)
+    <div class="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{{ error }}</div>
+    @endif
+
+    <div class="mt-4 flex flex-wrap items-center gap-3">
+        <button lycan:click="decrement" class="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-slate-700">- {{ step }}</button>
+        <button lycan:click="increment" class="rounded-lg bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400">+ {{ step }}</button>
+        <button lycan:click="reset" class="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-400 transition hover:text-white">Reset</button>
+        <label class="ml-auto flex items-center gap-2 text-xs text-slate-400">
+            Step
+            <input type="number" lycan:model="step" value="{{ step }}" min="1" max="100" class="w-16 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100" />
+        </label>
+    </div>
+</div>

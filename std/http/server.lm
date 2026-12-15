@@ -3,12 +3,12 @@
 // UNIFIED SERVER: Combines middleware chain, resource-based I/O, and concurrent handling.
 // FIXES: P0.1 (removed duplicate Server frame), P0.2 (implemented _request_end detection)
 
-import std.net as net;
-import std.net.conn as conn;
 import std.resource as res;
 import std.time as time;
 import std.string as string;
 import std.http.common as common;
+import std.http.h2 as h2;
+import std.http.h3 as h3;
 import std.http.security show SecurityHeadersMiddleware;
 import std.core as core;
 
@@ -42,6 +42,11 @@ frame ServerRequest {
     mixin RequestBody;
     
     pub var client_resource: res.Resource | nil;
+    pub var protocol_version: common.HttpVersion;
+    pub var h2_stream_id: int;
+    pub var h3_conn_id: str;
+    pub var h3_reply_host: str;
+    pub var h3_reply_port: int;
     
     pub init(method: str = "GET", path: str = "/", query_string: str = "", version: str = "HTTP/1.1", headers: {str: str} | nil = nil, body: str = "", remote_addr: str = "", client_resource: res.Resource | nil = nil) {
         self.method = _builtin_string_to_upper(method);
@@ -57,6 +62,11 @@ frame ServerRequest {
         self.body = body;
         self.remote_addr = remote_addr;
         self.client_resource = client_resource;
+        self.protocol_version = common.HttpVersion.Http1_1;
+        self.h2_stream_id = 0;
+        self.h3_conn_id = "";
+        self.h3_reply_host = "";
+        self.h3_reply_port = 0;
     }
 
     pub fn header(name: str, fallback: str = ""): str {
@@ -680,8 +690,12 @@ frame Server {
     pub var accepter: res.Accepter | nil;
     pub var created_at: time.Instant;
     pub var middleware_chain: MiddlewareChain;
+    pub var policy: common.VersionPolicy;
+    pub var h3_endpoint: h3.H3Endpoint | nil;
+    pub var h3_handle: int;
+    pub var advertise_alt_svc: bool;
 
-    pub init(host_: str = "127.0.0.1", port_: int = 8080, max_conns: int = 1000, req_timeout_ms: int = 30000) {
+    pub init(host_: str = "127.0.0.1", port_: int = 8080, max_conns: int = 1000, req_timeout_ms: int = 30000, version: any = nil, locked: bool = false) {
         self.host = host_;
         self.port = port_;
         self.max_connections = max_conns;
@@ -698,6 +712,17 @@ frame Server {
         self.accepter = nil;
         self.created_at = time.Instant.now();
         self.middleware_chain = MiddlewareChain();
+        var ver = common.HttpVersion.Auto;
+        if (version != nil) { ver = version as common.HttpVersion; }
+        self.policy = common.VersionPolicy(version=ver, locked=locked);
+        self.h3_endpoint = nil;
+        self.h3_handle = -1;
+        self.advertise_alt_svc = false;
+    }
+
+    pub fn set_version(version: common.HttpVersion, locked: bool = false): Server {
+        self.policy = common.VersionPolicy(version=version, locked=locked);
+        return self;
     }
     
     // Add middleware to the chain (now type-safe with proper dispatch - FIXED P1.2)
@@ -717,8 +742,28 @@ frame Server {
         self.middleware_chain.use_rate_limit(rate_limit);
     }
     
-    // Start listening on configured host:port
+    // Start listening on configured host:port (UDP for HTTP/3 + TCP for HTTP/2 & HTTP/1.1)
     pub fn listen(backlog: int = 128): int?ServerError {
+        if (self.policy.allows_h3()) {
+            var ep = h3.H3Endpoint(host=self.host, port=self.port);
+            if (ep.bind(self.host, self.port)) {
+                if (ep.resource != nil) {
+                    val hr = ep.resource as res.Resource;
+                    self.h3_handle = hr.handle;
+                }
+                self.h3_endpoint = ep;
+            } elif (self.policy.is_locked() and self.policy.version == common.HttpVersion.Http3) {
+                var bind_msg = "failed to bind UDP socket for HTTP/3 on " + self.host + ":" + (self.port as str);
+                var bind_err = core.Error(code="BindError", message=bind_msg);
+                return err(bind_err);
+            }
+        }
+
+        if (not self.policy.allows_h2() and not self.policy.allows_h1()) {
+            self.is_running = true;
+            return ok(0);
+        }
+
         var socket_result = res.create_socket();
         match (socket_result) {
             val r => {
@@ -754,6 +799,12 @@ frame Server {
     }
 
     pub fn close(): nil {
+        if (self.h3_endpoint != nil) {
+            var ep = self.h3_endpoint as h3.H3Endpoint;
+            ep.close();
+            self.h3_endpoint = nil;
+            self.h3_handle = -1;
+        }
         if (self.resource != nil) {
             var r = self.resource as res.Resource;
             r.close();
@@ -769,14 +820,122 @@ frame Server {
         return res.adopt_socket(fd);
     }
 
+    pub fn poll_h3(): bool {
+        if (self.h3_handle < 0) return false;
+        return res._call(h=self.h3_handle, op=res.OP_POLL, args=[]) == true;
+    }
+
+    pub fn read_h3_request(): ServerRequest | nil {
+        if (self.h3_handle < 0 or not self.policy.allows_h3()) return nil;
+        val raw = res._call(h=self.h3_handle, op=res.OP_RECV_FROM, args=[]);
+        if (raw == nil) return nil;
+        val h3_opt = h3.decode_quic_h3_request(raw as str);
+        if (h3_opt == nil) return nil;
+        val h3_req = h3_opt as h3.H3Request;
+        var path_only = h3_req.path;
+        var query_str = "";
+        val qidx = _builtin_string_index_of(h3_req.path, "?");
+        if (qidx >= 0) {
+            path_only = _builtin_substring(h3_req.path, 0, qidx);
+            query_str = _builtin_substring(h3_req.path, qidx + 1, len(h3_req.path));
+        }
+        var sreq = ServerRequest(
+            method=h3_req.method,
+            path=path_only,
+            query_string=query_str,
+            version="HTTP/3",
+            headers=h3_req.headers,
+            body=h3_req.body,
+            remote_addr=h3_req.reply_host
+        );
+        sreq.protocol_version = common.HttpVersion.Http3;
+        sreq.h2_stream_id = h3_req.stream_id;
+        sreq.h3_conn_id = h3_req.conn_id;
+        sreq.h3_reply_host = h3_req.reply_host;
+        sreq.h3_reply_port = h3_req.reply_port;
+        return sreq;
+    }
+
+    pub fn send_h3_response(req: ServerRequest, resp: ServerResponse): bool {
+        if (self.h3_handle < 0 or req.h3_reply_port <= 0) return false;
+        val pkt = h3.encode_server_response(req.h3_conn_id, req.h2_stream_id, resp.status, resp.headers, resp.body);
+        val sent = res._call(h=self.h3_handle, op=res.OP_SEND_TO, args=[req.h3_reply_host, req.h3_reply_port, pkt]);
+        return sent != nil and sent != false;
+    }
+
     pub fn read_request(client: res.Resource): ServerRequest | nil {
         val raw = res._call(client.handle, res.OP_RECEIVE, []);
         if (raw == nil) return nil;
         val raw_str = raw as str;
         if (len(raw_str) == 0) return nil;
 
+        if (h2.is_h2_preface(raw_str)) {
+            if (not self.policy.allows_h2()) return nil;
+            val h2_opt = h2.read_server_request_res(client, raw_str);
+            if (h2_opt == nil) return nil;
+            val h2_req = h2_opt as h2.H2Request;
+            var path_only = h2_req.path;
+            var query_str = "";
+            val qidx = _builtin_string_index_of(h2_req.path, "?");
+            if (qidx >= 0) {
+                path_only = _builtin_substring(h2_req.path, 0, qidx);
+                query_str = _builtin_substring(h2_req.path, qidx + 1, len(h2_req.path));
+            }
+            var sreq = ServerRequest(
+                method=h2_req.method,
+                path=path_only,
+                query_string=query_str,
+                version="HTTP/2",
+                headers=h2_req.headers,
+                body=h2_req.body,
+                client_resource=client
+            );
+            sreq.protocol_version = common.HttpVersion.Http2;
+            sreq.h2_stream_id = h2_req.stream_id;
+            return sreq;
+        }
+
+        if (not self.policy.allows_h1()) return nil;
+        var buf = raw_str;
         var handler = RequestHandler();
-        return handler.try_parse_request(raw_str);
+        var hdr_tries = 0;
+        var parsed = handler.try_parse_request(buf);
+        while (parsed == nil and hdr_tries < 25) {
+            time.sleep_ms(2);
+            val more = res._call(client.handle, res.OP_RECEIVE, []);
+            if (more != nil) {
+                val m = more as str;
+                if (len(m) > 0) {
+                    buf = buf + m;
+                    parsed = handler.try_parse_request(buf);
+                }
+            }
+            hdr_tries = hdr_tries + 1;
+        }
+        if (parsed != nil) {
+            var sreq = parsed as ServerRequest;
+            val cl = common.parse_int_safe(sreq.header("content-length", "0"), 0);
+            if (cl > 0 and len(sreq.body) < cl and _builtin_string_to_lower(sreq.header("expect", "")) == "100-continue") {
+                res._call(client.handle, res.OP_SEND, ["HTTP/1.1 100 Continue\r\n\r\n"]);
+            }
+            var body_tries = 0;
+            while (cl > 0 and len(sreq.body) < cl and body_tries < 50) {
+                val more_b = res._call(client.handle, res.OP_RECEIVE, []);
+                if (more_b != nil) {
+                    val mb = more_b as str;
+                    if (len(mb) > 0) {
+                        sreq.body = sreq.body + mb;
+                        continue;
+                    }
+                }
+                time.sleep_ms(2);
+                body_tries = body_tries + 1;
+            }
+            sreq.protocol_version = common.HttpVersion.Http1_1;
+            sreq.client_resource = client;
+            return sreq;
+        }
+        return nil;
     }
 
     pub fn poll_listen(): bool {
@@ -791,7 +950,15 @@ frame Server {
         return res.adopt_socket(fd as int);
     }
 
-    pub fn send_response(client: res.Resource, resp: ServerResponse, keep_alive: bool = false): bool {
+    pub fn send_response(client: res.Resource, resp: ServerResponse, keep_alive: bool = false, stream_id: int = 0): bool {
+        if (stream_id > 0) {
+            return h2.send_server_response_res(client, stream_id, resp.status, resp.headers, resp.body);
+        }
+
+        if (self.advertise_alt_svc and self.policy.allows_h3() and resp.headers["alt-svc"] == nil) {
+            resp.set_header("alt-svc", "h3=\":" + (self.port as str) + "\"; ma=86400");
+        }
+
         // Set connection header based on keep-alive preference
         if (resp.headers["connection"] == nil) {
             if (keep_alive) {
@@ -808,6 +975,15 @@ frame Server {
         return bytes_sent > 0;
     }
 
+    pub fn send_request_response(req: ServerRequest, resp: ServerResponse, keep_alive: bool = false): bool {
+        if (req.protocol_version == common.HttpVersion.Http3) {
+            return self.send_h3_response(req, resp);
+        }
+        if (req.client_resource == nil) return false;
+        val c = req.client_resource as res.Resource;
+        return self.send_response(c, resp, keep_alive, req.h2_stream_id);
+    }
+
     // Handle-based wrappers so concurrent callers never touch std.resource directly
     pub fn try_accept_handle(): int {
         val c = self.try_accept();
@@ -821,9 +997,9 @@ frame Server {
         return self.read_request(client);
     }
 
-    pub fn send_handle(client_handle: int, resp: ServerResponse, keep_alive: bool = false, close_after: bool = true): bool {
+    pub fn send_handle(client_handle: int, resp: ServerResponse, keep_alive: bool = false, close_after: bool = true, stream_id: int = 0): bool {
         val client = res.Resource(h=client_handle, k=res.KIND_SOCKET);
-        val ok_send = self.send_response(client, resp, keep_alive);
+        val ok_send = self.send_response(client, resp, keep_alive, stream_id);
         if (close_after) { client.close(); }
         return ok_send;
     }

@@ -10,12 +10,14 @@ frame QueuedItem {
     pub var job: QueueJob;
     pub var queue_name: str;
     pub var attempts: int;
+    pub var job_id: int;
     pub var failed_at_sec: int = -1;
 
     pub init(job: QueueJob, queue_name: str = "default") {
         self.job = job;
         self.queue_name = queue_name;
         self.attempts = 0;
+        self.job_id = -1;
         self.failed_at_sec = -1;
     }
 }
@@ -67,23 +69,31 @@ frame Queue {
     pub var failed: [QueuedItem];
     pub var processed_count: int;
     pub var max_tries: int;
+    var next_job_id: int;
 
     pub init(max_tries: int = 3) {
         self.pending = [] as [QueuedItem];
         self.failed = [] as [QueuedItem];
         self.processed_count = 0;
         self.max_tries = max_tries;
+        self.next_job_id = 0;
     }
 
     pub fn push(job: QueueJob, queue_name: str = "default"): nil {
-        self.pending.append(QueuedItem(job, queue_name));
+        val item = QueuedItem(job, queue_name);
+        item.job_id = self.next_job_id;
+        self.next_job_id = self.next_job_id + 1;
+        self.pending.append(item);
     }
 
     // Laravel-style bus::batch(): push a set of jobs atomically-ish and
     // return how many were queued.
     pub fn push_batch(jobs: [QueueJob], queue_name: str = "default"): int {
         iter (job in jobs) {
-            self.pending.append(QueuedItem(job, queue_name));
+            val item = QueuedItem(job, queue_name);
+            item.job_id = self.next_job_id;
+            self.next_job_id = self.next_job_id + 1;
+            self.pending.append(item);
         }
         return len(jobs);
     }
@@ -153,6 +163,22 @@ frame Queue {
     }
 
     pub fn work_all(now_sec: int = -1): int {
+        var ran = 0;
+        while (len(self.pending) > 0) {
+            if (self.work_next(now_sec)) {
+                ran = ran + 1;
+            }
+        }
+        return ran;
+    }
+
+    // Drains pending jobs sequentially with the same retry/failed semantics
+    // as work_next. Named "parallel" for API compatibility with the intended
+    // concurrent-worker implementation — REAL parallelism is currently
+    // blocked by a compiler bug in worker-function capture lowering (see
+    // bugs.md). Until that lands, production parallelism comes from running
+    // N `artisan queue:work` OS processes.
+    pub fn work_batch_parallel(now_sec: int = -1): int {
         var ran = 0;
         while (len(self.pending) > 0) {
             if (self.work_next(now_sec)) {

@@ -17,6 +17,9 @@ import src.framework.auth.guard show AuthGuard;
 import src.app.http.controllers.home_controller as home;
 import src.app.http.controllers.user_controller show UserController;
 import src.framework.view.view show ViewEngine;
+import src.framework.lycan.lycan show LycanEngine;
+import src.framework.security.security show SessionStore;
+import src.zuma.engine show ZumaEngine;
 
 // One binding per action string: a typed optional handler, called after
 // `as` narrowing (no if/elif action ladder in the dispatch path).
@@ -35,17 +38,23 @@ frame HttpKernel: DispatchesRequests {
     var cfg: AppConfig;
     var users: UserController;
     var view: ViewEngine;
+    var lycan: LycanEngine;
+    var zuma: ZumaEngine | nil;
+    var sessions: SessionStore;
     var cors: CorsMiddleware;
     var auth: AuthMiddleware;
     var throttle: ThrottleMiddleware;
     var pipeline: Pipeline;
     var actions: [ActionBinding];
 
-    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, guard: AuthGuard | nil = nil) {
+    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, guard: AuthGuard | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil) {
         self.router = rt;
         self.cfg = cfg;
         self.users = users;
         self.view = eng;
+        self.lycan = lyc;
+        self.zuma = zuma_eng;
+        self.sessions = sess;
         self.cors = CorsMiddleware();
         self.auth = AuthMiddleware(cfg.api_token, guard);
         self.throttle = ThrottleMiddleware(cache_store);
@@ -68,6 +77,33 @@ frame HttpKernel: DispatchesRequests {
         self._bind("users.update", fn(req: Request): Response { return users_ref.update(req); });
         self._bind("users.destroy", fn(req: Request): Response { return users_ref.destroy(req); });
         self._bind("users.author", fn(req: Request): Response { return users_ref.author(req); });
+
+        val lyc_ref = self.lycan;
+        self._bind("lycan.script", fn(_req: Request): Response {
+            var r = resp.text(lyc_ref.client_js(), 200);
+            r.header("Content-Type", "application/javascript; charset=utf-8");
+            return r;
+        });
+        self._bind("lycan.update", fn(req: Request): Response {
+            val out = lyc_ref.handle_update(req.body);
+            return resp.json(out.1, out.0);
+        });
+        self._bind("lycan.upload", fn(req: Request): Response {
+            val out = lyc_ref.handle_upload(req.body);
+            return resp.json(out.1, out.0);
+        });
+
+        if (zuma_eng != nil) {
+            val z = zuma_eng as ZumaEngine;
+            self._bind("zuma.index", fn(req: Request): Response { return z.index(req); });
+            self._bind("zuma.login_page", fn(req: Request): Response { return z.login_page(req); });
+            self._bind("zuma.login", fn(req: Request): Response { return z.login(req); });
+            self._bind("zuma.logout", fn(req: Request): Response { return z.logout(req); });
+            self._bind("zuma.page", fn(req: Request): Response { return z.page(req, req.param("slug", "")); });
+            self._bind("zuma.form_new", fn(req: Request): Response { return z.form(req, req.param("slug", ""), ""); });
+            self._bind("zuma.form_edit", fn(req: Request): Response { return z.form(req, req.param("slug", ""), req.param("id", "")); });
+            self._bind("zuma.save", fn(req: Request): Response { return z.save(req, req.param("slug", "")); });
+        }
     }
 
     fn _bind(action: str, handler: (fn(Request): Response) | nil): nil {
@@ -85,6 +121,28 @@ frame HttpKernel: DispatchesRequests {
     }
 
     pub fn dispatch_request(req: Request): Response {
+        val cookie_hdr = req.header("cookie", "");
+        val existing_sid = self.sessions.extract_cookie_id(cookie_hdr);
+        val sid = self.sessions.start(cookie_hdr);
+        self.view.share("csrf_token", self.sessions.csrf_token(sid));
+
+        // Enforce CSRF on cookie-authenticated state-changing requests
+        val m = _builtin_string_to_upper(req.method);
+        if (len(existing_sid) > 0 and (m == "POST" or m == "PUT" or m == "PATCH" or m == "DELETE")) {
+            val has_bearer = len(req.header("authorization", "")) > 0;
+            if (not has_bearer) {
+                val csrf_hdr = req.header("x-csrf-token", "");
+                var csrf_tok = csrf_hdr;
+                if (len(csrf_tok) == 0) { csrf_tok = req.input("csrf_token", ""); }
+                if (len(csrf_tok) == 0) { csrf_tok = req.input("_token", ""); }
+                if (not self.sessions.verify_csrf(sid, csrf_tok)) {
+                    var expired = resp.json(resp.json_obj({"error": "CSRF token mismatch"}), 419);
+                    self._finish_middleware(req, expired);
+                    return expired;
+                }
+            }
+        }
+
         val early = self.pipeline.before_all(req);
         if (early != nil) {
             var er = early as Response;
@@ -95,6 +153,9 @@ frame HttpKernel: DispatchesRequests {
         val auth2 = self.auth;
         val acts2 = self.actions;
         var res = _route_dispatch(rt2, auth2, acts2, req);
+        if (existing_sid != sid) {
+            res.header("Set-Cookie", self.sessions.set_cookie_header(sid));
+        }
         self._finish_middleware(req, res);
         return res;
     }

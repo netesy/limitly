@@ -3,6 +3,7 @@
 // ConsoleCommand implementation, registered on the framework's Artisan.
 
 import src.framework.console.artisan show Artisan, ConsoleCommand;
+import std.time as time;
 import src.bootstrap.app as bootstrap;
 import src.config.app as appcfg;
 import src.framework.routing.router as router_mod;
@@ -149,9 +150,27 @@ frame QueueWorkCommand: ConsoleCommand {
     }
 
     pub fn signature(): str { return "queue:work"; }
-    pub fn description(): str { return "Process pending jobs on the queue"; }
+    pub fn description(): str { return "Process pending jobs on the queue (--loop keeps polling, --sleep=Nms poll interval)"; }
 
     pub fn run(args: str): int {
+        if (_builtin_string_contains(args, "--loop")) {
+            var sleep_ms = 1000;
+            val marker = "--sleep=";
+            val mi = _builtin_string_index_of(args, marker);
+            if (mi >= 0) {
+                var num = _builtin_substring(args, mi + len(marker), len(args));
+                val nl = _builtin_string_index_of(num, "\n");
+                if (nl >= 0) { num = _builtin_substring(num, 0, nl); }
+                val parsed = _arg_int(num, -1);
+                if (parsed > 0) { sleep_ms = parsed; }
+            }
+            print("Queue worker started (poll every {sleep_ms}ms). Ctrl+C to stop.");
+            while (true) {
+                if (self.app.queue.work_next(self.app.cache.clock_sec)) { continue; }
+                time.sleep_ms(sleep_ms);
+            }
+            return 0;
+        }
         // Stamp failures with the app's logical clock so prune works.
         val ran = self.app.queue.work_all(self.app.cache.clock_sec);
         print("Processed {ran} queued job(s).");

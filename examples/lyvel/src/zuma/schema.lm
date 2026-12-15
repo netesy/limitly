@@ -1,0 +1,77 @@
+// src/zuma/schema.lm
+// Zuma admin schema: declarative field/column/action descriptors.
+// FilamentPHP's schema-as-data idea, but nominally typed — a column knows
+// its value type, so sort/filter/form generation is compile-time checked.
+
+/// A table column. `key` is the row-dict field it reads; `kind` drives
+/// rendering (text, badge, datetime, actions).
+frame TableColumn {
+    pub var key: str;
+    pub var label: str;
+    pub var kind: str;
+    pub var sortable: bool;
+    pub var searchable: bool;
+
+    pub init(key: str, label: str = "", kind: str = "text") {
+        self.key = key;
+        self.label = label;
+        if (len(self.label) == 0) { self.label = key; }
+        self.kind = kind;
+        self.sortable = true;
+        self.searchable = kind == "text";
+    }
+
+    pub fn badge(): TableColumn { self.kind = "badge"; return self; }
+    pub fn no_sort(): TableColumn { self.sortable = false; return self; }
+    pub fn hidden(): TableColumn { self.kind = "hidden"; return self; }
+}
+
+/// A form field for create/edit screens. `rules` is a compact validation
+/// DSL string ("required|email|max:255") interpreted by zuma.form.
+frame FormField {
+    pub var key: str;
+    pub var label: str;
+    pub var kind: str;
+    pub var rules: str;
+    pub var options: {str: str};
+
+    pub init(key: str, label: str = "", kind: str = "text", rules: str = "") {
+        self.key = key;
+        self.label = label;
+        if (len(self.label) == 0) { self.label = key; }
+        self.kind = kind;
+        self.rules = rules;
+        self.options = {} as {str: str};
+    }
+
+    pub fn required(): FormField { self.rules = self.rules + "|required"; return self; }
+    pub fn email(): FormField { self.kind = "email"; self.rules = self.rules + "|email"; return self; }
+    pub fn select(opts: {str: str}): FormField { self.kind = "select"; self.options = opts; return self; }
+    pub fn textarea(): FormField { self.kind = "textarea"; return self; }
+}
+
+/// A record/table action (edit, delete, custom). `method` names the
+/// resource callback invoked on confirmation.
+frame Action {
+    pub var label: str;
+    pub var method: str;
+    pub var kind: str;
+    pub var confirm: str;
+
+    pub init(label: str, method: str, kind: str = "button") {
+        self.label = label;
+        self.method = method;
+        self.kind = kind;
+        self.confirm = "";
+    }
+
+    pub fn danger(): Action { self.kind = "danger"; return self; }
+    pub fn with_confirm(msg: str): Action { self.confirm = msg; return self; }
+}
+
+/// Builder helpers — keep call sites terse:
+///   columns(TextColumn("name"), BadgeColumn("role")) style is avoided in
+///   favour of plain constructors + fluent modifiers (see UserResource).
+pub fn col(key: str, label: str = ""): TableColumn { return TableColumn(key, label); }
+pub fn field(key: str, label: str = ""): FormField { return FormField(key, label); }
+pub fn act(label: str, method: str): Action { return Action(label, method); }

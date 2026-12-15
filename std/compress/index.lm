@@ -2,8 +2,10 @@
 // Clean standard library entrypoint for data compression
 
 import std.compress.zlib as zlib;
+import std.compress.brotli as brotli;
 
 pub import std.compress.zlib show Zlib;
+pub import std.compress.brotli show Brotli;
 
 /// Compresses an input string into deflate hex representation.
 ///
@@ -49,4 +51,16 @@ pub fn compress_hex(data: str, level: int = 6): str | nil {
 pub fn decompress_hex(compressed_hex: str, max_limit: int = 10485760): str | nil {
     contract(max_limit > 0, "Decompression limit must be positive");
     return zlib.decompress_hex(compressed_hex, max_limit);
+}
+
+/// Compresses an input string with Brotli into a hex-encoded payload.
+pub fn compress_brotli(data: str, quality: int = 6): str | nil {
+    contract(quality >= 0 and quality <= 11, "Brotli quality must be between 0 and 11");
+    return brotli.compress_hex(data, quality);
+}
+
+/// Decompresses a hex-encoded Brotli payload.
+pub fn decompress_brotli(compressed_hex: str, max_limit: int = 10485760): str | nil {
+    contract(max_limit > 0, "Decompression limit must be positive");
+    return brotli.decompress_hex(compressed_hex, max_limit);
 }

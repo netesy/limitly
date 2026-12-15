@@ -6,4 +6,20 @@ import src.framework.routing.router show Router;
 pub fn register(rt: Router): nil {
     rt.get("/", "home.welcome", "home");
     rt.get("/users", "users.page", "users.page");
+    rt.get("/lycan/lycan.js", "lycan.script", "lycan.script");
+    rt.post("/lycan/update", "lycan.update", "lycan.update");
+    rt.post("/lycan/upload", "lycan.upload", "lycan.upload");
+
+    // Zuma admin panel. Literal routes register before /zuma/{slug} so
+    // "login"/"logout" are not captured as resource slugs.
+    val zslug = "{" + "slug" + "}";
+    val zid = "{" + "id" + "}";
+    rt.get("/zuma/login", "zuma.login_page", "zuma.login");
+    rt.post("/zuma/login", "zuma.login", "zuma.login_post");
+    rt.get("/zuma/logout", "zuma.logout", "zuma.logout");
+    rt.get("/zuma", "zuma.index", "zuma.index");
+    rt.get("/zuma/" + zslug + "/new", "zuma.form_new", "zuma.form_new");
+    rt.get("/zuma/" + zslug + "/" + zid + "/edit", "zuma.form_edit", "zuma.form_edit");
+    rt.post("/zuma/" + zslug + "/save", "zuma.save", "zuma.save");
+    rt.get("/zuma/" + zslug, "zuma.page", "zuma.page");
 }
