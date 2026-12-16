@@ -1,5 +1,5 @@
 // src/routes/web.lm
-// Web route definitions.
+// Web route definitions. Placeholders use the `<name>` syntax.
 
 import src.framework.routing.router show Router;
 
@@ -10,16 +10,34 @@ pub fn register(rt: Router): nil {
     rt.post("/lycan/update", "lycan.update", "lycan.update");
     rt.post("/lycan/upload", "lycan.upload", "lycan.upload");
 
-    // Zuma admin panel. Literal routes register before /zuma/{slug} so
+    // Unified design system stylesheet (shared by app, Lycan and Zuma pages).
+    rt.get("/assets/lyvel.css", "assets.style", "assets.style");
+
+    // Auth: register, login/logout, profile, MFA, passkeys, SSO.
+    rt.get("/register", "auth.register_page", "auth.register");
+    rt.post("/register", "auth.register", "auth.register_post");
+    rt.get("/login", "auth.login_page", "auth.login");
+    rt.post("/login", "auth.login", "auth.login_post");
+    rt.get("/logout", "auth.logout", "auth.logout");
+    rt.get("/account", "auth.account", "auth.account");
+    rt.post("/account/profile", "auth.profile", "auth.profile");
+    rt.post("/account/mfa/setup", "auth.mfa_setup", "auth.mfa_setup");
+    rt.post("/account/mfa/confirm", "auth.mfa_confirm", "auth.mfa_confirm");
+    rt.post("/account/mfa/disable", "auth.mfa_disable", "auth.mfa_disable");
+    rt.post("/account/passkeys", "auth.passkey_register", "auth.passkey_register");
+    rt.get("/sso/<provider>/callback", "auth.sso_callback", "auth.sso_callback");
+    rt.get("/sso/<provider>", "auth.sso_start", "auth.sso_start");
+
+    // Zuma admin panel. Literal routes register before /zuma/<slug> so
     // "login"/"logout" are not captured as resource slugs.
-    val zslug = "{" + "slug" + "}";
-    val zid = "{" + "id" + "}";
+    rt.get("/zuma/zuma.js", "zuma.script", "zuma.script");
     rt.get("/zuma/login", "zuma.login_page", "zuma.login");
     rt.post("/zuma/login", "zuma.login", "zuma.login_post");
     rt.get("/zuma/logout", "zuma.logout", "zuma.logout");
     rt.get("/zuma", "zuma.index", "zuma.index");
-    rt.get("/zuma/" + zslug + "/new", "zuma.form_new", "zuma.form_new");
-    rt.get("/zuma/" + zslug + "/" + zid + "/edit", "zuma.form_edit", "zuma.form_edit");
-    rt.post("/zuma/" + zslug + "/save", "zuma.save", "zuma.save");
-    rt.get("/zuma/" + zslug, "zuma.page", "zuma.page");
+    rt.get("/zuma/<slug>/new", "zuma.form_new", "zuma.form_new");
+    rt.get("/zuma/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
+    rt.get("/zuma/<slug>/<id>", "zuma.view", "zuma.view");
+    rt.post("/zuma/<slug>/save", "zuma.save", "zuma.save");
+    rt.get("/zuma/<slug>", "zuma.page", "zuma.page");
 }

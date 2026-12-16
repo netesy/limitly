@@ -1,0 +1,83 @@
+@extends("layouts.app")
+
+@section("title", "Account")
+
+@section("content")
+<section class="lyv-rise" style="max-width: 760px; margin: 24px auto 0;">
+    <div class="lyv-page-head">
+        <div>
+            <p class="lyv-kicker">@lang("auth.profile", "Profile")</p>
+            <h1 class="lyv-page-title" style="font-size: clamp(36px, 5vw, 44px);">{{ name }}</h1>
+            <p class="lyv-page-sub">{{ email }} &middot; {{ role }}</p>
+        </div>
+        <a href="/logout" class="lyv-btn lyv-btn-ghost">Sign out</a>
+    </div>
+
+    @if(updated)
+    <div class="lyv-alert lyv-alert-success lyv-alert-row"><span class="lyv-alert-check">&#10003;</span> Profile updated.</div>
+    @endif
+    @if(mfa_setup)
+    <div class="lyv-alert lyv-alert-success lyv-alert-row"><span class="lyv-alert-check">&#10003;</span> MFA setup started. Confirm a code below.</div>
+    @endif
+    @if(mfa_error)
+    <div class="lyv-alert lyv-alert-error lyv-alert-row"><span class="lyv-alert-dot"></span> That MFA code was not valid.</div>
+    @endif
+
+    <div class="lyv-card" style="margin-top: 24px;">
+        <h2 style="margin: 0 0 16px; font-size: 18px;">Profile details</h2>
+        <form method="POST" action="/account/profile" style="display: flex; flex-direction: column; gap: 14px;">
+            @csrf
+            <div class="lyv-field">
+                <label for="name" class="lyv-label">Display name</label>
+                <input id="name" type="text" name="name" value="{{ name }}" class="lyv-input" required>
+            </div>
+            <div><button type="submit" class="lyv-btn lyv-btn-primary">Save profile</button></div>
+        </form>
+    </div>
+
+    <div class="lyv-card" style="margin-top: 20px;">
+        <h2 style="margin: 0 0 8px; font-size: 18px;">Multi-factor authentication</h2>
+        @if(mfa_enabled)
+        <p class="lyv-muted">MFA is enabled for this account.</p>
+        <form method="POST" action="/account/mfa/disable" style="margin-top: 12px;">
+            @csrf
+            <button type="submit" class="lyv-btn lyv-btn-danger lyv-btn-sm">Disable MFA</button>
+        </form>
+        @else
+        @if(has_mfa_secret)
+        <p class="lyv-muted">Your MFA secret:</p>
+        <p class="lyv-code" style="font-family: 'JetBrains Mono', monospace; word-break: break-all;">{{ mfa_secret }}</p>
+        <form method="POST" action="/account/mfa/confirm" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+            @csrf
+            <input type="text" name="code" placeholder="6-digit code" class="lyv-input" style="max-width: 200px;" required>
+            <button type="submit" class="lyv-btn lyv-btn-primary lyv-btn-sm">Confirm MFA</button>
+        </form>
+        @else
+        <p class="lyv-muted">Add a time-based code as a second login factor.</p>
+        <form method="POST" action="/account/mfa/setup" style="margin-top: 12px;">
+            @csrf
+            <button type="submit" class="lyv-btn lyv-btn-secondary lyv-btn-sm">Set up MFA</button>
+        </form>
+        @endif
+        @endif
+    </div>
+
+    <div class="lyv-card" style="margin-top: 20px;">
+        <h2 style="margin: 0 0 8px; font-size: 18px;">Passkeys</h2>
+        <p class="lyv-muted">Registered passkeys: {{ passkey_count }}</p>
+        <form method="POST" action="/account/passkeys" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+            @csrf
+            <input type="text" name="label" placeholder="Passkey label" class="lyv-input" style="max-width: 220px;">
+            <button type="submit" class="lyv-btn lyv-btn-secondary lyv-btn-sm">Register passkey</button>
+        </form>
+    </div>
+
+    <div class="lyv-card" style="margin-top: 20px;">
+        <h2 style="margin: 0 0 8px; font-size: 18px;">Single sign-on</h2>
+        <p class="lyv-muted">Continue with a configured provider.</p>
+        <div class="lyv-actions" style="margin-top: 12px;">
+            <a href="/sso/local" class="lyv-btn lyv-btn-secondary lyv-btn-sm">Continue with Local SSO</a>
+        </div>
+    </div>
+</section>
+@endsection

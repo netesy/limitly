@@ -13,6 +13,7 @@ frame User {
     pub var name: str;
     pub var email: str;
     pub var role: str;
+    pub var deleted_at: str;
     pub var db: Database | nil = nil;
 
     pub init(id: str = "", name: str = "", email: str = "", role: str = "user") {
@@ -20,6 +21,7 @@ frame User {
         self.name = name;
         self.email = email;
         self.role = role;
+        self.deleted_at = "";
         self.db = nil;
     }
 
@@ -46,7 +48,10 @@ pub fn from_row(db: Database, row: {str: str}): User {
     if (row["name"] != nil) { name = row["name"]; }
     if (row["email"] != nil) { email = row["email"]; }
     if (row["role"] != nil) { role = row["role"]; }
+    var deleted_at = "";
+    if (row["deleted_at"] != nil) { deleted_at = row["deleted_at"]; }
     val u = User(id, name, email, role);
+    u.deleted_at = deleted_at;
     u.db = db;
     return u;
 }
@@ -57,15 +62,33 @@ pub fn query(db: Database): orm.QueryBuilder {
 }
 
 pub fn all(db: Database): [User] {
+    val rows = orm.table(db, TABLE_NAME).without_trashed().get();
+    var out: [User] = [] as [User];
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn all_with_trashed(db: Database): [User] {
     val rows = orm.table(db, TABLE_NAME).get();
     var out: [User] = [] as [User];
-    iter (r in rows) {
-        out.append(from_row(db, r));
-    }
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn only_trashed(db: Database): [User] {
+    val rows = orm.table(db, TABLE_NAME).only_trashed().get();
+    var out: [User] = [] as [User];
+    iter (r in rows) { out.append(from_row(db, r)); }
     return out;
 }
 
 pub fn find(db: Database, id: str): User | nil {
+    val row = orm.table(db, TABLE_NAME).without_trashed().find(id);
+    if (row == nil) { return nil; }
+    return from_row(db, row as {str: str});
+}
+
+pub fn find_with_trashed(db: Database, id: str): User | nil {
     val row = orm.table(db, TABLE_NAME).find(id);
     if (row == nil) { return nil; }
     return from_row(db, row as {str: str});
@@ -98,6 +121,22 @@ pub fn update_by_id(db: Database, id: str, name: str, email: str, role: str): bo
 pub fn delete_by_id(db: Database, id: str): bool {
     val count = orm.table(db, TABLE_NAME).where_eq("id", id).delete();
     return count > 0;
+}
+
+pub fn soft_delete(db: Database, id: str, now: str = "now"): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["deleted_at"] = now;
+    return orm.table(db, TABLE_NAME).where_eq("id", id).update(attrs) > 0;
+}
+
+pub fn restore(db: Database, id: str): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["deleted_at"] = "";
+    return orm.table(db, TABLE_NAME).where_eq("id", id).update(attrs) > 0;
+}
+
+pub fn force_delete(db: Database, id: str): bool {
+    return delete_by_id(db, id);
 }
 
 pub fn to_json_array(users: [User]): str {

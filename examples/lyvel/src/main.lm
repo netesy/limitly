@@ -3,7 +3,8 @@
 //
 // Run from examples/lyvel:  ..\..\bin\lymar_boot.exe run -I ../.. src/main.lm
 
-import std.http as http;
+import std.http.server show Server, ServerRequest, ServerResponse;
+import std.http.router show Router, RouteRequest, RouteResponse, router;
 import std.time as time;
 import src.bootstrap.app as bootstrap;
 import src.framework.http.request as request;
@@ -15,9 +16,9 @@ fn serve_once(application: bootstrap.Application, method: str, path: str, body: 
     return "HTTP {res.status_code}: {res.body}";
 }
 
-fn dispatch_via_router(r: http.Router, application: bootstrap.Application, sreq: http.ServerRequest): http.ServerResponse {
+fn dispatch_via_router(r: Router, application: bootstrap.Application, sreq: ServerRequest): ServerResponse {
     if (sreq.path == "/ping" and r.can_handle(sreq.method, sreq.path)) {
-        return http.ServerResponse(status=200, status_text="OK", body="pong");
+        return ServerResponse(status=200, status_text="OK", body="pong");
     }
     val lres = application.http.dispatch_request(request.from_server(sreq));
     return lres.to_server_response();
@@ -28,19 +29,27 @@ fn main(): int {
     app.migrate();
     app.seed();
 
-    val r = http.router();
-    r.get("/ping", fn(_req: http.RouteRequest): http.RouteResponse {
-        return http.RouteResponse(200, "pong");
+    val r = router();
+    r.get("/ping", fn(_req: RouteRequest): RouteResponse {
+        return RouteResponse(200, "pong");
     });
+
+    val ws_started = app.websocket.start();
+    if (ws_started) {
+        print("WebSocket server listening on ws://127.0.0.1:{app.config.ws_port} (native WebSocket resource)...");
+    } else {
+        print("WebSocket server failed to bind ws://127.0.0.1:{app.config.ws_port}; HTTP server continues.");
+    }
 
     val host = "127.0.0.1";
     val port = app.config.port;
-    val srv = http.Server(host_=host, port_=port);
+    val srv = Server(host_=host, port_=port);
 
     match (srv.listen(128)) {
         err e => {
             print("Failed to bind {host}:{port}; running a sample request dispatch instead.");
             print(serve_once(app, "GET", "/api/health", "", {} as {str: str}));
+            app.websocket.stop();
             return 0;
         },
         val handle => {
@@ -48,10 +57,11 @@ fn main(): int {
             print("Listening on http://{host}:{port} (HTTP/3 + HTTP/2 + HTTP/1.1, socket {handle}, non-blocking event loop)...");
 
             while (srv.is_running) {
+                app.websocket.poll();
                 if (srv.poll_h3()) {
                     val h3_opt = srv.read_h3_request();
                     if (h3_opt != nil) {
-                        val h3_req = h3_opt as http.ServerRequest;
+                        val h3_req = h3_opt as ServerRequest;
                         val sresp = dispatch_via_router(r, app, h3_req);
                         srv.send_h3_response(h3_req, sresp);
                     }
@@ -69,7 +79,7 @@ fn main(): int {
                         if (sreq_opt == nil) {
                             srv.close_handle(h);
                         } else {
-                            val sreq = sreq_opt as http.ServerRequest;
+                            val sreq = sreq_opt as ServerRequest;
                             val sresp = dispatch_via_router(r, app, sreq);
                             srv.send_handle(h, sresp, false, true, sreq.h2_stream_id);
                         }
@@ -81,5 +91,6 @@ fn main(): int {
     }
 
     srv.close();
+    app.websocket.stop();
     return 0;
 }

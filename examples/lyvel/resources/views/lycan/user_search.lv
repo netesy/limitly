@@ -1,21 +1,21 @@
-<div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-left">
-    <div class="flex items-center justify-between">
+<div class="lyv-card">
+    <div class="lyv-card-head">
         <div>
-            <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Lycan Server Component</span>
-            <h3 class="mt-1 text-lg font-bold text-slate-100">Live User Search</h3>
+            <span class="lyv-kicker" style="color: var(--lyv-green);">Lycan Server Component</span>
+            <h3 class="lyv-card-title">Live user search</h3>
         </div>
-        <span class="text-xs text-slate-400">{{ match_count }} match(es)</span>
+        <span class="lyv-badge lyv-badge-muted">{{ match_count }} match(es)</span>
     </div>
 
-    <div class="mt-4">
-        <input type="text" lycan:model.live="query" value="{{ query }}" placeholder="Type a name or email (e.g. Alice)..." class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none" />
+    <div class="lyv-search-lead">
+        <input type="text" lycan:model.live="query" value="{{ query }}" placeholder="Type a name or email (e.g. Alice)..." class="lyv-input" />
     </div>
 
-    <ul class="mt-4 divide-y divide-slate-800 text-sm">
+    <ul class="lyv-list">
         @foreach(users as user)
-        <li class="flex items-center justify-between py-2">
-            <span class="font-medium text-slate-200">{{ name }}</span>
-            <span class="text-xs text-slate-400">{{ email }}</span>
+        <li class="lyv-list-row">
+            <span class="lyv-list-name">{{ name }}</span>
+            <span class="lyv-list-email">{{ email }}</span>
         </li>
         @endforeach
     </ul>

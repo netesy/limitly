@@ -1,0 +1,92 @@
+// src/framework/auth/passkeys.lm
+// Passkey-style challenge/response credentials. Each credential keeps a
+// credential id, a signing secret, and a sign counter. The challenge is
+// signed with HMAC-SHA256 (Lymar stdlib has no ECDSA/WebAuthn primitives),
+// so the flow and storage match passkeys while the signature algorithm is
+// a shared-secret challenge response.
+
+import std.crypto.hmac as hmac;
+import std.crypto.random as random;
+
+frame PasskeyCredential {
+    pub var id: str;
+    pub var email: str;
+    pub var label: str;
+    pub var secret: str;
+    pub var sign_count: int;
+
+    pub init(id: str, email: str, label: str, secret: str, sign_count: int = 1) {
+        self.id = id;
+        self.email = email;
+        self.label = label;
+        self.secret = secret;
+        self.sign_count = sign_count;
+    }
+}
+
+frame PasskeyManager {
+    var creds: [PasskeyCredential];
+    var challenges: {str: str};
+
+    pub init() {
+        self.creds = [] as [PasskeyCredential];
+        self.challenges = {} as {str: str};
+    }
+
+    pub fn register(email: str, label: str = "Passkey"): PasskeyCredential {
+        val id = "pk_" + random.random_hex(12);
+        val secret = random.random_hex(32);
+        val cred = PasskeyCredential(id, email, label, secret, 1);
+        self.creds.append(cred);
+        return cred;
+    }
+
+    pub fn credentials_for(email: str): [PasskeyCredential] {
+        var out: [PasskeyCredential] = [] as [PasskeyCredential];
+        iter (c in self.creds) {
+            if (c.email == email) { out.append(c); }
+        }
+        return out;
+    }
+
+    pub fn has_passkeys(email: str): bool {
+        return len(self.credentials_for(email)) > 0;
+    }
+
+    pub fn challenge(email: str): str {
+        val ch = random.random_hex(24);
+        self.challenges[email] = ch;
+        return ch;
+    }
+
+    pub fn sign(secret: str, challenge: str): str {
+        return hmac.sha256(secret, "lyvel-passkey:" + challenge);
+    }
+
+    pub fn authenticate(email: str, credential_id: str, challenge: str, signature: str): bool {
+        val expected_challenge = self.challenges[email];
+        if (expected_challenge == nil or expected_challenge != challenge) { return false; }
+        var matched = false;
+        iter (c in self.creds) {
+            if (c.email == email and c.id == credential_id) {
+                if (self.sign(c.secret, challenge) == signature) {
+                    c.sign_count = c.sign_count + 1;
+                    matched = true;
+                }
+            }
+        }
+        if (matched) { self.challenges[email] = ""; }
+        return matched;
+    }
+
+    pub fn revoke(email: str, credential_id: str): bool {
+        var kept: [PasskeyCredential] = [] as [PasskeyCredential];
+        var removed = false;
+        iter (c in self.creds) {
+            if (c.email == email and c.id == credential_id) { removed = true; }
+            else { kept.append(c); }
+        }
+        self.creds = kept;
+        return removed;
+    }
+}

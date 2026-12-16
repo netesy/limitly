@@ -1,0 +1,48 @@
+// src/framework/database/factory.lm
+// Model factories (Laravel's Factory analogue). A factory builds default
+// attributes from a sequence number, merges overrides, and inserts rows.
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+frame Factory {
+    pub var table_name: str;
+    pub var attrs_fn: (fn(int): {str: str}) | nil;
+    var next_id: int;
+
+    pub init(table_name: str, attrs_fn: (fn(int): {str: str}) | nil, start: int = 1) {
+        self.table_name = table_name;
+        self.attrs_fn = attrs_fn;
+        self.next_id = start;
+        if (self.next_id < 1) { self.next_id = 1; }
+    }
+
+    pub fn make(overrides: {str: str} = {} as {str: str}): {str: str} {
+        var attrs: {str: str} = {} as {str: str};
+        if (self.attrs_fn != nil) {
+            val fn_attrs = self.attrs_fn as (fn(int): {str: str});
+            val built = fn_attrs(self.next_id);
+            iter (k, v in built) { attrs[k] = v; }
+        }
+        iter (k, v in overrides) { attrs[k] = v; }
+        return attrs;
+    }
+
+    pub fn create(db: Database, overrides: {str: str} = {} as {str: str}): {str: str} | nil {
+        val attrs = self.make(overrides);
+        val created = orm.table(db, self.table_name).create(attrs)? else { return nil; };
+        self.next_id = self.next_id + 1;
+        return created;
+    }
+
+    pub fn create_many(db: Database, count: int, overrides: {str: str} = {} as {str: str}): [{str: str}] {
+        var out: [{str: str}] = [] as [{str: str}];
+        var i = 0;
+        while (i < count) {
+            val row = self.create(db, overrides);
+            if (row != nil) { out.append(row as {str: str}); }
+            i = i + 1;
+        }
+        return out;
+    }
+}

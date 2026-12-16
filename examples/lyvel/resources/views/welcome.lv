@@ -1,57 +1,51 @@
-@extends("layouts.app")
+@extends("layouts.lycan")
 
 @section("title", "Welcome")
 
 @section("content")
-<div class="text-center">
-    <span class="inline-block rounded-full bg-indigo-500/10 px-4 py-1 text-xs font-semibold uppercase tracking-widest text-indigo-400 ring-1 ring-indigo-500/30">
-        Lyvel Web Framework &middot; Lymar-native
-    </span>
-    <h1 class="mt-6 text-5xl font-extrabold tracking-tight sm:text-6xl">
-        Welcome to <span class="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">{{ app_name }}</span>
-    </h1>
-    <p class="mx-auto mt-6 max-w-2xl text-lg text-slate-400">
+<section class="lyv-hero">
+    <span class="lyv-pill"><span class="lyv-dot"></span>Lyvel Web Framework &middot; Lymar-native</span>
+    <h1 class="lyv-title">Welcome to <em>{{ app_name }}</em></h1>
+    <p class="lyv-lede">
         A modular web framework with a container, router, ORM, validator,
         cache, events, queue, scheduler, and a Blade-style view engine.
     </p>
-    <div class="mt-10 flex items-center justify-center gap-4">
-        <a href="{{ url_users }}" class="rounded-lg bg-indigo-500 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:bg-indigo-400">
-            Browse Users
-        </a>
-        <a href="/api/health" class="rounded-lg border border-slate-700 px-6 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white">
-            API Health
-        </a>
+    <div class="lyv-actions">
+        <a href="{{ url_users }}" class="lyv-btn lyv-btn-primary">Browse Users <span aria-hidden="true">&rarr;</span></a>
+        <a href="{{ url_zuma }}" class="lyv-btn lyv-btn-secondary">Open Zuma</a>
+        <a href="/api/health" class="lyv-btn lyv-btn-ghost">API Health</a>
     </div>
-</div>
+</section>
 
-<div class="mt-20 grid gap-6 sm:grid-cols-3">
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-        <div class="text-3xl font-bold text-indigo-400">{{ route_count }}</div>
-        <div class="mt-2 text-sm font-medium text-slate-300">Registered routes</div>
-        <div class="mt-1 text-xs text-slate-500">Named, grouped, with auth middleware</div>
+<section class="lyv-stats lyv-grid-3">
+    <div class="lyv-card lyv-card-hover">
+        <div class="lyv-stat-num">{{ route_count }}</div>
+        <div class="lyv-stat-label">Registered routes</div>
+        <div class="lyv-stat-note">Named &middot; grouped &middot; auth</div>
     </div>
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-        <div class="text-3xl font-bold text-emerald-400">{{ user_count }}</div>
-        <div class="mt-2 text-sm font-medium text-slate-300">Seeded users</div>
-        <div class="mt-1 text-xs text-slate-500">Eloquent-style models &amp; relations</div>
+    <div class="lyv-card lyv-card-hover">
+        <div class="lyv-stat-num">{{ user_count }}</div>
+        <div class="lyv-stat-label">Seeded users</div>
+        <div class="lyv-stat-note">Eloquent-style models</div>
     </div>
-    <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-        <div class="text-3xl font-bold text-cyan-400">{{ post_count }}</div>
-        <div class="mt-2 text-sm font-medium text-slate-300">Blog posts</div>
-        <div class="mt-1 text-xs text-slate-500">has_many / belongs_to relations</div>
+    <div class="lyv-card lyv-card-hover">
+        <div class="lyv-stat-num">{{ post_count }}</div>
+        <div class="lyv-stat-label">Blog posts</div>
+        <div class="lyv-stat-note">has_many / belongs_to</div>
     </div>
-</div>
+</section>
 
-<div class="mt-16">
-    <div class="mb-6 flex items-center justify-between">
+<section class="lyv-section">
+    <div class="lyv-section-head">
         <div>
-            <h2 class="text-2xl font-bold tracking-tight text-slate-100">Lycan Reactive Components</h2>
-            <p class="mt-1 text-sm text-slate-400">Server-rendered HTML updates over <code class="text-indigo-300">/lycan/update</code> with signed state snapshots.</p>
+            <p class="lyv-kicker">Reactive layer</p>
+            <h2 class="lyv-section-title">Lycan server components</h2>
+            <p class="lyv-section-sub">Server-rendered HTML updates over <code class="lyv-code">/lycan/update</code> with signed state snapshots.</p>
         </div>
     </div>
-    <div class="grid gap-6 md:grid-cols-2">
+    <div class="lyv-grid-2">
         @lycan("counter")
         @lycan("user-search")
     </div>
-</div>
+</section>
 @endsection

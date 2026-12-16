@@ -1,26 +1,61 @@
 // src/app/http/middleware/cors.lm
-// CORS middleware.
+// Configurable CORS middleware. Origins is a comma-separated list or "*".
 
 import src.framework.http.request show Request;
 import src.framework.http.response show Response;
 import src.framework.http.response as resp;
 import src.framework.routing.middleware show Middleware;
+import std.string as string;
 
 frame CorsMiddleware: Middleware {
-    pub init() {}
+    var origins_raw: str;
+    var methods: str;
+    var headers: str;
+    var credentials: bool;
+
+    pub init(origins: str = "*", methods: str = "GET, POST, PUT, PATCH, DELETE, OPTIONS", headers: str = "Content-Type, Authorization, X-CSRF-Token, X-Requested-With", credentials: bool = false) {
+        self.origins_raw = origins;
+        self.methods = methods;
+        self.headers = headers;
+        self.credentials = credentials;
+    }
+
+    fn _allowed_origin(request_origin: str): str {
+        val origins = _builtin_string_trim(self.origins_raw);
+        if (origins == "*") { return "*"; }
+        if (len(request_origin) == 0) { return ""; }
+        val parts = string.split(origins, ",");
+        iter (part in parts) {
+            if (_builtin_string_trim(part) == request_origin) {
+                return request_origin;
+            }
+        }
+        return "";
+    }
 
     pub fn before(req: Request): Response | nil {
+        val origin = self._allowed_origin(req.header("origin", ""));
         if (req.method == "OPTIONS") {
-            return Response(resp.STATUS_NO_CONTENT, "")
-                .header("Access-Control-Allow-Origin", "*")
-                .header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-                .header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+            var r = Response(resp.STATUS_NO_CONTENT, "");
+            if (len(origin) > 0) {
+                r.header("Access-Control-Allow-Origin", origin);
+                r.header("Access-Control-Allow-Methods", self.methods);
+                r.header("Access-Control-Allow-Headers", self.headers);
+                r.header("Access-Control-Max-Age", "600");
+                if (self.credentials) { r.header("Access-Control-Allow-Credentials", "true"); }
+            }
+            return r;
         }
         return nil;
     }
 
     pub fn after(req: Request): nil {
-        req.add_response_header("Access-Control-Allow-Origin", "*");
+        val origin = self._allowed_origin(req.header("origin", ""));
+        if (len(origin) > 0) {
+            req.add_response_header("Access-Control-Allow-Origin", origin);
+            if (self.credentials) { req.add_response_header("Access-Control-Allow-Credentials", "true"); }
+            if (self.origins_raw != "*") { req.add_response_header("Vary", "Origin"); }
+        }
         req.add_response_header("X-Powered-By", "Lyvel");
     }
 }

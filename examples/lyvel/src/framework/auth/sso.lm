@@ -1,0 +1,98 @@
+// src/framework/auth/sso.lm
+// Single sign-on (OAuth2/OIDC-style redirect + state callback). The local
+// flow proves state handling and provider redirect URLs. External token
+// exchange is delegated to a provider callback hook.
+
+import std.crypto.random as random;
+
+frame SsoProvider {
+    pub var name: str;
+    pub var authorize_url: str;
+    pub var client_id: str;
+    pub var redirect_uri: str;
+    pub var scopes: str;
+
+    pub init(name: str, authorize_url: str, client_id: str = "lyvel-client", redirect_uri: str = "/sso/callback", scopes: str = "openid email profile") {
+        self.name = name;
+        self.authorize_url = authorize_url;
+        self.client_id = client_id;
+        self.redirect_uri = redirect_uri;
+        self.scopes = scopes;
+    }
+}
+
+frame SsoStart {
+    pub var url: str;
+    pub var state: str;
+
+    pub init(url: str, state: str) {
+        self.url = url;
+        self.state = state;
+    }
+}
+
+frame SsoIdentity {
+    pub var provider: str;
+    pub var email: str;
+    pub var name: str;
+
+    pub init(provider: str, email: str, name: str = "") {
+        self.provider = provider;
+        self.email = email;
+        self.name = name;
+        if (len(self.name) == 0) { self.name = email; }
+    }
+}
+
+frame SsoManager {
+    var providers: {str: SsoProvider};
+    var states: {str: str};
+    var token_checker: (fn(str, str, str): bool) | nil;
+
+    pub init() {
+        self.providers = {} as {str: SsoProvider};
+        self.states = {} as {str: str};
+        self.token_checker = nil;
+    }
+
+    pub fn add_provider(p: SsoProvider): nil {
+        self.providers[p.name] = p;
+    }
+
+    pub fn has_provider(name: str): bool {
+        return self.providers[name] != nil;
+    }
+
+    pub fn providers(): [str] {
+        var out: [str] = [] as [str];
+        iter (name, _p in self.providers) { out.append(name); }
+        return out;
+    }
+
+    // Optional hook to verify an external provider token/code.
+    pub fn set_token_checker(f: (fn(str, str, str): bool)): nil {
+        self.token_checker = f;
+    }
+
+    pub fn begin(provider: str): SsoStart | nil {
+        val p_opt = self.providers[provider];
+        if (p_opt == nil) { return nil; }
+        val p = p_opt as SsoProvider;
+        val state = random.random_hex(16);
+        self.states[state] = provider;
+        val url = p.authorize_url + "?response_type=code&client_id=" + p.client_id + "&redirect_uri=" + p.redirect_uri + "&scope=" + p.scopes + "&state=" + state;
+        return SsoStart(url, state);
+    }
+
+    pub fn complete(provider: str, code: str, state: str, email: str, name: str): SsoIdentity | nil {
+        if (not self.has_provider(provider)) { return nil; }
+        val stored = self.states[state];
+        if (stored == nil or stored != provider or len(email) == 0) { return nil; }
+        if (self.token_checker != nil) {
+            val checker = self.token_checker as (fn(str, str, str): bool);
+            if (not checker(provider, code, email)) { return nil; }
+        }
+        self.states[state] = "";
+        return SsoIdentity(provider, email, name);
+    }
+}

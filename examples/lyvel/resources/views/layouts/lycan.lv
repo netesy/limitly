@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>@yield("title", "Lycan · Lyvel")</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="lyv-body lyv-body-lycan">
+    <div class="lyv-grid-bg"></div>
+
+    <nav class="lyv-topbar">
+        <div class="lyv-container lyv-topbar-inner">
+            <a href="{{ url_home }}" class="lyv-brand">
+                <span class="lyv-brand-mark">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="lyv-icon"><path d="M5 19V5"/><path d="M19 19V5"/><path d="M5 12h14"/></svg>
+                </span>
+                <span class="lyv-display lyv-brand-name">{{ app_name }}</span>
+            </a>
+            <div class="lyv-nav">
+                <a href="{{ url_home }}" class="lyv-nav-link">Home</a>
+                <a href="{{ url_users }}" class="lyv-nav-link">Users</a>
+                <a href="{{ url_zuma }}" class="lyv-nav-link">Zuma</a>
+                <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
+            </div>
+        </div>
+    </nav>
+
+    <main class="lyv-main lyv-lycan-main">
+        <div class="lyv-container">
+            @yield("content")
+        </div>
+    </main>
+
+    @include("partials.footer")
+</body>
+</html>

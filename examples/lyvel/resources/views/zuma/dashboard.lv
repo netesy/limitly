@@ -1,0 +1,39 @@
+@extends("layouts.zuma")
+
+@section("title", "{{ title }}")
+@section("crumb", "Overview")
+
+@section("content")
+<section class="lyv-rise">
+    <div class="lyv-page-head">
+        <div>
+            <p class="lyv-kicker">Control room</p>
+            <h1 class="lyv-page-title">Records at a glance</h1>
+            <p class="lyv-page-sub">{{ resource_count }} resource(s) wired to Lycan reactive tables, Zuma forms, and compiler-checked contracts.</p>
+        </div>
+        <a href="/zuma/users/new" class="lyv-btn lyv-btn-primary"><span class="lyv-plus">+</span> New user</a>
+    </div>
+
+    <div style="margin-top: 32px;">
+        {!! cards_html !!}
+    </div>
+
+    <div class="lyv-grid-3" style="margin-top: 32px;">
+        <div class="lyv-card">
+            <p class="lyv-kicker">Environment</p>
+            <p class="lyv-display" style="margin-top: 12px; font-size: 30px; line-height: 1;">{{ env }}</p>
+            <p class="lyv-muted" style="margin-top: 8px; font-size: 12px;">Configured through the application environment.</p>
+        </div>
+        <div class="lyv-card">
+            <p class="lyv-kicker">Signed in as</p>
+            <p style="margin-top: 12px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600;">{{ user_email }}</p>
+            <p class="lyv-muted" style="margin-top: 6px; font-size: 12px;">Session-guarded panel access with CSRF protection.</p>
+        </div>
+        <div class="lyv-card">
+            <p class="lyv-kicker">Resource contract</p>
+            <p style="margin-top: 12px; font-size: 14px; font-weight: 600;">AdminResource</p>
+            <p class="lyv-muted" style="margin-top: 6px; font-size: 12px;">Every resource method is checked at compile time.</p>
+        </div>
+    </div>
+</section>
+@endsection

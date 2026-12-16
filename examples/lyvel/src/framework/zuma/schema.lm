@@ -1,4 +1,4 @@
-// src/zuma/schema.lm
+// src/framework/zuma/schema.lm
 // Zuma admin schema: declarative field/column/action descriptors.
 // FilamentPHP's schema-as-data idea, but nominally typed — a column knows
 // its value type, so sort/filter/form generation is compile-time checked.
@@ -50,8 +50,47 @@ frame FormField {
     pub fn textarea(): FormField { self.kind = "textarea"; return self; }
 }
 
-/// A record/table action (edit, delete, custom). `method` names the
-/// resource callback invoked on confirmation.
+/// A table filter. `kind` is "select" (match `options`) or "ternary"
+/// (match truthy/falsy cell values). State is stored as `f_<key>`.
+frame Filter {
+    pub var key: str;
+    pub var label: str;
+    pub var kind: str;
+    pub var options: {str: str};
+
+    pub init(key: str, label: str = "", kind: str = "select") {
+        self.key = key;
+        self.label = label;
+        if (len(self.label) == 0) { self.label = key; }
+        self.kind = kind;
+        self.options = {} as {str: str};
+    }
+
+    pub fn choices(opts: {str: str}): Filter { self.options = opts; return self; }
+    pub fn ternary(): Filter { self.kind = "ternary"; return self; }
+}
+
+/// A read-only infolist entry for the resource View page. `kind` is
+/// "text", "badge", "long", or "hidden".
+frame InfolistEntry {
+    pub var key: str;
+    pub var label: str;
+    pub var kind: str;
+
+    pub init(key: str, label: str = "", kind: str = "text") {
+        self.key = key;
+        self.label = label;
+        if (len(self.label) == 0) { self.label = key; }
+        self.kind = kind;
+    }
+
+    pub fn badge(): InfolistEntry { self.kind = "badge"; return self; }
+    pub fn long(): InfolistEntry { self.kind = "long"; return self; }
+    pub fn hidden(): InfolistEntry { self.kind = "hidden"; return self; }
+}
+
+/// A record/table action (view, edit, delete, custom). `method` names the
+/// resource callback or built-in panel operation.
 frame Action {
     pub var label: str;
     pub var method: str;
@@ -75,3 +114,5 @@ frame Action {
 pub fn col(key: str, label: str = ""): TableColumn { return TableColumn(key, label); }
 pub fn field(key: str, label: str = ""): FormField { return FormField(key, label); }
 pub fn act(label: str, method: str): Action { return Action(label, method); }
+pub fn flt(key: str, label: str = ""): Filter { return Filter(key, label); }
+pub fn entry(key: str, label: str = ""): InfolistEntry { return InfolistEntry(key, label); }

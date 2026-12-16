@@ -1,7 +1,7 @@
 // src/framework/database/store.lm
 // Relational in-memory table store backing Lyvel's Schema Builder and ORM.
 
-import src.framework.database.schema show Blueprint, ColumnDef;
+import src.framework.database.schema show Blueprint, ColumnDef, IndexDef;
 import std.validation as std_val;
 
 enum WhereOp {
@@ -117,29 +117,179 @@ frame TableData {
     pub var columns: [ColumnDef];
     pub var rows: [{str: str}];
     pub var next_id: int;
+    pub var indexes: [str];
 
-    pub init(name: str, columns: [ColumnDef]) {
+    pub init(name: str, columns: [ColumnDef], indexes: [str] = [] as [str]) {
         self.name = name;
         self.columns = columns;
         self.rows = [] as [{str: str}];
         self.next_id = 1;
+        self.indexes = indexes;
     }
 }
 
 frame Database {
     pub var tables: {str: TableData};
     pub var executed_migrations: [str];
+    pub var migration_batches: {str: int};
+    pub var driver: str;
+    var last_batch: int;
+    var current_batch: int;
 
-    pub init() {
+    pub init(driver: str = "sqlite") {
         self.tables = {} as {str: TableData};
         self.executed_migrations = [] as [str];
+        self.migration_batches = {} as {str: int};
+        self.driver = driver;
+        self.last_batch = 0;
+        self.current_batch = 0;
+    }
+
+    pub fn sql_for(bp: Blueprint): str {
+        return bp.to_sql_for(self.driver);
     }
 
     pub fn create_table(name: str, bp: Blueprint): str {
         if (self.tables[name] == nil) {
-            self.tables[name] = TableData(name, bp.columns);
+            var idx: [str] = [] as [str];
+            iter (ix in bp.indexes) { idx.append(ix.name); }
+            self.tables[name] = TableData(name, bp.columns, idx);
         }
-        return bp.to_sql();
+        return self.sql_for(bp);
+    }
+
+    // --- Database-agnostic schema alterations (structural in-memory) ---
+
+    pub fn add_column(table_name: str, col: ColumnDef): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        iter (c in tbl.columns) {
+            if (c.name == col.name) { return false; }
+        }
+        tbl.columns.append(col);
+        return true;
+    }
+
+    pub fn drop_column(table_name: str, col_name: str): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        var kept: [ColumnDef] = [] as [ColumnDef];
+        var dropped = false;
+        iter (c in tbl.columns) {
+            if (c.name == col_name) { dropped = true; }
+            else { kept.append(c); }
+        }
+        tbl.columns = kept;
+        return dropped;
+    }
+
+    pub fn rename_column(table_name: str, old_name: str, new_name: str): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        var changed = false;
+        iter (c in tbl.columns) {
+            if (c.name == old_name) { c.name = new_name; changed = true; }
+        }
+        if (changed) {
+            iter (r in tbl.rows) {
+                if (r[old_name] != nil) {
+                    r[new_name] = r[old_name];
+                    r[old_name] = "";
+                }
+            }
+        }
+        return changed;
+    }
+
+    pub fn rename_table(old_name: str, new_name: str): bool {
+        if (self.tables[old_name] == nil or self.tables[new_name] != nil) { return false; }
+        val tbl = self.tables[old_name] as TableData;
+        tbl.name = new_name;
+        val next: {str: TableData} = {} as {str: TableData};
+        iter (k, v in self.tables) {
+            if (k == old_name) { next[new_name] = v; }
+            else { next[k] = v; }
+        }
+        self.tables = next;
+        return true;
+    }
+
+    pub fn add_index(table_name: str, index_name: str): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        iter (ix in tbl.indexes) {
+            if (ix == index_name) { return false; }
+        }
+        tbl.indexes.append(index_name);
+        return true;
+    }
+
+    pub fn drop_index(table_name: str, index_name: str): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        var kept: [str] = [] as [str];
+        var removed = false;
+        iter (ix in tbl.indexes) {
+            if (ix == index_name) { removed = true; }
+            else { kept.append(ix); }
+        }
+        tbl.indexes = kept;
+        return removed;
+    }
+
+    pub fn column_names(table_name: str): [str] {
+        var out: [str] = [] as [str];
+        if (self.tables[table_name] == nil) { return out; }
+        val tbl = self.tables[table_name] as TableData;
+        iter (c in tbl.columns) { out.append(c.name); }
+        return out;
+    }
+
+    pub fn table_rows(table_name: str): [{str: str}] {
+        if (self.tables[table_name] == nil) { return [] as [{str: str}]; }
+        return (self.tables[table_name] as TableData).rows;
+    }
+
+    pub fn begin_migration_batch(): int {
+        self.last_batch = self.last_batch + 1;
+        self.current_batch = self.last_batch;
+        return self.last_batch;
+    }
+
+    pub fn end_migration_batch(): nil {
+        self.current_batch = 0;
+    }
+
+    pub fn last_migration_batch(): int {
+        return self.last_batch;
+    }
+
+    pub fn migration_batch(name: str): int {
+        if (self.migration_batches[name] == nil) { return 0; }
+        return self.migration_batches[name];
+    }
+
+    // Remove all migration records in the latest batch and return their names.
+    pub fn rollback_batch(): [str] {
+        var out: [str] = [] as [str];
+        var target = self.last_batch;
+        if (target <= 0) { return out; }
+        var kept: [str] = [] as [str];
+        iter (name in self.executed_migrations) {
+            if (self.migration_batch(name) == target) {
+                out.append(name);
+            } else {
+                kept.append(name);
+            }
+        }
+        self.executed_migrations = kept;
+        var next_batches: {str: int} = {} as {str: int};
+        iter (name, b in self.migration_batches) {
+            if (b != target) { next_batches[name] = b; }
+        }
+        self.migration_batches = next_batches;
+        self.last_batch = target - 1;
+        return out;
     }
 
     pub fn drop_table(name: str): nil {
@@ -222,7 +372,13 @@ frame Database {
         iter (m in self.executed_migrations) {
             if (m == name) { return false; }
         }
+        var batch = self.current_batch;
+        if (batch <= 0) {
+            self.last_batch = self.last_batch + 1;
+            batch = self.last_batch;
+        }
         self.executed_migrations.append(name);
+        self.migration_batches[name] = batch;
         return true;
     }
 
@@ -238,6 +394,11 @@ frame Database {
         }
         if (removed) {
             self.executed_migrations = kept;
+            var next_batches: {str: int} = {} as {str: int};
+            iter (n, b in self.migration_batches) {
+                if (n != name) { next_batches[n] = b; }
+            }
+            self.migration_batches = next_batches;
         }
         return removed;
     }

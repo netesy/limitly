@@ -71,7 +71,7 @@ frame UserController {
         return resp.json(resp.json_wrap("data", u.to_json()));
     }
 
-    // GET /api/users/{id}/posts — fluent has_many: $user->posts().
+    // GET /api/users/<id>/posts — fluent has_many: $user->posts().
     pub fn posts(req: Request): Response {
         val id = req.param("id", "");
         val found = self.svc.find_user(id);
@@ -107,7 +107,7 @@ frame UserController {
         return resp.json(out + cb + cb);
     }
 
-    // GET /api/authors/{user} — the {user} param arrives already resolved
+    // GET /api/authors/<user> — the <user> param arrives already resolved
     // by the route-model binder (implicit binding, Laravel-style).
     pub fn author(req: Request): Response {
         return resp.json(resp.json_wrap("data", req.param("user", "")));

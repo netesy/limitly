@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>@yield("title", "Zuma")</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="lyv-body">
+@if(user_email)
+    <div class="lyv-admin-shell">
+        <aside class="lyv-sidebar">
+            <div class="lyv-sidebar-brand">
+                <a href="{{ url_zuma }}">
+                    <span class="lyv-brand-badge">Z</span>
+                    <span>
+                        <span class="lyv-sidebar-name">Zuma</span>
+                        <span class="lyv-sidebar-sub">Admin panel</span>
+                    </span>
+                </a>
+            </div>
+
+            <nav class="lyv-sidebar-nav">
+                {!! nav_html !!}
+            </nav>
+
+            <div class="lyv-sidebar-foot">
+                <div class="lyv-userchip">
+                    <span class="lyv-userchip-avatar">{{ user_initial }}</span>
+                    <div class="lyv-userchip-meta">
+                        <div class="lyv-userchip-email">{{ user_email }}</div>
+                        <div class="lyv-userchip-role">Administrator</div>
+                    </div>
+                </div>
+                <a href="/zuma/logout" class="lyv-signout">
+                    <span>Sign out</span><span aria-hidden="true">&rarr;</span>
+                </a>
+            </div>
+        </aside>
+
+        <div class="lyv-admin-main">
+            <header class="lyv-admin-topbar">
+                <div class="lyv-crumb">
+                    <span>Zuma</span>
+                    <span class="lyv-crumb-sep">/</span>
+                    <span class="lyv-crumb-current">@yield("crumb", "Overview")</span>
+                </div>
+                <div class="lyv-topbar-tools">
+                    <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
+                    <a href="/" class="lyv-btn lyv-btn-ghost lyv-btn-sm">View site &#8599;</a>
+                </div>
+            </header>
+
+            <main class="lyv-admin-content">
+                @yield("content")
+            </main>
+        </div>
+    </div>
+@else
+    <div class="lyv-auth-shell">
+        <div class="lyv-auth-aside">
+            <div class="lyv-auth-grid"></div>
+            <div class="lyv-auth-glow"></div>
+            <div class="lyv-auth-brand">
+                <span class="lyv-brand-badge">Z</span>
+                <div>
+                    <div class="lyv-sidebar-name">Zuma</div>
+                    <div class="lyv-sidebar-sub">Admin panel &middot; {{ app_name }}</div>
+                </div>
+            </div>
+
+            <div class="lyv-auth-copy">
+                <div class="lyv-kicker">Panel access</div>
+                <h1 class="lyv-auth-title">Admin, without the <em>noise.</em></h1>
+                <p>Resources, tables, and forms mounted directly on Lycan. Signed sessions, CSRF-protected writes, and an asset pipeline that wires itself.</p>
+            </div>
+
+            <div class="lyv-auth-meta">
+                <span>Session auth</span>
+                <span class="lyv-dot"></span>
+                <span>CSRF guarded</span>
+                <span class="lyv-dot"></span>
+                <span>Lycan runtime</span>
+            </div>
+        </div>
+
+        <div class="lyv-auth-main">
+            @yield("content")
+        </div>
+    </div>
+@endif
+</body>
+</html>

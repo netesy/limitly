@@ -16,11 +16,13 @@ import src.app.services.user_service show UserService;
 import src.framework.view.view show ViewEngine;
 import src.framework.lycan.lycan as lyc;
 import src.framework.lycan.lycan show LycanEngine;
+import src.framework.assets.assets show AssetManager;
 import src.framework.security.security show SessionStore;
 import src.framework.storage.storage show StorageDisk;
 import src.framework.mail.mailer show Mailer;
 import src.framework.logging.logger show Logger;
 import src.framework.auth.guard show AuthGuard;
+import src.framework.auth.auth show AuthManager;
 import src.app.models.user as user_model;
 import src.app.events.user_registered as user_ev;
 import src.app.console.kernel as console_kernel;
@@ -30,8 +32,13 @@ import src.database.seeders.user_seeder as user_seeder;
 import src.routes.web as web_routes;
 import src.routes.api as api_routes;
 import std.env as env;
-import src.zuma.engine show ZumaEngine;
-import src.zuma.resources.user_resource as zuma_users;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.websocket.websocket show WebSocketServer;
+import src.app.zuma.user_resource as zuma_users;
+import src.app.zuma.post_resource as zuma_posts;
+import src.framework.localization.localization show Translator;
+import src.lang.messages as lang_messages;
+import src.app.http.controllers.auth_controller show AuthController;
 
 frame Application {
     pub var config: AppConfig;
@@ -43,22 +50,29 @@ frame Application {
     pub var queue: Queue;
     pub var scheduler: Scheduler;
     pub var http: HttpKernel;
+    pub var translator: Translator;
     pub var users_ctrl: UserController;
+    pub var auth_ctrl: AuthController;
     pub var user_svc: UserService;
     pub var view: ViewEngine;
     pub var lycan: LycanEngine;
+    pub var assets: AssetManager;
     pub var zuma: ZumaEngine;
+    pub var websocket: WebSocketServer;
     pub var sessions: SessionStore;
     pub var storage: StorageDisk;
     pub var mailer: Mailer;
     pub var logger: Logger;
     pub var auth_guard: AuthGuard;
+    pub var auth: AuthManager;
     pub var event_log: [str];
     pub var email_log: [str];
     pub var schedule_log: [str];
 
     pub init() {
         self.config = AppConfig();
+        self.translator = Translator(self.config.locale, self.config.fallback_locale);
+        lang_messages.register(self.translator);
         self.container = Container();
         self.router = Router();
         self.db = Database();
@@ -67,6 +81,7 @@ frame Application {
         self.queue = Queue(3);
         self.scheduler = Scheduler(self.cache);
         self.view = ViewEngine();
+        self.view.set_translator(self.translator);
         self.event_log = [] as [str];
         self.email_log = [] as [str];
         self.schedule_log = [] as [str];
@@ -74,20 +89,33 @@ frame Application {
         self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log);
         self.users_ctrl = UserController(self.user_svc, self.router, self.view);
         self.auth_guard = AuthGuard();
-        self.sessions = SessionStore();
+        self.sessions = SessionStore("lyvel_session", self.config.session_driver, self.config.session_dir);
+        self.auth = AuthManager(self.sessions, self.auth_guard, self.config.api_token);
+        self.auth_ctrl = AuthController(self.auth, self.sessions, self.view);
         self.storage = StorageDisk();
         self.mailer = Mailer();
         self.logger = Logger();
-        self.lycan = LycanEngine(self.view, "lyvel-lycan-secret", self.storage);
+        self.assets = AssetManager("", self.config.asset_version);
+        self.lycan = LycanEngine(self.view, "lyvel-lycan-secret", self.storage, self.assets);
         self._register_lycan();
-        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth_guard);
+        self.websocket = WebSocketServer("127.0.0.1", self.config.ws_port);
+        self.websocket.set_on_open(fn(conn_id: str): str {
+            val ob = "{";
+            val cb = "}";
+            return ob + "\"type\":\"welcome\",\"id\":\"" + conn_id + "\"" + cb;
+        });
+        self.websocket.set_on_message(fn(_conn_id: str, message: str): str {
+            return message;
+        });
+        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets);
         zuma_users.register(self.zuma);
+        zuma_posts.register(self.zuma);
         // Panel credentials: provisioned via env, never hardcoded.
         val admin_pw = env.get_or("ZUMA_ADMIN_PASSWORD", "");
         if (len(admin_pw) > 0) {
-            self.auth_guard.set_password(env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev"), admin_pw);
+            self.auth.set_password(env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev"), admin_pw);
         }
-        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth_guard, self.lycan, self.sessions, self.zuma);
+        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth, self.lycan, self.sessions, self.zuma, self.assets, self.auth_ctrl);
 
         self._register_bindings();
         self._register_model_binders();
@@ -104,11 +132,16 @@ frame Application {
         self.view.share("env", self.config.env);
         self.view.share("url_home", self.router.route_url("home"));
         self.view.share("url_users", self.router.route_url("users.page"));
+        self.view.share("url_zuma", self.router.route_url("zuma.index"));
         self.view.share("csrf_token", "");
         self.lycan.mount_all();
     }
 
     fn _register_lycan(): nil {
+        // Non-reactive components (rendered once, no client runtime).
+        self.lycan.register_component("alert", "components.alert", {"tone": "error"});
+        self.lycan.register_component("badge", "components.badge", {"tone": "muted"});
+
         self.lycan.register("counter", "lycan.counter", {"count": "0", "step": "1", "error": "", "_dispatch": ""}, fn(raw_state: str, action: str, _param: str): str {
             var st = lyc.parse_state(raw_state);
             var count = 0;
@@ -180,10 +213,11 @@ frame Application {
         self.container.instance("events", ev);
         self.container.instance("queue", q);
         self.container.instance("view", self.view);
-        self.container.instance("auth", self.auth_guard);
+        self.container.instance("auth", self.auth);
+        self.container.instance("auth.guard", self.auth_guard);
     }
 
-    // Implicit route-model binding: {user} params resolve through the
+    // Implicit route-model binding: <user> params resolve through the
     // User model; a missing model yields "" -> 404 before the controller.
     fn _register_model_binders(): nil {
         val db2 = self.db;

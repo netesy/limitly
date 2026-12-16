@@ -2,10 +2,14 @@
 // Eloquent-style relationship helpers. Kept in a leaf module so user.lm and
 // post.lm never import each other (no cyclic module dependency).
 //
-//   has_many:    relations.posts_of_user(db, user_id)
-//   belongs_to:  relations.author_of_post(db, post)
+//   has_many:        has_many(db, "posts", "user_id", user_id)
+//   has_one:         has_one(db, "profiles", "user_id", user_id)
+//   belongs_to:      belongs_to(db, "users", user_id)
+//   belongs_to_many: belongs_to_many(db, parent_id, "role_user", "user_id", "role_id", "roles")
+//   attach / detach: manage pivot rows
 
 import src.framework.database.store show Database;
+import src.framework.database.model as orm;
 import src.app.models.user as user_model;
 import src.app.models.post as post_model;
 
@@ -15,4 +19,43 @@ pub fn posts_of_user(db: Database, user_id: str): [post_model.Post] {
 
 pub fn author_of_post(db: Database, post: post_model.Post): user_model.User | nil {
     return user_model.find(db, post.user_id);
+}
+
+pub fn has_many(db: Database, related_table: str, foreign_key: str, parent_id: str): [{str: str}] {
+    return orm.table(db, related_table).where_eq(foreign_key, parent_id).get();
+}
+
+pub fn has_one(db: Database, related_table: str, foreign_key: str, parent_id: str): {str: str} | nil {
+    return orm.table(db, related_table).where_eq(foreign_key, parent_id).first();
+}
+
+pub fn belongs_to(db: Database, related_table: str, foreign_id: str): {str: str} | nil {
+    return orm.table(db, related_table).find(foreign_id);
+}
+
+pub fn belongs_to_many(db: Database, parent_id: str, pivot_table: str, parent_key: str, related_key: str, related_table: str): [{str: str}] {
+    val pivots = orm.table(db, pivot_table).where_eq(parent_key, parent_id).get();
+    var out: [{str: str}] = [] as [{str: str}];
+    iter (p in pivots) {
+        var rid = "";
+        if (p[related_key] != nil) { rid = p[related_key]; }
+        if (len(rid) > 0) {
+            val row = orm.table(db, related_table).find(rid);
+            if (row != nil) { out.append(row as {str: str}); }
+        }
+    }
+    return out;
+}
+
+pub fn attach(db: Database, pivot_table: str, parent_key: str, parent_id: str, related_key: str, related_id: str): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs[parent_key] = parent_id;
+    attrs[related_key] = related_id;
+    val res = orm.table(db, pivot_table).create(attrs);
+    if (res != nil) { return true; }
+    return false;
+}
+
+pub fn detach(db: Database, pivot_table: str, parent_key: str, parent_id: str, related_key: str, related_id: str): int {
+    return orm.table(db, pivot_table).where_eq(parent_key, parent_id).where_eq(related_key, related_id).delete();
 }

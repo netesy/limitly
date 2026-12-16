@@ -1,0 +1,363 @@
+// src/framework/auth/auth.lm
+// Unified authentication layer.
+//
+// One manager owns the web session flow and the API token flow:
+//   - SessionGuard resolves the signed-in user from the session cookie.
+//   - TokenGuard resolves bearer tokens (static API token + personal tokens).
+//   - Additional guards implement RequestGuard and are added with use().
+// AuthManager also fronts the credential store: salted password hashing,
+// personal access tokens, password resets, and email verification all go
+// through one API, so apps and Zuma never reach into the session or guard
+// internals directly.
+
+import src.framework.security.security show SessionStore;
+import src.framework.auth.guard show AuthGuard, TokenInfo;
+import src.framework.http.request show Request;
+import src.framework.auth.passkeys show PasskeyManager, PasskeyCredential;
+import src.framework.auth.sso show SsoManager, SsoProvider, SsoStart, SsoIdentity;
+import std.crypto.random as random;
+
+pub const GUARD_SESSION: str = "session";
+pub const GUARD_TOKEN: str = "token";
+
+/// Resolved authenticated identity, independent of how it was proven.
+frame AuthIdentity {
+    pub var id: str;
+    pub var email: str;
+    pub var name: str;
+    pub var abilities: str;
+    pub var via: str;
+    pub var role: str;
+
+    pub init(id: str, email: str, name: str = "", abilities: str = "*", via: str = GUARD_SESSION, role: str = "user") {
+        self.id = id;
+        self.email = email;
+        self.name = name;
+        if (len(self.name) == 0) { self.name = email; }
+        self.abilities = abilities;
+        self.via = via;
+        self.role = role;
+    }
+
+    pub fn can(ability: str): bool {
+        if (self.abilities == "*") { return true; }
+        return _builtin_string_contains(self.abilities, ability);
+    }
+}
+
+/// Extension point: any request-based auth strategy (JWT, SSO, API key,
+/// custom header) implements this trait and registers with AuthManager.use().
+trait RequestGuard {
+    fn guard_name(): str;
+    fn resolve(req: Request): AuthIdentity | nil;
+}
+
+// Trait values stored in lists must be wrapped in a frame, otherwise the
+// concrete type is lost (same constraint as the middleware pipeline).
+frame GuardEntry {
+    pub var guard: RequestGuard;
+
+    pub init(g: RequestGuard) {
+        self.guard = g;
+    }
+}
+
+frame SessionGuard: RequestGuard {
+    var sessions: SessionStore;
+
+    pub init(s: SessionStore) {
+        self.sessions = s;
+    }
+
+    pub fn guard_name(): str { return GUARD_SESSION; }
+
+    pub fn resolve(req: Request): AuthIdentity | nil {
+        var sid = req.session_id;
+        if (len(sid) == 0) { sid = self.sessions.extract_cookie_id(req.header("cookie", "")); }
+        if (len(sid) == 0 or not self.sessions.is_authenticated(sid)) { return nil; }
+        val id = self.sessions.auth_user_id(sid);
+        val email = self.sessions.auth_email(sid);
+        var name = email;
+        if (len(name) == 0) { name = id; }
+        val abilities = self.sessions.auth_abilities(sid);
+        val role = self.sessions.auth_role(sid);
+        return AuthIdentity(id, email, name, abilities, GUARD_SESSION, role);
+    }
+}
+
+frame TokenGuard: RequestGuard {
+    var credentials: AuthGuard;
+    var static_token: str;
+
+    pub init(g: AuthGuard, token: str = "") {
+        self.credentials = g;
+        self.static_token = token;
+    }
+
+    pub fn guard_name(): str { return GUARD_TOKEN; }
+
+    pub fn resolve(req: Request): AuthIdentity | nil {
+        val token = req.bearer_token();
+        if (len(token) == 0) { return nil; }
+        if (len(self.static_token) > 0 and token == self.static_token) {
+            return AuthIdentity("api-client", "api-client", "api-client", "*", GUARD_TOKEN);
+        }
+        val info = self.credentials.resolve_token(token);
+        if (info == nil) { return nil; }
+        val ti = info as TokenInfo;
+        return AuthIdentity(ti.user_id, "", ti.name, ti.abilities, GUARD_TOKEN);
+    }
+}
+
+frame AuthManager {
+    pub var sessions: SessionStore;
+    pub var credentials: AuthGuard;
+    pub var passkeys: PasskeyManager;
+    pub var sso: SsoManager;
+    var guards: [GuardEntry];
+    var id_resolver: (fn(str): str) | nil;
+
+    pub init(s: SessionStore, g: AuthGuard, api_token: str = "") {
+        self.sessions = s;
+        self.credentials = g;
+        self.passkeys = PasskeyManager();
+        self.sso = SsoManager();
+        self.guards = [] as [GuardEntry];
+        self.id_resolver = nil;
+        self.use(SessionGuard(s));
+        self.use(TokenGuard(g, api_token));
+        // Default local SSO provider for demos/tests; apps can add more.
+        self.sso.add_provider(SsoProvider("local", "https://sso.example.test/authorize", "lyvel-client", "/sso/local/callback"));
+    }
+
+    // Register an extra request guard. Guards run in registration order.
+    pub fn use(g: RequestGuard): AuthManager {
+        self.guards.append(GuardEntry(g));
+        return self;
+    }
+
+    // Map an email to an application user id (e.g. a database lookup).
+    pub fn set_id_resolver(f: (fn(str): str)): AuthManager {
+        self.id_resolver = f;
+        return self;
+    }
+
+    pub fn guard_names(): [str] {
+        var out: [str] = [] as [str];
+        iter (entry in self.guards) {
+            out.append(entry.guard.guard_name());
+        }
+        return out;
+    }
+
+    // Resolve the current identity from any registered request guard.
+    pub fn user(req: Request): AuthIdentity | nil {
+        var found: AuthIdentity | nil = nil;
+        var i = 0;
+        while (i < len(self.guards) and found == nil) {
+            val resolved = self.guards[i].guard.resolve(req);
+            if (resolved != nil) { found = resolved; }
+            i = i + 1;
+        }
+        return found;
+    }
+
+    pub fn check(req: Request): bool {
+        return self.user(req) != nil;
+    }
+
+    // --- Session flow -----------------------------------------------------
+
+    pub fn session_identity(sid: str): AuthIdentity | nil {
+        if (not self.sessions.is_authenticated(sid)) { return nil; }
+        val id = self.sessions.auth_user_id(sid);
+        val email = self.sessions.auth_email(sid);
+        var name = email;
+        if (len(name) == 0) { name = id; }
+        val abilities = self.sessions.auth_abilities(sid);
+        val role = self.sessions.auth_role(sid);
+        return AuthIdentity(id, email, name, abilities, GUARD_SESSION, role);
+    }
+
+    pub fn is_authenticated(sid: str): bool {
+        return self.sessions.is_authenticated(sid);
+    }
+
+    // Verify credentials and start a session. Returns false on bad input.
+    pub fn attempt(sid: str, email: str, password: str): bool {
+        if (not self.credentials.check_password(email, password)) { return false; }
+        var uid = email;
+        if (self.id_resolver != nil) {
+            val resolved = (self.id_resolver as (fn(str): str))(email);
+            if (len(resolved) > 0) { uid = resolved; }
+        }
+        self.sessions.login(sid, uid, email, self.credentials.role_of(email), self.credentials.abilities_of(email));
+        return true;
+    }
+
+    // Password + MFA code login. When MFA is not enabled for the account the
+    // code is ignored and this behaves like attempt().
+    pub fn attempt_with_mfa(sid: str, email: str, password: str, code: str, time_step: int): bool {
+        if (not self.credentials.check_password(email, password)) { return false; }
+        if (not self.credentials.verify_mfa(email, code, time_step)) { return false; }
+        var uid = email;
+        if (self.id_resolver != nil) {
+            val resolved = (self.id_resolver as (fn(str): str))(email);
+            if (len(resolved) > 0) { uid = resolved; }
+        }
+        self.sessions.login(sid, uid, email, self.credentials.role_of(email), self.credentials.abilities_of(email));
+        return true;
+    }
+
+    pub fn logout(sid: str): nil {
+        self.sessions.logout(sid);
+    }
+
+    // --- Credentials ------------------------------------------------------
+
+    pub fn set_password(email: str, password: str): nil {
+        self.credentials.set_password(email, password);
+    }
+
+    pub fn check_password(email: str, password: str): bool {
+        return self.credentials.check_password(email, password);
+    }
+
+    // --- Personal access tokens ------------------------------------------
+
+    pub fn issue_token(user_id: str, name: str = "default", abilities: str = "*"): str {
+        return self.credentials.issue_token(user_id, name, abilities);
+    }
+
+    pub fn resolve_token(token: str): TokenInfo | nil {
+        return self.credentials.resolve_token(token);
+    }
+
+    pub fn revoke_token(token: str): bool {
+        return self.credentials.revoke_token(token);
+    }
+
+    // --- Password reset + email verification -----------------------------
+
+    pub fn request_password_reset(email: str, now_sec: int, ttl_sec: int): str {
+        return self.credentials.request_password_reset(email, now_sec, ttl_sec);
+    }
+
+    pub fn reset_password(email: str, token: str, new_password: str, now_sec: int): bool {
+        return self.credentials.reset_password(email, token, new_password, now_sec);
+    }
+
+    pub fn request_email_verification(email: str, now_sec: int, ttl_sec: int): str {
+        return self.credentials.request_email_verification(email, now_sec, ttl_sec);
+    }
+
+    pub fn confirm_email(token: str, now_sec: int): str | nil {
+        return self.credentials.confirm_email(token, now_sec);
+    }
+
+    pub fn is_verified(email: str): bool {
+        return self.credentials.is_verified(email);
+    }
+
+    // --- Registration, profile, MFA, passkeys, SSO -----------------------
+
+    pub fn register(email: str, password: str, name: str = "", role: str = "user"): bool {
+        return self.credentials.register(email, password, name, role);
+    }
+
+    pub fn has_account(email: str): bool {
+        return self.credentials.has_account(email);
+    }
+
+    pub fn profile_name(email: str): str {
+        return self.credentials.name_of(email);
+    }
+
+    pub fn profile_role(email: str): str {
+        return self.credentials.role_of(email);
+    }
+
+    pub fn profile_abilities(email: str): str {
+        return self.credentials.abilities_of(email);
+    }
+
+    pub fn update_profile(email: str, name: str): nil {
+        self.credentials.set_name(email, name);
+    }
+
+    pub fn setup_mfa(email: str): str {
+        return self.credentials.setup_mfa(email);
+    }
+
+    pub fn pending_mfa_secret(email: str): str {
+        return self.credentials.pending_mfa_secret(email);
+    }
+
+    pub fn confirm_mfa(email: str, code: str, time_step: int): bool {
+        return self.credentials.confirm_mfa(email, code, time_step);
+    }
+
+    pub fn verify_mfa(email: str, code: str, time_step: int): bool {
+        return self.credentials.verify_mfa(email, code, time_step);
+    }
+
+    pub fn mfa_enabled(email: str): bool {
+        return self.credentials.mfa_required(email);
+    }
+
+    pub fn disable_mfa(email: str): nil {
+        self.credentials.disable_mfa(email);
+    }
+
+    pub fn recovery_count(email: str): int {
+        return self.credentials.recovery_count(email);
+    }
+
+    pub fn register_passkey(email: str, label: str = "Passkey"): PasskeyCredential {
+        return self.passkeys.register(email, label);
+    }
+
+    pub fn passkeys_for(email: str): [PasskeyCredential] {
+        return self.passkeys.credentials_for(email);
+    }
+
+    pub fn passkey_challenge(email: str): str {
+        return self.passkeys.challenge(email);
+    }
+
+    pub fn passkey_sign(secret: str, challenge: str): str {
+        return PasskeyManager.sign(secret, challenge);
+    }
+
+    pub fn authenticate_passkey(email: str, credential_id: str, challenge: str, signature: str): bool {
+        return self.passkeys.authenticate(email, credential_id, challenge, signature);
+    }
+
+    pub fn add_sso_provider(p: SsoProvider): nil {
+        self.sso.add_provider(p);
+    }
+
+    pub fn sso_providers(): [str] {
+        return self.sso.providers();
+    }
+
+    pub fn sso_begin(provider: str): SsoStart | nil {
+        return self.sso.begin(provider);
+    }
+
+    pub fn sso_complete(sid: str, provider: str, code: str, state: str, email: str, name: str): bool {
+        val ident = self.sso.complete(provider, code, state, email, name);
+        if (ident == nil) { return false; }
+        val idt = ident as SsoIdentity;
+        if (not self.credentials.has_account(idt.email)) {
+            self.credentials.register(idt.email, random.random_hex(24), idt.name, "user");
+        }
+        var uid = idt.email;
+        if (self.id_resolver != nil) {
+            val resolved = (self.id_resolver as (fn(str): str))(idt.email);
+            if (len(resolved) > 0) { uid = resolved; }
+        }
+        self.sessions.login(sid, uid, idt.email, self.credentials.role_of(idt.email), self.credentials.abilities_of(idt.email));
+        return true;
+    }
+}

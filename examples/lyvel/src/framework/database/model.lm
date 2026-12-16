@@ -124,6 +124,24 @@ frame QueryBuilder {
         return self;
     }
 
+    // Soft-delete aware query helpers.
+    pub fn with_trashed(): QueryBuilder {
+        var kept: [WhereClause] = [] as [WhereClause];
+        iter (w in self.wheres) {
+            if (w.column != "deleted_at" or w.op != WhereOp.Eq) { kept.append(w); }
+        }
+        self.wheres = kept;
+        return self;
+    }
+
+    pub fn only_trashed(): QueryBuilder {
+        return self.filter("deleted_at", WhereOp.Ne, "");
+    }
+
+    pub fn without_trashed(): QueryBuilder {
+        return self.filter("deleted_at", WhereOp.Eq, "");
+    }
+
     // Eloquent-style column projection: get()/first() return only these
     // keys when non-empty.
     pub fn select(columns: [str]): QueryBuilder {

@@ -5,7 +5,8 @@
 // clock (cache.clock_sec in this app) so tests stay deterministic.
 
 import std.crypto.random as random;
-import std.crypto.hash as hash;
+import src.framework.security.security show hash_password, verify_password, needs_rehash, rehash_if_needed;
+import src.framework.auth.mfa as mfa;
 
 frame TokenInfo {
     pub var user_id: str;
@@ -45,6 +46,12 @@ frame AuthGuard {
     pub var resets: {str: str};
     pub var verifies: {str: str};
     pub var verified: {str: str};
+    pub var names: {str: str};
+    pub var roles: {str: str};
+    pub var abilities_map: {str: str};
+    pub var mfa_secrets: {str: str};
+    pub var mfa_enabled: {str: str};
+    pub var recovery_codes: {str: str};
 
     pub init() {
         self.tokens = {} as {str: TokenInfo};
@@ -52,6 +59,12 @@ frame AuthGuard {
         self.resets = {} as {str: str};
         self.verifies = {} as {str: str};
         self.verified = {} as {str: str};
+        self.names = {} as {str: str};
+        self.roles = {} as {str: str};
+        self.abilities_map = {} as {str: str};
+        self.mfa_secrets = {} as {str: str};
+        self.mfa_enabled = {} as {str: str};
+        self.recovery_codes = {} as {str: str};
     }
 
     // --- Personal access tokens (Sanctum-style) ---
@@ -78,16 +91,125 @@ frame AuthGuard {
         return true;
     }
 
-    // --- Password credentials (sha256 hex; swap for a KDF in production) ---
+    // --- Password credentials (salted, iterated SHA-256 via security) -----
 
     pub fn set_password(email: str, password: str): nil {
-        self.passwords[email] = hash.sha256(password);
+        self.passwords[email] = hash_password(password);
     }
 
     pub fn check_password(email: str, password: str): bool {
         var stored = self.passwords[email];
         if (stored == nil) { return false; }
-        return (stored as str) == hash.sha256(password);
+        val hash_s = stored as str;
+        if (not verify_password(password, hash_s)) { return false; }
+        if (needs_rehash(hash_s)) {
+            self.passwords[email] = rehash_if_needed(password, hash_s);
+        }
+        return true;
+    }
+
+    // Register a new account. Returns false when the email already exists.
+    pub fn register(email: str, password: str, name: str = "", role: str = "user"): bool {
+        if (self.passwords[email] != nil) { return false; }
+        self.set_password(email, password);
+        var display = name;
+        if (len(display) == 0) { display = email; }
+        self.names[email] = display;
+        self.roles[email] = role;
+        if (role == "user") {
+            self.abilities_map[email] = "profile.view,profile.edit";
+        } else {
+            self.abilities_map[email] = "*";
+        }
+        return true;
+    }
+
+    pub fn has_account(email: str): bool {
+        return self.passwords[email] != nil;
+    }
+
+    pub fn set_role(email: str, role: str): nil {
+        self.roles[email] = role;
+        if (role == "admin") { self.abilities_map[email] = "*"; }
+    }
+
+    pub fn role_of(email: str): str {
+        if (self.roles[email] != nil and len(self.roles[email]) > 0) { return self.roles[email]; }
+        return "user";
+    }
+
+    pub fn set_abilities(email: str, abilities: str): nil {
+        self.abilities_map[email] = abilities;
+    }
+
+    pub fn abilities_of(email: str): str {
+        if (self.abilities_map[email] != nil and len(self.abilities_map[email]) > 0) { return self.abilities_map[email]; }
+        return "*";
+    }
+
+    pub fn name_of(email: str): str {
+        if (self.names[email] != nil and len(self.names[email]) > 0) { return self.names[email]; }
+        return email;
+    }
+
+    pub fn set_name(email: str, name: str): nil {
+        self.names[email] = name;
+    }
+
+    // --- MFA ---
+
+    pub fn setup_mfa(email: str): str {
+        val secret = mfa.generate_secret();
+        self.mfa_secrets[email] = secret;
+        self.mfa_enabled[email] = "0";
+        return secret;
+    }
+
+    pub fn pending_mfa_secret(email: str): str {
+        if (self.mfa_secrets[email] == nil) { return ""; }
+        return self.mfa_secrets[email];
+    }
+
+    pub fn confirm_mfa(email: str, code: str, time_step: int): bool {
+        val secret = self.pending_mfa_secret(email);
+        if (not mfa.verify(secret, code, time_step)) { return false; }
+        self.mfa_enabled[email] = "1";
+        self.recovery_codes[email] = mfa.join_codes(mfa.recovery_codes());
+        return true;
+    }
+
+    pub fn mfa_required(email: str): bool {
+        return self.mfa_enabled[email] != nil and self.mfa_enabled[email] == "1";
+    }
+
+    pub fn verify_mfa(email: str, code: str, time_step: int): bool {
+        if (not self.mfa_required(email)) { return true; }
+        val secret = self.pending_mfa_secret(email);
+        if (mfa.verify(secret, code, time_step)) { return true; }
+        val remaining = mfa.consume_recovery(self.recovery_codes[email], code);
+        if (remaining != nil) {
+            self.recovery_codes[email] = remaining as str;
+            return true;
+        }
+        return false;
+    }
+
+    pub fn disable_mfa(email: str): nil {
+        self.mfa_enabled[email] = "0";
+        self.mfa_secrets[email] = "";
+        self.recovery_codes[email] = "";
+    }
+
+    pub fn recovery_count(email: str): int {
+        val stored = self.recovery_codes[email];
+        if (stored == nil or len(stored) == 0) { return 0; }
+        var count = 1;
+        var i = 0;
+        while (i < len(stored)) {
+            if (_builtin_substring(stored, i, i + 1) == ",") { count = count + 1; }
+            i = i + 1;
+        }
+        return count;
     }
 
     // --- Password reset broker ---

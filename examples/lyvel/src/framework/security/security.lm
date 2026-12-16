@@ -8,32 +8,90 @@ import std.crypto.random as random;
 import std.encoding.base64 as b64;
 import std.time as time;
 import std.http.common as common;
+import std.io as io;
+import std.string as string;
+
+// Password hashing: s2 is PBKDF2-style iterated HMAC-SHA256 with a random
+// salt; s1 (legacy iterated SHA-256) is still verified so old passwords keep
+// working. needs_rehash() flags s1 hashes for upgrade on next login.
+pub const PASSWORD_ITERATIONS: int = 2048;
 
 pub fn hash_password(plain: str, salt_in: str = ""): str {
     var salt = salt_in;
     if (len(salt) == 0) {
-        val now_ms = time.Instant.now().elapsed().to_milliseconds();
-        val raw_s = hash.sha256("lyvel-salt:" + (now_ms as str) + ":" + plain);
-        salt = _builtin_substring(raw_s, 0, 16);
+        salt = random.random_hex(16);
+        if (len(salt) < 16) {
+            salt = _builtin_substring(hash.sha256("lyvel-salt:" + salt), 0, 16);
+        }
     }
+    var acc = "";
+    var i = 0;
+    while (i < PASSWORD_ITERATIONS) {
+        acc = hmac.sha256(salt, acc + ":" + plain + ":" + (i as str));
+        i = i + 1;
+    }
+    return "s2$" + (PASSWORD_ITERATIONS as str) + "$" + salt + "$" + acc;
+}
+
+fn _verify_legacy(plain: str, stored: str): bool {
+    val rest = _builtin_substring(stored, 3, len(stored));
+    val sep = _builtin_string_index_of(rest, "$");
+    if (sep <= 0) return false;
+    val salt = _builtin_substring(rest, 0, sep);
     var acc = salt + ":" + plain;
     var i = 0;
     while (i < 128) {
         acc = hash.sha256(acc + ":" + salt);
         i = i + 1;
     }
-    return "s1$" + salt + "$" + acc;
+    return ("s1$" + salt + "$" + acc) == stored;
 }
 
 pub fn verify_password(plain: str, stored: str): bool {
-    if (len(stored) < 4 or _builtin_substring(stored, 0, 3) != "s1$") {
-        return false;
+    if (len(stored) < 4) { return false; }
+    val prefix = _builtin_substring(stored, 0, 3);
+    if (prefix == "s1$") { return _verify_legacy(plain, stored); }
+    if (prefix != "s2$") { return false; }
+    val rest = _builtin_substring(stored, 3, len(stored));
+    val sep1 = _builtin_string_index_of(rest, "$");
+    if (sep1 <= 0) { return false; }
+    val iter_s = _builtin_substring(rest, 0, sep1);
+    val rest2 = _builtin_substring(rest, sep1 + 1, len(rest));
+    val sep2 = _builtin_string_index_of(rest2, "$");
+    if (sep2 <= 0) { return false; }
+    val salt = _builtin_substring(rest2, 0, sep2);
+    val stored_hash = _builtin_substring(rest2, sep2 + 1, len(rest2));
+    var iterations = PASSWORD_ITERATIONS;
+    var n = 0;
+    var i = 0;
+    while (i < len(iter_s)) {
+        val code = _builtin_string_byte_at(iter_s, i);
+        if (code >= 48 and code <= 57) { n = n * 10 + (code - 48); }
+        i = i + 1;
     }
+    if (n > 0) { iterations = n; }
+    var acc = "";
+    var k = 0;
+    while (k < iterations) {
+        acc = hmac.sha256(salt, acc + ":" + plain + ":" + (k as str));
+        k = k + 1;
+    }
+    return acc == stored_hash;
+}
+
+pub fn needs_rehash(stored: str): bool {
+    if (len(stored) < 4) { return true; }
+    if (_builtin_substring(stored, 0, 3) != "s2$") { return true; }
     val rest = _builtin_substring(stored, 3, len(stored));
     val sep = _builtin_string_index_of(rest, "$");
-    if (sep <= 0) return false;
-    val salt = _builtin_substring(rest, 0, sep);
-    return hash_password(plain, salt) == stored;
+    if (sep <= 0) { return true; }
+    val iter_s = _builtin_substring(rest, 0, sep);
+    return iter_s != (PASSWORD_ITERATIONS as str);
+}
+
+pub fn rehash_if_needed(plain: str, stored: str): str {
+    if (needs_rehash(stored)) { return hash_password(plain); }
+    return stored;
 }
 
 frame SessionStore {
@@ -41,12 +99,80 @@ frame SessionStore {
     var flashes: {str: {str: str}};
     var counter: int;
     pub var cookie_name: str;
+    pub var driver: str;
+    pub var session_dir: str;
 
-    pub init(cookie_name: str = "lyvel_session") {
+    pub init(cookie_name: str = "lyvel_session", driver: str = "memory", session_dir: str = "storage/framework/sessions") {
         self.data = {} as {str: {str: str}};
         self.flashes = {} as {str: {str: str}};
         self.counter = 1;
         self.cookie_name = cookie_name;
+        self.driver = driver;
+        self.session_dir = session_dir;
+        if (driver == "file") {
+            self._ensure_dir("storage");
+            self._ensure_dir("storage/framework");
+            self._ensure_dir(session_dir);
+        }
+    }
+
+    fn _ensure_dir(path: str): nil {
+        match (io.create_directory(path)) {
+            val _ok => {},
+            err _e => {}
+        }
+    }
+
+    fn _session_path(sid: str): str {
+        return self.session_dir + "/" + sid + ".session";
+    }
+
+    fn _load_session(sid: str): nil {
+        if (self.driver != "file" or len(sid) == 0) { return; }
+        if (self.data[sid] != nil) { return; }
+        var bag: {str: str} = {} as {str: str};
+        var content = "";
+        match (io.open(self._session_path(sid), "r")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                match (f.read([])) {
+                    val data_any => { content = data_any as str; },
+                    err _e => {}
+                }
+                f.close();
+            },
+            err _e => { return; }
+        }
+        if (len(content) == 0) { return; }
+        val lines = string.split(content, "\n");
+        iter (line in lines) {
+            val eq = _builtin_string_index_of(line, "=");
+            if (eq > 0) {
+                val k = _builtin_substring(line, 0, eq);
+                val v = _builtin_substring(line, eq + 1, len(line));
+                val decoded = _b64d(v);
+                bag[k] = decoded;
+            }
+        }
+        self.data[sid] = bag;
+        self.flashes[sid] = {} as {str: str};
+    }
+
+    fn _save_session(sid: str): nil {
+        if (self.driver != "file" or len(sid) == 0) { return; }
+        val bag: {str: str} = self.data[sid] as {str: str};
+        var out = "";
+        iter (k, v in bag) {
+            if (len(v) > 0) { out = out + k + "=" + _b64e(v) + "\n"; }
+        }
+        match (io.open(self._session_path(sid), "w")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(out);
+                f.close();
+            },
+            err _e => {}
+        }
     }
 
     pub fn extract_cookie_id(cookie_header: str): str {
@@ -60,8 +186,9 @@ frame SessionStore {
 
     pub fn start(cookie_header: str = ""): str {
         val existing = self.extract_cookie_id(cookie_header);
-        if (len(existing) > 0 and self.data[existing] != nil) {
-            return existing;
+        if (len(existing) > 0) {
+            self._load_session(existing);
+            if (self.data[existing] != nil) { return existing; }
         }
         val sid_raw = hash.sha256("lyvel-sid:" + (self.counter as str) + ":" + (time.Instant.now().elapsed().to_milliseconds() as str));
         self.counter = self.counter + 1;
@@ -71,6 +198,7 @@ frame SessionStore {
         bag["_csrf"] = _builtin_substring(csrf_raw, 0, 32);
         self.data[sid] = bag;
         self.flashes[sid] = {} as {str: str};
+        self._save_session(sid);
         return sid;
     }
 
@@ -79,6 +207,7 @@ frame SessionStore {
     }
 
     pub fn get(sid: str, key: str, fallback: str = ""): str {
+        self._load_session(sid);
         if (self.data[sid] == nil) return fallback;
         val bag = self.data[sid];
         if (bag[key] != nil) return bag[key];
@@ -86,19 +215,23 @@ frame SessionStore {
     }
 
     pub fn put(sid: str, key: str, value: str): nil {
+        self._load_session(sid);
         if (self.data[sid] == nil) {
             self.data[sid] = {} as {str: str};
         }
         var bag = self.data[sid];
         bag[key] = value;
         self.data[sid] = bag;
+        self._save_session(sid);
     }
 
     pub fn forget(sid: str, key: str): nil {
+        self._load_session(sid);
         if (self.data[sid] == nil) return;
         var bag = self.data[sid];
         bag[key] = "";
         self.data[sid] = bag;
+        self._save_session(sid);
     }
 
     pub fn csrf_token(sid: str): str {
@@ -121,6 +254,7 @@ frame SessionStore {
         var f = self.flashes[sid];
         f[key] = value;
         self.flashes[sid] = f;
+        self._save_session(sid);
     }
 
     pub fn pull_flash(sid: str, key: str, fallback: str = ""): str {
@@ -133,18 +267,38 @@ frame SessionStore {
         return v;
     }
 
-    pub fn login(sid: str, user_id: str, user_email: str): nil {
+    pub fn login(sid: str, user_id: str, user_email: str, role: str = "user", abilities: str = "*"): nil {
         self.put(sid, "_auth_id", user_id);
         self.put(sid, "_auth_email", user_email);
+        self.put(sid, "_auth_role", role);
+        self.put(sid, "_auth_abilities", abilities);
+        // Rotate the CSRF token on login to prevent fixation.
+        self.counter = self.counter + 1;
+        val fresh = _builtin_substring(hash.sha256("lyvel-csrf-login:" + sid + ":" + (self.counter as str)), 0, 32);
+        self.put(sid, "_csrf", fresh);
     }
 
     pub fn logout(sid: str): nil {
         self.forget(sid, "_auth_id");
         self.forget(sid, "_auth_email");
+        self.forget(sid, "_auth_role");
+        self.forget(sid, "_auth_abilities");
     }
 
     pub fn auth_user_id(sid: str): str {
         return self.get(sid, "_auth_id", "");
+    }
+
+    pub fn auth_email(sid: str): str {
+        return self.get(sid, "_auth_email", "");
+    }
+
+    pub fn auth_role(sid: str): str {
+        return self.get(sid, "_auth_role", "user");
+    }
+
+    pub fn auth_abilities(sid: str): str {
+        return self.get(sid, "_auth_abilities", "");
     }
 
     pub fn is_authenticated(sid: str): bool {

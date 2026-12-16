@@ -10,7 +10,19 @@ frame AppConfig {
     pub var debug: bool;
     pub var url: str;
     pub var port: int;
+    pub var ws_port: int;
     pub var api_token: str;
+    pub var asset_version: str;
+    pub var locale: str;
+    pub var fallback_locale: str;
+    pub var cors_origins: str;
+    pub var cors_methods: str;
+    pub var cors_headers: str;
+    pub var cors_credentials: bool;
+    pub var throttle_max: int;
+    pub var throttle_decay: int;
+    pub var session_driver: str;
+    pub var session_dir: str;
 
     pub init() {
         env.load_file(".env");
@@ -19,6 +31,18 @@ frame AppConfig {
         self.debug = env.get_bool("LYVEL_DEBUG", true);
         self.url = env.get_or("LYVEL_URL", "http://127.0.0.1:8080");
         self.port = env.get_int("LYVEL_PORT", 8080);
+        self.ws_port = env.get_int("LYVEL_WS_PORT", 8081);
         self.api_token = env.get_or("LYVEL_API_TOKEN", "lyvel-secret-token");
+        self.asset_version = env.get_or("LYVEL_ASSET_VERSION", "0.1.0");
+        self.locale = env.get_or("LYVEL_LOCALE", "en");
+        self.fallback_locale = env.get_or("LYVEL_FALLBACK_LOCALE", "en");
+        self.cors_origins = env.get_or("LYVEL_CORS_ORIGINS", "*");
+        self.cors_methods = env.get_or("LYVEL_CORS_METHODS", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        self.cors_headers = env.get_or("LYVEL_CORS_HEADERS", "Content-Type, Authorization, X-CSRF-Token, X-Requested-With");
+        self.cors_credentials = env.get_bool("LYVEL_CORS_CREDENTIALS", false);
+        self.throttle_max = env.get_int("LYVEL_THROTTLE_MAX", 240);
+        self.throttle_decay = env.get_int("LYVEL_THROTTLE_DECAY", 60);
+        self.session_driver = env.get_or("LYVEL_SESSION_DRIVER", "memory");
+        self.session_dir = env.get_or("LYVEL_SESSION_DIR", "storage/framework/sessions");
     }
 }

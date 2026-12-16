@@ -1,6 +1,7 @@
 // src/app/http/middleware/throttle.lm
 // Rate-limit middleware (Laravel's throttle:api analogue). Fixed-window
 // counters live in the app cache, keyed by bearer token or "anon".
+// Adds X-RateLimit-* and Retry-After headers.
 
 import src.framework.http.request show Request;
 import src.framework.http.response show Response;
@@ -15,18 +16,31 @@ frame ThrottleMiddleware: Middleware {
     var max_hits: int;
     var decay_sec: int;
 
-    pub init(cache_store: CacheStore, max_hits: int = 240, decay_sec: int = 60) {
+    pub fn init(cache_store: CacheStore, max_hits: int = 240, decay_sec: int = 60) {
         self.cache = cache_store;
         self.limiter = RateLimiter();
         self.max_hits = max_hits;
         self.decay_sec = decay_sec;
     }
 
-    pub fn before(req: Request): Response | nil {
+    fn _key(req: Request): str {
         var key = req.bearer_token();
         if (len(key) == 0) { key = "anon"; }
-        if (not self.limiter.allow("rl:" + key, self.max_hits, self.decay_sec, self.cache.clock_sec)) {
-            return resp.json(resp.json_obj({"error": "Too Many Requests"}), 429);
+        return "rl:" + key;
+    }
+
+    pub fn before(req: Request): Response | nil {
+        val k = self._key(req);
+        val allowed = self.limiter.allow(k, self.max_hits, self.decay_sec, self.cache.clock_sec);
+        req.add_response_header("X-RateLimit-Limit", "{self.max_hits}");
+        req.add_response_header("X-RateLimit-Remaining", "{self.limiter.remaining(k, self.max_hits, self.cache.clock_sec)}");
+        if (not allowed) {
+            val wait = self.limiter.retry_after(k, self.cache.clock_sec);
+            val body = resp.json_obj({"error": "Too Many Requests"});
+            return resp.json(body, 429)
+                .header("Retry-After", "{wait}")
+                .header("X-RateLimit-Limit", "{self.max_hits}")
+                .header("X-RateLimit-Remaining", "0");
         }
         return nil;
     }

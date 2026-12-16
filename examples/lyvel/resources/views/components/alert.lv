@@ -1,0 +1,1 @@
+<div class="lyv-alert lyv-alert-{{ tone }}" role="alert">{!! slot !!}</div>

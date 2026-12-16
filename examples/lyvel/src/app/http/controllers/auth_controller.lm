@@ -1,0 +1,203 @@
+// src/app/http/controllers/auth_controller.lm
+// Web auth flows: register, login/logout, profile, MFA, passkeys, SSO.
+
+import src.framework.http.request show Request;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+import src.framework.view.view show ViewEngine;
+import src.framework.auth.auth show AuthManager;
+import src.framework.auth.sso show SsoStart;
+import src.framework.security.security show SessionStore;
+import std.time as time;
+
+fn _parse_int(s: str, fallback: int): int {
+    var acc = 0;
+    var started = false;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code >= 48 and code <= 57) {
+            acc = acc * 10 + (code - 48);
+            started = true;
+        } else if (started) {
+            return acc;
+        }
+        i = i + 1;
+    }
+    if (not started) { return fallback; }
+    return acc;
+}
+
+fn _now_step(): int {
+    val ms = time.Instant.now().elapsed().to_milliseconds();
+    if (ms < 0) { return 0; }
+    return ms / 30000;
+}
+
+frame AuthController {
+    var auth: AuthManager;
+    var sessions: SessionStore;
+    var view: ViewEngine;
+
+    pub init(a: AuthManager, s: SessionStore, v: ViewEngine) {
+        self.auth = a;
+        self.sessions = s;
+        self.view = v;
+    }
+
+    fn _sid(req: Request): str {
+        if (len(req.session_id) > 0) { return req.session_id; }
+        return self.sessions.start(req.header("cookie", ""));
+    }
+
+    fn _authed(req: Request): bool {
+        return self.auth.is_authenticated(self._sid(req));
+    }
+
+    fn _page(title: str, error: str = ""): {str: str} {
+        var data: {str: str} = {} as {str: str};
+        data["title"] = title;
+        data["error"] = error;
+        return data;
+    }
+
+    fn _step(req: Request): int {
+        val raw = req.input("time_step", "");
+        if (len(raw) > 0) { return _parse_int(raw, _now_step()); }
+        return _now_step();
+    }
+
+    pub fn register_page(req: Request): Response {
+        if (self._authed(req)) { return resp.redirect("/account"); }
+        return resp.html(self.view.render("auth.register", self._page("Create account")));
+    }
+
+    pub fn register(req: Request): Response {
+        val name = _builtin_string_trim(req.input("name", ""));
+        val email = _builtin_string_trim(req.input("email", ""));
+        val password = req.input("password", "");
+        var error = "";
+        if (len(name) == 0) { error = "Name is required."; }
+        elif (len(email) == 0 or _builtin_string_index_of(email, "@") == -1) { error = "Enter a valid email address."; }
+        elif (len(password) < 8) { error = "Password must be at least 8 characters."; }
+        elif (not self.auth.register(email, password, name, "user")) { error = "That email is already registered."; }
+        if (len(error) > 0) {
+            return resp.html(self.view.render("auth.register", self._page("Create account", error)));
+        }
+        val sid = self._sid(req);
+        self.auth.attempt_with_mfa(sid, email, password, "", 0);
+        return resp.redirect("/account");
+    }
+
+    pub fn login_page(req: Request): Response {
+        if (self._authed(req)) { return resp.redirect("/account"); }
+        return resp.html(self.view.render("auth.login", self._page("Sign in")));
+    }
+
+    pub fn login(req: Request): Response {
+        val email = _builtin_string_trim(req.input("email", ""));
+        val password = req.input("password", "");
+        val code = req.input("mfa_code", "");
+        val sid = self._sid(req);
+        if (self.auth.attempt_with_mfa(sid, email, password, code, self._step(req))) {
+            return resp.redirect("/account");
+        }
+        var msg = "Those credentials do not match our records.";
+        if (self.auth.mfa_enabled(email)) { msg = "Enter a valid MFA or recovery code."; }
+        return resp.html(self.view.render("auth.login", self._page("Sign in", msg)));
+    }
+
+    pub fn logout(req: Request): Response {
+        self.auth.logout(self._sid(req));
+        return resp.redirect("/login");
+    }
+
+    pub fn account(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        val email = self.sessions.auth_email(sid);
+        var data: {str: str} = {} as {str: str};
+        data["title"] = "Account";
+        data["name"] = self.auth.profile_name(email);
+        data["email"] = email;
+        data["role"] = self.auth.profile_role(email);
+        data["abilities"] = self.auth.profile_abilities(email);
+        val mfa_on = self.auth.mfa_enabled(email);
+        data["mfa_enabled"] = mfa_on as str;
+        if (mfa_on) { data["mfa_enabled"] = "true"; }
+        else { data["mfa_enabled"] = "false"; }
+        val secret = self.auth.pending_mfa_secret(email);
+        data["has_mfa_secret"] = "false";
+        if (len(secret) > 0 and not mfa_on) {
+            data["has_mfa_secret"] = "true";
+            data["mfa_secret"] = secret;
+        }
+        data["passkey_count"] = "{len(self.auth.passkeys_for(email))}";
+        data["updated"] = "false";
+        if (req.input("updated", "") == "1") { data["updated"] = "true"; }
+        data["mfa_setup"] = "false";
+        if (req.input("mfa_setup", "") == "1") { data["mfa_setup"] = "true"; }
+        data["mfa_error"] = "false";
+        if (req.input("mfa_error", "") == "1") { data["mfa_error"] = "true"; }
+        return resp.html(self.view.render("auth.account", data));
+    }
+
+    pub fn update_profile(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        val name = _builtin_string_trim(req.input("name", ""));
+        if (len(name) > 0) {
+            self.auth.update_profile(self.sessions.auth_email(sid), name);
+        }
+        return resp.redirect("/account?updated=1");
+    }
+
+    pub fn mfa_setup(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        self.auth.setup_mfa(self.sessions.auth_email(sid));
+        return resp.redirect("/account?mfa_setup=1");
+    }
+
+    pub fn mfa_confirm(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        val email = self.sessions.auth_email(sid);
+        if (self.auth.confirm_mfa(email, req.input("code", ""), self._step(req))) {
+            return resp.redirect("/account");
+        }
+        return resp.redirect("/account?mfa_error=1");
+    }
+
+    pub fn mfa_disable(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        self.auth.disable_mfa(self.sessions.auth_email(sid));
+        return resp.redirect("/account");
+    }
+
+    pub fn passkey_register(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        var label = req.input("label", "Passkey");
+        if (len(_builtin_string_trim(label)) == 0) { label = "Passkey"; }
+        self.auth.register_passkey(self.sessions.auth_email(sid), label);
+        return resp.redirect("/account");
+    }
+
+    pub fn sso_start(req: Request, provider: str): Response {
+        val started = self.auth.sso_begin(provider);
+        if (started == nil) { return resp.not_found("Unknown SSO provider: " + provider); }
+        val st = started as SsoStart;
+        return resp.redirect(st.url);
+    }
+
+    pub fn sso_callback(req: Request, provider: str): Response {
+        val sid = self._sid(req);
+        val passed = self.auth.sso_complete(sid, provider, req.input("code", ""), req.input("state", ""), req.input("email", ""), req.input("name", ""));
+        if (not passed) {
+            return resp.html(self.view.render("auth.login", self._page("Sign in", "SSO sign-in could not be verified.")));
+        }
+        return resp.redirect("/account");
+    }
+}

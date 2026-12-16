@@ -1,30 +1,26 @@
-<!DOCTYPE html>
-<html lang="en" class="h-full">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="csrf-token" content="{{ csrf_token }}">
-    <title>{{ title }}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="min-h-full bg-slate-100 text-slate-800 antialiased">
-    <div class="flex min-h-screen">
-        <aside class="flex w-60 flex-col bg-slate-900 text-slate-200">
-            <div class="border-b border-slate-800 px-5 py-5">
-                <a href="/zuma" class="text-lg font-extrabold tracking-tight text-indigo-400">Zuma</a>
-                <div class="mt-0.5 text-xs text-slate-500">Admin panel</div>
-            </div>
-            <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-                {!! nav_html !!}
-            </nav>
-            <div class="border-t border-slate-800 px-5 py-4">
-                <a href="/zuma/logout" class="text-xs font-medium text-slate-400 transition hover:text-white">Sign out</a>
-            </div>
-        </aside>
-        <main class="flex-1 overflow-x-auto p-8">
-            {!! table_html !!}
-        </main>
+@extends("layouts.zuma")
+
+@section("title", "{{ title }}")
+@section("crumb", "{{ active_label }}")
+
+@section("content")
+<section class="lyv-rise">
+    <div class="lyv-page-head">
+        <div>
+            <p class="lyv-kicker">Resource</p>
+            <h1 class="lyv-page-title">{{ active_label }}</h1>
+        </div>
     </div>
-    @lycanScripts
-</body>
-</html>
+
+    @if(saved)
+    <div class="lyv-alert lyv-alert-success lyv-alert-row" data-zuma-flash>
+        <span class="lyv-alert-check">&#10003;</span>
+        Changes saved.
+    </div>
+    @endif
+
+    <div style="margin-top: 28px;">
+        {!! table_html !!}
+    </div>
+</section>
+@endsection

@@ -1,11 +1,11 @@
-// src/zuma/resources/user_resource.lm
-// First Zuma resource: users table CRUD over the existing ORM.
+// src/app/zuma/user_resource.lm
+// Zuma resource: users table CRUD over the existing ORM.
 // Implements AdminResource — the compiler enforces every method signature.
 
-import src.zuma.resource show AdminResource, attrs_from_json;
-import src.zuma.schema show TableColumn, FormField, Action;
-import src.zuma.schema show col, field, act;
-import src.zuma.engine show ZumaEngine;
+import src.framework.zuma.resource show AdminResource, attrs_from_json;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
+import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
 
@@ -14,30 +14,54 @@ pub const USERS_TABLE: str = "users";
 frame UserResource: AdminResource {
     pub fn slug(): str { return "users"; }
     pub fn title(): str { return "Users"; }
+    pub fn icon(): str { return "users"; }
 
     pub fn columns(): [TableColumn] {
         var cols: [TableColumn] = [] as [TableColumn];
-        cols.append(col("id", "#"));
+        cols.append(col("id", "#").no_sort());
         cols.append(col("name", "Name"));
         cols.append(col("email", "Email"));
-        cols.append(col("role", "Role").badge());
+        cols.append(col("role", "Role").badge().no_sort());
         cols.append(TableColumn("created_at", "Created", "text").no_sort());
         return cols;
     }
 
     pub fn fields(): [FormField] {
         var fs: [FormField] = [] as [FormField];
-        fs.append(field("name", "Name").required());
-        fs.append(field("email", "Email").required().email());
+        fs.append(field("name", "Full name").required());
+        fs.append(field("email", "Email address").required().email());
         fs.append(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
         return fs;
     }
 
     pub fn actions(): [Action] {
         var acts: [Action] = [] as [Action];
+        acts.append(act("View", "view"));
         acts.append(act("Edit", "edit"));
         acts.append(act("Delete", "delete").danger().with_confirm("Delete this user?"));
         return acts;
+    }
+
+    pub fn filters(): [Filter] {
+        var fs: [Filter] = [] as [Filter];
+        fs.append(flt("role", "Role").choices({admin: "Administrator", editor: "Editor", user: "User"}));
+        return fs;
+    }
+
+    pub fn bulk_actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("Delete selected", "bulk_delete").danger().with_confirm("Delete selected users?"));
+        return acts;
+    }
+
+    pub fn infolist(): [InfolistEntry] {
+        var es: [InfolistEntry] = [] as [InfolistEntry];
+        es.append(entry("id", "#"));
+        es.append(entry("name", "Full name"));
+        es.append(entry("email", "Email address"));
+        es.append(entry("role", "Role").badge());
+        es.append(entry("created_at", "Created"));
+        return es;
     }
 
     pub fn rows(db: Database): [{str: str}] {

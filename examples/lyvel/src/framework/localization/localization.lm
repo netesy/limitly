@@ -1,0 +1,79 @@
+// src/framework/localization/localization.lm
+// Translation and localization service (Laravel's Translator analogue).
+// Messages are plain key -> text maps per locale, with :placeholder
+// replacement and a fallback locale.
+
+import std.string as string;
+
+frame Translator {
+    pub var locale: str;
+    pub var fallback: str;
+    var messages: {str: {str: str}};
+
+    pub init(locale: str = "en", fallback: str = "en") {
+        self.locale = locale;
+        self.fallback = fallback;
+        self.messages = {} as {str: {str: str}};
+    }
+
+    pub fn add(locale: str, key: str, value: str): nil {
+        var bag: {str: str} = {} as {str: str};
+        if (self.messages[locale] != nil) {
+            val existing: {str: str} = self.messages[locale] as {str: str};
+            iter (k, v in existing) { bag[k] = v; }
+        }
+        bag[key] = value;
+        self.messages[locale] = bag;
+    }
+
+    pub fn set_locale(locale: str): nil {
+        if (len(locale) > 0) { self.locale = locale; }
+    }
+
+    pub fn set_fallback(locale: str): nil {
+        if (len(locale) > 0) { self.fallback = locale; }
+    }
+
+    pub fn has(key: str): bool {
+        return self.has_for(self.locale, key);
+    }
+
+    pub fn has_for(locale: str, key: str): bool {
+        if (self.messages[locale] == nil) { return false; }
+        val bag = self.messages[locale];
+        return bag[key] != nil;
+    }
+
+    pub fn raw(locale: str, key: str): str | nil {
+        if (self.messages[locale] == nil) { return nil; }
+        val bag = self.messages[locale];
+        if (bag[key] == nil) { return nil; }
+        return bag[key];
+    }
+
+    pub fn get(key: str, default: str = "", params: {str: str} = {} as {str: str}): str {
+        return self.get_for(self.locale, key, default, params);
+    }
+
+    pub fn get_for(locale: str, key: str, default: str = "", params: {str: str} = {} as {str: str}): str {
+        var text = self.raw(locale, key);
+        if (text == nil and locale != self.fallback) {
+            text = self.raw(self.fallback, key);
+        }
+        if (text == nil) {
+            if (len(default) > 0) { text = default; }
+            else { text = key; }
+        }
+        var out = text as str;
+        iter (name, value in params) {
+            out = string.replace(out, ":" + name, value);
+        }
+        return out;
+    }
+
+    pub fn available_locales(): [str] {
+        var out: [str] = [] as [str];
+        iter (locale, _bag in self.messages) { out.append(locale); }
+        return out;
+    }
+}

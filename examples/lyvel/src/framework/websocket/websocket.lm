@@ -1,0 +1,248 @@
+// src/framework/websocket/websocket.lm
+// WebSocket server layer for Lyvel, built on Lymar's native WebSocket
+// resource (RT_WEBSOCKET). The native resource performs the RFC 6455
+// handshake (Sec-WebSocket-Accept) and frame masking, so the framework
+// only owns routing/handler dispatch, connection tracking, and broadcast.
+//
+// Usage (bootstrap/app.lm): register on_open / on_message / on_close
+// callbacks, then start the server in main.lm and call poll() from the
+// event loop.
+
+import std.resource as res;
+
+/// One accepted WebSocket connection backed by a native WebSocket resource.
+frame WebSocketClient {
+    pub var id: str;
+    pub var resource: res.Resource;
+    pub var open: bool;
+    pub var frames_sent: int;
+    pub var frames_received: int;
+
+    pub init(id: str, r: res.Resource) {
+        self.id = id;
+        self.resource = r;
+        self.open = true;
+        self.frames_sent = 0;
+        self.frames_received = 0;
+    }
+
+    // Opcode byte 0x81 = FIN + text frame.
+    pub fn send_text(text: str): bool {
+        if (not self.open) { return false; }
+        val sent = res._call(h=self.resource.handle, op=res.OP_WRITE, args=[text, 129]);
+        if (sent == true) {
+            self.frames_sent = self.frames_sent + 1;
+            return true;
+        }
+        self.open = false;
+        return false;
+    }
+
+    // Opcode byte 0x82 = FIN + binary frame.
+    pub fn send_binary(data: str): bool {
+        if (not self.open) { return false; }
+        val sent = res._call(h=self.resource.handle, op=res.OP_WRITE, args=[data, 130]);
+        if (sent == true) {
+            self.frames_sent = self.frames_sent + 1;
+            return true;
+        }
+        self.open = false;
+        return false;
+    }
+
+    // Opcode 0x89 = ping, 0x8a = pong.
+    pub fn send_ping(payload: str = ""): bool {
+        if (not self.open) { return false; }
+        return res._call(h=self.resource.handle, op=res.OP_WRITE, args=[payload, 137]) == true;
+    }
+
+    pub fn send_pong(payload: str = ""): bool {
+        if (not self.open) { return false; }
+        return res._call(h=self.resource.handle, op=res.OP_WRITE, args=[payload, 138]) == true;
+    }
+
+    pub fn close(): nil {
+        if (self.open) {
+            self.open = false;
+            res._call(h=self.resource.handle, op=res.OP_CLOSE, args=[]);
+            self.resource.close();
+        }
+    }
+}
+
+frame WebSocketServer {
+    pub var host: str;
+    pub var port: int;
+    pub var running: bool;
+    pub var listener: res.Resource | nil;
+    pub var connections: [WebSocketClient];
+    var open_handler: (fn(str): str) | nil;
+    var message_handler: (fn(str, str): str) | nil;
+    var close_handler: (fn(str): nil) | nil;
+    var next_id: int;
+
+    pub init(host_: str = "127.0.0.1", port_: int = 8081) {
+        self.host = host_;
+        self.port = port_;
+        self.running = false;
+        self.listener = nil;
+        self.connections = [] as [WebSocketClient];
+        self.open_handler = nil;
+        self.message_handler = nil;
+        self.close_handler = nil;
+        self.next_id = 1;
+    }
+
+    /// Called with the connection id after the handshake. Return text to
+    /// send as the first message, or "" for none.
+    pub fn set_on_open(f: (fn(str): str) | nil): WebSocketServer {
+        self.open_handler = f;
+        return self;
+    }
+
+    /// Called with (connection id, message). Return text to send back to
+    /// that client, or "" to send nothing.
+    pub fn set_on_message(f: (fn(str, str): str) | nil): WebSocketServer {
+        self.message_handler = f;
+        return self;
+    }
+
+    pub fn set_on_close(f: (fn(str): nil) | nil): WebSocketServer {
+        self.close_handler = f;
+        return self;
+    }
+
+    /// Bind and listen. Returns false when the port cannot be bound.
+    pub fn start(): bool {
+        if (self.running) { return true; }
+        val l_opt = res.create_socket();
+        if (l_opt == nil) { return false; }
+        val l = l_opt as res.Resource;
+        val bound = res._call(h=l.handle, op=res.OP_BIND, args=[self.host, self.port]);
+        if (bound != true) {
+            l.close();
+            return false;
+        }
+        val listening = res._call(h=l.handle, op=res.OP_LISTEN, args=[128]);
+        if (listening != true) {
+            l.close();
+            return false;
+        }
+        self.listener = l;
+        self.running = true;
+        return true;
+    }
+
+    /// Non-blocking event loop tick: accept one pending connection, then
+    /// read one pending message per open connection. Returns the number of
+    /// connection/message events handled.
+    pub fn poll(): int {
+        if (not self.running) { return 0; }
+        var events = 0;
+        val l_opt = self.listener;
+        if (l_opt != nil) {
+            val l = l_opt as res.Resource;
+            if (res._call(h=l.handle, op=res.OP_POLL, args=[]) == true) {
+                val fd_raw = res._call(h=l.handle, op=res.OP_ACCEPT, args=[]);
+                if (fd_raw != nil) {
+                    val fd = fd_raw as int;
+                    val ws_opt = res.create_websocket();
+                    if (ws_opt != nil) {
+                        val ws_res = ws_opt as res.Resource;
+                        // Native ACCEPT reads the upgrade request on fd,
+                        // sends the 101 response and adopts the socket.
+                        val accepted = res._call(h=ws_res.handle, op=res.OP_ACCEPT, args=[fd]);
+                        if (accepted == true) {
+                            val id = "ws-" + (self.next_id as str);
+                            self.next_id = self.next_id + 1;
+                            val client = WebSocketClient(id, ws_res);
+                            self.connections.append(client);
+                            events = events + 1;
+                            if (self.open_handler != nil) {
+                                val fn_open = self.open_handler as (fn(str): str);
+                                val greeting = fn_open(id);
+                                if (len(greeting) > 0) { client.send_text(greeting); }
+                            }
+                        } else {
+                            ws_res.close();
+                        }
+                    }
+                }
+            }
+        }
+
+        var kept: [WebSocketClient] = [] as [WebSocketClient];
+        iter (c in self.connections) {
+            var alive = c.open;
+            if (alive) {
+                if (res._call(h=c.resource.handle, op=res.OP_POLL, args=[]) == true) {
+                    val msg = res._call(h=c.resource.handle, op=res.OP_READ, args=[]);
+                    if (msg == nil) {
+                        alive = false;
+                    } else {
+                        val text = msg as str;
+                        c.frames_received = c.frames_received + 1;
+                        events = events + 1;
+                        var reply = text;
+                        if (self.message_handler != nil) {
+                            val fn_msg = self.message_handler as (fn(str, str): str);
+                            reply = fn_msg(c.id, text);
+                        }
+                        if (len(reply) > 0) { c.send_text(reply); }
+                    }
+                }
+            }
+            if (alive) {
+                kept.append(c);
+            } else {
+                c.open = false;
+                res._call(h=c.resource.handle, op=res.OP_CLOSE, args=[]);
+                c.resource.close();
+                if (self.close_handler != nil) {
+                    val fn_close = self.close_handler as (fn(str): nil);
+                    fn_close(c.id);
+                }
+            }
+        }
+        self.connections = kept;
+        return events;
+    }
+
+    pub fn send_to(conn_id: str, text: str): bool {
+        iter (c in self.connections) {
+            if (c.id == conn_id) { return c.send_text(text); }
+        }
+        return false;
+    }
+
+    /// Send a text message to every open connection. Returns how many
+    /// clients received it.
+    pub fn broadcast(text: str): int {
+        var count = 0;
+        iter (c in self.connections) {
+            if (c.open and c.send_text(text)) { count = count + 1; }
+        }
+        return count;
+    }
+
+    pub fn client_count(): int {
+        return len(self.connections);
+    }
+
+    pub fn is_running(): bool {
+        return self.running;
+    }
+
+    pub fn stop(): nil {
+        self.running = false;
+        iter (c in self.connections) {
+            c.close();
+        }
+        self.connections = [] as [WebSocketClient];
+        val l_opt = self.listener;
+        if (l_opt != nil) {
+            (l_opt as res.Resource).close();
+            self.listener = nil;
+        }
+    }
+}

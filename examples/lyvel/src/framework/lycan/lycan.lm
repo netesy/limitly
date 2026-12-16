@@ -11,6 +11,7 @@
 import std.json as json;
 import std.io as io;
 import src.framework.view.view show ViewEngine;
+import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.http.response as resp;
 import src.framework.storage.storage show StorageDisk;
 
@@ -147,14 +148,29 @@ frame LycanComponent {
     }
 }
 
+// Non-reactive view component: renders a template with props and a slot,
+// with no snapshot wrapper and no client runtime.
+frame ViewComponent {
+    pub var name: str;
+    pub var view_name: str;
+    pub var default_props: {str: str};
+
+    pub init(name: str, view_name: str, default_props: {str: str}) {
+        self.name = name;
+        self.view_name = view_name;
+        self.default_props = default_props;
+    }
+}
+
 frame LycanEngine {
     pub var view: ViewEngine;
     pub var storage: StorageDisk;
     pub var components: [LycanComponent];
+    pub var view_components: [ViewComponent];
     pub var secret: str;
     var next_id: int;
 
-    pub init(view: ViewEngine, secret: str = "lyvel-lycan-secret", storage: StorageDisk | nil = nil) {
+    pub init(view: ViewEngine, secret: str = "lyvel-lycan-secret", storage: StorageDisk | nil = nil, assets: AssetManager | nil = nil) {
         self.view = view;
         if (storage != nil) {
             self.storage = storage as StorageDisk;
@@ -162,13 +178,51 @@ frame LycanEngine {
             self.storage = StorageDisk();
         }
         self.components = [] as [LycanComponent];
+        self.view_components = [] as [ViewComponent];
         self.secret = secret;
         self.next_id = 1;
+        if (assets != nil) {
+            val version = file_version("resources/lycan/lycan.js");
+            (assets as AssetManager).script("/lycan/lycan.js", version);
+        }
     }
 
     pub fn register(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil): LycanEngine {
         self.components.append(LycanComponent(name, view_name, initial_state, on_action, on_compute, on_data));
         return self;
+    }
+
+    // Register a non-reactive component backed by a view template.
+    pub fn register_component(name: str, view_name: str, default_props: {str: str} = {} as {str: str}): LycanEngine {
+        self.view_components.append(ViewComponent(name, view_name, default_props));
+        return self;
+    }
+
+    fn _find_component(name: str): ViewComponent | nil {
+        iter (c in self.view_components) {
+            if (c.name == name) return c;
+        }
+        return nil;
+    }
+
+    // Render a registered non-reactive component once (props + slot).
+    pub fn render_component(name: str, props: {str: str} = {} as {str: str}, slot: str = ""): str {
+        val c_opt = self._find_component(name);
+        if (c_opt == nil) {
+            return "<!-- lycan component not found: " + name + " -->";
+        }
+        val comp = c_opt as ViewComponent;
+        var data: {str: str} = {} as {str: str};
+        iter (k, v in comp.default_props) { data[k] = v; }
+        iter (k, v in props) { data[k] = v; }
+        data["slot"] = slot;
+        return self.view.render(comp.view_name, data);
+    }
+
+    pub fn component_names(): [str] {
+        var out: [str] = [] as [str];
+        iter (c in self.view_components) { out.append(c.name); }
+        return out;
     }
 
     fn _find(name: str): LycanComponent | nil {
@@ -243,7 +297,6 @@ frame LycanEngine {
         iter (c in self.components) {
             self.mount(c.name);
         }
-        self.view.share("lycan_scripts", self.script_tag());
     }
 
     pub fn handle_update(raw_body: str): (int, str) {
@@ -371,9 +424,5 @@ frame LycanEngine {
             err _e => {}
         }
         return content;
-    }
-
-    pub fn script_tag(): str {
-        return "<script src=\"/lycan/lycan.js\"></script>";
     }
 }

@@ -18,6 +18,10 @@
       }
     }
     if (oldEl.tagName === "INPUT" || oldEl.tagName === "TEXTAREA" || oldEl.tagName === "SELECT") {
+      if (oldEl.tagName === "INPUT" && oldEl.type === "checkbox") {
+        if (oldEl.checked !== newEl.checked) oldEl.checked = newEl.checked;
+        return;
+      }
       if (document.activeElement !== oldEl && oldEl.value !== newEl.value) {
         oldEl.value = newEl.value;
       }
@@ -127,9 +131,19 @@
 
   function collectModels(root) {
     var u = {};
+    var groups = {};
     root.querySelectorAll("[lycan\\:model],[lycan\\:model\\.live]").forEach(function (el) {
       var k = el.getAttribute("lycan:model") || el.getAttribute("lycan:model.live");
-      if (k) u[k] = el.value;
+      if (!k) return;
+      if (el.type === "checkbox") {
+        if (!groups[k]) groups[k] = [];
+        if (el.checked) groups[k].push(el.value || "1");
+        return;
+      }
+      u[k] = el.value;
+    });
+    Object.keys(groups).forEach(function (k) {
+      u[k] = groups[k].length ? "," + groups[k].join(",") + "," : "";
     });
     return u;
   }
@@ -162,6 +176,16 @@
     var u = collectModels(root);
     u[prop] = el.value;
     lycanSend(root, "__sync", prop, u);
+  });
+
+  // Checkbox models submit on change (supports grouped selections).
+  document.addEventListener("change", function (e) {
+    var el = e.target.closest("[lycan\\:model]");
+    if (!el || el.type !== "checkbox") return;
+    var root = el.closest("[lycan\\:id]");
+    if (!root) return;
+    var prop = el.getAttribute("lycan:model");
+    lycanSend(root, "__sync", prop, collectModels(root));
   });
 
   document.addEventListener("submit", function (e) {

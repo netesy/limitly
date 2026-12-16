@@ -1,0 +1,1 @@
+<span class="lyv-badge lyv-badge-{{ tone }}">{!! slot !!}</span>

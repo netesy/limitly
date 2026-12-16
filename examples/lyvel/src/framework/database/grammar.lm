@@ -1,0 +1,62 @@
+// src/framework/database/grammar.lm
+// Database-agnostic SQL grammar for sqlite, mysql and pgsql. Emits DDL for
+// create/alter/index/foreign-key operations. The in-memory store applies the
+// same operations structurally through Database methods.
+
+import src.framework.database.schema show Blueprint, ColumnDef, column_sql;
+
+frame SqlGrammar {
+    pub var driver: str;
+
+    pub init(driver: str = "sqlite") {
+        self.driver = driver;
+    }
+
+    pub fn create_table(bp: Blueprint): str {
+        return bp.to_sql_for(self.driver);
+    }
+
+    pub fn add_column(table: str, col: ColumnDef): str {
+        return "ALTER TABLE " + table + " ADD COLUMN " + column_sql(col, self.driver);
+    }
+
+    pub fn drop_column(table: str, column: str): str {
+        return "ALTER TABLE " + table + " DROP COLUMN " + column;
+    }
+
+    pub fn rename_column(table: str, old_name: str, new_name: str): str {
+        return "ALTER TABLE " + table + " RENAME COLUMN " + old_name + " TO " + new_name;
+    }
+
+    pub fn rename_table(old_name: str, new_name: str): str {
+        return "ALTER TABLE " + old_name + " RENAME TO " + new_name;
+    }
+
+    pub fn drop_table(table: str): str {
+        return "DROP TABLE IF EXISTS " + table;
+    }
+
+    pub fn create_index(table: str, name: str, columns: [str], unique: bool = false): str {
+        var cols = "";
+        var first = true;
+        iter (c in columns) {
+            if (not first) { cols = cols + ", "; }
+            first = false;
+            cols = cols + c;
+        }
+        if (unique) { return "CREATE UNIQUE INDEX " + name + " ON " + table + " (" + cols + ")"; }
+        return "CREATE INDEX " + name + " ON " + table + " (" + cols + ")";
+    }
+
+    pub fn drop_index(name: str): str {
+        return "DROP INDEX " + name;
+    }
+
+    pub fn add_foreign(table: str, name: str, column: str, ref_table: str, ref_column: str = "id", on_delete: str = "CASCADE"): str {
+        return "ALTER TABLE " + table + " ADD CONSTRAINT " + name + " FOREIGN KEY (" + column + ") REFERENCES " + ref_table + "(" + ref_column + ") ON DELETE " + on_delete;
+    }
+}
+
+pub fn grammar(driver: str = "sqlite"): SqlGrammar {
+    return SqlGrammar(driver);
+}

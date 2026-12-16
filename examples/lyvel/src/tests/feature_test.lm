@@ -18,6 +18,7 @@ import src.bootstrap.app as bootstrap;
 import src.framework.testing.test_case show FeatureTest;
 import src.framework.database.model as orm;
 import src.framework.lycan.lycan show LycanEngine;
+import src.framework.websocket.websocket show WebSocketServer;
 import src.framework.security.security as sec;
 import src.framework.storage.storage show StorageDisk;
 import src.framework.mail.mailer show Mailer, Mailable;
@@ -29,8 +30,23 @@ import src.app.models.post as post_model;
 import src.app.models.user as user_model;
 import src.app.models.relations as relations;
 import src.framework.auth.guard as guard_mod;
+import src.framework.auth.auth as auth_mod;
 import src.framework.http.request as req_mod;
+import src.framework.http.request show Request;
+import src.framework.auth.auth show AuthIdentity, RequestGuard;
 import src.app.http.requests.user_requests as user_req;
+
+// Custom request guard used to verify AuthManager extensibility.
+frame TestHeaderGuard: RequestGuard {
+    pub fn guard_name(): str { return "test-header"; }
+
+    pub fn resolve(req: Request): AuthIdentity | nil {
+        if (req.header("x-test-user", "") == "ada") {
+            return AuthIdentity("7", "ada@lyvel.dev", "Ada", "*", "test-header");
+        }
+        return nil;
+    }
+}
 
 // A queue job that always fails, used to exercise queue:retry.
 frame FailingJob: queue_mod.QueueJob {
@@ -57,6 +73,16 @@ fn _rules(pairs: [str]): {str: str} {
 
 fn _data(pairs: [str]): {str: str} {
     return _rules(pairs);
+}
+
+// Extract the token value from a Set-Cookie header ("name=value; ...").
+fn _cookie_value(set_cookie: str): str {
+    val eq = _builtin_string_index_of(set_cookie, "=");
+    if (eq == -1) { return ""; }
+    val rest = _builtin_substring(set_cookie, eq + 1, len(set_cookie));
+    val semi = _builtin_string_index_of(rest, ";");
+    if (semi == -1) { return rest; }
+    return _builtin_substring(rest, 0, semi);
 }
 
 // Extract the "signature=" value from a signed URL.
@@ -88,6 +114,19 @@ pub fn run_suite(): int {
     // 2b. Blade-lite view engine: named template + @extends/@yield/@include
     ft.assert_body_contains(home_res, "cdn.tailwindcss.com", "Layout renders Tailwind CDN");
     ft.assert_body_contains(home_res, "Laravel-inspired", "Footer partial included via @include");
+    ft.assert_body_contains(home_res, "/lycan/lycan.js?v=", "AssetManager versioned Lycan script");
+
+    // 2b-ii. Non-reactive components: @component directive + Lycan registry
+    val comp_html = app.view.render_string("@component(\"alert\", \"tone=warning\")<strong>Watch</strong> this@endcomponent", {} as {str: str});
+    ft.t.check_true(_builtin_string_contains(comp_html, "lyv-alert-warning"), "ViewEngine @component renders props");
+    ft.t.check_true(_builtin_string_contains(comp_html, "<strong>Watch</strong>"), "@component forwards slot HTML");
+    var comp_data: {str: str} = {} as {str: str};
+    comp_data["tone"] = "green";
+    val comp_props = app.view.render_string("@component(\"badge\", \"tone=$tone\")Active@endcomponent", comp_data);
+    ft.t.check_true(_builtin_string_contains(comp_props, "lyv-badge-green"), "Component prop reads view data with $key");
+    val nonreach = app.lycan.render_component("badge", {"tone": "dark"}, "Admin");
+    ft.t.check_true(_builtin_string_contains(nonreach, "lyv-badge-dark"), "Lycan non-reactive component renders");
+    ft.t.check_true(_builtin_string_index_of(nonreach, "lycan:snapshot") == -1, "Non-reactive component has no Lycan snapshot");
 
     // 2c. HTML users page: @foreach over a JSON list
     val users_page = ft.get("/users");
@@ -102,6 +141,20 @@ pub fn run_suite(): int {
     // 3. Named Route URL Generation
     val show_url = app.router.route_url("api.users.show", {"id": "42"});
     ft.t.check_str(show_url, "/api/users/42", "Named route URL generation");
+
+    val zuma_url = app.router.route_url("zuma.page", {"slug": "users"});
+    ft.t.check_str(zuma_url, "/zuma/users", "Named route with <slug> placeholder builds URL");
+    var saw_angle = false;
+    iter (route_line in app.router.list_routes()) {
+        if (_builtin_string_contains(route_line, "/zuma/<slug>")) { saw_angle = true; }
+    }
+    ft.t.check_true(saw_angle, "Route patterns use <slug> placeholders");
+    val edit_url = app.router.route_url("zuma.form_edit", {"slug": "users", "id": "7"});
+    ft.t.check_str(edit_url, "/zuma/users/7/edit", "Named route with two <param> placeholders builds URL");
+    val legacy_rt = router_mod.Router();
+    legacy_rt.get("/legacy/{id}", "x", "legacy");
+    val legacy_match = legacy_rt.resolve("GET", "/legacy/5");
+    ft.t.check_false(legacy_match.found, "Legacy {id} placeholders are not route params");
 
     // 4. Eloquent QueryBuilder & Cache
     val sql = orm.table(app.db, "users").where_eq("role", "admin").order_by("id", "DESC").limit(5).to_sql();
@@ -297,6 +350,8 @@ pub fn run_suite(): int {
     g.set_password("a@b.c", "s3cret!");
     ft.t.check_true(g.check_password("a@b.c", "s3cret!"), "password check succeeds");
     ft.t.check_false(g.check_password("a@b.c", "wrong"), "password check rejects wrong");
+    val stored_pw = g.passwords["a@b.c"];
+    ft.t.check_true(stored_pw != nil and _builtin_string_starts_with(stored_pw as str, "s2$"), "AuthGuard stores salted password hashes");
 
     val rtok = g.request_password_reset("a@b.c", 1000, 600);
     ft.t.check_true(g.reset_password("a@b.c", rtok, "new-pass", 1200), "password reset succeeds in window");
@@ -308,6 +363,22 @@ pub fn run_suite(): int {
     ft.t.check_true(g.confirm_email(vtok, 120) != nil, "email verification confirms");
     ft.t.check_true(g.is_verified("v@b.c"), "verified email flagged");
     ft.t.check_true(g.confirm_email(vtok, 120) == nil, "verification token single-use");
+
+    // AuthManager: unified entry point + pluggable request guards.
+    ft.t.check_false(app.auth.check(req_mod.Request("GET", "/secure", "")), "AuthManager rejects anonymous request");
+    val api_identity = app.auth.user(req_mod.Request("GET", "/secure", "", auth_hdr));
+    ft.t.check_true(api_identity != nil, "AuthManager token guard resolves API token");
+    val custom_auth = auth_mod.AuthManager(app.sessions, app.auth_guard, "");
+    custom_auth.use(TestHeaderGuard());
+    var custom_hdr: {str: str} = {} as {str: str};
+    custom_hdr["x-test-user"] = "ada";
+    val custom_identity = custom_auth.user(req_mod.Request("GET", "/secure", "", custom_hdr));
+    ft.t.check_true(custom_identity != nil, "custom RequestGuard resolves identity");
+    if (custom_identity != nil) {
+        val ci = custom_identity as AuthIdentity;
+        ft.t.check_str(ci.email, "ada@lyvel.dev", "custom guard identity email");
+        ft.t.check_true(ci.can("write"), "identity wildcard ability allows write");
+    }
 
     // 14. Request: query string, signed URLs, route-model binding, FormRequest
     val signed = router_mod.sign_url("/hello?a=1", "s3cret");
@@ -335,8 +406,9 @@ pub fn run_suite(): int {
     ft.assert_status(lyc_home, 200, "GET / renders Lycan components");
     ft.assert_body_contains(lyc_home, "lycan:id=", "welcome page mounts lycan:id");
     ft.assert_body_contains(lyc_home, "lycan:snapshot=", "welcome page mounts lycan:snapshot");
-    ft.assert_body_contains(lyc_home, "/lycan/lycan.js", "layout includes @lycanScripts");
+    ft.assert_body_contains(lyc_home, "/lycan/lycan.js", "AssetManager injects Lycan runtime");
     ft.assert_body_contains(lyc_home, "csrf-token", "layout includes CSRF meta tag");
+    ft.t.check_true(_builtin_string_index_of(lyc_home.body, "@lycanScripts") == -1, "templates do not rely on @lycanScripts");
 
     val lyc_js = ft.get("/lycan/lycan.js");
     ft.assert_status(lyc_js, 200, "GET /lycan/lycan.js serves runtime");
@@ -365,6 +437,137 @@ pub fn run_suite(): int {
     val stored_up = app.storage.get("uploads/hello.txt");
     ft.t.check_true(stored_up != nil and (stored_up as str) == "lycan_upload_ok", "StorageDisk persisted uploaded file");
 
+    // 15b. Zuma admin panel: framework engine, session auth, assets, CRUD
+    val zuma_guest = ft.get("/zuma");
+    ft.assert_status(zuma_guest, 302, "GET /zuma redirects guests to login");
+    var zuma_guest_loc = "";
+    if (zuma_guest.headers["Location"] != nil) { zuma_guest_loc = zuma_guest.headers["Location"]; }
+    ft.t.check_str(zuma_guest_loc, "/zuma/login", "Zuma guest redirect Location");
+
+    val zuma_login_page = ft.get("/zuma/login");
+    ft.assert_status(zuma_login_page, 200, "GET /zuma/login renders sign-in");
+    ft.assert_body_contains(zuma_login_page, "Sign in", "Zuma login page renders");
+    ft.assert_body_contains(zuma_login_page, "lyv-auth-shell", "Zuma login uses unified auth shell");
+    ft.assert_body_contains(zuma_login_page, "/assets/lyvel.css?v=", "AssetManager injects versioned unified stylesheet");
+    ft.assert_body_contains(zuma_login_page, "/zuma/zuma.js?v=", "AssetManager injects versioned Zuma script");
+
+    app.auth_guard.set_password("admin@lyvel.dev", "secret123");
+    val zuma_login = ft.post("/zuma/login", resp.json_obj({"email": "admin@lyvel.dev", "password": "secret123"}));
+    ft.assert_status(zuma_login, 302, "POST /zuma/login succeeds");
+    var zuma_set_cookie = "";
+    if (zuma_login.headers["Set-Cookie"] != nil) { zuma_set_cookie = zuma_login.headers["Set-Cookie"]; }
+    val zuma_sid = _cookie_value(zuma_set_cookie);
+    ft.t.check_true(len(zuma_sid) > 0, "Zuma login sets session cookie");
+    var zuma_hdr: {str: str} = {} as {str: str};
+    zuma_hdr["Cookie"] = "lyvel_session=" + zuma_sid;
+
+    val zuma_dash = ft.get("/zuma", zuma_hdr);
+    ft.assert_status(zuma_dash, 200, "GET /zuma renders dashboard when signed in");
+    ft.assert_body_contains(zuma_dash, "Records at a glance", "Zuma dashboard renders");
+    ft.assert_body_contains(zuma_dash, "lyv-admin-shell", "Zuma uses unified admin shell");
+    ft.assert_body_contains(zuma_dash, "/lycan/lycan.js", "Zuma pages auto-inject Lycan runtime");
+    ft.assert_body_contains(zuma_dash, "/zuma/zuma.js", "Zuma pages auto-inject zuma.js");
+
+    val zuma_users_page = ft.get("/zuma/users", zuma_hdr);
+    ft.assert_status(zuma_users_page, 200, "GET /zuma/users renders table");
+    ft.assert_body_contains(zuma_users_page, "Ada Lovelace", "Zuma users table lists seeded users");
+    ft.assert_body_contains(zuma_users_page, "lycan:snapshot", "Zuma table mounts as Lycan component");
+
+    val zuma_posts_page = ft.get("/zuma/posts", zuma_hdr);
+    ft.assert_status(zuma_posts_page, 200, "GET /zuma/posts renders table");
+    ft.assert_body_contains(zuma_posts_page, "Notes on the Analytical Engine", "Zuma posts table lists seeded posts");
+
+    // 15b-i. Zuma table filters + bulk actions
+    ft.assert_body_contains(zuma_users_page, "lycan:model.live=\"f_role\"", "Zuma users table renders schema role filter");
+    ft.assert_body_contains(zuma_users_page, "Delete selected", "Zuma users table renders bulk action");
+    ft.assert_body_contains(zuma_users_page, "0 selected", "Zuma users bulk bar starts with zero selected");
+
+    val zuma_users_snap = app.lycan.encode_snapshot("lycan-zuma-users-test", "zuma-table-users", {"slug": "users", "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "f_role": "admin", "_errors": "", "_dispatch": ""});
+    val zuma_filter_res = ft.post("/lycan/update", ob + "\"snapshot\":" + zuma_users_snap + ",\"method\":\"__sync\",\"param\":\"f_role\",\"updates\":" + ob + "\"f_role\":\"admin\"" + cb + cb);
+    ft.assert_status(zuma_filter_res, 200, "Zuma table filter update returns 200");
+    ft.assert_body_contains(zuma_filter_res, "Ada Lovelace", "Zuma role filter keeps admin user");
+    ft.t.check_false(_builtin_string_contains(zuma_filter_res.body, "Taylor Otwell"), "Zuma role filter hides non-matching user");
+
+    val zuma_reset_res = ft.post("/lycan/update", ob + "\"snapshot\":" + zuma_users_snap + ",\"method\":\"reset\",\"param\":\"\",\"updates\":" + ob + "\"f_role\":\"admin\"" + cb + cb);
+    ft.assert_status(zuma_reset_res, 200, "Zuma table reset returns 200");
+    ft.assert_body_contains(zuma_reset_res, "Taylor Otwell", "Zuma reset clears role filter");
+
+    val zuma_posts_snap = app.lycan.encode_snapshot("lycan-zuma-posts-test", "zuma-table-posts", {"slug": "posts", "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "_errors": "", "_dispatch": ""});
+    val zuma_select_res = ft.post("/lycan/update", ob + "\"snapshot\":" + zuma_posts_snap + ",\"method\":\"select_page\",\"param\":\"\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(zuma_select_res, 200, "Zuma select-page bulk action returns 200");
+    ft.assert_body_contains(zuma_select_res, "2 selected", "Zuma select-page selects every row on the page");
+
+    val zuma_bulk_res = ft.post("/lycan/update", ob + "\"snapshot\":" + zuma_posts_snap + ",\"method\":\"bulk_delete\",\"param\":\"\",\"updates\":" + ob + "\"sel\":\",1,\"" + cb + cb);
+    ft.assert_status(zuma_bulk_res, 200, "Zuma bulk delete returns 200");
+    ft.assert_body_contains(zuma_bulk_res, "zuma:bulk-deleted", "Zuma bulk delete dispatches event");
+    ft.t.check_false(_builtin_string_contains(zuma_bulk_res.body, "Notes on the Analytical Engine"), "Zuma bulk delete removes selected post");
+    ft.assert_body_contains(zuma_bulk_res, "First Impressions", "Zuma bulk delete keeps unselected post");
+
+    // 15b-ii. Zuma read-only View page with infolist entries
+    val zuma_view = ft.get("/zuma/users/1", zuma_hdr);
+    ft.assert_status(zuma_view, 200, "GET /zuma/users/1 renders View page");
+    ft.assert_body_contains(zuma_view, "Ada Lovelace", "Zuma View page shows record name");
+    ft.assert_body_contains(zuma_view, "ada@lyvel.dev", "Zuma View page shows record email");
+    ft.assert_body_contains(zuma_view, "lyv-infolist", "Zuma View page renders infolist");
+    ft.assert_body_contains(zuma_view, "Read-only view with infolist entries.", "Zuma View page states read-only mode");
+    ft.assert_body_contains(zuma_view, "/zuma/users/1/edit", "Zuma View page links to Edit");
+
+    val zuma_view_post = ft.get("/zuma/posts/2", zuma_hdr);
+    ft.assert_status(zuma_view_post, 200, "GET /zuma/posts/2 renders View page");
+    ft.assert_body_contains(zuma_view_post, "lyv-infolist-long", "Zuma View page renders long infolist entry");
+
+    val zuma_view_missing = ft.get("/zuma/users/9999", zuma_hdr);
+    ft.assert_status(zuma_view_missing, 404, "GET /zuma/users/9999 returns 404");
+
+    val zuma_view_guest = ft.get("/zuma/users/1");
+    ft.assert_status(zuma_view_guest, 302, "Zuma View page redirects guests to login");
+
+    val zuma_csrf = app.sessions.csrf_token(zuma_sid);
+    var zuma_new: {str: str} = {} as {str: str};
+    zuma_new["csrf_token"] = zuma_csrf;
+    zuma_new["id"] = "";
+    zuma_new["name"] = "Zuma Created";
+    zuma_new["email"] = "zuma-created@lyvel.dev";
+    zuma_new["role"] = "editor";
+    var zuma_save_hdr: {str: str} = {} as {str: str};
+    zuma_save_hdr["Cookie"] = "lyvel_session=" + zuma_sid;
+    val zuma_save = ft.post("/zuma/users/save", resp.json_obj(zuma_new), zuma_save_hdr);
+    ft.assert_status(zuma_save, 302, "POST /zuma/users/save creates a user");
+    ft.assert_database_has("users", "email", "zuma-created@lyvel.dev");
+
+    var zuma_bad: {str: str} = {} as {str: str};
+    zuma_bad["id"] = "1";
+    zuma_bad["name"] = "No Token";
+    zuma_bad["email"] = "no-token@lyvel.dev";
+    zuma_bad["role"] = "user";
+    val zuma_csrf_fail = ft.post("/zuma/users/save", resp.json_obj(zuma_bad), zuma_save_hdr);
+    ft.assert_status(zuma_csrf_fail, 419, "Zuma save rejects missing CSRF token");
+
+    val zuma_js = ft.get("/zuma/zuma.js");
+    ft.assert_status(zuma_js, 200, "GET /zuma/zuma.js serves panel runtime");
+    ft.assert_body_contains(zuma_js, "zuma:deleted", "zuma.js handles delete toast");
+    ft.assert_body_contains(zuma_js, "zuma:bulk-deleted", "zuma.js handles bulk delete toast");
+    val zuma_css = ft.get("/assets/lyvel.css");
+    ft.assert_status(zuma_css, 200, "GET /assets/lyvel.css serves unified design system");
+    ft.assert_body_contains(zuma_css, "lyv-display", "lyvel.css defines unified display typography");
+    ft.assert_body_contains(zuma_css, "lyv-sidebar", "lyvel.css defines unified admin shell");
+    ft.assert_body_contains(zuma_css, "lyv-infolist", "lyvel.css defines infolist styles");
+    ft.assert_body_contains(zuma_css, "lyv-bulk-bar", "lyvel.css defines bulk action styles");
+
+    val lycan_js_res = ft.get("/lycan/lycan.js");
+    ft.assert_status(lycan_js_res, 200, "GET /lycan/lycan.js serves runtime");
+    ft.assert_body_contains(lycan_js_res, "el.type === \"checkbox\"", "lycan.js supports grouped checkbox models");
+
+    // 15c. WebSocket framework layer (native Lymar WebSocket resource)
+    ft.t.check_false(app.websocket.is_running(), "WebSocket server idle before start");
+    ft.t.check_int(app.websocket.client_count(), 0, "WebSocket server has no clients at boot");
+    val ws_srv = WebSocketServer("127.0.0.1", 18099);
+    ft.t.check_true(ws_srv.start(), "WebSocketServer binds and listens");
+    ft.t.check_true(ws_srv.is_running(), "WebSocketServer reports running");
+    ft.t.check_int(ws_srv.poll(), 0, "WebSocketServer poll returns 0 with no clients");
+    ws_srv.stop();
+    ft.t.check_false(ws_srv.is_running(), "WebSocketServer stops cleanly");
+
     // 16. Production Security: Sessions, CSRF, Password Hashing, XSS Escaping
     val pw_hash = sec.hash_password("hunter2");
     ft.t.check_true(sec.verify_password("hunter2", pw_hash), "salted password verifies");
@@ -374,8 +577,11 @@ pub fn run_suite(): int {
     val tok = app.sessions.csrf_token(sid);
     ft.t.check_true(app.sessions.verify_csrf(sid, tok), "session CSRF token verifies");
     ft.t.check_false(app.sessions.verify_csrf(sid, "bad_token"), "invalid CSRF token rejected");
+    val pre_login_tok = app.sessions.csrf_token(sid);
     app.sessions.login(sid, "1", "ada@lyvel.dev");
     ft.t.check_true(app.sessions.is_authenticated(sid), "session login marks authenticated");
+    val post_login_tok = app.sessions.csrf_token(sid);
+    ft.t.check_true(pre_login_tok != post_login_tok, "login rotates CSRF token");
 
     val xss_eng = ViewEngine();
     val xss_out = xss_eng.render("lycan.counter", {"count": "<script>alert(1)</script>", "step": "1", "error": ""});

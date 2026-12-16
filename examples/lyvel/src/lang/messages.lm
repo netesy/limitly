@@ -1,0 +1,48 @@
+// src/lang/messages.lm
+// Default application translations. Register on the Translator at boot.
+
+import src.framework.localization.localization show Translator;
+
+pub fn register(t: Translator): nil {
+    // English
+    t.add("en", "nav.home", "Home");
+    t.add("en", "nav.users", "Users");
+    t.add("en", "nav.zuma", "Zuma");
+    t.add("en", "welcome.browse_users", "Browse Users");
+    t.add("en", "welcome.open_zuma", "Open Zuma");
+    t.add("en", "auth.sign_in", "Sign in");
+    t.add("en", "auth.register", "Create account");
+    t.add("en", "auth.profile", "Profile");
+    t.add("en", "errors.not_found.title", "Page not found");
+    t.add("en", "errors.not_found.message", "The page you requested could not be found.");
+    t.add("en", "errors.forbidden.title", "Forbidden");
+    t.add("en", "errors.forbidden.message", "You are not allowed to open this page.");
+    t.add("en", "errors.expired.title", "Page expired");
+    t.add("en", "errors.expired.message", "Your session token is no longer valid. Go back and try again.");
+    t.add("en", "errors.throttled.title", "Too many requests");
+    t.add("en", "errors.throttled.message", "Please wait a moment before you try again.");
+    t.add("en", "errors.server.title", "Server error");
+    t.add("en", "errors.server.message", "Something went wrong on our side.");
+    t.add("en", "greeting", "Hello, :name!");
+
+    // French
+    t.add("fr", "nav.home", "Accueil");
+    t.add("fr", "nav.users", "Utilisateurs");
+    t.add("fr", "nav.zuma", "Zuma");
+    t.add("fr", "welcome.browse_users", "Voir les utilisateurs");
+    t.add("fr", "welcome.open_zuma", "Ouvrir Zuma");
+    t.add("fr", "auth.sign_in", "Connexion");
+    t.add("fr", "auth.register", "Créer un compte");
+    t.add("fr", "auth.profile", "Profil");
+    t.add("fr", "errors.not_found.title", "Page introuvable");
+    t.add("fr", "errors.not_found.message", "La page demandée est introuvable.");
+    t.add("fr", "errors.forbidden.title", "Accès refusé");
+    t.add("fr", "errors.forbidden.message", "Vous n'avez pas accès à cette page.");
+    t.add("fr", "errors.expired.title", "Page expirée");
+    t.add("fr", "errors.expired.message", "Votre jeton de session n'est plus valide.");
+    t.add("fr", "errors.throttled.title", "Trop de requêtes");
+    t.add("fr", "errors.throttled.message", "Veuillez patienter avant de réessayer.");
+    t.add("fr", "errors.server.title", "Erreur serveur");
+    t.add("fr", "errors.server.message", "Une erreur est survenue de notre côté.");
+    t.add("fr", "greeting", "Bonjour, :name !");
+}

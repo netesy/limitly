@@ -1,0 +1,24 @@
+// src/database/factories/post_factory.lm
+// Post factory: unique default rows for tests and seeders.
+
+import src.framework.database.store show Database;
+import src.framework.database.factory show Factory;
+
+pub const TABLE_NAME: str = "posts";
+
+pub fn new(): Factory {
+    return Factory(TABLE_NAME, fn(n: int): {str: str} {
+        return {"title": "Factory Post {n}", "body": "Body text for factory post {n}.", "user_id": "1", "deleted_at": ""};
+    });
+}
+
+pub fn for_db(db: Database): Factory {
+    val start = len(db.table_rows(TABLE_NAME)) + 1;
+    return Factory(TABLE_NAME, fn(n: int): {str: str} {
+        return {"title": "Factory Post {n}", "body": "Body text for factory post {n}.", "user_id": "1", "deleted_at": ""};
+    }, start);
+}
+
+pub fn create(db: Database, overrides: {str: str} = {} as {str: str}): {str: str} | nil {
+    return for_db(db).create(db, overrides);
+}

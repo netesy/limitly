@@ -1,27 +1,86 @@
 // src/framework/database/schema.lm
 // Schema Builder & Blueprint (mirrors Illuminate\Database\Schema).
+// Column/DDL rendering is driver-aware (sqlite, mysql, pgsql).
 
 frame ColumnDef {
     pub var name: str;
     pub var kind: str;
     pub var nullable: bool;
     pub var is_primary: bool;
+    pub var default_val: str;
 
-    pub init(name: str, kind: str, nullable: bool = false, is_primary: bool = false) {
+    pub init(name: str, kind: str, nullable: bool = false, is_primary: bool = false, default_val: str = "") {
         self.name = name;
         self.kind = kind;
         self.nullable = nullable;
         self.is_primary = is_primary;
+        self.default_val = default_val;
     }
+}
+
+frame IndexDef {
+    pub var name: str;
+    pub var columns: [str];
+    pub var unique: bool;
+
+    pub init(name: str, columns: [str], unique: bool = false) {
+        self.name = name;
+        self.columns = columns;
+        self.unique = unique;
+    }
+}
+
+frame ForeignKeyDef {
+    pub var column: str;
+    pub var ref_table: str;
+    pub var ref_column: str;
+    pub var on_delete: str;
+
+    pub init(column: str, ref_table: str, ref_column: str = "id", on_delete: str = "CASCADE") {
+        self.column = column;
+        self.ref_table = ref_table;
+        self.ref_column = ref_column;
+        self.on_delete = on_delete;
+    }
+}
+
+pub fn column_sql(c: ColumnDef, driver: str): str {
+    var kind = c.kind;
+    if (driver == "mysql") {
+        if (kind == "BOOLEAN") { kind = "TINYINT(1)"; }
+        elif (kind == "TEXT") { kind = "TEXT"; }
+        elif (kind == "DATETIME") { kind = "DATETIME"; }
+        elif (kind == "INTEGER") { kind = "INT"; }
+    } elif (driver == "pgsql") {
+        if (kind == "BOOLEAN") { kind = "BOOLEAN"; }
+        elif (kind == "DATETIME") { kind = "TIMESTAMP"; }
+        elif (kind == "INTEGER" and c.is_primary) { kind = "SERIAL"; }
+    }
+    var sql = c.name + " " + kind;
+    if (c.is_primary) {
+        if (driver == "mysql") { sql = sql + " AUTO_INCREMENT PRIMARY KEY"; }
+        elif (driver == "pgsql") { sql = sql + " PRIMARY KEY"; }
+        else { sql = sql + " PRIMARY KEY AUTOINCREMENT"; }
+    } elif (not c.nullable) {
+        sql = sql + " NOT NULL";
+    }
+    if (len(c.default_val) > 0) {
+        sql = sql + " DEFAULT '" + c.default_val + "'";
+    }
+    return sql;
 }
 
 frame Blueprint {
     pub var table_name: str;
     pub var columns: [ColumnDef];
+    pub var indexes: [IndexDef];
+    pub var foreigns: [ForeignKeyDef];
 
     pub init(table_name: str) {
         self.table_name = table_name;
         self.columns = [] as [ColumnDef];
+        self.indexes = [] as [IndexDef];
+        self.foreigns = [] as [ForeignKeyDef];
     }
 
     pub fn id(name: str = "id"): Blueprint {
@@ -30,6 +89,11 @@ frame Blueprint {
     }
 
     pub fn string(name: str, nullable: bool = false): Blueprint {
+        self.columns.append(ColumnDef(name, "TEXT", nullable, false));
+        return self;
+    }
+
+    pub fn text(name: str, nullable: bool = false): Blueprint {
         self.columns.append(ColumnDef(name, "TEXT", nullable, false));
         return self;
     }
@@ -44,22 +108,65 @@ frame Blueprint {
         return self;
     }
 
+    pub fn datetime(name: str, nullable: bool = false): Blueprint {
+        self.columns.append(ColumnDef(name, "DATETIME", nullable, false));
+        return self;
+    }
+
     pub fn timestamps(): Blueprint {
         self.columns.append(ColumnDef("created_at", "TEXT", true, false));
         self.columns.append(ColumnDef("updated_at", "TEXT", true, false));
         return self;
     }
 
-    pub fn to_sql(): str {
+    pub fn softDeletes(): Blueprint {
+        self.columns.append(ColumnDef("deleted_at", "TEXT", true, false));
+        return self;
+    }
+
+    pub fn foreignId(name: str): Blueprint {
+        self.columns.append(ColumnDef(name, "INTEGER", false, false));
+        return self;
+    }
+
+    pub fn index(name: str, columns: [str], unique: bool = false): Blueprint {
+        self.indexes.append(IndexDef(name, columns, unique));
+        return self;
+    }
+
+    pub fn foreign(column: str, ref_table: str, ref_column: str = "id", on_delete: str = "CASCADE"): Blueprint {
+        self.foreigns.append(ForeignKeyDef(column, ref_table, ref_column, on_delete));
+        return self;
+    }
+
+    pub fn to_sql_for(driver: str): str {
         var sql = "CREATE TABLE IF NOT EXISTS " + self.table_name + " (";
         var first = true;
         iter (c in self.columns) {
             if (not first) { sql = sql + ", "; }
             first = false;
-            sql = sql + c.name + " " + c.kind;
-            if (c.is_primary) { sql = sql + " PRIMARY KEY AUTOINCREMENT"; }
-            elif (not c.nullable) { sql = sql + " NOT NULL"; }
+            sql = sql + column_sql(c, driver);
         }
-        return sql + ")";
+        iter (f in self.foreigns) {
+            sql = sql + ", FOREIGN KEY (" + f.column + ") REFERENCES " + f.ref_table + "(" + f.ref_column + ") ON DELETE " + f.on_delete;
+        }
+        sql = sql + ")";
+        iter (ix in self.indexes) {
+            var cols = "";
+            var cfirst = true;
+            iter (col in ix.columns) {
+                if (not cfirst) { cols = cols + ", "; }
+                cfirst = false;
+                cols = cols + col;
+            }
+            sql = sql + ";\n";
+            if (ix.unique) { sql = sql + "CREATE UNIQUE INDEX " + ix.name + " ON " + self.table_name + " (" + cols + ")"; }
+            else { sql = sql + "CREATE INDEX " + ix.name + " ON " + self.table_name + " (" + cols + ")"; }
+        }
+        return sql;
+    }
+
+    pub fn to_sql(): str {
+        return self.to_sql_for("sqlite");
     }
 }

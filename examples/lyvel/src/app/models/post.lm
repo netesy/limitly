@@ -13,6 +13,7 @@ frame Post {
     pub var title: str;
     pub var body: str;
     pub var user_id: str;
+    pub var deleted_at: str;
     pub var db: Database | nil = nil;
 
     pub init(id: str = "", title: str = "", body: str = "", user_id: str = "") {
@@ -20,6 +21,7 @@ frame Post {
         self.title = title;
         self.body = body;
         self.user_id = user_id;
+        self.deleted_at = "";
         self.db = nil;
     }
 
@@ -46,7 +48,10 @@ pub fn from_row(db: Database, row: {str: str}): Post {
     if (row["title"] != nil) { title = row["title"]; }
     if (row["body"] != nil) { body = row["body"]; }
     if (row["user_id"] != nil) { user_id = row["user_id"]; }
+    var deleted_at = "";
+    if (row["deleted_at"] != nil) { deleted_at = row["deleted_at"]; }
     val p = Post(id, title, body, user_id);
+    p.deleted_at = deleted_at;
     p.db = db;
     return p;
 }
@@ -57,21 +62,47 @@ pub fn query(db: Database): orm.QueryBuilder {
 }
 
 pub fn all(db: Database): [Post] {
+    val rows = orm.table(db, TABLE_NAME).without_trashed().get();
+    var out: [Post] = [] as [Post];
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn all_with_trashed(db: Database): [Post] {
     val rows = orm.table(db, TABLE_NAME).get();
     var out: [Post] = [] as [Post];
-    iter (r in rows) {
-        out.append(from_row(db, r));
-    }
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn only_trashed(db: Database): [Post] {
+    val rows = orm.table(db, TABLE_NAME).only_trashed().get();
+    var out: [Post] = [] as [Post];
+    iter (r in rows) { out.append(from_row(db, r)); }
     return out;
 }
 
 pub fn for_user(db: Database, user_id: str): [Post] {
-    val rows = orm.table(db, TABLE_NAME).where_eq("user_id", user_id).get();
+    val rows = orm.table(db, TABLE_NAME).where_eq("user_id", user_id).without_trashed().get();
     var out: [Post] = [] as [Post];
-    iter (r in rows) {
-        out.append(from_row(db, r));
-    }
+    iter (r in rows) { out.append(from_row(db, r)); }
     return out;
+}
+
+pub fn soft_delete(db: Database, id: str, now: str = "now"): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["deleted_at"] = now;
+    return orm.table(db, TABLE_NAME).where_eq("id", id).update(attrs) > 0;
+}
+
+pub fn restore(db: Database, id: str): bool {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["deleted_at"] = "";
+    return orm.table(db, TABLE_NAME).where_eq("id", id).update(attrs) > 0;
+}
+
+pub fn force_delete(db: Database, id: str): bool {
+    return orm.table(db, TABLE_NAME).where_eq("id", id).delete() > 0;
 }
 
 pub fn create(db: Database, title: str, body: str, user_id: str): Post {

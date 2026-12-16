@@ -15,7 +15,8 @@ pub fn up(db: Database): nil {
         .string("title", false)
         .string("body", false)
         .string("user_id", false)
-        .timestamps();
+        .timestamps()
+        .softDeletes();
     db.create_table("posts", bp);
 }
 

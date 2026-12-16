@@ -13,13 +13,16 @@ import src.app.http.middleware.cors show CorsMiddleware;
 import src.app.http.middleware.auth show AuthMiddleware;
 import src.app.http.middleware.throttle show ThrottleMiddleware;
 import src.framework.cache.cache show CacheStore;
-import src.framework.auth.guard show AuthGuard;
+import src.framework.auth.auth show AuthManager;
 import src.app.http.controllers.home_controller as home;
 import src.app.http.controllers.user_controller show UserController;
 import src.framework.view.view show ViewEngine;
 import src.framework.lycan.lycan show LycanEngine;
 import src.framework.security.security show SessionStore;
-import src.zuma.engine show ZumaEngine;
+import src.framework.assets.assets show AssetManager, contents;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.http.errors show ErrorPages;
+import src.app.http.controllers.auth_controller show AuthController;
 
 // One binding per action string: a typed optional handler, called after
 // `as` narrowing (no if/elif action ladder in the dispatch path).
@@ -40,24 +43,34 @@ frame HttpKernel: DispatchesRequests {
     var view: ViewEngine;
     var lycan: LycanEngine;
     var zuma: ZumaEngine | nil;
+    var assets: AssetManager;
     var sessions: SessionStore;
     var cors: CorsMiddleware;
     var auth: AuthMiddleware;
     var throttle: ThrottleMiddleware;
     var pipeline: Pipeline;
     var actions: [ActionBinding];
+    pub var errors: ErrorPages;
+    var auth_ctrl: AuthController | nil;
 
-    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, guard: AuthGuard | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil) {
+    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, auth_mgr: AuthManager | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil, assets_mgr: AssetManager | nil = nil, auth_controller: AuthController | nil = nil) {
         self.router = rt;
         self.cfg = cfg;
         self.users = users;
         self.view = eng;
+        self.errors = ErrorPages(self.view);
+        self.auth_ctrl = auth_controller;
         self.lycan = lyc;
         self.zuma = zuma_eng;
+        if (assets_mgr != nil) {
+            self.assets = assets_mgr as AssetManager;
+        } else {
+            self.assets = AssetManager();
+        }
         self.sessions = sess;
-        self.cors = CorsMiddleware();
-        self.auth = AuthMiddleware(cfg.api_token, guard);
-        self.throttle = ThrottleMiddleware(cache_store);
+        self.cors = CorsMiddleware(cfg.cors_origins, cfg.cors_methods, cfg.cors_headers, cfg.cors_credentials);
+        self.auth = AuthMiddleware(auth_mgr);
+        self.throttle = ThrottleMiddleware(cache_store, cfg.throttle_max, cfg.throttle_decay);
         self.pipeline = Pipeline();
         self.pipeline.push(self.cors);
         self.pipeline.push(self.throttle);
@@ -93,6 +106,30 @@ frame HttpKernel: DispatchesRequests {
             return resp.json(out.1, out.0);
         });
 
+        self._bind("assets.style", fn(_req: Request): Response {
+            var r = resp.text(contents("resources/lyvel/lyvel.css"), 200);
+            r.header("Content-Type", "text/css; charset=utf-8");
+            r.header("Cache-Control", "public, max-age=3600");
+            return r;
+        });
+
+        if (auth_controller != nil) {
+            val ac = auth_controller as AuthController;
+            self._bind("auth.register_page", fn(req: Request): Response { return ac.register_page(req); });
+            self._bind("auth.register", fn(req: Request): Response { return ac.register(req); });
+            self._bind("auth.login_page", fn(req: Request): Response { return ac.login_page(req); });
+            self._bind("auth.login", fn(req: Request): Response { return ac.login(req); });
+            self._bind("auth.logout", fn(req: Request): Response { return ac.logout(req); });
+            self._bind("auth.account", fn(req: Request): Response { return ac.account(req); });
+            self._bind("auth.profile", fn(req: Request): Response { return ac.update_profile(req); });
+            self._bind("auth.mfa_setup", fn(req: Request): Response { return ac.mfa_setup(req); });
+            self._bind("auth.mfa_confirm", fn(req: Request): Response { return ac.mfa_confirm(req); });
+            self._bind("auth.mfa_disable", fn(req: Request): Response { return ac.mfa_disable(req); });
+            self._bind("auth.passkey_register", fn(req: Request): Response { return ac.passkey_register(req); });
+            self._bind("auth.sso_start", fn(req: Request): Response { return ac.sso_start(req, req.param("provider", "")); });
+            self._bind("auth.sso_callback", fn(req: Request): Response { return ac.sso_callback(req, req.param("provider", "")); });
+        }
+
         if (zuma_eng != nil) {
             val z = zuma_eng as ZumaEngine;
             self._bind("zuma.index", fn(req: Request): Response { return z.index(req); });
@@ -102,7 +139,13 @@ frame HttpKernel: DispatchesRequests {
             self._bind("zuma.page", fn(req: Request): Response { return z.page(req, req.param("slug", "")); });
             self._bind("zuma.form_new", fn(req: Request): Response { return z.form(req, req.param("slug", ""), ""); });
             self._bind("zuma.form_edit", fn(req: Request): Response { return z.form(req, req.param("slug", ""), req.param("id", "")); });
+            self._bind("zuma.view", fn(req: Request): Response { return z.view(req, req.param("slug", ""), req.param("id", "")); });
             self._bind("zuma.save", fn(req: Request): Response { return z.save(req, req.param("slug", "")); });
+            self._bind("zuma.script", fn(_req: Request): Response {
+                var r = resp.text(z.client_js(), 200);
+                r.header("Content-Type", "application/javascript; charset=utf-8");
+                return r;
+            });
         }
     }
 
@@ -124,7 +167,12 @@ frame HttpKernel: DispatchesRequests {
         val cookie_hdr = req.header("cookie", "");
         val existing_sid = self.sessions.extract_cookie_id(cookie_hdr);
         val sid = self.sessions.start(cookie_hdr);
+        req.session_id = sid;
         self.view.share("csrf_token", self.sessions.csrf_token(sid));
+        self.view.share("auth_id", self.sessions.auth_user_id(sid));
+        self.view.share("auth_email", self.sessions.auth_email(sid));
+        self.view.share("auth_role", self.sessions.auth_role(sid));
+        self.view.share("auth_abilities", self.sessions.auth_abilities(sid));
 
         // Enforce CSRF on cookie-authenticated state-changing requests
         val m = _builtin_string_to_upper(req.method);
@@ -137,6 +185,7 @@ frame HttpKernel: DispatchesRequests {
                 if (len(csrf_tok) == 0) { csrf_tok = req.input("_token", ""); }
                 if (not self.sessions.verify_csrf(sid, csrf_tok)) {
                     var expired = resp.json(resp.json_obj({"error": "CSRF token mismatch"}), 419);
+                    if (_wants_html(req)) { expired = self.errors.expired(); }
                     self._finish_middleware(req, expired);
                     return expired;
                 }
@@ -153,6 +202,16 @@ frame HttpKernel: DispatchesRequests {
         val auth2 = self.auth;
         val acts2 = self.actions;
         var res = _route_dispatch(rt2, auth2, acts2, req);
+        if (res.status_code == 404 and _wants_html(req)) {
+            res = self.errors.not_found();
+        }
+        // AssetManager injects registered framework styles/scripts (Lycan,
+        // Zuma) into every HTML document — templates carry no @*Scripts tags.
+        var ctype = "";
+        if (res.headers["Content-Type"] != nil) { ctype = res.headers["Content-Type"]; }
+        if (_builtin_string_contains(ctype, "text/html")) {
+            res.body = self.assets.inject(res.body);
+        }
         if (existing_sid != sid) {
             res.header("Set-Cookie", self.sessions.set_cookie_header(sid));
         }
@@ -169,6 +228,13 @@ frame HttpKernel: DispatchesRequests {
             res.header(kh, vh);
         }
     }
+}
+
+fn _wants_html(req: Request): bool {
+    if (_builtin_string_starts_with(req.path, "/api")) { return false; }
+    val accept = _builtin_string_to_lower(req.header("accept", ""));
+    if (_builtin_string_contains(accept, "application/json")) { return false; }
+    return true;
 }
 
 // Route resolution + auth + model binding, run inside the middleware

@@ -1,0 +1,62 @@
+// src/framework/http/errors.lm
+// Custom HTML error pages (404, 403, 419, 429, 500) rendered through the
+// view engine. API requests keep JSON error payloads.
+
+import src.framework.view.view show ViewEngine;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+
+frame ErrorPages {
+    var view: ViewEngine;
+
+    pub init(v: ViewEngine) {
+        self.view = v;
+    }
+
+    pub fn render(status: int, title: str = "", message: str = ""): Response {
+        var page_title = title;
+        var page_message = message;
+        if (len(page_title) == 0) {
+            if (status == 403) { page_title = "Forbidden"; }
+            elif (status == 404) { page_title = "Page not found"; }
+            elif (status == 419) { page_title = "Page expired"; }
+            elif (status == 429) { page_title = "Too many requests"; }
+            elif (status == 500) { page_title = "Server error"; }
+            else { page_title = "Error"; }
+        }
+        if (len(page_message) == 0) {
+            if (status == 403) { page_message = "You are not allowed to open this page."; }
+            elif (status == 404) { page_message = "The page you requested could not be found."; }
+            elif (status == 419) { page_message = "Your session token is no longer valid. Go back and try again."; }
+            elif (status == 429) { page_message = "Please wait a moment before you try again."; }
+            elif (status == 500) { page_message = "Something went wrong on our side."; }
+            else { page_message = "The request could not be completed."; }
+        }
+        var data: {str: str} = {} as {str: str};
+        data["status"] = "{status}";
+        data["title"] = page_title;
+        data["message"] = page_message;
+        data["heading"] = page_title;
+        return resp.html(self.view.render("errors.http", data), status);
+    }
+
+    pub fn not_found(message: str = ""): Response {
+        return self.render(404, "", message);
+    }
+
+    pub fn forbidden(message: str = ""): Response {
+        return self.render(403, "", message);
+    }
+
+    pub fn expired(message: str = ""): Response {
+        return self.render(419, "", message);
+    }
+
+    pub fn throttled(message: str = ""): Response {
+        return self.render(429, "", message);
+    }
+
+    pub fn server_error(message: str = ""): Response {
+        return self.render(500, "", message);
+    }
+}

@@ -1,0 +1,17 @@
+@extends("layouts.app")
+
+@section("title", "{{ status }} · {{ title }}")
+@section("crumb", "Error")
+
+@section("content")
+<section class="lyv-rise lyv-error-page" style="text-align: center; padding: 96px 0 40px;">
+    <p class="lyv-kicker">HTTP {{ status }}</p>
+    <div class="lyv-display" style="font-size: clamp(84px, 16vw, 160px); line-height: 0.9; margin-top: 12px;">{{ status }}</div>
+    <h1 class="lyv-page-title" style="font-size: clamp(32px, 5vw, 44px); margin-top: 16px;">{{ heading }}</h1>
+    <p class="lyv-page-sub" style="margin: 14px auto 0;">{{ message }}</p>
+    <div class="lyv-actions" style="justify-content: center; margin-top: 28px;">
+        <a href="/" class="lyv-btn lyv-btn-primary">Back to home</a>
+        <a href="/zuma" class="lyv-btn lyv-btn-secondary">Open Zuma</a>
+    </div>
+</section>
+@endsection

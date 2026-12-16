@@ -59,6 +59,25 @@ frame RateLimiter {
         return true;
     }
 
+    pub fn remaining(key: str, max_hits: int, now_sec: int): int {
+        val win0 = self.windows[key];
+        if (win0 == nil) { return max_hits; }
+        val win = win0 as RateWindow;
+        if (now_sec >= win.reset_at) { return max_hits; }
+        var left = max_hits - win.count;
+        if (left < 0) { left = 0; }
+        return left;
+    }
+
+    pub fn retry_after(key: str, now_sec: int): int {
+        val win0 = self.windows[key];
+        if (win0 == nil) { return 0; }
+        val win = win0 as RateWindow;
+        var wait = win.reset_at - now_sec;
+        if (wait < 0) { wait = 0; }
+        return wait;
+    }
+
     pub fn clear(): nil {
         self.windows = {} as {str: RateWindow};
     }

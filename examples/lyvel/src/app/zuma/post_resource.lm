@@ -1,0 +1,91 @@
+// src/app/zuma/post_resource.lm
+// Zuma resource: posts table CRUD over the existing ORM.
+
+import src.framework.zuma.resource show AdminResource, attrs_from_json;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
+import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.database.store show Database, WhereOp;
+import src.framework.database.model as orm;
+
+pub const POSTS_TABLE: str = "posts";
+
+frame PostResource: AdminResource {
+    pub fn slug(): str { return "posts"; }
+    pub fn title(): str { return "Posts"; }
+    pub fn icon(): str { return "posts"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(col("id", "#").no_sort());
+        cols.append(col("title", "Title"));
+        cols.append(col("user_id", "Author ID").badge().no_sort());
+        cols.append(col("body", "Body", "hidden").no_sort());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] {
+        var fs: [FormField] = [] as [FormField];
+        fs.append(field("title", "Title").required());
+        fs.append(field("body", "Body").textarea().required());
+        fs.append(field("user_id", "Author ID").required());
+        return fs;
+    }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("View", "view"));
+        acts.append(act("Edit", "edit"));
+        acts.append(act("Delete", "delete").danger().with_confirm("Delete this post?"));
+        return acts;
+    }
+
+    pub fn filters(): [Filter] {
+        var fs: [Filter] = [] as [Filter];
+        fs.append(flt("user_id", "Author").choices({"1": "Ada Lovelace", "2": "Taylor Otwell"}));
+        return fs;
+    }
+
+    pub fn bulk_actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("Delete selected", "bulk_delete").danger().with_confirm("Delete selected posts?"));
+        return acts;
+    }
+
+    pub fn infolist(): [InfolistEntry] {
+        var es: [InfolistEntry] = [] as [InfolistEntry];
+        es.append(entry("id", "#"));
+        es.append(entry("title", "Title"));
+        es.append(entry("user_id", "Author ID").badge());
+        es.append(entry("body", "Body").long());
+        es.append(entry("created_at", "Created"));
+        return es;
+    }
+
+    pub fn rows(db: Database): [{str: str}] {
+        val qb = orm.table(db, POSTS_TABLE);
+        return qb.order_by("id", "DESC").get();
+    }
+
+    pub fn save(db: Database, id: str, attrs_json: str): bool {
+        val attrs = attrs_from_json(attrs_json);
+        val qb = orm.table(db, POSTS_TABLE);
+        if (len(id) == 0) {
+            val res = qb.create(attrs)? else { return false; };
+            return true;
+        }
+        qb.filter("id", WhereOp.Eq, id);
+        return qb.update(attrs) > 0;
+    }
+
+    pub fn remove(db: Database, id: str): bool {
+        val qb = orm.table(db, POSTS_TABLE);
+        qb.where_eq("id", id);
+        return qb.delete() > 0;
+    }
+}
+
+/// Boot registration — called from bootstrap/app.lm.
+pub fn register(z: ZumaEngine): nil {
+    z.register(PostResource());
+}
