@@ -32,6 +32,10 @@ typedef int socket_t;
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
+#include <openssl/ec.h>
+#include <openssl/ecdsa.h>
+#include <openssl/bn.h>
+#include <openssl/obj_mac.h>
 #include <zlib.h>
 #include <regex.h>
 #include <stdio.h>
@@ -171,6 +175,166 @@ EXPORT void crypto_hasher_free(void* ctx_ptr) {
     if (ctx_ptr) {
         EVP_MD_CTX_free((EVP_MD_CTX*)ctx_ptr);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 1b. ECDSA (P-256, SHA-256 signatures)
+//
+// Keys are raw hex: a 32-byte private scalar and an uncompressed SEC1 public
+// point (04 || X || Y, 65 bytes). Signatures are ASN.1 DER hex from OpenSSL.
+// ---------------------------------------------------------------------------
+
+static EC_KEY* ecdsa_key_from_private_hex(const char* priv_hex) {
+    if (!priv_hex || strlen(priv_hex) != 64) return NULL;
+    unsigned char priv[32];
+    if (hex_to_bytes(priv_hex, priv, 32) != 32) return NULL;
+
+    EC_KEY* key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+    if (!key) return NULL;
+    const EC_GROUP* group = EC_KEY_get0_group(key);
+    BN_CTX* ctx = BN_CTX_new();
+    BIGNUM* d = BN_bin2bn(priv, 32, NULL);
+    BIGNUM* order = BN_new();
+    EC_POINT* pub = EC_POINT_new(group);
+    int ok = group && ctx && d && order && pub &&
+             EC_GROUP_get_order(group, order, ctx) == 1 &&
+             !BN_is_zero(d) && BN_cmp(d, order) < 0 &&
+             EC_KEY_set_private_key(key, d) == 1 &&
+             EC_POINT_mul(group, pub, d, NULL, NULL, ctx) == 1 &&
+             EC_KEY_set_public_key(key, pub) == 1;
+    EC_POINT_free(pub);
+    BN_free(d);
+    BN_free(order);
+    BN_CTX_free(ctx);
+    if (!ok) {
+        EC_KEY_free(key);
+        return NULL;
+    }
+    return key;
+}
+
+static EC_KEY* ecdsa_key_from_public_hex(const char* pub_hex) {
+    if (!pub_hex || strlen(pub_hex) != 130) return NULL;
+    unsigned char raw[65];
+    if (hex_to_bytes(pub_hex, raw, 65) != 65 || raw[0] != 0x04) return NULL;
+
+    EC_KEY* key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+    if (!key) return NULL;
+    const EC_GROUP* group = EC_KEY_get0_group(key);
+    BN_CTX* ctx = BN_CTX_new();
+    BIGNUM* x = BN_bin2bn(raw + 1, 32, NULL);
+    BIGNUM* y = BN_bin2bn(raw + 33, 32, NULL);
+    EC_POINT* pub = EC_POINT_new(group);
+    int ok = group && ctx && x && y && pub &&
+             EC_POINT_set_affine_coordinates_GFp(group, pub, x, y, ctx) == 1 &&
+             EC_POINT_is_on_curve(group, pub, ctx) == 1 &&
+             EC_KEY_set_public_key(key, pub) == 1;
+    EC_POINT_free(pub);
+    BN_free(x);
+    BN_free(y);
+    BN_CTX_free(ctx);
+    if (!ok) {
+        EC_KEY_free(key);
+        return NULL;
+    }
+    return key;
+}
+
+EXPORT int crypto_ecdsa_keypair(char* priv_hex, char* pub_hex) {
+    ensure_ssl_init();
+    if (!priv_hex || !pub_hex) return 0;
+    int ok = 0;
+    EC_KEY* key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+    const EC_GROUP* group = key ? EC_KEY_get0_group(key) : NULL;
+    BN_CTX* ctx = BN_CTX_new();
+    BIGNUM* d = BN_new();
+    BIGNUM* order = BN_new();
+    BIGNUM* x = BN_new();
+    BIGNUM* y = BN_new();
+    EC_POINT* pub = group ? EC_POINT_new(group) : NULL;
+
+    if (key && group && ctx && d && order && x && y && pub &&
+        EC_GROUP_get_order(group, order, ctx) == 1) {
+        int generated = 0;
+        for (int attempt = 0; attempt < 64 && !generated; ++attempt) {
+            if (BN_rand_range(d, order) == 1 && !BN_is_zero(d)) generated = 1;
+        }
+        unsigned char priv_bytes[32];
+        unsigned char pub_bytes[65];
+        if (generated &&
+            EC_KEY_set_private_key(key, d) == 1 &&
+            EC_POINT_mul(group, pub, d, NULL, NULL, ctx) == 1 &&
+            EC_KEY_set_public_key(key, pub) == 1 &&
+            EC_POINT_get_affine_coordinates_GFp(group, pub, x, y, ctx) == 1 &&
+            BN_bn2binpad(d, priv_bytes, 32) == 32 &&
+            BN_bn2binpad(x, pub_bytes + 1, 32) == 32 &&
+            BN_bn2binpad(y, pub_bytes + 33, 32) == 32) {
+            pub_bytes[0] = 0x04;
+            bytes_to_hex(priv_bytes, 32, priv_hex);
+            bytes_to_hex(pub_bytes, 65, pub_hex);
+            ok = 1;
+        }
+    }
+
+    EC_POINT_free(pub);
+    BN_free(d);
+    BN_free(order);
+    BN_free(x);
+    BN_free(y);
+    BN_CTX_free(ctx);
+    EC_KEY_free(key);
+    return ok;
+}
+
+EXPORT int crypto_ecdsa_sign(const char* priv_hex, const unsigned char* msg, int msg_len, char* sig_hex) {
+    ensure_ssl_init();
+    if (!priv_hex || !msg || msg_len < 0 || !sig_hex) return 0;
+    int ok = 0;
+    EC_KEY* key = ecdsa_key_from_private_hex(priv_hex);
+    EVP_PKEY* pkey = key ? EVP_PKEY_new() : NULL;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
+    if (key && pkey && mdctx &&
+        EVP_PKEY_set1_EC_KEY(pkey, key) == 1 &&
+        EVP_DigestSignInit(mdctx, NULL, EVP_sha256(), NULL, pkey) == 1 &&
+        EVP_DigestSignUpdate(mdctx, msg, (size_t)msg_len) == 1) {
+        unsigned char sig[256];
+        size_t sig_len = 0;
+        if (EVP_DigestSignFinal(mdctx, NULL, &sig_len) == 1 &&
+            sig_len > 0 && sig_len <= sizeof(sig) &&
+            EVP_DigestSignFinal(mdctx, sig, &sig_len) == 1) {
+            bytes_to_hex(sig, (int)sig_len, sig_hex);
+            ok = 1;
+        }
+    }
+    EVP_MD_CTX_free(mdctx);
+    EVP_PKEY_free(pkey);
+    EC_KEY_free(key);
+    return ok;
+}
+
+EXPORT int crypto_ecdsa_verify(const char* pub_hex, const unsigned char* msg, int msg_len, const char* sig_hex) {
+    ensure_ssl_init();
+    if (!pub_hex || !msg || msg_len < 0 || !sig_hex) return 0;
+    int sig_len = (int)strlen(sig_hex);
+    if (sig_len <= 0 || sig_len % 2 != 0 || sig_len / 2 > 256) return 0;
+    unsigned char sig[256];
+    sig_len = hex_to_bytes(sig_hex, sig, 256);
+    if (sig_len <= 0) return 0;
+
+    int verified = 0;
+    EC_KEY* key = ecdsa_key_from_public_hex(pub_hex);
+    EVP_PKEY* pkey = key ? EVP_PKEY_new() : NULL;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
+    if (key && pkey && mdctx &&
+        EVP_PKEY_set1_EC_KEY(pkey, key) == 1 &&
+        EVP_DigestVerifyInit(mdctx, NULL, EVP_sha256(), NULL, pkey) == 1 &&
+        EVP_DigestVerifyUpdate(mdctx, msg, (size_t)msg_len) == 1) {
+        verified = EVP_DigestVerifyFinal(mdctx, sig, (size_t)sig_len) == 1 ? 1 : 0;
+    }
+    EVP_MD_CTX_free(mdctx);
+    EVP_PKEY_free(pkey);
+    EC_KEY_free(key);
+    return verified;
 }
 
 // ---------------------------------------------------------------------------

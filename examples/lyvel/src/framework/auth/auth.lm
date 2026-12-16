@@ -15,7 +15,7 @@ import src.framework.auth.guard show AuthGuard, TokenInfo;
 import src.framework.http.request show Request;
 import src.framework.auth.passkeys show PasskeyManager, PasskeyCredential;
 import src.framework.auth.sso show SsoManager, SsoProvider, SsoStart, SsoIdentity;
-import std.crypto.random as random;
+import std.crypto as crypto;
 
 pub const GUARD_SESSION: str = "session";
 pub const GUARD_TOKEN: str = "token";
@@ -313,7 +313,7 @@ frame AuthManager {
         return self.credentials.recovery_count(email);
     }
 
-    pub fn register_passkey(email: str, label: str = "Passkey"): PasskeyCredential {
+    pub fn register_passkey(email: str, label: str = "Passkey"): PasskeyCredential | nil {
         return self.passkeys.register(email, label);
     }
 
@@ -325,7 +325,7 @@ frame AuthManager {
         return self.passkeys.challenge(email);
     }
 
-    pub fn passkey_sign(secret: str, challenge: str): str {
+    pub fn passkey_sign(secret: str, challenge: str): str | nil {
         return PasskeyManager.sign(secret, challenge);
     }
 
@@ -350,7 +350,7 @@ frame AuthManager {
         if (ident == nil) { return false; }
         val idt = ident as SsoIdentity;
         if (not self.credentials.has_account(idt.email)) {
-            self.credentials.register(idt.email, random.random_hex(24), idt.name, "user");
+            self.credentials.register(idt.email, crypto.random_hex(24), idt.name, "user");
         }
         var uid = idt.email;
         if (self.id_resolver != nil) {

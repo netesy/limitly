@@ -1,10 +1,7 @@
 // src/framework/security/security.lm
 // Production security primitives for Lyvel: Sessions, CSRF tokens, and salted password hashing.
 
-import std.crypto.hash as hash;
-import std.crypto.hmac as hmac;
-import std.crypto.cipher as cipher;
-import std.crypto.random as random;
+import std.crypto as crypto;
 import std.encoding.base64 as b64;
 import std.time as time;
 import std.http.common as common;
@@ -19,15 +16,15 @@ pub const PASSWORD_ITERATIONS: int = 2048;
 pub fn hash_password(plain: str, salt_in: str = ""): str {
     var salt = salt_in;
     if (len(salt) == 0) {
-        salt = random.random_hex(16);
+        salt = crypto.random_hex(16);
         if (len(salt) < 16) {
-            salt = _builtin_substring(hash.sha256("lyvel-salt:" + salt), 0, 16);
+            salt = _builtin_substring(crypto.sha256("lyvel-salt:" + salt), 0, 16);
         }
     }
     var acc = "";
     var i = 0;
     while (i < PASSWORD_ITERATIONS) {
-        acc = hmac.sha256(salt, acc + ":" + plain + ":" + (i as str));
+        acc = crypto.hmac_sha256(salt, acc + ":" + plain + ":" + (i as str));
         i = i + 1;
     }
     return "s2$" + (PASSWORD_ITERATIONS as str) + "$" + salt + "$" + acc;
@@ -41,7 +38,7 @@ fn _verify_legacy(plain: str, stored: str): bool {
     var acc = salt + ":" + plain;
     var i = 0;
     while (i < 128) {
-        acc = hash.sha256(acc + ":" + salt);
+        acc = crypto.sha256(acc + ":" + salt);
         i = i + 1;
     }
     return ("s1$" + salt + "$" + acc) == stored;
@@ -73,7 +70,7 @@ pub fn verify_password(plain: str, stored: str): bool {
     var acc = "";
     var k = 0;
     while (k < iterations) {
-        acc = hmac.sha256(salt, acc + ":" + plain + ":" + (k as str));
+        acc = crypto.hmac_sha256(salt, acc + ":" + plain + ":" + (k as str));
         k = k + 1;
     }
     return acc == stored_hash;
@@ -190,11 +187,11 @@ frame SessionStore {
             self._load_session(existing);
             if (self.data[existing] != nil) { return existing; }
         }
-        val sid_raw = hash.sha256("lyvel-sid:" + (self.counter as str) + ":" + (time.Instant.now().elapsed().to_milliseconds() as str));
+        val sid_raw = crypto.sha256("lyvel-sid:" + (self.counter as str) + ":" + (time.Instant.now().elapsed().to_milliseconds() as str));
         self.counter = self.counter + 1;
         val sid = _builtin_substring(sid_raw, 0, 32);
         var bag: {str: str} = {} as {str: str};
-        val csrf_raw = hash.sha256("lyvel-csrf:" + sid + ":" + (self.counter as str));
+        val csrf_raw = crypto.sha256("lyvel-csrf:" + sid + ":" + (self.counter as str));
         bag["_csrf"] = _builtin_substring(csrf_raw, 0, 32);
         self.data[sid] = bag;
         self.flashes[sid] = {} as {str: str};
@@ -237,7 +234,7 @@ frame SessionStore {
     pub fn csrf_token(sid: str): str {
         val tok = self.get(sid, "_csrf", "");
         if (len(tok) > 0) return tok;
-        val fresh = _builtin_substring(hash.sha256("csrf:" + sid), 0, 32);
+        val fresh = _builtin_substring(crypto.sha256("csrf:" + sid), 0, 32);
         self.put(sid, "_csrf", fresh);
         return fresh;
     }
@@ -274,7 +271,7 @@ frame SessionStore {
         self.put(sid, "_auth_abilities", abilities);
         // Rotate the CSRF token on login to prevent fixation.
         self.counter = self.counter + 1;
-        val fresh = _builtin_substring(hash.sha256("lyvel-csrf-login:" + sid + ":" + (self.counter as str)), 0, 32);
+        val fresh = _builtin_substring(crypto.sha256("lyvel-csrf-login:" + sid + ":" + (self.counter as str)), 0, 32);
         self.put(sid, "_csrf", fresh);
     }
 
@@ -341,7 +338,7 @@ pub fn forget_cookie_header(name: str): str {
 /// Wire format: base64(value) "." hex(hmac). Tampering or cross-cookie
 /// replay fails verification in `unsign_cookie_value`.
 pub fn sign_cookie_value(secret: str, name: str, value: str): str {
-    val sig = hmac.sha256(secret, name + "|" + value);
+    val sig = crypto.hmac_sha256(secret, name + "|" + value);
     return _b64e(value) + "." + sig;
 }
 
@@ -353,7 +350,7 @@ pub fn unsign_cookie_value(secret: str, name: str, raw: str): str | nil {
     val payload = _builtin_substring(raw, 0, len(raw) - 65);
     val value = _b64d(payload);
     if (len(value) == 0 and len(payload) > 0) return nil;
-    val expected = hmac.sha256(secret, name + "|" + value);
+    val expected = crypto.hmac_sha256(secret, name + "|" + value);
     if (sig != expected) return nil;
     return value;
 }
@@ -366,10 +363,10 @@ pub fn signed_cookie_header(secret: str, name: str, value: str, max_age: int = 0
 /// Encrypts `value` with AES-256-GCM. `key_hex` must be 64 hex chars (32 bytes).
 /// Wire format: iv_hex "." base64(ciphertext) "." base64(tag).
 pub fn encrypt_cookie_value(key_hex: str, value: str): str {
-    val iv_hex = random.random_hex(12);
-    val enc = cipher.encrypt_gcm(key_hex, iv_hex, value);
+    val iv_hex = crypto.random_hex(12);
+    val enc = crypto.encrypt_gcm(key_hex, iv_hex, value);
     if (enc == nil) return "";
-    val c = enc as cipher.GcmCipher;
+    val c = enc as crypto.GcmCipher;
     return iv_hex + "." + _b64e(c.ciphertext) + "." + _b64e(c.tag);
 }
 
@@ -386,7 +383,7 @@ pub fn decrypt_cookie_value(key_hex: str, raw: str): str | nil {
     val tag_b64 = _builtin_substring(rest, dot2 + 1, len(rest));
     val ct = _b64d(ct_b64);
     val tag = _b64d(tag_b64);
-    val plain = cipher.decrypt_gcm(key_hex, iv_hex, ct, tag);
+    val plain = crypto.decrypt_gcm(key_hex, iv_hex, ct, tag);
     if (plain == nil) return nil;
     return plain as str;
 }

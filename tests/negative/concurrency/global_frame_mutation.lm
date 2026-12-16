@@ -1,0 +1,17 @@
+// @error:race_condition
+// Shared global frame field mutation from a concurrent task is rejected.
+
+frame Cell {
+    pub var number: int;
+    pub init() { self.number = 0; }
+}
+
+var cell = Cell();
+
+concurrent(cores=2) {
+    task(i in 1..3) {
+        cell.number = i;
+    }
+}
+
+print(cell.number);

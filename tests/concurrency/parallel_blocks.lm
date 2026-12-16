@@ -4,63 +4,53 @@ print("=== Parallel Block Tests ===");
 // ==========================================
 //  Simple parallel block with iter
 // ==========================================
-var counter = 0;
 var results = channel();
 
 parallel(cores=4) {
     iter(i in 0..99) {
         results.send(i * 2);
-        counter = counter + 1;
     }
 }
 
 print("Parallel processing complete");
-print("Counter: {counter}");
 
-// Collect results
+// Collect results and fold them in the main thread.
 var result_count = 0;
-var first_result = 0;
-var last_result = 0;
+var result_sum = 0;
 
 iter (result in results) {
-    if (result_count == 0) {
-        first_result = result;
-    }
-    last_result = result;
+    result_sum = result_sum + result;
     result_count = result_count + 1;
 }
 
 print("Results collected: {result_count}");
-print("First result: {first_result}");
-print("Last result: {last_result}");
+print("Result sum: {result_sum}");
 
-assert(counter == 99, "Parallel block should execute range 0..99 iterations");
 assert(result_count == 99, "All range results should be collected");
-assert(first_result == 0, "First result should be 0*2 = 0");
-assert(last_result == 196, "Last result should be 98*2 = 196");
+assert(result_sum == 9702, "Sum should be 2 * sum(0..98) = 9702");
 
 // ==========================================
 //  Parallel block with multiple cores
 // ==========================================
 var results2 = channel();
-var task_count = 0;
 
 parallel(cores=8) {
     iter(i in 0..199) {
         results2.send(i * 3);
-        task_count = task_count + 1;
     }
 }
 
 print("Second parallel block complete");
-print("Tasks executed: {task_count}");
 
 // Collect and verify results
 var sum = 0;
+var task_count = 0;
 iter (result in results2) {
     sum = sum + result;
+    task_count = task_count + 1;
 }
 
+print("Tasks executed: {task_count}");
 print("Sum of results: {sum}");
 
 assert(task_count == 199, "Second parallel block should execute range 0..199 iterations");

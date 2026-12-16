@@ -531,16 +531,63 @@ void MemoryChecker::infer_parallel_capabilities(
 
         const std::string& index_name = iteration->loopVars.front();
         std::unordered_set<std::string> written_collections;
+        // Lexical scopes for declarations inside the iteration body. A
+        // declaration becomes visible after its statement and only until the
+        // end of its enclosing block, so a shadowing declaration cannot
+        // authorize a later write to an outer binding.
+        std::vector<std::unordered_set<std::string>> scopes;
+        scopes.push_back({index_name});
+        auto declare_local = [&](const std::string& name) {
+            if (!name.empty()) scopes.back().insert(name);
+        };
+        auto is_local = [&](const std::string& name) {
+            for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+                if (scope->count(name)) return true;
+            }
+            return false;
+        };
+        auto enter_scope = [&]() { scopes.emplace_back(); };
+        auto leave_scope = [&]() {
+            if (scopes.size() > 1) scopes.pop_back();
+        };
         std::function<void(const std::shared_ptr<AST::Node>&)> inspect;
         inspect = [&](const std::shared_ptr<AST::Node>& node) {
             if (!node) return;
             if (auto block = std::dynamic_pointer_cast<AST::BlockStatement>(node)) {
+                enter_scope();
                 for (const auto& child : block->statements) inspect(child);
+                leave_scope();
+            } else if (auto declaration = std::dynamic_pointer_cast<AST::VarDeclaration>(node)) {
+                declare_local(declaration->name);
             } else if (auto expression = std::dynamic_pointer_cast<AST::ExprStatement>(node)) {
                 inspect(expression->expression);
             } else if (auto assignment = std::dynamic_pointer_cast<AST::AssignExpr>(node)) {
+                if (!assignment->object && !assignment->member && !assignment->index) {
+                    if (!assignment->name.empty() && !is_local(assignment->name) &&
+                        !atomic_variables.count(assignment->name)) {
+                        add_memory_error("Data race", assignment->name,
+                                         "Parallel iteration mutates shared variable '" + assignment->name +
+                                         "'; declare it atomic, use a channel, or write a disjoint slice", assignment->line);
+                    }
+                    return;
+                }
+                if (assignment->member && !assignment->index) {
+                    auto target = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->object);
+                    std::string target_name = target ? target->name : std::string("<shared object>");
+                    if (!target || !is_local(target->name)) {
+                        add_memory_error("Capability Violation", target ? target->name : target_name,
+                                         "Parallel iteration mutates shared frame/object field '" + target_name +
+                                         "'; mutate only iteration-local objects or disjoint slices", assignment->line);
+                    }
+                    return;
+                }
                 auto collection = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->object);
-                if (!collection || !assignment->index) return;
+                if (!collection || !assignment->index) {
+                    add_memory_error("Capability Violation", "",
+                                     "Parallel write must target an iteration-local object or a disjoint slice", assignment->line);
+                    return;
+                }
+                if (is_local(collection->name)) return;
                 auto index = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->index);
                 if (!index || index->name != index_name) {
                     add_memory_error("Capability Violation", collection->name,
@@ -550,15 +597,26 @@ void MemoryChecker::infer_parallel_capabilities(
                 }
                 written_collections.insert(collection->name);
             } else if (auto conditional = std::dynamic_pointer_cast<AST::IfStatement>(node)) {
+                enter_scope();
                 inspect(conditional->thenBranch);
+                leave_scope();
+                enter_scope();
                 inspect(conditional->elseBranch);
+                leave_scope();
             } else if (auto loop = std::dynamic_pointer_cast<AST::WhileStatement>(node)) {
+                enter_scope();
                 inspect(loop->body);
+                leave_scope();
             } else if (auto loop = std::dynamic_pointer_cast<AST::ForStatement>(node)) {
+                enter_scope();
                 inspect(loop->initializer);
                 inspect(loop->body);
+                leave_scope();
             } else if (auto loop = std::dynamic_pointer_cast<AST::IterStatement>(node)) {
+                enter_scope();
+                for (const auto& name : loop->loopVars) declare_local(name);
                 inspect(loop->body);
+                leave_scope();
             }
         };
         inspect(iteration->body);
@@ -627,7 +685,11 @@ void MemoryChecker::validate_concurrent_isolation(
         const bool task_local_declaration = !assignment->object && !assignment->index &&
             !assignment->member && fact != ownership_facts->nodes.end() &&
             fact->second.binding == semantic_id;
-        if (!target.empty() && !task_local_declaration &&
+        // Index/member writes mutate an existing container/frame object rather
+        // than rebinding an outer variable. The ownership pass decides whether
+        // the owner is isolated, atomic, or a shared module global.
+        const bool projected_write = assignment->object && (assignment->index || assignment->member.has_value());
+        if (!target.empty() && !task_local_declaration && !projected_write &&
             !locals.count(target) && !atomic_variables.count(target)) {
             add_memory_error("Data race", target,
                              "Concurrent task mutates outer variable '" + target +

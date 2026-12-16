@@ -34,4 +34,29 @@ assert(empty_md5 == "d41d8cd98f00b204e9800998ecf8427e", "MD5 empty");
 var abc_md5 = hash.md5("abc");
 assert(abc_md5 == "900150983cd24fb0d6963f7d28e17f72", "MD5 abc");
 
+// ECDSA P-256 sign/verify tests
+fn test_ecdsa() {
+    var pair = hash.ecdsa_keypair()? else {
+        assert(false, "ECDSA key pair generation failed");
+        return;
+    };
+    assert(len(pair.private_key) == 64, "ECDSA private key must be 32-byte hex");
+    assert(len(pair.public_key) == 130, "ECDSA public key must be uncompressed point hex");
+
+    var message = "hello ecdsa p-256";
+    var signature = hash.ecdsa_sign(pair.private_key, message)? else {
+        assert(false, "ECDSA signing failed");
+        return;
+    };
+    assert(len(signature) > 0, "ECDSA signature must not be empty");
+    assert(hash.ecdsa_verify(pair.public_key, message, signature), "ECDSA valid signature rejected");
+    assert(not hash.ecdsa_verify(pair.public_key, message + "!", signature), "ECDSA accepted modified message");
+    assert(not hash.ecdsa_verify(pair.public_key, message, "00"), "ECDSA accepted malformed signature");
+}
+test_ecdsa();
+
+// The SHA-1 and SHA-256 one-shot paths above must also work through the enum form.
+assert(hash.hash(hash.HashAlgorithm.SHA1, "abc") == abc_sha1, "SHA-1 enum form");
+assert(hash.hash(hash.HashAlgorithm.SHA256, "abc") == abc_sha256, "SHA-256 enum form");
+
 print("Crypto hash tests passed!");

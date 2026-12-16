@@ -31,6 +31,8 @@ import src.app.models.user as user_model;
 import src.app.models.relations as relations;
 import src.framework.auth.guard as guard_mod;
 import src.framework.auth.auth as auth_mod;
+import src.framework.auth.mfa as mfa_mod;
+import src.framework.auth.passkeys show PasskeyManager, PasskeyCredential;
 import src.framework.http.request as req_mod;
 import src.framework.http.request show Request;
 import src.framework.auth.auth show AuthIdentity, RequestGuard;
@@ -426,6 +428,28 @@ pub fn run_suite(): int {
     ft.t.check_false(g.check_password("a@b.c", "wrong"), "password check rejects wrong");
     val stored_pw = g.passwords["a@b.c"];
     ft.t.check_true(stored_pw != nil and _builtin_string_starts_with(stored_pw as str, "s2$"), "AuthGuard stores salted password hashes");
+
+    // MFA TOTP via std.crypto HMAC-SHA1.
+    val mfa_secret = g.setup_mfa("mfa@b.c");
+    val mfa_code = mfa_mod.code_for(mfa_secret, 42);
+    ft.t.check_true(g.confirm_mfa("mfa@b.c", mfa_code, 42), "MFA confirms with SHA-1 TOTP");
+    ft.t.check_true(g.verify_mfa("mfa@b.c", mfa_code, 42), "MFA verifies SHA-1 TOTP");
+    ft.t.check_false(g.verify_mfa("mfa@b.c", "000000", 999), "MFA rejects wrong code");
+
+    // Passkeys via std.crypto ECDSA P-256/SHA-256.
+    val pm = PasskeyManager();
+    val pk_cred = pm.register("p@b.c", "Probe");
+    ft.t.check_true(pk_cred != nil, "Passkey registers ECDSA key pair");
+    if (pk_cred != nil) {
+        val cred = pk_cred as PasskeyCredential;
+        val pk_ch = pm.challenge("p@b.c");
+        val pk_sig = PasskeyManager.sign(cred.secret, pk_ch);
+        var pk_ok = false;
+        if (pk_sig != nil) { pk_ok = pm.authenticate("p@b.c", cred.id, pk_ch, pk_sig as str); }
+        ft.t.check_true(pk_ok, "Passkey authenticates ECDSA signature");
+        pm.challenge("p@b.c");
+        ft.t.check_false(pm.authenticate("p@b.c", cred.id, "bad", "00"), "Passkey rejects bad signature");
+    }
 
     val rtok = g.request_password_reset("a@b.c", 1000, 600);
     ft.t.check_true(g.reset_password("a@b.c", rtok, "new-pass", 1200), "password reset succeeds in window");

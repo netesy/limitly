@@ -197,6 +197,8 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             parallel_config.error_policy = LIR::Metadata::concurrency_error_policy(pc->imm);
             parallel_config.timeout_policy = LIR::Metadata::concurrency_timeout_policy(pc->imm);
             parallel_config.started = std::chrono::steady_clock::now();
+            scheduler_config = parallel_config;
+            task_contexts.clear();
             registers[pc->dst] = make_i64(1);
             break;
         case LIR::LIR_Op::ParallelSync: {
@@ -287,6 +289,7 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             scheduler_config.error_policy = LIR::Metadata::concurrency_error_policy(pc->imm);
             scheduler_config.timeout_policy = LIR::Metadata::concurrency_timeout_policy(pc->imm);
             scheduler_config.started = std::chrono::steady_clock::now();
+            task_contexts.clear();
             registers[pc->dst] = make_i64(1);
             break;
         case LIR::LIR_Op::SchedulerAddTask:
@@ -325,6 +328,8 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                         worker_vm.opaque_runtime_pointers = opaque_runtime_pointers;
                         {
                             std::lock_guard<std::recursive_mutex> lock(heap_mutex_);
+                            worker_vm.globals_ = globals_;
+                            worker_vm.initialized_modules_ = initialized_modules_;
                             for (const auto& entry : vm_allocations) worker_vm.borrowed_constants.insert(entry.first);
                         }
                         while (true) {
@@ -350,6 +355,11 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
 
                             auto run_once = [&](RegisterValue field1) {
                                 if (context->cancelled.load() || stop_tasks.load()) return;
+                                // Capture slots can live above the default 1024-register
+                                // window when the spawning function is large. Expand
+                                // before restoring them, not after first invocation.
+                                if (worker_vm.registers.size() < saved_registers.size())
+                                    worker_vm.registers.resize(saved_registers.size(), VAL_NIL);
                                 for (size_t i = 0; i < saved_registers.size() && i < worker_vm.registers.size(); ++i) {
                                     worker_vm.registers[i] = saved_registers[i];
                                 }
@@ -460,6 +470,12 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                             stop_tasks = true;
                         context->cancelled.store(true);
                     }
+                    // Registers 0..2 are scheduler control slots (context, item,
+                    // channel). Restore the enclosing function's values after
+                    // each sequential task or worker invocation; otherwise a
+                    // captured outer variable stored in r0..r2 is clobbered.
+                    for (size_t r = 0; r < 3 && r < registers.size() && r < saved_registers.size(); ++r)
+                        registers[r] = saved_registers[r];
                 };
 
                 auto data_it = context->fields.find(1);

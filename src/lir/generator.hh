@@ -503,6 +503,7 @@ private:
     void exit_concurrency_context() { concurrency_nesting_level_--; }
     bool is_in_concurrency_context() const { return concurrency_nesting_level_ > 0; }
     void remap_task_captures();
+    void declare_external_ownership_captures();
 
     // Frame system support (modern OOP)
     struct FrameInfo {

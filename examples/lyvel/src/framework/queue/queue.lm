@@ -192,11 +192,8 @@ frame Queue {
     }
 
     // Drains pending jobs sequentially with the same retry/failed semantics
-    // as work_next. Named "parallel" for API compatibility with the intended
-    // concurrent-worker implementation — REAL parallelism is currently
-    // blocked by a compiler bug in worker-function capture lowering (see
-    // bugs.md). Until that lands, production parallelism comes from running
-    // N `artisan queue:work` OS processes.
+    // as work_next. Named "parallel" for API compatibility; production
+    // parallelism comes from running N `artisan queue:work` OS processes.
     pub fn work_batch_parallel(now_sec: int = -1): int {
         var ran = 0;
         while (len(self.pending) > 0) {

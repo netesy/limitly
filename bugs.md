@@ -22,38 +22,100 @@ causing `POST /lycan/update` 400s.
 current module's canonical `module.Frame` name) and build `.init` names from
 `FrameInfo.name`. `.init` targets are exempt from the `std.ffi.` unsafe-guard.
 
-## 2. `concurrent`/`worker` lowering broken inside nested functions
+## 2. `concurrent`/`worker` lowering broken inside nested functions (FIXED)
 
-**Status:** Open. Blocks in-process parallel job workers.
+**Status:** Fixed for nested task/worker lowering, captured bindings, channel
+payloads, and shared-state isolation.
 
-`worker(x in ch)` inside a `concurrent` block works correctly ONLY when the
-block sits directly in `main()`/top-level. Inside any other function:
+Root causes and fixes:
 
-- Calling a module function from the worker body fails LIR generation:
-  `Invalid canonical memory contract in function worker_N — ownership read is
-  unavailable or has stale alias provenance`.
-- Additional captured bindings (channels, globals, frames) are misbound at
-  runtime: e.g. a second captured channel receives the sends meant for the
-  first (worker `results.send()` delivered into the jobs channel).
-- Mutating fields of objects obtained from globals/dicts is rejected by the
-  ownership checker ("concurrent callable mutates captured owner").
-- `parallel { iter (i in 0..N) { ... } }` compiles and runs but does NOT
-  actually parallelize — measured ~sequential (16 x 100ms sleeps = 1743ms).
-- `channel.send()` of any managed frame value is rejected outright
-  ("opaque callable has no proven ownership contract for managed argument"),
-  in any context — only unmanaged payloads (int/str) cross channels in
-  user code.
+- **External ownership captures:** generated task/worker functions did not
+  declare captured globals and calls as ownership captures, so nested bodies
+  that read/wrote globals or called module functions failed LIR validation
+  (`ownership read is unavailable or has stale alias provenance`).
+  `Generator::declare_external_ownership_captures()` now derives captures from
+  the emitted ownership events.
+- **Clobbered registers:** task/worker lowering started register allocation at
+  `0` instead of after captured parameters, and sequential scheduler execution
+  did not restore scheduler control registers `0..2`, so outer captured values
+  were overwritten. Both are now saved/restored.
+- **Channel binding mixups:** `checked_references_` handles were not consistently
+  preserved for nested captures; remapping plus register isolation fixes the
+  second-channel-delivers-to-first symptom.
+- **Channel managed payloads:** the ownership analyzer treated channel methods
+  as opaque foreign calls. `channel.send/push` now consumes the payload and
+  `recv/poll` propagates an unknown managed result.
+- **Shared global mutation is rejected:** concurrent tasks cannot mutate
+  shared global frames, dicts, or scalars. Projected writes such as
+  `RESULTS[key] = value` or `obj.field = value` on a shared global are rejected
+  by the ownership check (`concurrent callable mutates captured binding/owner`).
+  The memory checker still defers projected writes to the authoritative
+  ownership pass; task-local objects and `atomic` scalars remain allowed.
+  Pass results between tasks and the parent with channels.
 
-**Workarounds used:** queue drains ship job *indices* over the channel and
-resolve items via a module-global table; `work_batch_parallel` currently
-degrades to a sequential drain until this is fixed. Real parallelism today
-comes from N `artisan queue:work` OS processes.
+**Verified repros** (with rebuilt `bin/lymar_boot.exe`):
 
-**Repros:** `C:\msys64\tmp\lymtest\proof7.lm` (fn call in worker -> LIR
-error), `proof8.lm` (captured channel misbind -> lost results),
-`proof9.lm` (global write rejected), `proof5/6.lm` (parallel not threaded).
+- `C:\msys64\tmp\lymtest\proof7.lm` (module fn call from worker) -> `total=18`
+- `C:\msys64\tmp\lymtest\proof8.lm` (captured channels) -> `total=3`
+- Global dict/frame mutation probes and `proof9.lm` -> rejected at compile time
+  with `Ownership error: concurrent callable mutates captured binding`.
+- Channel frame/worker/var/task payload probes pass.
+- Negative tests in `tests/negative/concurrency/*.lm` fail as expected
+  (shared scalar/state and parallel shared mutation rejected).
 
-**Likely area:** `src/lir/generator/concurrency.cpp`
-(`create_and_register_worker_function`, `remap_task_captures`) — captured
-register provenance (fields 5+/11+) is not correctly re-established in the
-generated worker function.
+## 3. Top-level task/worker pre-lowered copies miss external captures (FIXED)
+
+**Status:** Fixed in `src/lir/generator/concurrency.cpp`.
+
+Found while verifying bug #2. `signatures.cpp` pre-lowers top-level `task` and
+`worker` bodies into legacy `_task_<addr>` / `_worker_<addr>` functions through
+`lower_task_body` / `lower_worker_body`. Those copies were registered without
+`declare_external_ownership_captures()`, so a top-level concurrent body that
+touched a global frame/field could fail LIR validation with:
+
+`Invalid canonical memory contract in function _task_... — ownership read is unavailable or has stale alias provenance`
+
+even though the live `task_N` function generated by `emit_concurrent_stmt`
+would work. Both pre-lowering helpers now declare external ownership captures
+before registration.
+
+## 4. `parallel` blocks execute sequentially (FIXED)
+
+**Status:** Fixed in `src/lir/generator/concurrency.cpp`,
+`src/backend/vm/ops/concurrency.cpp`, and `src/frontend/memory_checker.cpp`.
+
+`parallel { iter (i in 0..N) { ... } }` previously emitted the body inline and
+ran sequentially. It now synchronizes one worker function per range item:
+
+- `emit_parallel_stmt` lowers each statically bounded range item into a
+  generated `parallel_N` function and a scheduler task context, then emits
+  `SchedulerRun` and `ParallelSync`.
+- `ParallelInit` configures the scheduler and clears stale task contexts.
+- The scheduler's thread pool executes the items on real OS threads; worker
+  VMs snapshot module globals and share the parent heap.
+- Parallel ownership validation now rejects direct mutation of shared outer
+  scalars and shared frame/object fields; iteration-local objects, `atomic`
+  scalars, and compiler-proven disjoint collection slices (`values[i]` for the
+  loop variable) remain allowed.
+
+**Verified:**
+
+- Timing repro `C:\msys64\tmp\lymtest\proof6.lm` (16 x 100 ms sleeps) dropped
+  from ~1.7–1.8 s to ~215–230 ms.
+- `tests/concurrency/parallel_linear_slices.lm` and
+  `tests/concurrency/concurrency_settings.lm` pass.
+- `tests/concurrency/parallel_blocks.lm` now uses channel handoff/fold instead
+  of shared scalar counters and passes with 99, 199 and 9 results.
+- Negative `parallel_shared_mutation.lm` is rejected by the memory checker.
+
+## 5. Threaded worker VMs ignored capture registers above 1024 (FIXED)
+
+**Status:** Fixed in `src/backend/vm/ops/concurrency.cpp`.
+
+When a large spawning function used more than the default 1024-register
+window, threaded scheduler workers restored capture slots only up to their
+initial `registers.size()`. Captures above register 1024 stayed `nil` on the
+first task each worker ran (after which `execute_function` expanded the
+window). This caused missing channel sends in later parallel blocks. Workers
+now grow their register window to match the saved parent registers before
+copying capture slots.

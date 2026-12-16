@@ -1,25 +1,25 @@
 // src/framework/auth/passkeys.lm
 // Passkey-style challenge/response credentials. Each credential keeps a
-// credential id, a signing secret, and a sign counter. The challenge is
-// signed with HMAC-SHA256 (Lymar stdlib has no ECDSA/WebAuthn primitives),
-// so the flow and storage match passkeys while the signature algorithm is
-// a shared-secret challenge response.
+// credential id, an ECDSA P-256 key pair, and a sign counter. The challenge
+// is signed with std.crypto ECDSA P-256/SHA-256, so the flow matches passkey
+// challenge-response while the signing primitive is real ECDSA.
 
-import std.crypto.hmac as hmac;
-import std.crypto.random as random;
+import std.crypto as crypto;
 
 frame PasskeyCredential {
     pub var id: str;
     pub var email: str;
     pub var label: str;
     pub var secret: str;
+    pub var public_key: str;
     pub var sign_count: int;
 
-    pub init(id: str, email: str, label: str, secret: str, sign_count: int = 1) {
+    pub init(id: str, email: str, label: str, secret: str, public_key: str, sign_count: int = 1) {
         self.id = id;
         self.email = email;
         self.label = label;
         self.secret = secret;
+        self.public_key = public_key;
         self.sign_count = sign_count;
     }
 }
@@ -33,10 +33,10 @@ frame PasskeyManager {
         self.challenges = {} as {str: str};
     }
 
-    pub fn register(email: str, label: str = "Passkey"): PasskeyCredential {
-        val id = "pk_" + random.random_hex(12);
-        val secret = random.random_hex(32);
-        val cred = PasskeyCredential(id, email, label, secret, 1);
+    pub fn register(email: str, label: str = "Passkey"): PasskeyCredential | nil {
+        val pair = crypto.ecdsa_keypair()? else { return nil; };
+        val id = "pk_" + crypto.random_hex(12);
+        val cred = PasskeyCredential(id, email, label, pair.private_key, pair.public_key, 1);
         self.creds.append(cred);
         return cred;
     }
@@ -54,13 +54,13 @@ frame PasskeyManager {
     }
 
     pub fn challenge(email: str): str {
-        val ch = random.random_hex(24);
+        val ch = crypto.random_hex(24);
         self.challenges[email] = ch;
         return ch;
     }
 
-    pub fn sign(secret: str, challenge: str): str {
-        return hmac.sha256(secret, "lyvel-passkey:" + challenge);
+    pub fn sign(secret: str, challenge: str): str | nil {
+        return crypto.ecdsa_sign(secret, "lyvel-passkey:" + challenge);
     }
 
     pub fn authenticate(email: str, credential_id: str, challenge: str, signature: str): bool {
@@ -69,7 +69,7 @@ frame PasskeyManager {
         var matched = false;
         iter (c in self.creds) {
             if (c.email == email and c.id == credential_id) {
-                if (self.sign(c.secret, challenge) == signature) {
+                if (crypto.ecdsa_verify(c.public_key, "lyvel-passkey:" + challenge, signature)) {
                     c.sign_count = c.sign_count + 1;
                     matched = true;
                 }

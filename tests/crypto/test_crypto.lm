@@ -24,6 +24,23 @@ fn test_hashing() {
     print("[OK] Hashing & Streaming Hasher passed");
 }
 
+fn test_ecdsa() {
+    print("=== Testing ECDSA P-256 ===");
+    var pair = crypto.ecdsa_keypair()? else {
+        assert(false, "ECDSA key pair generation failed");
+        return;
+    };
+    var message = "signed payload";
+    var signature = crypto.ecdsa_sign(pair.private_key, message)? else {
+        assert(false, "ECDSA signing failed");
+        return;
+    };
+    assert(crypto.ecdsa_verify(pair.public_key, message, signature), "ECDSA valid signature rejected");
+    assert(not crypto.ecdsa_verify(pair.public_key, message + "!", signature), "ECDSA accepted modified message");
+    assert(len(crypto.sha1("abc")) == 40, "sha1 should be 40 hex chars");
+    print("[OK] ECDSA P-256 & SHA-1 passed");
+}
+
 fn test_hmac() {
     print("=== Testing HMAC ===");
     var sig = crypto.hmac_sha256("secret_key", "data to authenticate");
@@ -104,6 +121,7 @@ fn test_aes_cbc() {
 
 fn main() {
     test_hashing();
+    test_ecdsa();
     test_hmac();
     test_secure_random();
     test_aes_gcm();

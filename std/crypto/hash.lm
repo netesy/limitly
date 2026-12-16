@@ -15,6 +15,20 @@ enum HashAlgorithm {
     MD5
 }
 
+/// ECDSA P-256 key pair encoded as lowercase hexadecimal.
+///
+/// `private_key` is the 32-byte private scalar (64 hex chars); `public_key` is
+/// the uncompressed SEC1 point `04 || X || Y` (65 bytes, 130 hex chars).
+frame EcdsaKeyPair {
+    pub var private_key: str;
+    pub var public_key: str;
+
+    pub init(private_key_: str, public_key_: str) {
+        self.private_key = private_key_;
+        self.public_key = public_key_;
+    }
+}
+
 /// Returns the normalized lowercase algorithm name string.
 ///
 /// @param algo Algorithm identifier (`HashAlgorithm` enum variant or string like `"sha256"`).
@@ -283,3 +297,109 @@ pub fn sha512(data: str): str { return hash("sha512", data); }
 pub fn sha384(data: str): str { return hash("sha384", data); }
 pub fn sha1(data: str): str   { return hash("sha1", data); }
 pub fn md5(data: str): str    { return hash("md5", data); }
+
+// ── ECDSA P-256 (SHA-256 signatures) ───────────────────────────────────────
+
+/// Generates a new ECDSA P-256 key pair.
+///
+/// @return Key pair with hex private scalar and uncompressed public point, or nil on failure.
+pub fn ecdsa_keypair(): EcdsaKeyPair | nil {
+    unsafe {
+        var lib = _open_lib();
+        if (lib != nil and lib != 0) {
+            var fn_keypair = ffi.library_get_symbol(lib, "crypto_ecdsa_keypair");
+            if (fn_keypair != nil and fn_keypair != 0) {
+                var priv_buf: int = ffi.alloc(96);
+                var pub_buf: int = ffi.alloc(160);
+                var ok_code = ffi.foreign_call(
+                    fn_keypair,
+                    [priv_buf, pub_buf],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_PTR, ffi.TYPE_PTR]
+                );
+                if (ok_code == 1) {
+                    var pair = EcdsaKeyPair(ffi.cstring_to_string(priv_buf), ffi.cstring_to_string(pub_buf));
+                    ffi.free(priv_buf);
+                    ffi.free(pub_buf);
+                    return pair;
+                }
+                ffi.free(priv_buf);
+                ffi.free(pub_buf);
+            }
+        }
+    }
+    return nil;
+}
+
+/// Signs a message with ECDSA P-256 and SHA-256.
+///
+/// @param private_key 64-hex-char private scalar from `ecdsa_keypair()`.
+/// @param message Message bytes to sign.
+/// @return Hex-encoded ASN.1 DER signature, or nil on failure.
+pub fn ecdsa_sign(private_key: str, message: str): str | nil {
+    if (len(private_key) != 64) {
+        return nil;
+    }
+    unsafe {
+        var lib = _open_lib();
+        if (lib != nil and lib != 0) {
+            var fn_sign = ffi.library_get_symbol(lib, "crypto_ecdsa_sign");
+            if (fn_sign != nil and fn_sign != 0) {
+                var cs_key: ffi.CString = ffi.string_to_cstring(private_key);
+                var cs_msg: ffi.CString = ffi.string_to_cstring(message);
+                var sig_buf: int = ffi.alloc(256);
+                var ok_code = ffi.foreign_call(
+                    fn_sign,
+                    [ffi.cstring_as_ptr(cs_key), ffi.cstring_as_ptr(cs_msg), len(message), sig_buf],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR]
+                );
+                var result: str | nil = nil;
+                if (ok_code == 1) {
+                    result = ffi.cstring_to_string(sig_buf);
+                }
+                ffi.cstring_free(cs_key);
+                ffi.cstring_free(cs_msg);
+                ffi.free(sig_buf);
+                if (result != nil) {
+                    return result;
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+/// Verifies an ECDSA P-256 SHA-256 signature.
+///
+/// @param public_key 130-hex-char uncompressed public point from `ecdsa_keypair()`.
+/// @param message Message bytes that were signed.
+/// @param signature Hex-encoded ASN.1 DER signature from `ecdsa_sign()`.
+/// @return True only when the signature is valid for the key and message.
+pub fn ecdsa_verify(public_key: str, message: str, signature: str): bool {
+    if (len(public_key) != 130 or len(signature) == 0) {
+        return false;
+    }
+    unsafe {
+        var lib = _open_lib();
+        if (lib != nil and lib != 0) {
+            var fn_verify = ffi.library_get_symbol(lib, "crypto_ecdsa_verify");
+            if (fn_verify != nil and fn_verify != 0) {
+                var cs_pub: ffi.CString = ffi.string_to_cstring(public_key);
+                var cs_msg: ffi.CString = ffi.string_to_cstring(message);
+                var cs_sig: ffi.CString = ffi.string_to_cstring(signature);
+                var ok_code = ffi.foreign_call(
+                    fn_verify,
+                    [ffi.cstring_as_ptr(cs_pub), ffi.cstring_as_ptr(cs_msg), len(message), ffi.cstring_as_ptr(cs_sig)],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR]
+                );
+                ffi.cstring_free(cs_pub);
+                ffi.cstring_free(cs_msg);
+                ffi.cstring_free(cs_sig);
+                return ok_code == 1;
+            }
+        }
+    }
+    return false;
+}

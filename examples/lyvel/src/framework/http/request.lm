@@ -4,7 +4,7 @@
 import std.http.common show parse_query_string;
 import std.http.server show ServerRequest;
 import std.json as json;
-import std.crypto.hmac as hmac;
+import std.crypto as crypto;
 
 frame UploadedFile {
     pub var field_name: str;
@@ -175,7 +175,7 @@ frame Request {
         if (len(kept) > 0) { payload = payload + "?" + kept; }
         val sig = self.query["signature"];
         if (sig == nil) { return false; }
-        return hmac.sha256(secret, payload) == (sig as str);
+        return crypto.hmac_sha256(secret, payload) == (sig as str);
     }
 
     pub fn file(name: str): UploadedFile | nil {

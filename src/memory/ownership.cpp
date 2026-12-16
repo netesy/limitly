@@ -146,7 +146,7 @@ class Analyzer {
         }
         if (recording && (state.value.managed || !state.value.references.empty() || !state.value.captures.empty())) node(where).event.reads.push_back(id);
     }
-    void mutate(Flow& flow, Identity id, A::Node& where) {
+    void mutate(Flow& flow, Identity id, A::Node& where, bool projection = false) {
         if (!id) return;
         if (effect && !locals.count(id)) effect->captures_mutated.insert(id);
         if (recording && flow.concurrent_origins.count(id) && !facts->atomic_bindings.count(id))
@@ -409,7 +409,22 @@ class Analyzer {
             for (size_t p = 0; p < parameters.size(); ++p) if (named.count(parameters[p].first)) args[p] = named.at(parameters[p].first);
         } else if (callee.callables.empty()) for (auto& [name, value] : named) args.push_back(value);
         SemanticEffects combined; combined.parameters.assign(args.size(), 0);
-        bool known = !callee.callables.empty() || callee.constructor;
+        // Channel methods are language primitives, not opaque foreign calls.
+        // Sending transfers ownership of a managed payload to the channel;
+        // receiving/polling returns an opaque managed value.
+        bool channel_method_call = false;
+        if (auto member = std::dynamic_pointer_cast<A::MemberExpr>(c.callee)) {
+            auto type = member->object ? member->object->inferred_type : nullptr;
+            if (type && type->tag == TypeTag::Channel) {
+                channel_method_call = true;
+                combined.parameters.assign(args.size(), Read | Retain);
+                if ((member->name == "send" || member->name == "push") && !args.empty())
+                    combined.parameters[0] = Consume;
+                if (member->name == "recv" || member->name == "poll")
+                    combined.unknown_result = true;
+            }
+        }
+        bool known = !callee.callables.empty() || callee.constructor || channel_method_call;
         if (callee.constructor && callee.callables.empty()) for (auto& flags : combined.parameters) flags = Read | Retain;
         for (auto id : callee.callables) {
             auto summary = target_effect(id, args, flow);
@@ -574,7 +589,7 @@ class Analyzer {
                 if (same_owner && recording) node(*a).event.defines.clear();
             } else {
                 retain_lease(value);
-                mutate(flow, target.source, *a);
+                mutate(flow, target.source, *a, true);
                 if (recording && target.source) facts->writable_bindings.insert(target.source);
                 if (effect) {
                     for (auto p : target.parameters) effect->parameters[p] |= Mutate;

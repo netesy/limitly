@@ -8,7 +8,7 @@
 // (?v=<hash>), with an optional global version (LYVEL_ASSET_VERSION) as a
 // fallback.
 
-import std.crypto.hash as hash;
+import std.crypto as crypto;
 import std.io as io;
 
 // Read a file as text. Returns "" when the file cannot be opened.
@@ -31,7 +31,7 @@ pub fn contents(path: str): str {
 // Short content hash used as an asset version (10 hex chars).
 pub fn content_version(content: str): str {
     if (len(content) == 0) { return ""; }
-    val digest = hash.sha256(content);
+    val digest = crypto.sha256(content);
     return _builtin_substring(digest, 0, 10);
 }
 

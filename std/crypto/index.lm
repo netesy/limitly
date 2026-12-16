@@ -6,7 +6,7 @@ import std.crypto.hmac as hmac;
 import std.crypto.cipher as cipher;
 import std.crypto.random as random;
 
-pub import std.crypto.hash show HashAlgorithm, Hasher;
+pub import std.crypto.hash show HashAlgorithm, Hasher, EcdsaKeyPair;
 pub import std.crypto.cipher show GcmCipher;
 
 // ── Re-exports: Hashing ────────────────────────────────────────────────────
@@ -70,6 +70,25 @@ pub fn sha1(data: str): str {
 pub fn md5(data: str): str {
     contract(len(data) >= 0, "data must be a valid string");
     return hash.md5(data);
+}
+
+// ── Re-exports: ECDSA P-256 ────────────────────────────────────────────────
+
+/// Generates a new ECDSA P-256 key pair.
+pub fn ecdsa_keypair(): hash.EcdsaKeyPair | nil {
+    return hash.ecdsa_keypair();
+}
+
+/// Signs a message with ECDSA P-256 and SHA-256.
+pub fn ecdsa_sign(private_key: str, message: str): str | nil {
+    contract(len(private_key) == 64, "private key must be 32-byte hex");
+    return hash.ecdsa_sign(private_key, message);
+}
+
+/// Verifies an ECDSA P-256 SHA-256 signature.
+pub fn ecdsa_verify(public_key: str, message: str, signature: str): bool {
+    contract(len(public_key) == 130, "public key must be uncompressed point hex");
+    return hash.ecdsa_verify(public_key, message, signature);
 }
 
 // ── Re-exports: HMAC ───────────────────────────────────────────────────────

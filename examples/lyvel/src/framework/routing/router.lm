@@ -4,7 +4,7 @@
 
 import std.string as string;
 import std.http.common as common;
-import std.crypto.hmac as hmac;
+import std.crypto as crypto;
 
 frame Route {
     pub var method: str;
@@ -91,7 +91,7 @@ frame BinderEntry {
 
 // Append an HMAC-SHA256 signature to a URL (Laravel URL::signed).
 pub fn sign_url(url: str, secret: str): str {
-    val sig = hmac.sha256(secret, url);
+    val sig = crypto.hmac_sha256(secret, url);
     if (_builtin_string_contains(url, "?")) {
         return url + "&signature=" + sig;
     }

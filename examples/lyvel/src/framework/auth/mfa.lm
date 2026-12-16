@@ -1,12 +1,11 @@
 // src/framework/auth/mfa.lm
-// Time-based one-time password helpers (MFA). Uses HMAC-SHA256 with a
-// 30-second time step and a +/-1 step verification window.
+// Time-based one-time password helpers (MFA). Uses std.crypto HMAC-SHA1
+// (RFC 6238) with a 30-second time step and a +/-1 step verification window.
 
-import std.crypto.hmac as hmac;
-import std.crypto.random as random;
+import std.crypto as crypto;
 
 fn _code_int(secret: str, step: int): int {
-    val digest = hmac.sha256(secret, "lyvel-mfa:" + (step as str));
+    val digest = crypto.hmac("sha1", secret, "lyvel-mfa:" + (step as str));
     var value = 0;
     var i = 0;
     while (i < 7) {
@@ -22,7 +21,7 @@ fn _code_int(secret: str, step: int): int {
 }
 
 pub fn generate_secret(): str {
-    return random.random_hex(20);
+    return crypto.random_hex(20);
 }
 
 pub fn code_for(secret: str, time_step: int): str {
@@ -47,7 +46,7 @@ pub fn recovery_codes(count: int = 6): [str] {
     var out: [str] = [] as [str];
     var i = 0;
     while (i < count) {
-        out.append(random.random_hex(5));
+        out.append(crypto.random_hex(5));
         i = i + 1;
     }
     return out;

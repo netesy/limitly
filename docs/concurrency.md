@@ -2,10 +2,12 @@
 
 Lymar has two deliberately separate structured-concurrency models:
 
-- `parallel` is CPU-oriented, fork/join data parallelism. Mutable collections
-  require compiler-proven linear slice capabilities.
-- `concurrent` is task-oriented cooperative concurrency. Tasks and workers
-  communicate through channels; mutable collection sharing is not permitted.
+- `parallel` is CPU-oriented, fork/join data parallelism. Iterations run on
+  real OS threads and mutable collections require compiler-proven linear
+  slice capabilities.
+- `concurrent` is task-oriented structured concurrency. Tasks and workers
+  communicate through channels. Shared global frames, dicts, and scalars
+  cannot be mutated by concurrent tasks.
 
 Neither construct exposes backend-specific threading primitives.
 
@@ -48,7 +50,7 @@ parallel(
     grace = Duration?,
     on_error = Stop | Continue | Partial
 ) {
-    iter(i in 0..length(output)) {
+    iter(i in 0..4) {
         output[i] = transform(input[i]);
     }
 }
@@ -68,6 +70,21 @@ parallel(
 Names are case-insensitive. Invalid values are compile errors rather than silent
 fallbacks.
 
+### Execution model
+
+A `parallel` block contains one or more `iter` statements. Each iteration item
+is lowered into a generated worker function and a scheduler task. The scheduler
+runs those tasks on real OS worker threads, then `ParallelSync` joins them
+before the enclosing scope continues. Capability tokens are acquired before
+scheduling and released after the join.
+
+A parallel `iter` must have one loop variable, a block body, and a
+statically bounded range without a step. Dynamic bounds and stepped ranges are
+compile errors. The current lowering creates one task per item in the range.
+
+`task` and `worker` are not legal inside `parallel`; use `iter` so the compiler
+can prove the mapping between iterations and owned slices.
+
 ### Linear slice capability rules
 
 For every mutable collection accessed by a parallel iterator, the compiler
@@ -86,15 +103,35 @@ The range is half-open. The capability is valid only when:
 
 Thus `output[i] = ...` is accepted, while `output[0] = ...` is rejected because
 every iteration would receive authority to mutate the same element. Read-only
-iterations do not need an exclusive capability.
+iterations do not need an exclusive capability, but current parallel lowering
+still requires a statically bounded range.
 
 Capabilities are frontend-owned metadata on `ParallelStatement`. Lowering
 validates them again, preserves collection identity, emits the common
 `ParallelInit`/`ParallelSync` LIR boundary, and rejoins ownership at the end of
 the block. There is no implicit shared-memory box or copy-back step.
 
-`task` and `worker` are not legal inside `parallel`; use `iter` so the compiler
-can prove the mapping between iterations and owned slices.
+### Shared-global and mutation rules
+
+A parallel iteration may mutate only values it owns:
+
+- An iteration-local object declared inside the iteration body may be mutated.
+- A shared collection may be written only through a compiler-proven disjoint
+  slice indexed by the iteration variable.
+- A direct write to an outer scalar is rejected unless the scalar is declared
+  `atomic`.
+- A write to a field of an outer frame or other shared object is rejected.
+- Shared global frames, dicts, and scalars cannot be mutated from parallel
+  iterations. Read them, or send results through a channel.
+- Local declarations follow lexical scope. A declaration inside a nested block
+  shadows an outer binding only inside that block. After the block ends, or
+  after the declaration's scope ends, a write resolves to the outer binding
+  and is rejected. A write before a local declaration in the same block also
+  targets the outer binding.
+
+Atomic scalars are synchronization primitives, not deterministic reductions.
+For a deterministic result, send one value per iteration to a channel, join
+the block, then fold the channel in source order.
 
 ## `concurrent`
 
@@ -130,6 +167,8 @@ communication:
 - immutable values may be read by multiple tasks;
 - channels may be shared for communication;
 - an outer mutable collection may not be mutated by multiple tasks;
+- shared global frames, dicts, and scalars may not be mutated by concurrent
+  tasks; the ownership checker rejects these writes at compile time;
 - a value sent through a channel crosses the task boundary explicitly.
 
 Use `parallel` for finite indexed mutation and `concurrent` for asynchronous
@@ -160,13 +199,25 @@ parallel(cores=2) {
 }
 ```
 
-### Rejected parallel race
+### Rejected parallel races
 
 ```lm
 var output = [0, 0, 0, 0];
 parallel(cores=2) {
     iter(i in 0..4) {
         output[0] = i; // error: all iterations target the same element
+    }
+}
+```
+
+```lm
+var total = 0;
+parallel(cores=2) {
+    iter(i in 0..4) {
+        if (i == 0) {
+            var total = 99; // shadows only inside this block
+        }
+        total = total + 1; // error: writes the outer shared variable
     }
 }
 ```

@@ -1,0 +1,12 @@
+// @error:race_condition
+// Shared global dict mutation from a concurrent task is rejected.
+
+var results: {str: int} = {} as {str: int};
+
+concurrent(cores=2) {
+    task(i in 1..3) {
+        results[i as str] = i;
+    }
+}
+
+print(results);

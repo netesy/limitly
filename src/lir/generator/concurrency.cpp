@@ -125,21 +125,82 @@ void Generator::emit_parallel_stmt(LM::Frontend::AST::ParallelStatement& stmt) {
     // 4. Enter the structured parallel context.
     enter_concurrency_context();
     
-    // 5. Process the capability-checked parallel body.
+    // 5. Lower every iter statement into one worker function per range item.
+    // The VM scheduler maps those items onto real OS threads, then joins at
+    // ParallelSync. Slice capabilities remain acquired once in this frame.
     if (auto block_stmt = dynamic_cast<LM::Frontend::AST::BlockStatement*>(stmt.body.get())) {
         for (auto& body_stmt : block_stmt->statements) {
-            // According to spec: NO task statements in parallel blocks
             if (auto task_stmt = dynamic_cast<LM::Frontend::AST::TaskStatement*>(body_stmt.get())) {
                 report_error("Task statements are not allowed in parallel blocks. Use concurrent blocks for task-based parallelism.");
                 exit_concurrency_context();
                 return;
             }
-            
-            // Emit the body without changing collection identity.
-           // std::cout << "[DEBUG] Executing parallel statement directly" << std::endl;
-            emit_stmt(*body_stmt);
+            auto iter_stmt = dynamic_cast<LM::Frontend::AST::IterStatement*>(body_stmt.get());
+            if (!iter_stmt) {
+                report_error("Parallel blocks contain only iter statements.");
+                exit_concurrency_context();
+                return;
+            }
+            if (iter_stmt->loopVars.size() != 1) {
+                report_error("Parallel iter statements support only one loop variable.");
+                exit_concurrency_context();
+                return;
+            }
+            auto range_expr = dynamic_cast<LM::Frontend::AST::RangeExpr*>(iter_stmt->iterable.get());
+            if (!range_expr || range_expr->step) {
+                report_error("Parallel iter requires a statically bounded range.");
+                exit_concurrency_context();
+                return;
+            }
+            auto start_val = evaluate_constant_expression(range_expr->start);
+            auto end_val = evaluate_constant_expression(range_expr->end);
+            if (!start_val || !end_val) {
+                report_error("Parallel iter range bounds must be compile-time integers.");
+                exit_concurrency_context();
+                return;
+            }
+            auto iter_body = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(iter_stmt->body);
+            if (!iter_body) {
+                report_error("Parallel iter body must be a block.");
+                exit_concurrency_context();
+                return;
+            }
+            const int64_t start = std::stoll((*start_val)->data);
+            const int64_t end = std::stoll((*end_val)->data);
+            for (int64_t i = start; i < end; ++i) {
+                std::string work_name = "parallel_" + std::to_string(task_counter_++);
+                LM::Frontend::AST::TaskStatement work_stmt;
+                work_stmt.loopVar = iter_stmt->loopVars[0];
+                work_stmt.body = iter_body;
+                create_and_register_task_function(work_name, &work_stmt, i);
+
+                Reg task_context_reg = allocate_register();
+                Reg context_id_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::TaskContextAlloc, task_context_reg, 1, 0));
+                emit_instruction(LIR_Inst(LIR_Op::Mov, context_id_reg, task_context_reg, 0));
+
+                auto int_type = std::make_shared<::Type>(::TypeTag::Int64);
+                Reg id_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, id_reg, make_i64(i)));
+                set_register_type(id_reg, int_type);
+                emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, id_reg, 0));
+
+                Reg item_reg = allocate_register();
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, item_reg, make_i64(i)));
+                set_register_type(item_reg, int_type);
+                emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, item_reg, 1));
+
+                Reg name_reg = allocate_register();
+                auto string_type = std::make_shared<::Type>(::TypeTag::String);
+                Backend::Value name_val = BOX_PTR(lm_box_string(work_name.c_str()));
+                emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, name_reg, name_val));
+                set_register_type(name_reg, string_type);
+                emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, name_reg, 4));
+                emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, parallel_context_reg, task_context_reg, 0));
+            }
         }
     }
+    emit_instruction(LIR_Inst(LIR_Op::SchedulerRun, UINT32_MAX, parallel_context_reg, UINT32_MAX));
     
     // 6. Synchronize and complete parallel execution (using available operations)
     emit_instruction(LIR_Inst(LIR_Op::ParallelSync, parallel_context_reg, 0, 0));
@@ -555,6 +616,7 @@ void Generator::create_and_register_task_function(const std::string& task_name, 
     auto saved_scopes = scope_stack_;
     auto saved_references = checked_references_;
     auto saved_this = this_register_, saved_env = env_register_;
+    auto saved_next_register = next_register_;
     
     // Create new task function
     current_function_ = std::make_unique<LIR_Function>(task_name, 0);
@@ -568,6 +630,7 @@ void Generator::create_and_register_task_function(const std::string& task_name, 
     for (const auto& [binding, handle] : checked_references_)
         current_function_->param_count = std::max(current_function_->param_count, handle + 1);
     current_function_->memory_effects.parameters.assign(current_function_->param_count, Memory::Ownership::Unspecified);
+    next_register_ = current_function_->param_count;
     for (Reg reg = 0; reg < current_function_->param_count; ++reg) {
         current_function_->register_types[reg] = Type::Ptr; // Actual kinds travel with the invocation.
         if (saved_function) {
@@ -619,10 +682,12 @@ void Generator::create_and_register_task_function(const std::string& task_name, 
     
     // Register task function
     resolve_linear_labels(current_function_.get());
+    declare_external_ownership_captures();
     auto& func_registry = LIR::FunctionRegistry::getInstance();
     func_registry.registerFunction(task_name, std::move(current_function_));
     
     // Restore previous context
+    next_register_ = saved_next_register;
     current_function_ = std::move(saved_function);
     scope_stack_ = std::move(saved_scopes);
     checked_references_ = std::move(saved_references);
@@ -656,6 +721,7 @@ void Generator::create_and_register_worker_function(const std::string& worker_na
     auto saved_scopes = scope_stack_;
     auto saved_references = checked_references_;
     auto saved_this = this_register_, saved_env = env_register_;
+    auto saved_next_register = next_register_;
     
     // Create new worker function
     current_function_ = std::make_unique<LIR_Function>(worker_name, 0);
@@ -666,6 +732,7 @@ void Generator::create_and_register_worker_function(const std::string& worker_na
     for (const auto& [binding, handle] : checked_references_)
         current_function_->param_count = std::max(current_function_->param_count, handle + 1);
     current_function_->memory_effects.parameters.assign(current_function_->param_count, Memory::Ownership::Unspecified);
+    next_register_ = current_function_->param_count;
     for (Reg reg = 0; reg < current_function_->param_count; ++reg) {
         current_function_->register_types[reg] = Type::Ptr;
         if (saved_function) {
@@ -729,10 +796,12 @@ void Generator::create_and_register_worker_function(const std::string& worker_na
     
     // Register worker function
     resolve_linear_labels(current_function_.get());
+    declare_external_ownership_captures();
     auto& func_registry = LIR::FunctionRegistry::getInstance();
     func_registry.registerFunction(worker_name, std::move(current_function_));
     
     // Restore previous context
+    next_register_ = saved_next_register;
     current_function_ = std::move(saved_function);
     scope_stack_ = std::move(saved_scopes);
     checked_references_ = std::move(saved_references);
@@ -744,6 +813,25 @@ void Generator::create_and_register_worker_function(const std::string& worker_na
     cfg_context_.current_block = saved_current_block;
     
    // std::cout << "[DEBUG] Worker function " << worker_name << " registered" << std::endl;
+}
+
+void Generator::declare_external_ownership_captures() {
+    if (!current_function_) return;
+    std::set<Memory::Identity> local;
+    for (const auto& inst : current_function_->instructions) {
+        for (auto id : inst.ownership.defines) local.insert(id);
+        for (auto id : inst.ownership.initializes) local.insert(id);
+    }
+    auto declare = [&](Memory::Identity id) {
+        if (!id || local.count(id)) return;
+        auto& captures = current_function_->ownership_captures;
+        if (std::find(captures.begin(), captures.end(), id) == captures.end()) captures.push_back(id);
+    };
+    for (const auto& inst : current_function_->instructions) {
+        for (auto id : inst.ownership.reads) declare(id);
+        for (auto id : inst.ownership.consumes) declare(id);
+        for (auto [alias, origin] : inst.ownership.aliases) declare(origin);
+    }
 }
 
 void Generator::remap_task_captures() {
@@ -943,6 +1031,7 @@ void Generator::lower_task_body(LM::Frontend::AST::TaskStatement& stmt) {
     
     // Register the task function with the FunctionRegistry instead of storing locally
     resolve_linear_labels(current_function_.get());
+    declare_external_ownership_captures();
     auto& func_registry = LIR::FunctionRegistry::getInstance();
     func_registry.registerFunction(task_func_name, std::move(current_function_));
     
@@ -1047,6 +1136,7 @@ void Generator::lower_worker_body(LM::Frontend::AST::WorkerStatement& stmt) {
     
     // Register the worker function with the FunctionRegistry
     resolve_linear_labels(current_function_.get());
+    declare_external_ownership_captures();
     auto& func_registry = LIR::FunctionRegistry::getInstance();
     func_registry.registerFunction(worker_func_name, std::move(current_function_));
     

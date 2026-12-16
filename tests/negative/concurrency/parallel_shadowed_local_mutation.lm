@@ -1,0 +1,16 @@
+// @error:race_condition
+// A shadowed local declaration must not hide a write to an outer variable.
+
+var total = 0;
+
+parallel(cores=2) {
+    iter(i in 0..4) {
+        if (i == 0) {
+            var total = 99;
+            total = total + 1;
+        }
+        total = total + 1;
+    }
+}
+
+print(total);

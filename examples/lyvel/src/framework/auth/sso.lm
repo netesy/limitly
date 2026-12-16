@@ -3,7 +3,7 @@
 // flow proves state handling and provider redirect URLs. External token
 // exchange is delegated to a provider callback hook.
 
-import std.crypto.random as random;
+import std.crypto as crypto;
 
 frame SsoProvider {
     pub var name: str;
@@ -78,7 +78,7 @@ frame SsoManager {
         val p_opt = self.providers[provider];
         if (p_opt == nil) { return nil; }
         val p = p_opt as SsoProvider;
-        val state = random.random_hex(16);
+        val state = crypto.random_hex(16);
         self.states[state] = provider;
         val url = p.authorize_url + "?response_type=code&client_id=" + p.client_id + "&redirect_uri=" + p.redirect_uri + "&scope=" + p.scopes + "&state=" + state;
         return SsoStart(url, state);
