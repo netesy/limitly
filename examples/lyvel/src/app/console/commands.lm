@@ -13,6 +13,7 @@ import src.framework.scheduling.scheduler as sched_mod;
 import src.framework.events.dispatcher as events_mod;
 import src.framework.database.store as store_mod;
 import src.tests.feature_test as feature_test;
+import src.framework.plugins.sync as plugin_sync;
 
 frame AboutCommand: ConsoleCommand {
     var app: bootstrap.Application;
@@ -383,6 +384,25 @@ frame TestCommand: ConsoleCommand {
     }
 }
 
+// Regenerate src/plugins/registry.lm from lymar.lock + package manifests.
+frame PluginSyncCommand: ConsoleCommand {
+    pub init() {}
+
+    pub fn signature(): str { return "plugin:sync"; }
+    pub fn description(): str { return "Scan lymar.lock for lyvel plugins and regenerate src/plugins/registry.lm"; }
+
+    pub fn run(args: str): int {
+        val res = plugin_sync.run(".");
+        iter (m in res.messages) { print(m); }
+        if (res.success) {
+            print("plugin:sync — {res.plugins} plugin(s) registered -> {res.registry_path}");
+            return 0;
+        }
+        print("plugin:sync failed");
+        return 1;
+    }
+}
+
 pub fn register_all(cli: Artisan, application: bootstrap.Application): nil {
     cli.register(AboutCommand(application));
     cli.register(RouteListCommand(application));
@@ -400,4 +420,9 @@ pub fn register_all(cli: Artisan, application: bootstrap.Application): nil {
     cli.register(ScheduleRunCommand(application));
     cli.register(EventListCommand(application));
     cli.register(TestCommand());
+    cli.register(PluginSyncCommand());
+    // Plugin-registered commands (appended by plugins during boot).
+    iter (pc in application.plugin_commands) {
+        cli.register(pc as ConsoleCommand);
+    }
 }

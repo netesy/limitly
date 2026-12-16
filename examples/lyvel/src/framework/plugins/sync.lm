@@ -1,0 +1,270 @@
+// src/framework/plugins/sync.lm
+// `plugin:sync` implementation — scans lymar.lock for installed packages,
+// reads each package's lymar.nol `lyvel:` section via std.nol, and
+// generates src/plugins/registry.lm with static imports of every plugin
+// entry module. Pure Lymar: Lyra is not involved.
+//
+// See docs/plugins.md §5.
+
+import std.nol as nol;
+import std.nol.value as nval;
+import std.io as io;
+import std.string as string;
+import std.fs.directory as fsdir;
+
+fn _read_file(path: str): str {
+    match (io.open(path, "r")) {
+        val opened_any => {
+            val f = opened_any as io.File;
+            var content = "";
+            match (f.read([])) {
+                val data_any => { content = data_any as str; },
+                err _e => { content = ""; }
+            }
+            f.close();
+            return content;
+        },
+        err _e => { return ""; }
+    }
+    return "";
+}
+
+fn _write_file(path: str, content: str): bool {
+    match (io.open(path, "w")) {
+        val opened_any => {
+            val f = opened_any as io.File;
+            f.write(content);
+            f.close();
+            return true;
+        },
+        err _e => { return false; }
+    }
+    return false;
+}
+
+fn _nol_str(v: any): str {
+    if (v == nil) { return ""; }
+    val node = v as nval.Value;
+    if (!node.is_string()) { return ""; }
+    return node.as_string();
+}
+
+fn _nol_str_list(v: any): [str] {
+    var out: [str] = [] as [str];
+    if (v == nil) { return out; }
+    val node = v as nval.Value;
+    if (!node.is_array()) { return out; }
+    val items = node.as_array();
+    iter (item in items) {
+        if (item != nil) {
+            val sv = item as nval.Value;
+            if (sv.is_string()) { out.append(sv.as_string()); }
+        }
+    }
+    return out;
+}
+
+// "src/blog_plugin.lm" -> "blog_plugin" (module name = file basename).
+fn _module_name(entry_path: str): str {
+    val parts = string.split(entry_path, "/");
+    var base = "";
+    if (len(parts) > 0) { base = parts[len(parts) - 1]; }
+    if (string.ends_with(base, ".lm")) {
+        base = string.substr(base, 0, len(base) - 3);
+    }
+    return base;
+}
+
+// Join a package-relative convention dir onto the package root, returning
+// a project-relative path ("" when the convention is absent).
+fn _conv_dir(pkg_root: str, rel: str): str {
+    if (len(rel) == 0) { return ""; }
+    if (len(pkg_root) == 0) { return rel; }
+    return pkg_root + "/" + rel;
+}
+
+// Collect name -> path for `{path: ...}` dependencies declared in the
+// project's own lymar.nol. Preferred over lymar.lock `path` entries,
+// which are absolute and get their backslashes eaten by the NOL parser
+// on Windows (Lyra writes them unescaped — see docs/plugins.md).
+fn _dep_paths(project_dir: str): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    val text = _read_file(project_dir + "/lymar.nol");
+    if (len(text) == 0) { return out; }
+    var doc: nol.Document | nil = nil;
+    match (nol.parse(text)) {
+        val d => { doc = d; },
+        err _e => { return out; }
+    }
+    val deps_any = (doc as nol.Document).get("dependencies");
+    if (deps_any == nil) { return out; }
+    val deps = deps_any as nval.Value;
+    if (!deps.is_object()) { return out; }
+    var i = 0;
+    while (i < len(deps.obj_keys)) {
+        val name = deps.obj_keys[i];
+        val spec_any = deps.obj_vals[i];
+        if (spec_any != nil) {
+            val spec = spec_any as nval.Value;
+            if (spec.is_object()) {
+                val p = _nol_str(spec.get("path"));
+                if (len(p) > 0) {
+                    // Relative paths resolve against the project dir;
+                    // absolute paths (drive letter or leading /) pass through.
+                    if (string.contains(p, ":") or string.starts_with(p, "/")) {
+                        out[name] = p;
+                    } else {
+                        out[name] = project_dir + "/" + p;
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+frame SyncResult {
+    pub var success: bool;
+    pub var plugins: int;
+    pub var registry_path: str;
+    pub var messages: [str];
+
+    pub init() {
+        self.success = false;
+        self.plugins = 0;
+        self.registry_path = "";
+        self.messages = [] as [str];
+    }
+}
+
+// Scan lymar.lock + package manifests; write src/plugins/registry.lm.
+// Returns a SyncResult describing what was found and written.
+pub fn run(project_dir: str = "."): SyncResult {
+    val res = SyncResult();
+    res.registry_path = project_dir + "/src/plugins/registry.lm";
+
+    val lock_text = _read_file(project_dir + "/lymar.lock");
+    if (len(lock_text) == 0) {
+        res.messages.append("no lymar.lock — run `lyra update` first");
+        return res;
+    }
+    var lock_doc: nol.Document | nil = nil;
+    match (nol.parse(lock_text)) {
+        val d => { lock_doc = d; },
+        err _e => { res.messages.append("lymar.lock is not valid NOL"); return res; }
+    }
+    val pkgs_any = (lock_doc as nol.Document).get("packages");
+    if (pkgs_any == nil) {
+        res.messages.append("lymar.lock has no packages — nothing to sync");
+        _write_empty_registry(res.registry_path);
+        res.success = true;
+        return res;
+    }
+    val pkgs = pkgs_any as nval.Value;
+    if (!pkgs.is_array()) {
+        res.messages.append("lymar.lock packages is not an array");
+        return res;
+    }
+
+    var out = "";
+    out = out + "// GENERATED by `lyvel plugin:sync` — do not edit.\n";
+    out = out + "// Scans lymar.lock for packages with a `lyvel:` manifest section.\n\n";
+    out = out + "import src.framework.plugins.plugin show PluginEntry;\n\n";
+
+    var entries: [str] = [] as [str];
+    var idx = 0;
+    val dep_paths = _dep_paths(project_dir);
+    val items = pkgs.as_array();
+    iter (item_any in items) {
+        if (item_any == nil) { idx = idx + 1; }
+        else {
+            val item = item_any as nval.Value;
+            val pkg_name = _nol_str(item.get("name"));
+            val pkg_version = _nol_str(item.get("version"));
+            var pkg_path = _nol_str(item.get("path"));
+            // Prefer the clean relative path from lymar.nol when the
+            // package is a path dependency (lock paths lose backslashes).
+            if (dep_paths[pkg_name] != nil) {
+                pkg_path = dep_paths[pkg_name];
+            }
+            if (len(pkg_name) == 0 or len(pkg_path) == 0) {
+                res.messages.append("skipping lock entry with missing name/path");
+            } else {
+                val manifest_path = pkg_path + "/lymar.nol";
+                val manifest_text = _read_file(manifest_path);
+                if (len(manifest_text) == 0) {
+                    res.messages.append("skip " + pkg_name + ": no lymar.nol at " + manifest_path);
+                } else {
+                    var mdoc: nol.Document | nil = nil;
+                    match (nol.parse(manifest_text)) {
+                        val d => { mdoc = d; },
+                        err _e => { res.messages.append("skip " + pkg_name + ": lymar.nol is not valid NOL"); mdoc = nil; }
+                    }
+                    if (mdoc != nil) {
+                        val lyvel_any = (mdoc as nol.Document).get("lyvel");
+                        if (lyvel_any == nil) {
+                            // Ordinary dependency, not a lyvel plugin.
+                        } else {
+                            val lyvel_node = lyvel_any as nval.Value;
+                            val entry_path = _nol_str(lyvel_node.get("entry"));
+                            if (len(entry_path) == 0) {
+                                res.messages.append("skip " + pkg_name + ": lyvel.entry missing");
+                            } else {
+                                val mod_name = _module_name(entry_path);
+                                if (len(mod_name) == 0) {
+                                    res.messages.append("skip " + pkg_name + ": cannot derive module name from " + entry_path);
+                                } else {
+                                    val alias = "_p{idx}";
+                                    out = out + "import " + mod_name + " as " + alias + ";\n";
+                                    var caps = _nol_str_list(lyvel_node.get("capabilities"));
+                                    var caps_lit = "[";
+                                    var first_cap = true;
+                                    iter (c in caps) {
+                                        if (!first_cap) { caps_lit = caps_lit + ", "; }
+                                        first_cap = false;
+                                        caps_lit = caps_lit + "\"" + c + "\"";
+                                    }
+                                    caps_lit = caps_lit + "]";
+                                    val vdir = _conv_dir(pkg_path, _nol_str(lyvel_node.get("views")));
+                                    val adir = _conv_dir(pkg_path, _nol_str(lyvel_node.get("assets")));
+                                    val mdir = _conv_dir(pkg_path, _nol_str(lyvel_node.get("migrations")));
+                                    entries.append(
+                                        "        PluginEntry(\"" + pkg_name + "\", \"" + pkg_version + "\", "
+                                        + caps_lit + ", \"" + vdir + "\", \"" + adir + "\", \"" + mdir + "\", "
+                                        + alias + ".manifest, " + alias + ".register, " + alias + ".boot)"
+                                    );
+                                    res.plugins = res.plugins + 1;
+                                    res.messages.append("plugin " + pkg_name + "@" + pkg_version + " -> " + mod_name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        idx = idx + 1;
+    }
+
+    val ob = "{";
+    val cb = "}";
+    out = out + "\npub fn entries(): [PluginEntry] " + ob + "\n    return [\n";
+    iter (en in entries) { out = out + en + ",\n"; }
+    out = out + "    ] as [PluginEntry];\n" + cb + "\n";
+
+    if (!_write_file(res.registry_path, out)) {
+        res.messages.append("failed to write " + res.registry_path);
+        return res;
+    }
+    res.success = true;
+    return res;
+}
+
+fn _write_empty_registry(path: str): nil {
+    var out = "";
+    out = out + "// GENERATED by `lyvel plugin:sync` — do not edit.\n";
+    out = out + "// Scans lymar.lock for packages with a `lyvel:` manifest section.\n\n";
+    out = out + "import src.framework.plugins.plugin show PluginEntry;\n\n";
+    out = out + "pub fn entries(): [PluginEntry] " + "{" + "\n    return [] as [PluginEntry];\n" + "}" + "\n";
+    _write_file(path, out);
+}

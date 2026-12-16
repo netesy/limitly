@@ -1,0 +1,58 @@
+// src/framework/plugins/manager.lm
+// PluginManager — runs the discover → register → boot lifecycle over the
+// generated registry (src/plugins/registry.lm). See docs/plugins.md.
+
+import src.framework.plugins.plugin show PluginHost, PluginEntry, PluginContext, PluginManifest, activate;
+import src.framework.view.view show ViewEngine;
+
+frame PluginManager {
+    pub var host: PluginHost;
+    pub var entries: [PluginEntry];
+    pub var loaded: [str];
+
+    pub init(h: PluginHost, plugin_entries: [PluginEntry]) {
+        self.host = h;
+        self.entries = plugin_entries;
+        self.loaded = [] as [str];
+    }
+
+    // Phase 1: every plugin's register(ctx) runs. Convention paths from
+    // the manifest are applied here (view namespaces); routes, bindings,
+    // policies, and components are declared but nothing cross-plugin runs.
+    pub fn register_all(): nil {
+        iter (e in self.entries) {
+            val ctx = PluginContext(e.name, e.capabilities, self.host);
+            val m = e.manifest_fn();
+            self._apply_conventions(e);
+            activate(ctx);
+            e.register_fn();
+            self.loaded.append(e.name + "@" + m.version);
+        }
+    }
+
+    // Phase 2: every plugin's boot(ctx) runs — safe to reference other
+    // plugins' bindings because all register() calls completed.
+    pub fn boot_all(): nil {
+        iter (e in self.entries) {
+            val ctx = PluginContext(e.name, e.capabilities, self.host);
+            activate(ctx);
+            e.boot_fn();
+        }
+    }
+
+    // Convention glue: a plugin's `views` dir becomes the `<name>::`
+    // view namespace; `assets`/`migrations` dirs are recorded on the
+    // entry for the asset route and migration runner (Phase 2 work).
+    fn _apply_conventions(e: PluginEntry): nil {
+        if (len(e.views_dir) > 0) {
+            self.host.view.add_namespace(e.name, e.views_dir);
+        }
+    }
+
+    pub fn is_loaded(name: str): bool {
+        iter (l in self.loaded) {
+            if (l == name or _builtin_string_starts_with(l, name + "@")) { return true; }
+        }
+        return false;
+    }
+}

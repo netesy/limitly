@@ -501,6 +501,7 @@ a { color: inherit; text-decoration: none; }
 .lyv-filter { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--lyv-muted); }
 .lyv-filter-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--lyv-faint); }
 .lyv-select-sm { padding: 7px 10px; font-size: 13px; border-radius: 10px; min-width: 150px; }
+.lyv-select-mult { min-height: 100px; }
 
 .lyv-bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--lyv-line-soft); border-radius: 12px; background: #FAF8F3; color: var(--lyv-muted); font-size: 13px; }
 .lyv-bulk-bar.is-active { border-color: var(--lyv-line); background: var(--lyv-paper); color: var(--lyv-ink); box-shadow: var(--lyv-shadow); }
@@ -578,6 +579,92 @@ a { color: inherit; text-decoration: none; }
   line-height: 1;
   flex: none;
 }
+
+/* ---------- New field types ---------- */
+.lyv-field-rich { gap: 8px; }
+.lyv-rich-text {
+  width: 100%;
+  min-height: 180px;
+  border: 1px solid var(--lyv-line);
+  border-radius: 12px;
+  background: var(--lyv-paper);
+  padding: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.lyv-rich-text:focus { border-color: rgba(20, 21, 15, 0.4); box-shadow: 0 0 0 4px rgba(20, 21, 15, 0.05); }
+
+.lyv-field-tags { gap: 8px; }
+.lyv-tags-input { padding: 11px 14px; border: 1px solid var(--lyv-line); border-radius: 12px; background: var(--lyv-paper); font-family: inherit; font-size: 14px; color: var(--lyv-ink); outline: none; }
+.lyv-tags-input:focus { border-color: rgba(20, 21, 15, 0.4); box-shadow: 0 0 0 4px rgba(20, 21, 15, 0.05); }
+
+.lyv-field-color { gap: 8px; }
+.lyv-color-picker { display: flex; align-items: center; gap: 10px; }
+.lyv-color-input { width: 48px; height: 40px; padding: 2px; border: 1px solid var(--lyv-line); border-radius: 10px; cursor: pointer; background: var(--lyv-paper); }
+.lyv-color-text { width: 100px; padding: 11px 14px; border: 1px solid var(--lyv-line); border-radius: 12px; background: var(--lyv-paper); font-family: 'JetBrains Mono', monospace; font-size: 13px; color: var(--lyv-ink); outline: none; }
+.lyv-color-text:focus { border-color: rgba(20, 21, 15, 0.4); box-shadow: 0 0 0 4px rgba(20, 21, 15, 0.05); }
+
+.lyv-field-slider { gap: 10px; }
+.lyv-slider { display: flex; align-items: center; gap: 14px; }
+.lyv-slider-input { flex: 1; height: 6px; -webkit-appearance: none; appearance: none; background: var(--lyv-line); border-radius: 999px; outline: none; }
+.lyv-slider-input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 999px; background: var(--lyv-ink); cursor: pointer; box-shadow: 0 2px 8px rgba(20, 21, 15, 0.3); }
+.lyv-slider-input::-moz-range-thumb { width: 20px; height: 20px; border-radius: 999px; background: var(--lyv-ink); cursor: pointer; border: none; box-shadow: 0 2px 8px rgba(20, 21, 15, 0.3); }
+.lyv-slider-value { font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 600; color: var(--lyv-ink); min-width: 36px; text-align: right; }
+
+.lyv-field-code { gap: 8px; }
+.lyv-code-input {
+  width: 100%;
+  min-height: 140px;
+  border: 1px solid var(--lyv-line);
+  border-radius: 12px;
+  background: #1a1a1a;
+  color: #e0e0e0;
+  padding: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.lyv-code-input:focus { border-color: rgba(228, 87, 46, 0.5); box-shadow: 0 0 0 4px rgba(228, 87, 46, 0.1); }
+
+.lyv-field-kv { gap: 8px; }
+.lyv-key-value-input {
+  width: 100%;
+  min-height: 80px;
+  border: 1px solid var(--lyv-line);
+  border-radius: 12px;
+  background: var(--lyv-paper);
+  padding: 12px 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  color: var(--lyv-ink);
+}
+.lyv-key-value-input:focus { border-color: rgba(20, 21, 15, 0.4); box-shadow: 0 0 0 4px rgba(20, 21, 15, 0.05); }
+
+.lyv-field-error { margin: 0; font-size: 12px; color: var(--lyv-red); font-weight: 500; }
+
+/* ---------- Infolist enhancements ---------- */
+.lyv-infolist-image { max-width: 120px; max-height: 80px; border-radius: 8px; object-fit: cover; }
+.lyv-infolist-collapsible { margin: 0; padding: 0; border: 1px solid var(--lyv-line); border-radius: 10px; background: var(--lyv-bone); }
+.lyv-infolist-collapsible summary { padding: 12px 16px; cursor: pointer; font-weight: 600; font-size: 13px; list-style: none; display: flex; align-items: center; gap: 8px; }
+.lyv-infolist-collapsible summary::-webkit-details-marker { display: none; }
+.lyv-infolist-collapsible summary::before { content: "\25B6"; font-size: 10px; color: var(--lyv-muted); }
+.lyv-infolist-collapsible[open] summary::before { content: "\25BC"; }
+.lyv-infolist-collapsible-body { padding: 12px 16px; border-top: 1px solid var(--lyv-line); font-size: 13px; color: var(--lyv-muted); }
+.lyv-infolist-repeater { display: flex; flex-wrap: wrap; gap: 8px; }
+.lyv-infolist-repeater-item { padding: 6px 12px; border: 1px solid var(--lyv-line); border-radius: 8px; background: var(--lyv-paper); font-size: 12px; color: var(--lyv-muted); }
+
+.lyv-field.has-error .lyv-input,
+.lyv-field.has-error .lyv-textarea,
+.lyv-field.has-error .lyv-select { border-color: var(--lyv-red); }
 
 /* ---------- Admin shell ---------- */
 
@@ -739,6 +826,17 @@ a { color: inherit; text-decoration: none; }
 }
 
 .lyv-page-sub { margin: 12px 0 0; max-width: 560px; font-size: 14px; line-height: 1.65; color: var(--lyv-muted); }
+
+/* ---------- Sub-navigation ---------- */
+.lyv-subnav { margin-top: 24px; margin-bottom: 8px; }
+.lyv-subnav-inner { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.lyv-breadcrumb { margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.lyv-breadcrumb li { display: flex; align-items: center; }
+.lyv-breadcrumb a { color: var(--lyv-muted); font-weight: 500; }
+.lyv-breadcrumb a:hover { color: var(--lyv-ink); }
+.lyv-breadcrumb-sep { color: var(--lyv-ghost); font-size: 14px; }
+.lyv-subnav-actions { display: flex; align-items: center; gap: 8px; }
+
 
 /* ---------- Resource cards (dashboard) ---------- */
 

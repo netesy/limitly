@@ -432,6 +432,9 @@ frame ViewEngine {
     pub var gate: PolicyMap | nil;
     var file_cache: {str: str};
     var stacks: {str: str};
+    /// Plugin view namespaces: "blog::post.show" resolves under the
+    /// registered directory (see src/framework/plugins).
+    pub var namespaces: {str: str};
 
     pub init(view_path: str = "resources/views") {
         self.view_path = view_path;
@@ -441,6 +444,12 @@ frame ViewEngine {
         self.gate = nil;
         self.file_cache = {} as {str: str};
         self.stacks = {} as {str: str};
+        self.namespaces = {} as {str: str};
+    }
+
+    // Register a view namespace ("blog" -> "plugins/blog/resources/views").
+    pub fn add_namespace(prefix: str, dir: str): nil {
+        self.namespaces[prefix] = dir;
     }
 
     pub fn set_translator(t: Translator): nil {
@@ -491,8 +500,22 @@ frame ViewEngine {
         if (self.templates[name] != nil) {
             return self.templates[name];
         }
-        val rel = self._name_to_path(name);
-        var candidates = [self.view_path + "/" + rel + ".lv", self.view_path + "/" + rel] as [str];
+        // Namespaced views: "blog::post.show" resolves under the
+        // namespace directory registered via add_namespace().
+        var ns_dir = "";
+        var lookup = name;
+        val sep = _builtin_string_index_of(name, "::");
+        if (sep >= 0) {
+            val prefix = string.substr(name, 0, sep);
+            if (self.namespaces[prefix] != nil) {
+                ns_dir = self.namespaces[prefix];
+                lookup = string.substr(name, sep + 2, len(name));
+            }
+        }
+        val rel = self._name_to_path(lookup);
+        var base = self.view_path;
+        if (len(ns_dir) > 0) { base = ns_dir; }
+        var candidates = [base + "/" + rel + ".lv", base + "/" + rel] as [str];
         iter (c in candidates) {
             val src = self._load_file(c);
             if (len(src) > 0) { return src; }

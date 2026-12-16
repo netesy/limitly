@@ -22,6 +22,9 @@ frame Action {
 /// A table column. `kind` drives rendering: text, badge, hidden, date,
 /// datetime, boolean, long, link, money. Header actions render as buttons
 /// in the column header and dispatch their method name to the table state.
+/// When `relation` is set, the column value is resolved through a relation
+/// resolver so foreign keys display the related record's detail instead of
+/// the raw key value.
 frame TableColumn {
     pub var key: str;
     pub var label: str;
@@ -29,6 +32,9 @@ frame TableColumn {
     pub var sortable: bool;
     pub var searchable: bool;
     pub var header_actions: [Action];
+    pub var relation: str;       // related resource slug when this column resolves a FK
+    pub var relation_key: str;   // column on the related resource to display (default: first non-hidden col)
+    pub var relation_label: str; // label to show when resolving (e.g. "{{ name }} (#{{ id }})"); empty = auto
 
     pub init(key: str, label: str = "", kind: str = "text") {
         self.key = key;
@@ -38,6 +44,9 @@ frame TableColumn {
         self.sortable = true;
         self.searchable = kind == "text" or kind == "long" or kind == "link";
         self.header_actions = [] as [Action];
+        self.relation = "";
+        self.relation_key = "";
+        self.relation_label = "";
     }
 
     pub fn badge(): TableColumn { self.kind = "badge"; return self; }
@@ -57,6 +66,12 @@ frame TableColumn {
     pub fn color(): TableColumn { self.kind = "color"; return self; }
     pub fn header_action(label: str, method: str): TableColumn {
         self.header_actions.append(Action(label, method));
+        return self;
+    }
+    pub fn relation_to(related_slug: str, display_key: str = "", label_tmpl: str = ""): TableColumn {
+        self.relation = related_slug;
+        self.relation_key = display_key;
+        self.relation_label = label_tmpl;
         return self;
     }
 }
@@ -104,6 +119,15 @@ frame FormField {
     pub fn exists(table: str, column: str): FormField { self.rules = self.rules + "|exists:" + table + ":" + column; return self; }
     pub fn file(): FormField { self.kind = "file"; return self; }
     pub fn image_field(): FormField { self.kind = "image"; return self; }
+    pub fn select(opts: {str: str}): FormField { self.kind = "select"; self.options = opts; return self; }
+    pub fn multiselect(opts: {str: str}): FormField { self.kind = "multiselect"; self.options = opts; return self; }
+    pub fn rich_text(): FormField { self.kind = "rich_text"; return self; }
+    pub fn tags_field(): FormField { self.kind = "tags"; return self; }
+    pub fn multiselect(opts: {str: str}): FormField { self.kind = "multiselect"; self.options = opts; return self; }
+    pub fn color_picker(): FormField { self.kind = "color"; return self; }
+    pub fn slider(min_val: int = 0, max_val: int = 100): FormField { self.kind = "slider"; self.rules = self.rules + "|min_val:" + (min_val as str) + "|max_val:" + (max_val as str); return self; }
+    pub fn code_editor(): FormField { self.kind = "code"; return self; }
+    pub fn key_value(): FormField { self.kind = "key_value"; return self; }
     pub fn date_after(field: str): FormField { self.rules = self.rules + "|date_after:" + field; return self; }
     pub fn date_before(field: str): FormField { self.rules = self.rules + "|date_before:" + field; return self; }
 }
@@ -143,21 +167,35 @@ frame Filter {
 }
 
 /// A read-only infolist entry for the resource View page.
+/// When `relation` is set, the value is resolved through the relation registry
+/// so foreign keys display the related record's detail instead of the raw key.
 frame InfolistEntry {
     pub var key: str;
     pub var label: str;
     pub var kind: str;
+    pub var relation: str;       // related resource slug when this entry resolves a FK
+    pub var relation_key: str;   // column on the related resource to display
 
     pub init(key: str, label: str = "", kind: str = "text") {
         self.key = key;
         self.label = label;
         if (len(self.label) == 0) { self.label = key; }
         self.kind = kind;
+        self.relation = "";
+        self.relation_key = "";
     }
 
     pub fn badge(): InfolistEntry { self.kind = "badge"; return self; }
     pub fn long(): InfolistEntry { self.kind = "long"; return self; }
     pub fn hidden(): InfolistEntry { self.kind = "hidden"; return self; }
+    pub fn image(): InfolistEntry { self.kind = "image"; return self; }
+    pub fn collapsible(): InfolistEntry { self.kind = "collapsible"; return self; }
+    pub fn repeater(): InfolistEntry { self.kind = "repeater"; return self; }
+    pub fn relation_to(related_slug: str, display_key: str = ""): InfolistEntry {
+        self.relation = related_slug;
+        self.relation_key = display_key;
+        return self;
+    }
 }
 
 /// Relationship manager shown on the View page (related rows from another
@@ -213,12 +251,15 @@ frame Theme {
 }
 
 /// A custom page shown in a panel sidebar.
+/// Supports either a view template name or raw HTML content.
+/// When `subnav` is set, it shows breadcrumb links above the page content.
 frame CustomPage {
     pub var slug: str;
     pub var title: str;
     pub var icon: str;
     pub var view: str;
     pub var html: str;
+    pub var subnav: [str];  // breadcrumb trail labels for the page
 
     pub init(slug: str, title: str, icon: str = "cube", view: str = "", html: str = "") {
         self.slug = slug;
@@ -226,7 +267,9 @@ frame CustomPage {
         self.icon = icon;
         self.view = view;
         self.html = html;
+        self.subnav = [] as [str];
     }
+    pub fn with_subnav(labels: [str]): CustomPage { self.subnav = labels; return self; }
 }
 
 /// A Zuma panel: own resources, pages, widgets, and theme.

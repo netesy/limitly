@@ -11,6 +11,11 @@
             <h1 class="lyv-page-title">{{ page_heading }}</h1>
         </div>
     </div>
+    @if(subnav_html)
+    <nav class="lyv-subnav" style="margin-top: 24px;">
+        {!! subnav_html !!}
+    </nav>
+    @endif
     <div class="lyv-card lyv-custom-page" style="margin-top: 28px;">
         {!! page_html !!}
     </div>

@@ -18,6 +18,19 @@
         {!! cards_html !!}
     </div>
 
+    <div class="lyv-card" style="margin-top: 24px;">
+        <div class="lyv-page-head" style="justify-content: space-between;">
+            <div>
+                <p class="lyv-kicker">Across resources</p>
+                <h2 class="lyv-page-title" style="font-size: 32px;">Global search</h2>
+            </div>
+            <form method="GET" action="/zuma/global-search" class="lyv-form-fields" style="gap: 8px; margin: 0; flex-direction: row; align-items: flex-end;">
+                <input type="text" name="q" placeholder="Search users, posts, and more..." class="lyv-input" style="width: 360px;">
+                <button type="submit" class="lyv-btn lyv-btn-primary">Search</button>
+            </form>
+        </div>
+    </div>
+
     {!! widgets_html !!}
 
     <div class="lyv-grid-3" style="margin-top: 32px;">

@@ -1,8 +1,10 @@
 # Lymar project configuration
 
-dependencies: {}
+dependencies: {
+    blog: { path: "../plugins/blog" }
+  }
 package: {
     license: "MIT",
     name: "lyvel",
-    version: "0.1.0"
+    version: "0.0.1"
   }

@@ -1,15 +1,51 @@
 // src/routes/web.lm
-// Web route manifest. Placeholders use the `<name>` syntax.
-// Each domain lives in src/routes/web/*.lm and registers onto the
-// shared Router via rt.group(prefix, requires_auth, name_prefix, body).
+// Web route definitions. Placeholders use the `<name>` syntax.
 
 import src.framework.routing.router show Router;
-import src.routes.web.core as core;
-import src.routes.web.auth as auth;
-import src.routes.web.zuma as zuma;
 
 pub fn register(rt: Router): nil {
-    core.register(rt);
-    auth.register(rt);
-    zuma.register(rt);
+    rt.get("/", "home.welcome", "home");
+    rt.get("/users", "users.page", "users.page");
+    rt.get("/lycan/lycan.js", "lycan.script", "lycan.script");
+    rt.post("/lycan/update", "lycan.update", "lycan.update");
+    rt.post("/lycan/upload", "lycan.upload", "lycan.upload");
+
+    // Unified design system stylesheet (shared by app, Lycan and Zuma pages).
+    rt.get("/assets/lyvel.css", "assets.style", "assets.style");
+
+    // Auth: register, login/logout, profile, MFA, passkeys, SSO.
+    rt.get("/register", "auth.register_page", "auth.register");
+    rt.post("/register", "auth.register", "auth.register_post");
+    rt.get("/login", "auth.login_page", "auth.login");
+    rt.post("/login", "auth.login", "auth.login_post");
+    rt.get("/logout", "auth.logout", "auth.logout");
+    rt.get("/account", "auth.account", "auth.account");
+    rt.post("/account/profile", "auth.profile", "auth.profile");
+    rt.post("/account/mfa/setup", "auth.mfa_setup", "auth.mfa_setup");
+    rt.post("/account/mfa/confirm", "auth.mfa_confirm", "auth.mfa_confirm");
+    rt.post("/account/mfa/disable", "auth.mfa_disable", "auth.mfa_disable");
+    rt.post("/account/passkeys", "auth.passkey_register", "auth.passkey_register");
+    rt.get("/sso/<provider>/callback", "auth.sso_callback", "auth.sso_callback");
+    rt.get("/sso/<provider>", "auth.sso_start", "auth.sso_start");
+
+    // Zuma admin panel. Literal routes register before /zuma/<slug> so
+    // "login"/"logout" are not captured as resource slugs.
+    rt.get("/zuma/zuma.js", "zuma.script", "zuma.script");
+    rt.get("/zuma/login", "zuma.login_page", "zuma.login");
+    rt.post("/zuma/login", "zuma.login", "zuma.login_post");
+    rt.get("/zuma/logout", "zuma.logout", "zuma.logout");
+    rt.post("/zuma/notifications/read", "zuma.notifications_read", "zuma.notifications_read");
+    rt.get("/zuma/global-search", "zuma.global_search", "zuma.global_search");
+    rt.get("/zuma", "zuma.index", "zuma.index");
+    rt.get("/zuma/p/<panel>/pages/<page>", "zuma.panel_custom_page", "zuma.panel_custom_page");
+    rt.get("/zuma/p/<panel>/<slug>", "zuma.panel_page", "zuma.panel_page");
+    rt.get("/zuma/p/<panel>", "zuma.panel_index", "zuma.panel_index");
+    rt.get("/zuma/pages/<slug>", "zuma.custom_page", "zuma.custom_page");
+    rt.get("/zuma/<slug>/new", "zuma.form_new", "zuma.form_new");
+    rt.get("/zuma/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
+    rt.get("/zuma/<slug>/<id>/<child>", "zuma.nested_page", "zuma.nested_page");
+    rt.get("/zuma/<slug>/<id>/relations/<relation>", "zuma.relation_page", "zuma.relation_page");
+    rt.get("/zuma/<slug>/<id>", "zuma.view", "zuma.view");
+    rt.post("/zuma/<slug>/save", "zuma.save", "zuma.save");
+    rt.get("/zuma/<slug>", "zuma.page", "zuma.page");
 }

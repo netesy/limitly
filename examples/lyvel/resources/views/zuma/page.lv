@@ -12,6 +12,19 @@
         </div>
     </div>
 
+    <nav class="lyv-subnav">
+        <div class="lyv-subnav-inner">
+            <ol class="lyv-breadcrumb">
+                <li><a href="{{ url_zuma }}">Zuma</a></li>
+                <li class="lyv-breadcrumb-sep">/</li>
+                <li><a href="/zuma/{{ slug }}">{{ active_label }}</a></li>
+            </ol>
+            <div class="lyv-subnav-actions">
+                <a href="/zuma/{{ slug }}/new" class="lyv-btn lyv-btn-primary lyv-btn-sm"><span class="lyv-plus">+</span> New</a>
+            </div>
+        </div>
+    </nav>
+
     @if(saved)
     <div class="lyv-alert lyv-alert-success lyv-alert-row" data-zuma-flash>
         <span class="lyv-alert-check">&#10003;</span>

@@ -1180,13 +1180,19 @@ fn _infolist_row(label: str, value: str, kind: str): str {
         var pct = 0;
         if (_all_numeric(value)) { pct = value as int; }
         val_html = "<div class=\"lyv-infolist-value\">" + (pct as str) + "%</div>";
-    } elif (kind == "color") {
+        } elif (kind == "color") {
         val_html = _esc(value);
+    } elif (kind == "rich_text") {
+        val_html = _esc(value);
+    } elif (kind == "collapsible") {
+        val_html = "<details class=\"lyv-infolist-collapsible\"><summary class=\"lyv-infolist-collapsible-summary\">" + _esc(value) + "</summary><div class=\"lyv-infolist-collapsible-body\">" + _esc(value) + "</div></details>";
+    } elif (kind == "repeater") {
+        val_html = "<div class=\"lyv-infolist-repeater\">" + _esc(value) + "</div>";
     } else {
         val_html = "<div class=\"lyv-infolist-value\">" + _esc(value) + "</div>";
     }
     return "<div class=\"lyv-infolist-item\"><dt class=\"lyv-infolist-label\">" + _esc(label) + "</dt><dd>" + val_html + "</dd></div>";
-}
+}}
 
 fn _render_relations(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}): str {
     val managers = res.relation_managers();

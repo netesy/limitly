@@ -8,6 +8,7 @@ This document lists only missing or partial features when comparing:
 
 Status values used in the tables:
 
+- **Yes** — implemented and working.
 - **Partial** — a smaller version exists, or only part of the feature exists.
 - **No** — not implemented.
 
@@ -42,40 +43,50 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 (`filament/filament`, `tables`, `schemas`, `forms`, `infolists`, `actions`,
 `notifications`, `widgets`, `support`).
 
-### 2.1 Missing and partial areas
+### 2.1 Implemented areas
+
+| Area | Status | Notes |
+|---|---|---|
+| Authentication | **Yes** | Zuma login works: session-based auth with credential checking, CSRF protection, and redirect to dashboard on success. |
+| Resource definition | **Partial** | Resource contract with form/table/infolist schemas, relation managers, panels, custom pages, widgets, and themes. |
+| Table (list view) | **Partial** | Reactive Lycan table with search, sort, pagination, filters, bulk selection, bulk delete/restore/force-delete, soft deletes, nested resources, and tenant scoping. |
+| Forms (create/edit) | **Partial** | Server-rendered forms with field-level validation, unique/exists DB rules, field-level error rendering, form sections, and many field types. |
+| Infolists (view page) | **Partial** | Read-only detail page with text, badge, long, date, datetime, boolean, toggle, link, money, rich text, images, repeaters, collapsible sections, and relationship-resolved entries. |
+| Relation managers | **Partial** | View-page relation managers with rich detail labels and dedicated relation pages; column/infolist relation resolution shows related record detail. |
+| Global search | **Partial** | `/zuma/global-search` endpoint searches across all registered resources and their searchable columns; returns JSON results. |
+| Dashboard | **Partial** | Resource count cards, widgets, sub-navigation breadcrumbs, and panel system. |
+| Custom pages | **Partial** | View-template-driven and raw HTML custom pages with subnav breadcrumb support. |
+
+### 2.2 Missing and partial areas
 
 | Area | Status | Missing / partial gap |
 |---|---|---|
-| Panels | **Partial** | No full panel configuration: custom paths, branding/colors, dark mode, panel middleware, and panel auth config are incomplete. |
-| Resource definition | **Partial** | Smaller resource model than Filament resource classes with form/table/infolist schemas, pages, policies, and relation managers. |
-| Resource pages | **Partial** | No sub-navigation or full custom page customization. |
-| Search / sort / pagination | **Partial** | No configurable per-column search controls or full pagination options. |
-| Table filters | **Partial** | No query-builder filter forms; filter options are statically declared by the resource. |
+| Panels | **Partial** | Panel system with resources, pages, widgets, and themes exists; missing custom paths, branding/colors, dark mode, panel middleware, and panel auth config. |
+| Search / sort / pagination | **Partial** | Table-level search, sort, per-page selection, and pagination work; missing configurable per-column search controls and full pagination options. |
+| Table filters | **Partial** | Select and ternary filters work; filter options are statically declared by the resource; no query-builder filter forms. |
 | Bulk actions | **Partial** | Built-in bulk delete/restore/force-delete; custom bulk action callbacks via `lycan:click` are supported but not modals. |
-| Action types | **Partial** | No import/export or replicate action types. |
-| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, hidden, boolean/toggle, and file/image upload fields; missing rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, code editor, tabs, wizards, grids, split layouts, regex/date comparison/file size/type validation, and field-level error rendering. |
-| Infolists | **Partial** | Has text, badge, long, date, datetime, boolean, toggle, link, and money entry kinds; no relationships, images, repeaters, or collapsible sections. |
-| Relation managers / relationship UI | **Partial** | Basic view-page relation managers only; no full relationship UI, select/checkbox lists, or nested relation pages. |
-| Global search | **No** | Table-only search; no global search across resources, columns, or dot-notation relationships. |
-| Dashboard widgets | **Partial** | Basic resource count cards and widget framework; no chart widgets. |
+| Action types | **Partial** | View, edit, delete, restore, force-delete, and custom button actions exist; no import/export or replicate action types. |
+| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, multiselect, checkbox, hidden, boolean/toggle, file/image upload, rich text, tags, color picker, slider, code editor, and key-value fields; field-level error rendering added; missing repeater, builder, toggle buttons, tabs, wizards, grids, split layouts, regex/date comparison/file size/type validation. |
+| Relationship form fields | **No** | No select/checkbox lists for has_many/belongs_to relationship selection in forms (e.g., choosing a user from a dropdown of existing users). |
+| Repeater form fields | **No** | Infolist repeater entries exist; form repeater fields (repeating groups of fields) are not implemented. |
 | Notifications | **Partial** | Basic in-memory notifications with mark-read and flash notifications; optional database-backed notifications via `use_database_notifications()`; no notification actions or persistent user-specific notifications. |
-| Authentication | **No** | Zuma login does not work; auth pages do not render. |
 | Authorization | **No** | No per-resource/model policies or panel access gates. |
 | Multi-tenancy | **Partial** | Basic tenant scoping in the table/save engine; no full panel tenancy configuration. |
-| Theming / accessibility | **Partial** | Fixed light theme baseline; no dark mode or i18n. |
+| Theming / accessibility | **Partial** | Fixed light theme baseline with CSS custom properties; no dark mode or i18n. |
 | Testing helpers | **No** | No Zuma-specific testing helpers such as table record/action assertions. |
 | Performance | **No** | No large-table benchmark or optimization data; datasets are small. |
 | Extensibility | **No** | No plugin system or dynamic custom field/column registry. |
 
-### 2.2 Highest-value Zuma gaps to close next
+### 2.3 Highest-value Zuma gaps to close next
 
-1. Working authentication and authorization (login, registration, policies).
-2. Forms: rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, code editor, tabs, wizards, grids, split layouts.
-3. Form validation: regex/date comparison/file size/type validation, field-level error rendering.
-4. Notifications API: notification actions, persistent user-specific notifications.
-5. Authorization: per-resource/model policies or panel access gates.
-6. Configurable pagination/column visibility, query-builder filter forms, global search.
-7. Widgets/charts, relation managers, and nested resources.
+1. Authorization: per-resource/model policies or panel access gates.
+2. Relationship form fields: select/checkbox lists for has_many/belongs_to selection.
+3. Repeater form fields: repeating groups of fields in create/edit forms.
+4. Forms: builder, toggle buttons, tabs, wizards, grids, split layouts.
+5. Form validation: regex/date comparison/file size/type validation.
+6. Notifications API: notification actions, persistent user-specific notifications.
+7. Configurable pagination/column visibility, query-builder filter forms.
+8. Widgets/charts.
 
 ---
 
@@ -154,7 +165,7 @@ only areas where Lyvel is partial or missing.
 | Password hashing | **Partial** | Salted iterated SHA-256 (`s1$...`/`s2$...`, 128 rounds); no bcrypt/argon2 drivers. |
 | Password reset / email verification | **Partial** | Broker logic + expiring tokens exist; no routes, mail delivery, or UI flows. |
 | Authorization | **No** | Only auth-required routes; no gates or per-model policies. |
-| Registration / profile / MFA / passkeys / SSO | **No** | Auth pages do not render or function. |
+| Registration / profile / MFA / passkeys / SSO | **Partial** | Zuma login works (session auth + credential check + CSRF + redirect). Registration/profile/MFA/passkeys/SSO pages exist in the framework but Zuma does not yet expose them as admin panel features. |
 | Session drivers | **No** | Sessions live in memory per process; no database/redis persistence or cookie encryption by default. |
 | Broadcasting auth / channels | **Partial** | WebSocket server exists, but no channel authorization, guards, or event broadcasting integration. |
 

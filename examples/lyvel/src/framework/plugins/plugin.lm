@@ -1,0 +1,245 @@
+// src/framework/plugins/plugin.lm
+// Plugin contracts: PluginHost (framework object bundle), PluginManifest,
+// PluginEntry (generated registry row), and PluginContext — the
+// capability-gated facade handed to each plugin's register()/boot().
+//
+// Design: docs/plugins.md. Plugins are ordinary Lyra packages whose
+// lymar.nol carries a `lyvel:` section; plugin:sync generates
+// src/plugins/registry.lm with static imports of each entry module.
+
+import src.framework.routing.router show Router;
+import src.framework.view.view show ViewEngine;
+import src.framework.lycan.lycan show LycanEngine;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.assets.assets show AssetManager;
+import src.framework.auth.policy show PolicyMap;
+import src.framework.events.dispatcher show Dispatcher;
+import src.framework.database.store show Database;
+import src.framework.cache.cache show CacheStore;
+import src.framework.queue.queue show Queue, FileQueue;
+import src.framework.scheduling.scheduler show Scheduler;
+import src.framework.mail.mailer show Mailer;
+import src.framework.security.security show SessionStore;
+import src.framework.auth.auth show AuthManager;
+import src.app.http.kernel show HttpKernel;
+import src.framework.container.container show Container;
+import src.config.app show AppConfig;
+import src.framework.localization.localization show Translator;
+import src.framework.storage.storage show StorageDisk;
+import src.framework.logging.logger show Logger;
+import src.framework.websocket.websocket show WebSocketServer;
+import src.framework.console.artisan show ConsoleCommand;
+import std.process as process;
+
+// Bundle of every framework object a plugin may touch. Built once by the
+// application bootstrap; PluginContext accessors read through it.
+frame PluginHost {
+    pub var router: Router;
+    pub var view: ViewEngine;
+    pub var lycan: LycanEngine;
+    pub var zuma: ZumaEngine;
+    pub var assets: AssetManager;
+    pub var gate: PolicyMap;
+    pub var events: Dispatcher;
+    pub var db: Database;
+    pub var cache: CacheStore;
+    pub var queue: Queue;
+    pub var file_queue: FileQueue;
+    pub var scheduler: Scheduler;
+    pub var mailer: Mailer;
+    pub var sessions: SessionStore;
+    pub var auth: AuthManager;
+    pub var http: HttpKernel;
+    pub var container: Container;
+    pub var config: AppConfig;
+    pub var translator: Translator;
+    pub var storage: StorageDisk;
+    pub var logger: Logger;
+    pub var websocket: WebSocketServer;
+    // Plugin-registered console commands; the app's register_all() drains
+    // this list onto the Artisan registry at CLI startup.
+    pub var console_commands: [any];
+
+    pub init() {
+        self.console_commands = [] as [any];
+    }
+}
+
+// What a plugin provides to the host application (versioned capabilities
+// it offers, e.g. provides("blog.posts", "1.0")).
+frame PluginManifest {
+    pub var name: str;
+    pub var version: str;
+    pub var provides: {str: str};
+
+    pub init(name_: str, version_: str) {
+        self.name = name_;
+        self.version = version_;
+        self.provides = {} as {str: str};
+    }
+
+    pub fn provide(capability: str, ver: str): PluginManifest {
+        self.provides[capability] = ver;
+        return self;
+    }
+}
+
+// One row of the generated registry: identity, entry functions, declared
+// capabilities, and convention paths resolved at sync time.
+// Entry functions are fn(): nil — they read the ambient context via
+// plugin.current() (see note above).
+frame PluginEntry {
+    pub var name: str;
+    pub var version: str;
+    pub var capabilities: [str];
+    pub var views_dir: str;
+    pub var assets_dir: str;
+    pub var migrations_dir: str;
+    pub var manifest_fn: (fn(): PluginManifest);
+    pub var register_fn: (fn(): nil);
+    pub var boot_fn: (fn(): nil);
+
+    pub init(n: str, v: str, caps: [str], vdir: str, adir: str, mdir: str,
+             mf: (fn(): PluginManifest), rf: (fn(): nil), bf: (fn(): nil)) {
+        self.name = n;
+        self.version = v;
+        self.capabilities = caps;
+        self.views_dir = vdir;
+        self.assets_dir = adir;
+        self.migrations_dir = mdir;
+        self.manifest_fn = mf;
+        self.register_fn = rf;
+        self.boot_fn = bf;
+    }
+}
+
+// Capability-gated facade handed to plugin register()/boot(). Every
+// accessor checks the plugin's declared capability set first; access is
+// otherwise full (no sandboxing — see docs/plugins.md).
+frame PluginContext {
+    pub var plugin: str;
+    var caps: {str: bool};
+    var host: PluginHost;
+
+    pub init(plugin_name: str, capabilities: [str], h: PluginHost) {
+        self.plugin = plugin_name;
+        self.host = h;
+        self.caps = {} as {str: bool};
+        iter (c in capabilities) { self.caps[c] = true; }
+    }
+
+    fn has(cap: str): bool {
+        return self.caps[cap] == true;
+    }
+
+    fn require(cap: str): nil {
+        if (!self.has(cap)) {
+            print("plugin '{self.plugin}' requires capability '{cap}' — declare it in lymar.nol lyvel.capabilities");
+            process.exit(1);
+        }
+    }
+
+    pub fn routes(): Router {
+        self.require("routes");
+        return self.host.router;
+    }
+
+    pub fn views(): ViewEngine {
+        self.require("views");
+        return self.host.view;
+    }
+
+    pub fn lycan(): LycanEngine {
+        self.require("lycan");
+        return self.host.lycan;
+    }
+
+    pub fn zuma(): ZumaEngine {
+        self.require("zuma");
+        return self.host.zuma;
+    }
+
+    pub fn assets(): AssetManager {
+        self.require("assets");
+        return self.host.assets;
+    }
+
+    pub fn gate(): PolicyMap {
+        self.require("gate");
+        return self.host.gate;
+    }
+
+    pub fn events(): Dispatcher {
+        self.require("events");
+        return self.host.events;
+    }
+
+    pub fn db(): Database {
+        self.require("db");
+        return self.host.db;
+    }
+
+    pub fn config(): AppConfig {
+        self.require("config");
+        return self.host.config;
+    }
+
+    // Named route middleware + action bindings live on the HTTP kernel.
+    pub fn middleware(): HttpKernel {
+        self.require("middleware");
+        return self.host.http;
+    }
+
+    pub fn schedule(): Scheduler {
+        self.require("schedule");
+        return self.host.scheduler;
+    }
+
+    pub fn queue(): Queue {
+        self.require("queue");
+        return self.host.queue;
+    }
+
+    pub fn mail(): Mailer {
+        self.require("mail");
+        return self.host.mailer;
+    }
+
+    // Plugin console commands — append ConsoleCommand implementations;
+    // they are registered onto Artisan when the CLI boots.
+    pub fn console(): [any] {
+        self.require("console");
+        return self.host.console_commands;
+    }
+
+    // Container binding — always available (infrastructure, not a
+    // capability-gated subsystem).
+    pub fn bind(name: str, value: any): nil {
+        self.host.container.instance(name, value);
+    }
+
+    // Escape hatch for plugin internals (storage, sessions, websocket…).
+    // Intentionally uncapped: plugins are trusted first-party code.
+    pub fn host_ref(): PluginHost {
+        return self.host;
+    }
+}
+
+// Ambient context for the plugin currently in register()/boot(). Entry
+// functions take no arguments because managed frame values cannot cross
+// opaque callable boundaries (fn-typed fields and trait dispatch both
+// reject them — compiler ownership limitation). The manager activates a
+// fresh context per plugin before invoking its entry points.
+var _active: PluginContext | nil = nil;
+
+pub fn activate(ctx: PluginContext): nil {
+    _active = ctx;
+}
+
+pub fn current(): PluginContext {
+    if (_active == nil) {
+        print("plugin.current() called outside register()/boot()");
+        process.exit(1);
+    }
+    return _active as PluginContext;
+}

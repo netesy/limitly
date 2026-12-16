@@ -19,7 +19,7 @@ frame PostResource: AdminResource {
         var cols: [TableColumn] = [] as [TableColumn];
         cols.append(col("id", "#").no_sort());
         cols.append(col("title", "Title").header_action("Export", "export_posts"));
-        cols.append(col("user_id", "Author ID").badge().no_sort());
+        cols.append(col("user_id", "Author").badge().no_sort().relation_to("users", "name"));
         cols.append(col("body", "Body", "hidden").no_sort());
         return cols;
     }
@@ -68,7 +68,7 @@ frame PostResource: AdminResource {
         var es: [InfolistEntry] = [] as [InfolistEntry];
         es.append(entry("id", "#"));
         es.append(entry("title", "Title"));
-        es.append(entry("user_id", "Author ID").badge());
+        es.append(entry("user_id", "Author").badge().relation_to("users", "name"));
         es.append(entry("body", "Body").long());
         es.append(entry("created_at", "Created"));
         return es;

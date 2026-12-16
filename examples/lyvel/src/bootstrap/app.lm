@@ -45,6 +45,10 @@ import src.framework.auth.policy show PolicyMap;
 import src.framework.localization.localization show Translator;
 import src.lang.messages as lang_messages;
 import src.app.http.controllers.auth_controller show AuthController;
+import src.framework.plugins.plugin show PluginHost;
+import src.framework.plugins.manager show PluginManager;
+import src.framework.console.artisan show ConsoleCommand;
+import src.plugins.registry as plugin_registry;
 
 frame Application {
     pub var config: AppConfig;
@@ -73,6 +77,8 @@ frame Application {
     pub var auth_guard: AuthGuard;
     pub var auth: AuthManager;
     pub var gate: PolicyMap;
+    pub var plugins: PluginManager;
+    pub var plugin_commands: [any];
     pub var event_log: [str];
     pub var email_log: [str];
     pub var schedule_log: [str];
@@ -99,6 +105,7 @@ frame Application {
         self.event_log = [] as [str];
         self.email_log = [] as [str];
         self.schedule_log = [] as [str];
+        self.plugin_commands = [] as [any];
 
         // Durable queue handlers: welcome_email jobs pushed via
         // dispatch_welcome_durable() are delivered by `queue:work --file`.
@@ -174,6 +181,7 @@ frame Application {
         self._register_model_binders();
         self._register_events();
         self._register_routes();
+        self._register_plugins();
         self._register_schedule();
         self._register_view_shares();
     }
@@ -292,6 +300,43 @@ frame Application {
     fn _register_routes(): nil {
         web_routes.register(self.router);
         api_routes.register(self.router);
+    }
+
+    // Plugin lifecycle: discover (generated registry) → register → boot.
+    // Runs after app routes so core routes win on overlap; before
+    // _register_view_shares so plugin Lycan components get mounted.
+    fn _plugin_host(): PluginHost {
+        val h = PluginHost();
+        h.router = self.router;
+        h.view = self.view;
+        h.lycan = self.lycan;
+        h.zuma = self.zuma;
+        h.assets = self.assets;
+        h.gate = self.gate;
+        h.events = self.events;
+        h.db = self.db;
+        h.cache = self.cache;
+        h.queue = self.queue;
+        h.file_queue = self.file_queue;
+        h.scheduler = self.scheduler;
+        h.mailer = self.mailer;
+        h.sessions = self.sessions;
+        h.auth = self.auth;
+        h.http = self.http;
+        h.container = self.container;
+        h.config = self.config;
+        h.translator = self.translator;
+        h.storage = self.storage;
+        h.logger = self.logger;
+        h.websocket = self.websocket;
+        h.console_commands = self.plugin_commands;
+        return h;
+    }
+
+    fn _register_plugins(): nil {
+        self.plugins = PluginManager(self._plugin_host(), plugin_registry.entries());
+        self.plugins.register_all();
+        self.plugins.boot_all();
     }
 
     fn _register_schedule(): nil {

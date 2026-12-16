@@ -1,7 +1,7 @@
 // src/routes/web/core.lm
 // Public pages, assets, and the Lycan realtime endpoint.
 
-import src.framework.routing.router show Router;
+import src.framework.routing.router show Router, Route;
 
 pub fn register(rt: Router): nil {
     rt.get("/", "home.welcome", "home").with_middleware("request-id");

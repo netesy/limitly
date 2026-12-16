@@ -1,0 +1,12 @@
+package: {
+    name: "blog",
+    version: "1.0.0"
+  }
+
+dependencies: {}
+
+lyvel: {
+    entry: "src/blog_plugin.lm",
+    capabilities: ["views", "events", "console"],
+    views: "resources/views"
+  }
