@@ -1298,7 +1298,7 @@ fn _render_infolist(reg: ResourceRegistry, db: Database, res: AdminResource, row
                 val erel_key = e.relation_key;
                 if (len(erel) > 0) {
                     val resolved = resolve_relation(reg, db, erel, erel_key, _row_cell(row, ek));
-                    val val_str = _row_cell(row, ek);
+                    var val_str = _row_cell(row, ek);
                     if (resolved != nil) { val rv = resolved as {str: str}; val kd = rv[erel_key]; if (kd != nil) { val_str = kd as str; } }
                     out = out + _infolist_row(el, val_str, ekind);
                 } else {
@@ -1347,7 +1347,6 @@ frame ZumaEngine {
         else { self.policies = PolicyMap(); }
         self.notifications = [] as [Notification];
         self.notifications_table = "notifications";
-        resp = Response();
         self.use_db_notifications = false;
         if (assets != nil) {
             val am = assets as AssetManager;
@@ -1553,7 +1552,7 @@ frame ZumaEngine {
         );
     }
 
-    fn _sid(req: Request): str {
+    pub fn _sid(req: Request): str {
         if (len(req.session_id) > 0) { return req.session_id; }
         return self.sessions.start(req.header("cookie", ""));
     }
@@ -1969,66 +1968,25 @@ frame ZumaEngine {
 
 
     pub fn global_search(req: Request): Response {
-        if (not self._authed(req)) {
-            resp.json("{\"error\":\"unauthorized\"}", 401);
-            return resp;
-        }
-        return _global_search_impl(self.registry, self.db, req, self);
+        return self.search(req);
     }
 
     pub fn relation_page(req: Request, slug: str, id: str, relation: str): Response {
         return _relation_page_impl(self.registry, self.db, self, req, slug, id, relation);
     }
+}
 
-fn _global_search_impl(reg: ResourceRegistry, db: Database, req: Request, z: ZumaEngine): Response {
-    val q = req.query("q", "");
-    if (len(q) == 0) { return Response.json("[]", 200); }
-    val results = [] as [{str: str}];
-    val resources = reg.all();
-    var i = 0;
-    while (i < len(resources)) {
-        val res = resources[i];
-        i = i + 1;
-        val cols = res.columns();
-        var j = 0;
-        while (j < len(cols)) {
-            val c = cols[j];
-            j = j + 1;
-            if (not c.searchable) { continue; }
-            val rows = res.rows_with_trashed(db);
-            var k = 0;
-            while (k < len(rows)) {
-                val row = rows[k];
-                k = k + 1;
-                val cell = _row_cell(row, c.key);
-                if (string.contains(cell, q)) {
-                    val id = _row_cell(row, "id");
-                    val label = _row_cell(row, c.key);
-                    var item = "{\"resource\":\"" + _je(res.title()) + "\",\"title\":\"" + _je(res.title()) + "\",\"label\":\"" + _je(label) + "\",\"value\":\"" + _je(cell) + "\",\"id\":\"" + _je(id) + "\",\"url\":\"/zuma/" + _je(res.slug()) + "/" + _je(id) + "\"}";
-                    results.append(item);
-                }
-            }
-        }
-    }
-    val resp = Response();
-    resp.headers["Content-Type"] = "application/json";
-    var out = "[";
-    var first = true;
-    iter (r in results) {
-        if (not first) { out = out + ","; }
-        first = false;
-        out = out + r;
-    }
-    out = out + "]";
-    return resp.json(out, 200);
+fn _not_found(msg: str): Response {
+    return resp.html("<p>" + _esc(msg) + "</p>");
 }
 
 fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: Request, slug: str, id: str, relation: str): Response {
     val res_opt = reg.find(slug);
     if (res_opt == nil) { return _not_found("Resource not found"); }
     val res = res_opt as AdminResource;
-    val row = _find_row(res, db, id);
-    if (row == nil) { return _not_found("Record not found"); }
+    val row_opt = _find_row(res, db, id);
+    if (row_opt == nil) { return _not_found("Record not found"); }
+    val row = row_opt as {str: str};
     val managers = res.relation_managers();
     var found = false;
     var target_m = RelationManager("", "", "", "", "");
@@ -2039,23 +1997,27 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
         mi = mi + 1;
     }
     if (not found) { return _not_found("Relation not found"); }
-    val tm_slug = tm_slug;
-    val tm_label = tm_label;
-    val tm_owner_key = tm_owner_key;
-    val tm_foreign_key = tm_foreign_key;
+    val tm_slug = target_m.related_slug;
+    val tm_label = target_m.label;
+    val tm_owner_key = target_m.owner_key;
+    val tm_foreign_key = target_m.foreign_key;
     val related_opt = reg.find(tm_slug);
     if (related_opt == nil) { return _not_found("Related resource not found"); }
     val related = related_opt as AdminResource;
     val owner_val = _row_cell(row, tm_owner_key);
     var items = [] as [{str: str}];
-    iter (rr in related.rows_with_trashed(db)) {
+    val related_rows = related.rows_with_trashed(db);
+    var ri = 0;
+    while (ri < len(related_rows)) {
+        val rr = related_rows[ri];
         if (_row_cell(rr, tm_foreign_key) == owner_val) {
             items.append(rr);
         }
+        ri = ri + 1;
     }
-    val csrf = _csrf_token(req);
+    val csrf = z.sessions.csrf_token(z._sid(req));
     val pmap = z.policies;
-    val actor = _sid(req);
+    val actor = z._sid(req);
     val data: {str: str} = {} as {str: str};
     data["title"] = _esc(related.title());
     data["resource"] = _esc(tm_slug);
@@ -2099,8 +2061,8 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
     if (len(items) == 0) { data["empty"] = "<p class=\"lyv-muted\">No related records.</p>"; }
     data["count"] = (len(items) as str);
     data["page"] = "zuma/relation_page";
-    return z.view.render("zuma/base", data);
+    return resp.html(z.view.render("zuma/base", data));
 }
 
 
-}
+
