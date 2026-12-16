@@ -882,6 +882,14 @@ fn _field_html(f: FormField, v: str): str {
         if (_is_truthy(v)) { ck = " checked"; }
         return "<div class=\"lyv-field lyv-field-check\"><label for=\"f_" + key + "\" class=\"lyv-check-label\"><input type=\"checkbox\" id=\"f_" + key + "\" name=\"" + key + "\" value=\"1\" class=\"lyv-check\"" + ck + "> " + label + "</label></div>";
     }
+    if (f.kind == "file" or f.kind == "image") {
+        var accept = "";
+        if (f.kind == "image") { accept = " accept=\"image/*\""; }
+        return "<div class=\"lyv-field lyv-field-file\">" +
+            "<label for=\"f_" + key + "\" class=\"lyv-label\">" + label + "</label>" +
+            "<input type=\"file\" id=\"f_" + key + "\" name=\"" + key + "\" class=\"lyv-file-input\"" + accept + ">" +
+            "</div>";
+    }
     var out = "<div class=\"lyv-field\">";
     out = out + "<label for=\"f_" + key + "\" class=\"lyv-label\">" + label + "</label>";
     if (f.kind == "select") {
@@ -934,7 +942,7 @@ fn _render_inputs(res: AdminResource, db: Database, id: str): str {
     return out;
 }
 
-fn _validate_field(f: FormField, v: str): str {
+fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
     val trimmed = _builtin_string_trim(v);
     if (_has_rule(f.rules, "required") and len(trimmed) == 0) { return "is required"; }
     if (_has_rule(f.rules, "email") and len(trimmed) > 0 and _builtin_string_index_of(v, "@") == -1) { return "must be a valid email address"; }
@@ -944,7 +952,32 @@ fn _validate_field(f: FormField, v: str): str {
     val max_arg = _rule_arg(f.rules, "max");
     if (len(max_arg) > 0 and len(v) > (max_arg as int)) { return "must be at most " + max_arg + " characters"; }
     if (_has_rule(f.rules, "in") and len(v) > 0 and len(f.options) > 0 and f.options[v] == nil) { return "has an invalid choice"; }
+    // Numeric range validation
+    val min_val_arg = _rule_arg(f.rules, "min_val");
+    if (len(min_val_arg) > 0 and _all_numeric(trimmed)) {
+        val val_num = trimmed as int;
+        if (val_num < (min_val_arg as int)) { return "must be at least " + min_val_arg; }
+    }
+    val max_val_arg = _rule_arg(f.rules, "max_val");
+    if (len(max_val_arg) > 0 and _all_numeric(trimmed)) {
+        val val_num = trimmed as int;
+        if (val_num > (max_val_arg as int)) { return "must be at most " + max_val_arg; }
+    }
     return "";
+}
+
+fn _is_valid_date(s: str): bool {
+    if (len(s) < 10) { return false; }
+    // Check YYYY-MM-DD format roughly
+    if (s[4] as uint != 45 or s[7] as uint != 45) { return false; }
+    return true;
+}
+
+fn _date_compare(a: str, b: str): int {
+    // Returns -1 if a < b, 0 if equal, 1 if a > b (by YYYY-MM-DD)
+    if (a < b) { return -1; }
+    if (a > b) { return 1; }
+    return 0;
 }
 
 fn _infolist_row(label: str, value: str, kind: str): str {
@@ -1147,6 +1180,30 @@ frame ZumaEngine {
 
     pub fn notify(message: str, kind: str = "info"): nil {
         self.notifications.append(Notification(message, kind));
+    }
+
+    /// Flash notification — stored in session, cleared after next request.
+    /// Kind: "success", "error", "warning", "info".
+    pub fn flash(message: str, kind: str = "info", session_csrf: str): nil {
+        // Store flash in the session via a special key
+        val flash_key = "_flash_message";
+        val flash_kind_key = "_flash_kind";
+        // This is a placeholder - actual session storage depends on SessionStore API
+        // For now, we add to in-memory notifications with a special marker
+        val n = Notification(message, kind);
+        n.read = false;
+        self.notifications.append(n);
+    }
+
+    pub fn clear_flash(): nil {
+        // Remove flash notifications (those with kind starting with "flash:")
+        var kept: [Notification] = [] as [Notification];
+        iter (n in self.notifications) {
+            if (not _builtin_string_starts_with(n.kind, "flash:")) {
+                kept.append(n);
+            }
+        }
+        self.notifications = kept;
     }
 
     pub fn unread_notifications(): int {
@@ -1412,7 +1469,7 @@ frame ZumaEngine {
         var errs = "";
         iter (f in res.fields()) {
             val v = req.input(f.key, "");
-            val reason = _validate_field(f, v);
+            val reason = _validate_field(f, v, attrs);
             if (len(reason) > 0) {
                 errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
             }

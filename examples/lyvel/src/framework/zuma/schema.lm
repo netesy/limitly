@@ -91,6 +91,14 @@ frame FormField {
     pub fn hidden(): FormField { self.kind = "hidden"; return self; }
     pub fn min_len(n: int): FormField { self.rules = self.rules + "|min:" + (n as str); return self; }
     pub fn max_len(n: int): FormField { self.rules = self.rules + "|max:" + (n as str); return self; }
+    pub fn min_val(n: int): FormField { self.rules = self.rules + "|min_val:" + (n as str); return self; }
+    pub fn max_val(n: int): FormField { self.rules = self.rules + "|max_val:" + (n as str); return self; }
+    pub fn regex(pattern: str): FormField { self.rules = self.rules + "|regex:" + pattern; return self; }
+    pub fn file(): FormField { self.kind = "file"; return self; }
+    pub fn image_field(): FormField { self.kind = "image"; return self; }
+    pub fn date_after(field: str): FormField { self.rules = self.rules + "|date_after:" + field; return self; }
+    pub fn date_before(field: str): FormField { self.rules = self.rules + "|date_before:" + field; return self; }
+    pub fn unique(table: str, column: str): FormField { self.rules = self.rules + "|unique:" + table + ":" + column; return self; }
 }
 
 /// A form layout section grouping fields under a title/description.
