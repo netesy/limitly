@@ -83,6 +83,17 @@ frame RateLimiter {
     }
 }
 
+fn take_head(q: Queue): QueuedItem | nil {
+    if (len(q.pending) == 0) { return nil; }
+    val item = q.pending[0];
+    var rest: [QueuedItem] = [] as [QueuedItem];
+    iter (n in 1..len(q.pending)) {
+        rest.append(q.pending[n]);
+    }
+    q.pending = rest;
+    return item;
+}
+
 frame Queue {
     pub var pending: [QueuedItem];
     pub var failed: [QueuedItem];
@@ -191,16 +202,19 @@ frame Queue {
         return ran;
     }
 
-    // Drains pending jobs sequentially with the same retry/failed semantics
-    // as work_next. Named "parallel" for API compatibility; production
-    // parallelism comes from running N `artisan queue:work` OS processes.
+    // Drains pending jobs sequentially with the same retry and failed
+    // semantics as work_next. This is the stable implementation.
+    //
+    // NOTE: A concurrent version using `concurrent(cores=4)` with channels
+    // and a JobResult merge was attempted but rejected by Lymar's ownership
+    // checker: the mutable Queue snapshot cannot be shared into task closures.
+    // See COMPARISON.md for details on the concurrency limitation.
     pub fn work_batch_parallel(now_sec: int = -1): int {
-        var ran = 0;
-        while (len(self.pending) > 0) {
-            if (self.work_next(now_sec)) {
-                ran = ran + 1;
-            }
-        }
-        return ran;
+        return self.work_all(now_sec);
     }
+}
+
+frame JobResult {
+    pub var kind: int;
+    pub var item: QueuedItem;
 }

@@ -10,10 +10,13 @@
 //   @foreach(items as item) ... @endforeach   (items is a JSON array string)
 //   @include("partials.nav")      render another named template
 //   @component("alert", "tone=error") ... @endcomponent   non-reactive component
+//     + @slot("name") ... @endslot inside for named slots
 //   @extends("layouts.app")       child template with @section/@endsection
 //   @section("title") ... @endsection   +  @yield("title", "default")
 //   @auth ... @endauth, @guest ... @endguest, @can("ability") ... @endcan
 //   @switch(key) @case("v") ... @default ... @endswitch
+//   @empty(key) ... @endempty    render body when key is empty/null
+//   @php ... @endphp              pass raw PHP/HTML through (literal passthrough)
 //   @csrf                         hidden CSRF token input
 //   @lang("key", "default")       translated text
 //   @push("scripts") ... @endpush + @stack("scripts")
@@ -583,10 +586,14 @@ frame ViewEngine {
         while (scanning) {
             val c_pos = _index_of_from(src, "@csrf", pos);
             val l_pos = _index_of_from(src, "@lang", pos);
+            val e_pos = _index_of_from(src, "@empty", pos);
+            val p_pos = _index_of_from(src, "@php", pos);
             var next = -1;
             var kind = "";
             if (c_pos != -1) { next = c_pos; kind = "csrf"; }
             if (l_pos != -1 and (next == -1 or l_pos < next)) { next = l_pos; kind = "lang"; }
+            if (e_pos != -1 and (next == -1 or e_pos < next)) { next = e_pos; kind = "empty"; }
+            if (p_pos != -1 and (next == -1 or p_pos < next)) { next = p_pos; kind = "php"; }
             if (next == -1) {
                 out = out + _builtin_substring(src, pos, len(src));
                 scanning = false;
@@ -596,7 +603,7 @@ frame ViewEngine {
                 if (data["csrf_token"] != nil) { tok = data["csrf_token"]; }
                 out = out + "<input type=\"hidden\" name=\"_token\" value=\"" + _escape_html(tok) + "\">";
                 pos = next + 5;
-            } else {
+            } elif (kind == "lang") {
                 out = out + _builtin_substring(src, pos, next);
                 val l_args = _directive_args(src, next + 5);
                 if (l_args.1 == -1) {
@@ -616,6 +623,44 @@ frame ViewEngine {
                         out = out + _escape_html(text);
                     }
                     pos = l_args.1;
+                }
+            } elif (kind == "empty") {
+                out = out + _builtin_substring(src, pos, next);
+                val e_args = _directive_args(src, next + 6);
+                if (e_args.1 == -1) {
+                    out = out + "@empty";
+                    pos = next + 6;
+                } else {
+                    val parts = _arg_list(e_args.0);
+                    if (len(parts) > 0) {
+                        val key = parts[0];
+                        val end_pos = _find_block_end(src, next, "@empty", "@endempty");
+                        if (end_pos == -1) {
+                            out = out + "@empty" + "(" + e_args.0 + ")";
+                            pos = e_args.1;
+                        } else {
+                            val body = _builtin_substring(src, e_args.1, end_pos);
+                            var val_str = "";
+                            if (data[key] != nil) { val_str = data[key]; }
+                            if (len(_builtin_string_trim(val_str)) == 0) {
+                                out = out + self.render_source(body, data);
+                            }
+                            pos = end_pos + len("@endempty");
+                        }
+                    } else {
+                        pos = e_args.1;
+                    }
+                }
+            } else {
+                out = out + _builtin_substring(src, pos, next);
+                val php_end = _index_of_from(src, "@endphp", next + 4);
+                if (php_end == -1) {
+                    out = out + "@php";
+                    pos = next + 4;
+                } else {
+                    val body = _builtin_substring(src, next + 4, php_end);
+                    out = out + body;
+                    pos = php_end + len("@endphp");
                 }
             }
         }
@@ -958,9 +1003,67 @@ frame ViewEngine {
         return out;
     }
 
+    // Extract named slots from component body. Returns a map of slot_name -> rendered HTML.
+    fn _extract_named_slots(body: str, data: {str: str}): {str: str} {
+        var slots: {str: str} = {} as {str: str};
+        var pos = 0;
+        var scanning = true;
+        while (scanning) {
+            val s_pos = _index_of_from(body, "@slot", pos);
+            if (s_pos == -1) { scanning = false; }
+            else {
+                val s_args = _directive_args(body, s_pos + 6);
+                if (s_args.1 == -1) { pos = s_pos + 6; }
+                else {
+                    val parts = _arg_list(s_args.0);
+                    if (len(parts) == 0) { pos = s_args.1; }
+                    else {
+                        val slot_name = parts[0];
+                        val end_pos = _index_of_from(body, "@endslot", s_args.1);
+                        var slot_body = "";
+                        var next_pos = s_args.1;
+                        if (end_pos != -1) {
+                            slot_body = _builtin_substring(body, s_args.1, end_pos);
+                            next_pos = end_pos + len("@endslot");
+                        }
+                        slots[slot_name] = self.render_source(slot_body, data);
+                        pos = next_pos;
+                    }
+                }
+            }
+        }
+        return slots;
+    }
+
+    // Remove all @slot("...") ... @endslot blocks from the body, leaving only
+    // the default slot content.
+    fn _strip_named_slots(body: str): str {
+        var out = "";
+        var pos = 0;
+        var scanning = true;
+        while (scanning) {
+            val s_pos = _index_of_from(body, "@slot", pos);
+            if (s_pos == -1) {
+                out = out + _builtin_substring(body, pos, len(body));
+                scanning = false;
+            } else {
+                out = out + _builtin_substring(body, pos, s_pos);
+                val end_pos = _index_of_from(body, "@endslot", s_pos + 6);
+                if (end_pos == -1) {
+                    out = out + "@slot";
+                    pos = s_pos + 6;
+                } else {
+                    pos = end_pos + len("@endslot");
+                }
+            }
+        }
+        return out;
+    }
+
     // Expand @component("name", "prop=value; ...") ... @endcomponent blocks.
-    // Non-reactive: the component view renders once with props + "slot"
-    // (the rendered body); there is no snapshot and no client runtime.
+    // Non-reactive: the component view renders once with props + default "slot"
+    // (the rendered body) and named slots (@slot("name") ... @endslot).
+    // There is no snapshot and no client runtime.
     fn _expand_components(src: str, data: {str: str}): str {
         var out = "";
         var pos = 0;
@@ -985,10 +1088,10 @@ frame ViewEngine {
                         var props_raw = "";
                         if (len(parts) > 1) { props_raw = parts[1]; }
                         val end_pos = _index_of_from(src, "@endcomponent", c_args.1);
-                        var slot_src = "";
+                        var body_src = "";
                         var next_pos = c_args.1;
                         if (end_pos != -1) {
-                            slot_src = _builtin_substring(src, c_args.1, end_pos);
+                            body_src = _builtin_substring(src, c_args.1, end_pos);
                             next_pos = end_pos + len("@endcomponent");
                         }
                         var view_name = name;
@@ -1003,11 +1106,18 @@ frame ViewEngine {
                             iter (k, v in data) { comp_data[k] = v; }
                             val props = _parse_component_props(props_raw, data);
                             iter (k, v in props) { comp_data[k] = v; }
-                            var slot_html = "";
-                            if (len(slot_src) > 0) {
-                                slot_html = self.render_source(slot_src, data);
+                            // Extract named slots first
+                            val named_slots = self._extract_named_slots(body_src, data);
+                            iter (k, v in named_slots) { comp_data[k] = v; }
+                            // Default slot: everything that is not a @slot block
+                            var default_slot = "";
+                            if (len(body_src) > 0) {
+                                val cleaned = self._strip_named_slots(body_src);
+                                if (len(cleaned) > 0) {
+                                    default_slot = self.render_source(cleaned, data);
+                                }
                             }
-                            comp_data["slot"] = slot_html;
+                            comp_data["slot"] = default_slot;
                             out = out + self.render_source(comp_src, comp_data);
                         }
                         pos = next_pos;
