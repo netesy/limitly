@@ -657,7 +657,7 @@ fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: str, p
         i = i + 1;
     }
 
-    out["table_html"] = _render_table(res, cols, actions, page_rows, st, total, page, last_page, per_page, slug, q, pmap, actor);
+    out["table_html"] = _render_table(reg, db, res, cols, actions, page_rows, st, total, page, last_page, per_page, slug, q, pmap, actor);
     out["title"] = res.title();
     out["slug"] = slug;
     return out;
@@ -674,7 +674,29 @@ fn _badge_class(cell: str): str {
     return "lyv-badge lyv-badge-muted";
 }
 
-fn _cell_html(c: TableColumn, cell: str): str {
+fn resolve_relation(reg: ResourceRegistry, db: Database, related_slug: str, foreign_key: str, owner_val: str): {str: str} | nil {
+    val related_opt = reg.find(related_slug);
+    if (related_opt == nil) { return nil; }
+    val related = related_opt as AdminResource;
+    iter (row in related.rows_with_trashed(db)) {
+        if (_row_cell(row, foreign_key) == owner_val) { return row; }
+    }
+    return nil;
+}
+fn _cell_html(reg: ResourceRegistry, db: Database, c: TableColumn, cell: str): str {
+    if (len(c.relation) > 0) {
+        val resolved = resolve_relation(reg, db, c.relation, c.relation_key, cell);
+        if (resolved != nil) {
+            val rv = resolved as {str: str};
+            val display_key = c.relation_key;
+            if (len(display_key) > 0) {
+                if (display_key == "id") { return rv["id"]; }
+                val kd = rv[display_key];
+                if (kd != nil) { return kd as str; }
+            }
+            return _esc(cell);
+        }
+    }
     if (c.kind == "badge") {
         return "<span class=\"" + _badge_class(cell) + "\">" + _esc(cell) + "</span>";
     }
@@ -743,7 +765,7 @@ fn _cell_html(c: TableColumn, cell: str): str {
     return _esc(cell);
 }
 
-fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str, pmap: PolicyMap, actor: str): str {
+fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str, pmap: PolicyMap, actor: str): str {
     var h = "";
     val filters = res.filters();
     val bulk = res.bulk_actions();
@@ -921,7 +943,7 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
                 if (c.key == "id" and c.kind == "text") {
                     h = h + "<td class=\"lyv-cell-id\">" + _esc(cell) + "</td>";
                 } else {
-                    h = h + "<td>" + _cell_html(c, cell) + "</td>";
+                    h = h + "<td>" + _cell_html(reg, db, c, cell) + "</td>";
                 }
             }
         }
@@ -1020,6 +1042,33 @@ fn _field_html(f: FormField, v: str): str {
         out = out + "</select>";
     } elif (f.kind == "textarea") {
         out = out + "<textarea id=\"f_" + key + "\" name=\"" + key + "\" rows=\"5\" class=\"lyv-textarea\">" + _esc(v) + "</textarea>";
+    } elif (f.kind == "rich_text") {
+        out = out + "<textarea id=\"f_" + key + "\" name=\"" + key + "\" rows=\"8\" class=\"lyv-field-rich\" placeholder=\"" + _esc(label) + "\">" + _esc(v) + "</textarea>";
+    } elif (f.kind == "tags") {
+        out = out + "<input id=\"f_" + key + "\" type=\"text\" name=\"" + key + "\" value=\"" + _esc(v) + "\" class=\"lyv-field-tags\" placeholder=\"" + _esc(label) + "\">";
+    } elif (f.kind == "color") {
+        out = out + "<input id=\"f_" + key + "\" type=\"color\" name=\"" + key + "\" value=\"" + _esc(v) + "\" class=\"lyv-field-color\">";
+    } elif (f.kind == "slider") {
+        var mn = 0;
+        var mx = 100;
+        var rules_it = string.split(f.rules, "|");
+        iter (r in rules_it) {
+            if (string.starts_with(r, "min_val:")) { mn = string.split(r, ":")[1] as int; }
+            elif (string.starts_with(r, "max_val:")) { mx = string.split(r, ":")[1] as int; }
+        }
+        out = out + "<div class=\"lyv-field-slider\">" + label + " <input id=\"f_" + key + "\" type=\"range\" name=\"" + key + "\" min=\"" + (mn as str) + "\" max=\"" + (mx as str) + "\" value=\"" + _esc(v) + "\" class=\"lyv-slider\"> " + _esc(v) + "</div>";
+    } elif (f.kind == "code") {
+        out = out + "<textarea id=\"f_" + key + "\" name=\"" + key + "\" rows=\"8\" class=\"lyv-field-code\" placeholder=\"" + _esc(label) + "\">" + _esc(v) + "</textarea>";
+    } elif (f.kind == "key_value") {
+        out = out + "<textarea id=\"f_" + key + "\" name=\"" + key + "\" rows=\"5\" class=\"lyv-field-keyvalue\" placeholder=\"key: value\">" + _esc(v) + "</textarea>";
+    } elif (f.kind == "multiselect") {
+        out = out + "<select id=\"f_" + key + "\" name=\"" + key + "\" multiple class=\"lyv-field-multiselect\">";
+        iter (opt_key, opt_val in f.options) {
+            var sel = "";
+            if (string.contains(v, opt_key)) { sel = " selected"; }
+            out = out + "<option value=\"" + _esc(opt_key) + "\"" + sel + ">" + _esc(opt_val) + "</option>";
+        }
+        out = out + "</select>";
     } else {
         var t = "text";
         if (f.kind == "email") { t = "email"; }
@@ -1031,8 +1080,7 @@ fn _field_html(f: FormField, v: str): str {
         var disp = v;
         if (f.kind == "password") { disp = ""; }
         out = out + "<input id=\"f_" + key + "\" type=\"" + t + "\" name=\"" + key + "\" value=\"" + _esc(disp) + "\" class=\"lyv-input\">";
-    }
-    out = out + "</div>";
+out = out + "</div>";
     return out;
 }
 
@@ -1229,7 +1277,7 @@ fn _render_relations(reg: ResourceRegistry, db: Database, res: AdminResource, ro
     return out;
 }
 
-fn _render_infolist(res: AdminResource, row: {str: str}): str {
+fn _render_infolist(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}): str {
     val entries = res.infolist();
     var out = "<dl class=\"lyv-infolist\">";
     if (len(entries) == 0) {
@@ -1239,10 +1287,25 @@ fn _render_infolist(res: AdminResource, row: {str: str}): str {
             }
         }
     } else {
-        iter (e in entries) {
+        var ei = 0;
+        while (ei < len(entries)) {
+            val e = entries[ei];
             if (e.kind != "hidden") {
-                out = out + _infolist_row(e.label, _row_cell(row, e.key), e.kind);
+                val ek = e.key;
+                val el = e.label;
+                val ekind = e.kind;
+                val erel = e.relation;
+                val erel_key = e.relation_key;
+                if (len(erel) > 0) {
+                    val resolved = resolve_relation(reg, db, erel, erel_key, _row_cell(row, ek));
+                    val val_str = _row_cell(row, ek);
+                    if (resolved != nil) { val rv = resolved as {str: str}; val kd = rv[erel_key]; if (kd != nil) { val_str = kd as str; } }
+                    out = out + _infolist_row(el, val_str, ekind);
+                } else {
+                    out = out + _infolist_row(el, _row_cell(row, ek), ekind);
+                }
             }
+            ei = ei + 1;
         }
     }
     out = out + "</dl>";
@@ -1284,6 +1347,7 @@ frame ZumaEngine {
         else { self.policies = PolicyMap(); }
         self.notifications = [] as [Notification];
         self.notifications_table = "notifications";
+        resp = Response();
         self.use_db_notifications = false;
         if (assets != nil) {
             val am = assets as AssetManager;
@@ -1662,6 +1726,19 @@ frame ZumaEngine {
         data["active_label"] = page.title;
         data["page_heading"] = page.title;
         data["page_html"] = page.html;
+        if (len(page.subnav) > 0) {
+            var out = "<ol class=\"lyv-breadcrumb\">";
+            var first = true;
+            var si = 0;
+            while (si < len(page.subnav)) {
+                if (not first) { out = out + "<li class=\"lyv-breadcrumb-sep\">/</li>"; }
+                first = false;
+                out = out + "<li>" + _esc(page.subnav[si]) + "</li>";
+                si = si + 1;
+            }
+            out = out + "</ol>";
+            data["subnav_html"] = out;
+        }
         self._chrome(data, panel, sid);
         if (len(page.view) > 0) {
             return resp.html(self.view.render(page.view, data));
@@ -1686,7 +1763,7 @@ frame ZumaEngine {
         if (not self._authorize(req, slug, "view_any")) { return self._deny(req); }
         if (not self._authorize(req, slug, "view", _attrs_json(row))) { return self._deny(req); }
         var extra: {str: str} = {} as {str: str};
-        extra["entry_html"] = _render_infolist(res, row);
+        extra["entry_html"] = _render_infolist(self.registry, self.db, res, row);
         extra["relations_html"] = _render_relations(self.registry, self.db, res, row);
         extra["heading"] = _singular(res.title()) + " #" + id;
         extra["subheading"] = "Read-only view with infolist entries.";
@@ -1885,4 +1962,145 @@ frame ZumaEngine {
         if (len(content) == 0) { return "/* zuma.js not found */"; }
         return content;
     }
+
+
+
+
+
+
+    pub fn global_search(req: Request): Response {
+        if (not self._authed(req)) {
+            resp.json("{\"error\":\"unauthorized\"}", 401);
+            return resp;
+        }
+        return _global_search_impl(self.registry, self.db, req, self);
+    }
+
+    pub fn relation_page(req: Request, slug: str, id: str, relation: str): Response {
+        return _relation_page_impl(self.registry, self.db, self, req, slug, id, relation);
+    }
+
+fn _global_search_impl(reg: ResourceRegistry, db: Database, req: Request, z: ZumaEngine): Response {
+    val q = req.query("q", "");
+    if (len(q) == 0) { return Response.json("[]", 200); }
+    val results = [] as [{str: str}];
+    val resources = reg.all();
+    var i = 0;
+    while (i < len(resources)) {
+        val res = resources[i];
+        i = i + 1;
+        val cols = res.columns();
+        var j = 0;
+        while (j < len(cols)) {
+            val c = cols[j];
+            j = j + 1;
+            if (not c.searchable) { continue; }
+            val rows = res.rows_with_trashed(db);
+            var k = 0;
+            while (k < len(rows)) {
+                val row = rows[k];
+                k = k + 1;
+                val cell = _row_cell(row, c.key);
+                if (string.contains(cell, q)) {
+                    val id = _row_cell(row, "id");
+                    val label = _row_cell(row, c.key);
+                    var item = "{\"resource\":\"" + _je(res.title()) + "\",\"title\":\"" + _je(res.title()) + "\",\"label\":\"" + _je(label) + "\",\"value\":\"" + _je(cell) + "\",\"id\":\"" + _je(id) + "\",\"url\":\"/zuma/" + _je(res.slug()) + "/" + _je(id) + "\"}";
+                    results.append(item);
+                }
+            }
+        }
+    }
+    val resp = Response();
+    resp.headers["Content-Type"] = "application/json";
+    var out = "[";
+    var first = true;
+    iter (r in results) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + r;
+    }
+    out = out + "]";
+    return resp.json(out, 200);
+}
+
+fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: Request, slug: str, id: str, relation: str): Response {
+    val res_opt = reg.find(slug);
+    if (res_opt == nil) { return _not_found("Resource not found"); }
+    val res = res_opt as AdminResource;
+    val row = _find_row(res, db, id);
+    if (row == nil) { return _not_found("Record not found"); }
+    val managers = res.relation_managers();
+    var found = false;
+    var target_m = RelationManager("", "", "", "", "");
+    var mi = 0;
+    while (mi < len(managers)) {
+        val m = managers[mi];
+        if (m.key == relation) { found = true; target_m = m; }
+        mi = mi + 1;
+    }
+    if (not found) { return _not_found("Relation not found"); }
+    val tm_slug = tm_slug;
+    val tm_label = tm_label;
+    val tm_owner_key = tm_owner_key;
+    val tm_foreign_key = tm_foreign_key;
+    val related_opt = reg.find(tm_slug);
+    if (related_opt == nil) { return _not_found("Related resource not found"); }
+    val related = related_opt as AdminResource;
+    val owner_val = _row_cell(row, tm_owner_key);
+    var items = [] as [{str: str}];
+    iter (rr in related.rows_with_trashed(db)) {
+        if (_row_cell(rr, tm_foreign_key) == owner_val) {
+            items.append(rr);
+        }
+    }
+    val csrf = _csrf_token(req);
+    val pmap = z.policies;
+    val actor = _sid(req);
+    val data: {str: str} = {} as {str: str};
+    data["title"] = _esc(related.title());
+    data["resource"] = _esc(tm_slug);
+    data["relation_label"] = _esc(tm_label);
+    data["record_id"] = _esc(id);
+    data["record_label"] = _esc(_row_cell(row, tm_owner_key));
+    data["csrf"] = _esc(csrf);
+    data["items"] = "";
+    var items_html = "";
+    iter (item in items) {
+        val rid = _row_cell(item as {str: str}, "id");
+        val cols = related.columns();
+        var label_text = "#" + rid;
+        if (len(cols) > 1) { label_text = _row_cell(item as {str: str}, cols[1].key); }
+        if (len(label_text) == 0) { label_text = "#" + rid; }
+        val edit_url = "/zuma/" + _esc(tm_slug) + "/" + _esc(rid);
+        val delete_ok = _policy_allows(pmap, tm_slug, "delete", actor, _attrs_json(item as {str: str}));
+        val restore_ok = _policy_allows(pmap, tm_slug, "restore", actor, _attrs_json(item as {str: str}));
+        items_html = items_html + "<li class=\"lyv-relation-item\">" +
+            "<a href=\"" + edit_url + "\" class=\"lyv-relation-item-title\">" + _esc(label_text) + "</a>" +
+            "<div class=\"lyv-relation-item-meta\">";
+        iter (c in cols) {
+            if (c.key != "id" and c.kind != "hidden") {
+                val cv = _row_cell(item as {str: str}, c.key);
+                if (len(cv) > 0) {
+                    items_html = items_html + "<span class=\"lyv-relation-item-cell\"><span class=\"lyv-relation-item-cell-label\">" + _esc(c.label) + ":</span> " + _esc(cv) + "</span>";
+                }
+            }
+        }
+        items_html = items_html + "</div>";
+        if (delete_ok) {
+            items_html = items_html + "<a href=\"\" class=\"lyv-btn lyv-btn-ghost lyv-relation-item-delete\" data-action=\"delete\" data-slug=\"" + _esc(tm_slug) + "\" data-id=\"" + _esc(rid) + "\">Delete</a>";
+        }
+        if (restore_ok) {
+            items_html = items_html + "<a href=\"\" class=\"lyv-btn lyv-btn-ghost lyv-relation-item-restore\" data-action=\"restore\" data-slug=\"" + _esc(tm_slug) + "\" data-id=\"" + _esc(rid) + "\">Restore</a>";
+        }
+        items_html = items_html + "</li>";
+    }
+    data["items"] = items_html;
+    data["empty"] = "";
+    if (len(items) == 0) { data["empty"] = "<p class=\"lyv-muted\">No related records.</p>"; }
+    data["count"] = (len(items) as str);
+    data["page"] = "zuma/relation_page";
+    return z.view.render("zuma/base", data);
+}
+
+
 }
