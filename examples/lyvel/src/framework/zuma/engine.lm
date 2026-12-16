@@ -2027,25 +2027,30 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
     data["csrf"] = _esc(csrf);
     data["items"] = "";
     var items_html = "";
-    iter (item in items) {
-        val rid = _row_cell(item as {str: str}, "id");
+    var i = 0;
+    while (i < len(items)) {
+        val item = items[i];
+        val rid = _row_cell(item, "id");
         val cols = related.columns();
         var label_text = "#" + rid;
-        if (len(cols) > 1) { label_text = _row_cell(item as {str: str}, cols[1].key); }
+        if (len(cols) > 1) { label_text = _row_cell(item, cols[1].key); }
         if (len(label_text) == 0) { label_text = "#" + rid; }
         val edit_url = "/zuma/" + _esc(tm_slug) + "/" + _esc(rid);
-        val delete_ok = _policy_allows(pmap, tm_slug, "delete", actor, _attrs_json(item as {str: str}));
-        val restore_ok = _policy_allows(pmap, tm_slug, "restore", actor, _attrs_json(item as {str: str}));
-        items_html = items_html + "<li class=\"lyv-relation-item\">" +
-            "<a href=\"" + edit_url + "\" class=\"lyv-relation-item-title\">" + _esc(label_text) + "</a>" +
-            "<div class=\"lyv-relation-item-meta\">";
-        iter (c in cols) {
+        val delete_ok = _policy_allows(pmap, tm_slug, "delete", actor, _attrs_json(item));
+        val restore_ok = _policy_allows(pmap, tm_slug, "restore", actor, _attrs_json(item));
+        items_html = items_html + "<li class=\"lyv-relation-item\">"
+            + "<a href=\"" + edit_url + "\" class=\"lyv-relation-item-title\">" + _esc(label_text) + "</a>"
+            + "<div class=\"lyv-relation-item-meta\">";
+        var j = 0;
+        while (j < len(cols)) {
+            val c = cols[j];
             if (c.key != "id" and c.kind != "hidden") {
-                val cv = _row_cell(item as {str: str}, c.key);
+                val cv = _row_cell(item, c.key);
                 if (len(cv) > 0) {
                     items_html = items_html + "<span class=\"lyv-relation-item-cell\"><span class=\"lyv-relation-item-cell-label\">" + _esc(c.label) + ":</span> " + _esc(cv) + "</span>";
                 }
             }
+            j = j + 1;
         }
         items_html = items_html + "</div>";
         if (delete_ok) {
@@ -2055,6 +2060,7 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
             items_html = items_html + "<a href=\"\" class=\"lyv-btn lyv-btn-ghost lyv-relation-item-restore\" data-action=\"restore\" data-slug=\"" + _esc(tm_slug) + "\" data-id=\"" + _esc(rid) + "\">Restore</a>";
         }
         items_html = items_html + "</li>";
+        i = i + 1;
     }
     data["items"] = items_html;
     data["empty"] = "";

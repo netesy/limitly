@@ -7,6 +7,7 @@
 import src.framework.plugins.plugin as plugin;
 import src.framework.plugins.plugin show PluginManifest;
 import src.framework.console.artisan show ConsoleCommand;
+import src.framework.view.view show ViewEngine;
 
 frame BlogHelloCommand: ConsoleCommand {
     pub init() {}

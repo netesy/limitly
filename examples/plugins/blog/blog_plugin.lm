@@ -1,0 +1,36 @@
+// plugins/blog/src/blog_plugin.lm
+// Test lyvel plugin — registers a view share and a console command
+// through the capability-gated PluginContext. Entry points take no
+// arguments; the ambient context comes from plugin.current() because
+// managed frames cannot cross opaque callable boundaries.
+
+import src.framework.plugins.plugin as plugin;
+import src.framework.plugins.plugin show PluginManifest;
+import src.framework.console.artisan show ConsoleCommand;
+import src.framework.view.view show ViewEngine;
+
+frame BlogHelloCommand: ConsoleCommand {
+    pub init() {}
+
+    pub fn signature(): str { return "blog:hello"; }
+    pub fn description(): str { return "Greet from the blog plugin"; }
+
+    pub fn run(args: str): int {
+        print("Hello from the blog plugin!");
+        return 0;
+    }
+}
+
+pub fn manifest(): PluginManifest {
+    return PluginManifest("blog", "1.0.0").provide("blog.posts", "1.0");
+}
+
+pub fn register(): nil {
+    val ctx = plugin.current();
+    ctx.views().share("blog_name", "The Blog Plugin");
+    ctx.console().append(BlogHelloCommand());
+}
+
+pub fn boot(): nil {
+    print("blog plugin booted");
+}
