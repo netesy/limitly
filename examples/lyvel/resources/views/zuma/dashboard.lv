@@ -18,6 +18,8 @@
         {!! cards_html !!}
     </div>
 
+    {!! widgets_html !!}
+
     <div class="lyv-grid-3" style="margin-top: 32px;">
         <div class="lyv-card">
             <p class="lyv-kicker">Environment</p>

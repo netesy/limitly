@@ -35,6 +35,10 @@ import src.framework.http.request as req_mod;
 import src.framework.http.request show Request;
 import src.framework.auth.auth show AuthIdentity, RequestGuard;
 import src.app.http.requests.user_requests as user_req;
+import src.framework.zuma.schema as zschema;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.resource show AdminResource;
+import src.framework.database.store show Database;
 
 // Custom request guard used to verify AuthManager extensibility.
 frame TestHeaderGuard: RequestGuard {
@@ -52,6 +56,76 @@ frame TestHeaderGuard: RequestGuard {
 frame FailingJob: queue_mod.QueueJob {
     pub fn job_name(): str { return "failing_job"; }
     pub fn handle(): bool { return false; }
+}
+
+// Zuma test resource covering column kinds, pagination, header actions,
+// grouped form layout, field kinds, and validation rules.
+frame TestZumaResource: AdminResource {
+    pub fn slug(): str { return "demo"; }
+    pub fn title(): str { return "Demo"; }
+    pub fn icon(): str { return "cube"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(zschema.col("id", "#").money().no_sort());
+        cols.append(zschema.col("name", "Name").link().header_action("Export demo", "demo_export"));
+        cols.append(zschema.col("email", "Email").long());
+        cols.append(zschema.col("role", "Active").boolean());
+        cols.append(zschema.col("created_at", "Joined").date());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] {
+        var fs: [FormField] = [] as [FormField];
+        fs.append(zschema.field("title", "Title").required().min_len(3));
+        fs.append(zschema.field("email", "Email").email());
+        fs.append(zschema.field("age", "Age").number());
+        fs.append(zschema.field("secret", "Secret").password());
+        fs.append(zschema.field("published", "Published").checkbox());
+        fs.append(zschema.field("hidden_note", "Hidden").hidden());
+        return fs;
+    }
+
+    pub fn form_sections(): [FormSection] {
+        var out: [FormSection] = [] as [FormSection];
+        var s1 = zschema.section("Details", "Grouped field layout.");
+        s1.with(zschema.field("title", "Title").required().min_len(3));
+        s1.with(zschema.field("email", "Email").email());
+        s1.with(zschema.field("age", "Age").number());
+        out.append(s1);
+        var s2 = zschema.section("Flags");
+        s2.with(zschema.field("secret", "Secret").password());
+        s2.with(zschema.field("published", "Published").checkbox());
+        s2.with(zschema.field("hidden_note", "Hidden").hidden());
+        out.append(s2);
+        return out;
+    }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(zschema.act("View", "view"));
+        return acts;
+    }
+
+    pub fn filters(): [Filter] { return [] as [Filter]; }
+    pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn infolist(): [InfolistEntry] { return [] as [InfolistEntry]; }
+    pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn per_page(): int { return 1; }
+    pub fn soft_deletes(): bool { return false; }
+    pub fn rows_with_trashed(db: Database): [{str: str}] { return self.rows(db); }
+    pub fn restore(db: Database, id: str): bool { return false; }
+    pub fn force_remove(db: Database, id: str): bool { return false; }
+    pub fn parent_slug(): str { return ""; }
+    pub fn parent_key(): str { return ""; }
+    pub fn tenant_key(): str { return ""; }
+
+    pub fn rows(db: Database): [{str: str}] {
+        return orm.table(db, "users").order_by("name", "ASC").get();
+    }
+
+    pub fn save(db: Database, id: str, attrs_json: str): bool { return true; }
+    pub fn remove(db: Database, id: str): bool { return true; }
 }
 
 fn _rules(pairs: [str]): {str: str} {
@@ -557,6 +631,199 @@ pub fn run_suite(): int {
     val lycan_js_res = ft.get("/lycan/lycan.js");
     ft.assert_status(lycan_js_res, 200, "GET /lycan/lycan.js serves runtime");
     ft.assert_body_contains(lycan_js_res, "el.type === \"checkbox\"", "lycan.js supports grouped checkbox models");
+
+    // 15b-iii. Zuma expansion: panels, custom pages, widgets, theme, notifications
+    ft.assert_body_contains(zuma_js, "zuma:restored", "zuma.js handles restore toast");
+    var ops_panel = zschema.Panel("ops", "Operations", "cube");
+    ops_panel.add_resource("users");
+    ops_panel.add_page(zschema.CustomPage("status", "System status", "cube", "", "<p>Systems nominal</p>"));
+    ops_panel.add_widget(zschema.Widget("Open incidents", "2", "Demo widget"));
+    ops_panel.with_theme(zschema.Theme("ocean", "#0a7", "#085", "#102", "#eef", "#fff"));
+    app.zuma.register_panel(ops_panel);
+    app.zuma.register_custom_page(zschema.CustomPage("reports", "Reports", "cube", "", "<p>Quarterly report</p>"));
+    app.zuma.register_widget(zschema.Widget("Monthly signups", "12", "Last 30 days"));
+
+    val ops_dash = ft.get("/zuma/p/ops", zuma_hdr);
+    ft.assert_status(ops_dash, 200, "GET /zuma/p/ops renders second panel");
+    ft.assert_body_contains(ops_dash, "Operations", "Second panel renders its title");
+    ft.assert_body_contains(ops_dash, "Open incidents", "Second panel renders its widget");
+    ft.assert_body_contains(ops_dash, "System status", "Second panel sidebar lists custom page");
+    ft.assert_body_contains(ops_dash, "zuma-theme-ocean", "Panel applies its theme class");
+    ft.assert_body_contains(ops_dash, "--lyv-accent:#0a7", "Panel applies theme CSS variables");
+
+    val ops_custom = ft.get("/zuma/p/ops/pages/status", zuma_hdr);
+    ft.assert_status(ops_custom, 200, "GET panel custom page renders");
+    ft.assert_body_contains(ops_custom, "Systems nominal", "Panel custom page renders its HTML");
+
+    val ops_users = ft.get("/zuma/p/ops/users", zuma_hdr);
+    ft.assert_status(ops_users, 200, "GET resource page under a panel renders");
+    ft.assert_body_contains(ops_users, "Ada Lovelace", "Panel resource page lists rows");
+
+    val ops_guest = ft.get("/zuma/p/ops");
+    ft.assert_status(ops_guest, 302, "Second panel redirects guests to login");
+
+    val reports_page = ft.get("/zuma/pages/reports", zuma_hdr);
+    ft.assert_status(reports_page, 200, "GET default-panel custom page renders");
+    ft.assert_body_contains(reports_page, "Quarterly report", "Default custom page renders its HTML");
+    ft.assert_body_contains(reports_page, "Reports", "Default custom page appears in navigation");
+
+    val dash_widget = ft.get("/zuma", zuma_hdr);
+    ft.assert_status(dash_widget, 200, "GET /zuma renders dashboard with widgets");
+    ft.assert_body_contains(dash_widget, "Monthly signups", "Dashboard renders registered widget");
+    ft.assert_body_contains(dash_widget, "Last 30 days", "Dashboard widget renders its note");
+
+    app.zuma.set_theme(zschema.Theme("sunset", "#ff6600", "#cc4400", "", "", ""));
+    val themed_dash = ft.get("/zuma", zuma_hdr);
+    ft.assert_body_contains(themed_dash, "zuma-theme-sunset", "Default panel theme class applies");
+    ft.assert_body_contains(themed_dash, "--lyv-accent:#ff6600", "Default panel theme CSS applies");
+
+    app.zuma.notify("Deployment finished", "success");
+    ft.t.check_true(app.zuma.unread_notifications() >= 1, "Zuma notification marks unread");
+    val notif_dash = ft.get("/zuma", zuma_hdr);
+    ft.assert_body_contains(notif_dash, "Deployment finished", "Dashboard topbar shows notification message");
+    ft.assert_body_contains(notif_dash, "Notifications", "Dashboard topbar renders notification control");
+    val notif_tok = app.sessions.csrf_token(zuma_sid);
+    val notif_read = ft.post("/zuma/notifications/read", ob + "\"csrf_token\":\"" + notif_tok + "\"" + cb, zuma_save_hdr);
+    ft.assert_status(notif_read, 302, "POST /zuma/notifications/read marks notifications read");
+    ft.t.check_int(app.zuma.unread_notifications(), 0, "Unread notification count resets");
+
+    // 15b-iv. Zuma column types, pagination, header actions, form layout + validation
+    app.zuma.register(TestZumaResource());
+    val demo_page = ft.get("/zuma/demo", zuma_hdr);
+    ft.assert_status(demo_page, 200, "GET custom test resource renders");
+    ft.assert_body_contains(demo_page, "lyv-link", "Link column renders anchor");
+    ft.assert_body_contains(demo_page, "$1", "Money column renders currency prefix");
+    ft.assert_body_contains(demo_page, ">Yes<", "Boolean column renders Yes badge");
+    ft.assert_body_contains(demo_page, "Export demo", "Column header action renders button");
+    ft.assert_body_contains(demo_page, "lycan:click=\"demo_export\"", "Column header action binds click method");
+    ft.assert_body_contains(demo_page, "Page 1 of 3", "Configurable per-page pagination splits rows");
+
+    val demo_snap = app.lycan.encode_snapshot("lycan-zuma-demo-test", "zuma-table-demo", {"slug": "demo", "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "_errors": "", "_dispatch": ""});
+    val demo_header = ft.post("/lycan/update", ob + "\"snapshot\":" + demo_snap + ",\"method\":\"demo_export\",\"param\":\"\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(demo_header, 200, "Column header action request succeeds");
+    ft.assert_body_contains(demo_header, "zuma:header-demo_export", "Column header action dispatches event");
+
+    val demo_new_page = ft.get("/zuma/demo/new", zuma_hdr);
+    ft.assert_status(demo_new_page, 200, "GET demo form renders");
+    ft.assert_body_contains(demo_new_page, "lyv-form-section", "Grouped form sections render");
+    ft.assert_body_contains(demo_new_page, "type=\"password\"", "Password field kind renders");
+    ft.assert_body_contains(demo_new_page, "type=\"checkbox\"", "Checkbox field kind renders");
+    ft.assert_body_contains(demo_new_page, "type=\"number\"", "Number field kind renders");
+    ft.assert_body_contains(demo_new_page, "type=\"hidden\"", "Hidden field kind renders");
+
+    val demo_tok = app.sessions.csrf_token(zuma_sid);
+    var demo_bad: {str: str} = {} as {str: str};
+    demo_bad["csrf_token"] = demo_tok;
+    demo_bad["id"] = "";
+    demo_bad["title"] = "ab";
+    demo_bad["email"] = "bad";
+    demo_bad["age"] = "abc";
+    demo_bad["secret"] = "";
+    demo_bad["published"] = "";
+    demo_bad["hidden_note"] = "";
+    val demo_bad_res = ft.post("/zuma/demo/save", resp.json_obj(demo_bad), zuma_save_hdr);
+    ft.assert_status(demo_bad_res, 200, "Invalid form submission stays on form");
+    ft.assert_body_contains(demo_bad_res, "must be at least 3 characters", "min length rule reports error");
+    ft.assert_body_contains(demo_bad_res, "must be a valid email address", "email rule reports error");
+    ft.assert_body_contains(demo_bad_res, "must be a number", "numeric rule reports error");
+
+    var demo_good: {str: str} = {} as {str: str};
+    demo_good["csrf_token"] = demo_tok;
+    demo_good["id"] = "";
+    demo_good["title"] = "Valid title";
+    demo_good["email"] = "valid@example.com";
+    demo_good["age"] = "42";
+    demo_good["secret"] = "x";
+    demo_good["published"] = "1";
+    demo_good["hidden_note"] = "";
+    val demo_good_res = ft.post("/zuma/demo/save", resp.json_obj(demo_good), zuma_save_hdr);
+    ft.assert_status(demo_good_res, 302, "Valid form submission redirects");
+
+    // 15b-v. Zuma soft delete, restore, force delete flows
+    var soft_id = "";
+    iter (urow in orm.table(app.db, "users").get()) {
+        val uemail = urow["email"];
+        if (uemail != nil and uemail == "zuma-created@lyvel.dev") { soft_id = urow["id"] as str; }
+    }
+    ft.t.check_true(len(soft_id) > 0, "Found Zuma-created user id for soft-delete tests");
+    val u_snap = app.lycan.encode_snapshot("lycan-zuma-soft-test", "zuma-table-users", {"slug": "users", "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "f_role": "", "_errors": "", "_dispatch": ""});
+    val soft_del = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"delete\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(soft_del, 200, "Soft delete action returns 200");
+    ft.assert_body_contains(soft_del, "zuma:deleted", "Soft delete dispatches deleted event");
+    ft.t.check_false(_builtin_string_contains(soft_del.body, "zuma-created@lyvel.dev"), "Soft-deleted row leaves active table");
+
+    val trash_view = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"__sync\",\"param\":\"trash\",\"updates\":" + ob + "\"trash\":\"only\"" + cb + cb);
+    ft.assert_status(trash_view, 200, "Trash filter request succeeds");
+    ft.assert_body_contains(trash_view, "zuma-created@lyvel.dev", "Only-trashed view lists soft-deleted row");
+    ft.assert_body_contains(trash_view, "Restore", "Trashed row renders Restore action");
+    ft.assert_body_contains(trash_view, "Force delete", "Trashed row renders Force delete action");
+
+    val restore_res = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"restore\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(restore_res, 200, "Restore action returns 200");
+    ft.assert_body_contains(restore_res, "zuma:restored", "Restore dispatches restored event");
+    val users_restored = ft.get("/zuma/users", zuma_hdr);
+    ft.assert_body_contains(users_restored, "zuma-created@lyvel.dev", "Restored row returns to active table");
+
+    val soft_del2 = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"delete\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(soft_del2, 200, "Second soft delete succeeds");
+    val force_res = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"force_delete\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
+    ft.assert_status(force_res, 200, "Force delete action returns 200");
+    ft.assert_body_contains(force_res, "zuma:force-deleted", "Force delete dispatches event");
+    val gone_view = ft.get("/zuma/users/" + soft_id, zuma_hdr);
+    ft.assert_status(gone_view, 404, "Force-deleted record is gone");
+
+    // 15b-vi. Zuma nested resources + relation managers
+    val nested_posts = ft.get("/zuma/users/2/posts", zuma_hdr);
+    ft.assert_status(nested_posts, 200, "GET nested posts resource under user renders");
+    ft.assert_body_contains(nested_posts, "First Impressions", "Nested page lists child rows for parent");
+    ft.assert_body_contains(nested_posts, "New Post", "Nested page renders new child button");
+    ft.assert_body_contains(nested_posts, "/zuma/posts/new?parent_id=2", "Nested new link carries parent id");
+
+    var nested_post: {str: str} = {} as {str: str};
+    nested_post["csrf_token"] = app.sessions.csrf_token(zuma_sid);
+    nested_post["id"] = "";
+    nested_post["title"] = "Nested Post";
+    nested_post["body"] = "Nested body";
+    nested_post["user_id"] = "2";
+    nested_post["parent_id"] = "2";
+    val nested_save = ft.post("/zuma/posts/save", resp.json_obj(nested_post), zuma_save_hdr);
+    ft.assert_status(nested_save, 302, "POST nested resource save succeeds");
+    ft.assert_database_has("posts", "title", "Nested Post");
+    val nested_after = ft.get("/zuma/users/2/posts", zuma_hdr);
+    ft.assert_body_contains(nested_after, "Nested Post", "Nested page shows newly saved child");
+
+    val user_two_view = ft.get("/zuma/users/2", zuma_hdr);
+    ft.assert_status(user_two_view, 200, "GET user view with relation managers renders");
+    ft.assert_body_contains(user_two_view, "lyv-relations-card", "Relation manager renders card");
+    ft.assert_body_contains(user_two_view, "First Impressions", "Relation manager lists related posts");
+    ft.assert_body_contains(user_two_view, "Nested Post", "Relation manager lists new related post");
+
+    // 15b-vii. Zuma multitenancy scoping
+    app.zuma.set_tenant("2");
+    val tenant_two = ft.get("/zuma/posts", zuma_hdr);
+    ft.assert_status(tenant_two, 200, "Tenant-scoped posts page renders");
+    ft.assert_body_contains(tenant_two, "First Impressions", "Tenant 2 sees its own post");
+    ft.assert_body_contains(tenant_two, "Nested Post", "Tenant 2 sees its nested post");
+    app.zuma.set_tenant("1");
+    val tenant_one_before = ft.get("/zuma/posts", zuma_hdr);
+    ft.t.check_false(_builtin_string_contains(tenant_one_before.body, "First Impressions"), "Tenant 1 does not see tenant 2 post");
+
+    var tenant_post: {str: str} = {} as {str: str};
+    tenant_post["csrf_token"] = app.sessions.csrf_token(zuma_sid);
+    tenant_post["id"] = "";
+    tenant_post["title"] = "Tenant Post";
+    tenant_post["body"] = "Tenant body";
+    tenant_post["user_id"] = "2";
+    val tenant_save = ft.post("/zuma/posts/save", resp.json_obj(tenant_post), zuma_save_hdr);
+    ft.assert_status(tenant_save, 302, "Tenant-scoped save succeeds");
+    ft.assert_database_has("posts", "title", "Tenant Post");
+    val tenant_one_after = ft.get("/zuma/posts", zuma_hdr);
+    ft.assert_body_contains(tenant_one_after, "Tenant Post", "Tenant 1 sees its newly saved post");
+    ft.t.check_false(_builtin_string_contains(tenant_one_after.body, "First Impressions"), "Tenant 1 still hides tenant 2 post");
+    app.zuma.clear_tenant();
+    val global_posts = ft.get("/zuma/posts", zuma_hdr);
+    ft.assert_body_contains(global_posts, "First Impressions", "Cleared tenant shows all posts (tenant 2)");
+    ft.assert_body_contains(global_posts, "Tenant Post", "Cleared tenant shows all posts (tenant 1)");
 
     // 15c. WebSocket framework layer (native Lymar WebSocket resource)
     ft.t.check_false(app.websocket.is_running(), "WebSocket server idle before start");

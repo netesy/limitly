@@ -1,9 +1,9 @@
 // src/app/zuma/post_resource.lm
 // Zuma resource: posts table CRUD over the existing ORM.
 
-import src.framework.zuma.resource show AdminResource, attrs_from_json;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
-import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.schema show col, field, act, flt, entry, section;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
@@ -18,7 +18,7 @@ frame PostResource: AdminResource {
     pub fn columns(): [TableColumn] {
         var cols: [TableColumn] = [] as [TableColumn];
         cols.append(col("id", "#").no_sort());
-        cols.append(col("title", "Title"));
+        cols.append(col("title", "Title").header_action("Export", "export_posts"));
         cols.append(col("user_id", "Author ID").badge().no_sort());
         cols.append(col("body", "Body", "hidden").no_sort());
         return cols;
@@ -26,10 +26,22 @@ frame PostResource: AdminResource {
 
     pub fn fields(): [FormField] {
         var fs: [FormField] = [] as [FormField];
-        fs.append(field("title", "Title").required());
-        fs.append(field("body", "Body").textarea().required());
+        fs.append(field("title", "Title").required().min_len(2));
+        fs.append(field("body", "Body").textarea().required().max_len(4000));
         fs.append(field("user_id", "Author ID").required());
         return fs;
+    }
+
+    pub fn form_sections(): [FormSection] {
+        var out: [FormSection] = [] as [FormSection];
+        var s1 = FormSection("Content", "Post body and title.");
+        s1.with(field("title", "Title").required().min_len(2));
+        s1.with(field("body", "Body").textarea().required().max_len(4000));
+        out.append(s1);
+        var s2 = FormSection("Placement", "Owner of this post.");
+        s2.with(field("user_id", "Author ID").required());
+        out.append(s2);
+        return out;
     }
 
     pub fn actions(): [Action] {
@@ -62,9 +74,24 @@ frame PostResource: AdminResource {
         return es;
     }
 
-    pub fn rows(db: Database): [{str: str}] {
+    pub fn per_page(): int { return 15; }
+    pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn soft_deletes(): bool { return true; }
+    pub fn parent_slug(): str { return "users"; }
+    pub fn parent_key(): str { return "user_id"; }
+    pub fn tenant_key(): str { return "user_id"; }
+
+    pub fn rows_with_trashed(db: Database): [{str: str}] {
         val qb = orm.table(db, POSTS_TABLE);
         return qb.order_by("id", "DESC").get();
+    }
+
+    pub fn rows(db: Database): [{str: str}] {
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (row in self.rows_with_trashed(db)) {
+            if (len(row_attr(row, "deleted_at")) == 0) { out.append(row); }
+        }
+        return out;
     }
 
     pub fn save(db: Database, id: str, attrs_json: str): bool {
@@ -79,6 +106,23 @@ frame PostResource: AdminResource {
     }
 
     pub fn remove(db: Database, id: str): bool {
+        if (not self.soft_deletes()) { return self.force_remove(db, id); }
+        val patch: {str: str} = {} as {str: str};
+        patch["deleted_at"] = "2026-12-16 12:00:00";
+        val qb = orm.table(db, POSTS_TABLE);
+        qb.where_eq("id", id);
+        return qb.update(patch) > 0;
+    }
+
+    pub fn restore(db: Database, id: str): bool {
+        val patch: {str: str} = {} as {str: str};
+        patch["deleted_at"] = "";
+        val qb = orm.table(db, POSTS_TABLE);
+        qb.where_eq("id", id);
+        return qb.update(patch) > 0;
+    }
+
+    pub fn force_remove(db: Database, id: str): bool {
         val qb = orm.table(db, POSTS_TABLE);
         qb.where_eq("id", id);
         return qb.delete() > 0;

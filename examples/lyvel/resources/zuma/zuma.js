@@ -25,6 +25,11 @@
     showToast("Records deleted");
   });
 
+  window.addEventListener("zuma:restored", function () { showToast("Record restored"); });
+  window.addEventListener("zuma:force-deleted", function () { showToast("Record permanently deleted"); });
+  window.addEventListener("zuma:bulk-restored", function () { showToast("Records restored"); });
+  window.addEventListener("zuma:bulk-force-deleted", function () { showToast("Records permanently deleted"); });
+
   // Flash banners fade out on their own after a few seconds.
   document.addEventListener("DOMContentLoaded", function () {
     var flashes = document.querySelectorAll("[data-zuma-flash]");

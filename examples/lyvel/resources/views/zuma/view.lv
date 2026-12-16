@@ -20,5 +20,7 @@
     <div class="lyv-card lyv-infolist-card" style="margin-top: 28px;">
         {!! entry_html !!}
     </div>
+
+    {!! relations_html !!}
 </section>
 @endsection

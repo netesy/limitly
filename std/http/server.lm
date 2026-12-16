@@ -671,6 +671,35 @@ pub fn parse_server_request(raw_data: str): ServerRequest {
     return ServerRequest();
 }
 
+// Length in bytes of the first complete HTTP/1.1 request in `buffer`.
+// Returns 0 when more bytes are needed and -1 for a malformed header.
+// Incremental callers can accumulate socket bytes without blocking.
+pub fn http1_request_length(buffer: str): int {
+    val marker = "\r\n\r\n";
+    val end_idx = _builtin_string_index_of(buffer, marker);
+    if (end_idx < 0) return 0;
+    val header_end = end_idx + len(marker);
+    val header_part = _builtin_substring(buffer, 0, header_end);
+    val parsed = RequestHandler().try_parse_request(header_part);
+    if (parsed == nil) return -1;
+    val req = parsed as ServerRequest;
+    val cl = common.parse_int_safe(req.header("content-length", "0"), 0);
+    if (cl < 0) return -1;
+    val total = header_end + cl;
+    if (len(buffer) < total) return 0;
+    return total;
+}
+
+// True when the client requested that this connection close after the response.
+pub fn request_wants_close(req: ServerRequest): bool {
+    val conn_hdr = _builtin_string_to_lower(req.header("connection", ""));
+    if (_builtin_string_contains(conn_hdr, "close")) return true;
+    if (req.version == "HTTP/1.0") {
+        return not _builtin_string_contains(conn_hdr, "keep-alive");
+    }
+    return false;
+}
+
 // Staged function for compile-time route table construction
 pub fn build_routes(): {str: fn(ServerRequest): ServerResponse} {
     return {} as {str: fn(ServerRequest): ServerResponse};
@@ -984,6 +1013,19 @@ frame Server {
         return self.send_response(c, resp, keep_alive, req.h2_stream_id);
     }
 
+    // Non-blocking readiness and read helpers for event-loop servers.
+    pub fn poll_handle(client_handle: int): bool {
+        if (client_handle < 0) return false;
+        return res._call(h=client_handle, op=res.OP_POLL, args=[]) == true;
+    }
+
+    pub fn receive_handle(client_handle: int): str | nil {
+        if (client_handle < 0) return nil;
+        val raw = res._call(h=client_handle, op=res.OP_RECEIVE, args=[]);
+        if (raw == nil) return nil;
+        return raw as str;
+    }
+
     // Handle-based wrappers so concurrent callers never touch std.resource directly
     pub fn try_accept_handle(): int {
         val c = self.try_accept();
@@ -1079,43 +1121,71 @@ frame Server {
         }
     }
 
+    // Multiplexed event loop: accepts many clients and advances every
+    // connection without blocking on any single socket. A slow or partial
+    // client cannot stall other clients; complete requests are dispatched
+    // in order per connection and keep-alive/pipelining are preserved.
     pub fn concurrent_serve(cores: int = 4): nil?ServerError {
         if (not self.is_running) {
-            var error = core.Error(code="ServerNotRunning", message="server is not listening");
-            return err(error);
+            val not_running = core.Error(code="ServerNotRunning", message="server is not listening");
+            return err(not_running);
         }
-        
-        var connections = channel();
-        
-        concurrent(cores=4) {
-            worker(client_h in connections) {
-                var client = res.Resource(h=client_h as int, k=res.KIND_SOCKET);
-                match (self.read_request(client)) {
-                    nil => {
-                        client.close();
-                    },
-                    val req => {
-                        var resp = self.handle_request(req);
-                        self.send_response(client, resp);
-                        client.close();
+        var handles: [int] = [] as [int];
+        var buffers: [str] = [] as [str];
+        while (self.is_running) {
+            var accepted = 0;
+            while (self.poll_listen() and len(handles) < self.max_connections) {
+                val fd = self.try_accept_handle();
+                if (fd < 0) { break; }
+                handles.append(fd);
+                buffers.append("");
+                accepted = accepted + 1;
+            }
+            var alive_h: [int] = [] as [int];
+            var alive_b: [str] = [] as [str];
+            iter (idx in 0..len(handles)) {
+                val ch = handles[idx];
+                var buf = buffers[idx];
+                var open = true;
+                while (open and self.poll_handle(ch)) {
+                    val chunk = self.receive_handle(ch);
+                    if (chunk == nil) {
+                        open = false;
+                    } else {
+                        buf = buf + (chunk as str);
                     }
+                }
+                while (open) {
+                    val total = http1_request_length(buf);
+                    if (total == 0) { break; }
+                    if (total < 0) {
+                        self.send_handle(ch, ServerResponse(status=400, status_text="Bad Request", body="Bad Request"), false, false, 0);
+                        open = false;
+                        break;
+                    }
+                    val raw = _builtin_substring(buf, 0, total);
+                    buf = _builtin_substring(buf, total, len(buf));
+                    val req = parse_server_request(raw);
+                    val keep = not request_wants_close(req);
+                    val resp = self.handle_request(req);
+                    self.send_handle(ch, resp, keep, false, 0);
+                    if (not keep) { open = false; }
+                }
+                if (open) {
+                    alive_h.append(ch);
+                    alive_b.append(buf);
+                } else {
+                    self.close_handle(ch);
                 }
             }
-            
-            while (self.is_running and self.poll_listen()) {
-                match (self.try_accept()) {
-                    nil => {},
-                    val c => {
-                        if (self.current_connections < self.max_connections) {
-                            self.current_connections = self.current_connections + 1;
-                            connections.send(c.handle);
-                        } else {
-                            c.close();
-                        }
-                    }
-                }
+            handles = alive_h;
+            buffers = alive_b;
+            if (accepted == 0) {
                 time.sleep_ms(1);
             }
+        }
+        iter (ch in handles) {
+            self.close_handle(ch);
         }
         return ok(nil);
     }

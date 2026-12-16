@@ -1,16 +1,34 @@
 // src/framework/zuma/schema.lm
-// Zuma admin schema: declarative field/column/action descriptors.
-// FilamentPHP's schema-as-data idea, but nominally typed — a column knows
-// its value type, so sort/filter/form generation is compile-time checked.
+// Zuma admin schema: declarative field/column/action/page descriptors.
 
-/// A table column. `key` is the row-dict field it reads; `kind` drives
-/// rendering (text, badge, datetime, actions).
+/// A record or table action (view, edit, delete, restore, custom).
+frame Action {
+    pub var label: str;
+    pub var method: str;
+    pub var kind: str;
+    pub var confirm: str;
+
+    pub init(label: str, method: str, kind: str = "button") {
+        self.label = label;
+        self.method = method;
+        self.kind = kind;
+        self.confirm = "";
+    }
+
+    pub fn danger(): Action { self.kind = "danger"; return self; }
+    pub fn with_confirm(msg: str): Action { self.confirm = msg; return self; }
+}
+
+/// A table column. `kind` drives rendering: text, badge, hidden, date,
+/// datetime, boolean, long, link, money. Header actions render as buttons
+/// in the column header and dispatch their method name to the table state.
 frame TableColumn {
     pub var key: str;
     pub var label: str;
     pub var kind: str;
     pub var sortable: bool;
     pub var searchable: bool;
+    pub var header_actions: [Action];
 
     pub init(key: str, label: str = "", kind: str = "text") {
         self.key = key;
@@ -18,16 +36,27 @@ frame TableColumn {
         if (len(self.label) == 0) { self.label = key; }
         self.kind = kind;
         self.sortable = true;
-        self.searchable = kind == "text";
+        self.searchable = kind == "text" or kind == "long" or kind == "link";
+        self.header_actions = [] as [Action];
     }
 
     pub fn badge(): TableColumn { self.kind = "badge"; return self; }
     pub fn no_sort(): TableColumn { self.sortable = false; return self; }
     pub fn hidden(): TableColumn { self.kind = "hidden"; return self; }
+    pub fn date(): TableColumn { self.kind = "date"; return self; }
+    pub fn datetime(): TableColumn { self.kind = "datetime"; return self; }
+    pub fn boolean(): TableColumn { self.kind = "boolean"; return self; }
+    pub fn long(): TableColumn { self.kind = "long"; return self; }
+    pub fn link(): TableColumn { self.kind = "link"; return self; }
+    pub fn money(): TableColumn { self.kind = "money"; return self; }
+    pub fn header_action(label: str, method: str): TableColumn {
+        self.header_actions.append(Action(label, method));
+        return self;
+    }
 }
 
-/// A form field for create/edit screens. `rules` is a compact validation
-/// DSL string ("required|email|max:255") interpreted by zuma.form.
+/// A form field for create/edit screens. `kind` is text, email, textarea,
+/// select, number, date, datetime, checkbox, password, or hidden.
 frame FormField {
     pub var key: str;
     pub var label: str;
@@ -48,10 +77,32 @@ frame FormField {
     pub fn email(): FormField { self.kind = "email"; self.rules = self.rules + "|email"; return self; }
     pub fn select(opts: {str: str}): FormField { self.kind = "select"; self.options = opts; return self; }
     pub fn textarea(): FormField { self.kind = "textarea"; return self; }
+    pub fn number(): FormField { self.kind = "number"; self.rules = self.rules + "|numeric"; return self; }
+    pub fn date(): FormField { self.kind = "date"; return self; }
+    pub fn datetime(): FormField { self.kind = "datetime"; return self; }
+    pub fn checkbox(): FormField { self.kind = "checkbox"; return self; }
+    pub fn password(): FormField { self.kind = "password"; return self; }
+    pub fn hidden(): FormField { self.kind = "hidden"; return self; }
+    pub fn min_len(n: int): FormField { self.rules = self.rules + "|min:" + (n as str); return self; }
+    pub fn max_len(n: int): FormField { self.rules = self.rules + "|max:" + (n as str); return self; }
 }
 
-/// A table filter. `kind` is "select" (match `options`) or "ternary"
-/// (match truthy/falsy cell values). State is stored as `f_<key>`.
+/// A form layout section grouping fields under a title/description.
+frame FormSection {
+    pub var title: str;
+    pub var description: str;
+    pub var fields: [FormField];
+
+    pub init(title: str, description: str = "", fields: [FormField] = [] as [FormField]) {
+        self.title = title;
+        self.description = description;
+        self.fields = fields;
+    }
+
+    pub fn with(f: FormField): FormSection { self.fields.append(f); return self; }
+}
+
+/// A table filter. `kind` is "select" or "ternary".
 frame Filter {
     pub var key: str;
     pub var label: str;
@@ -70,8 +121,7 @@ frame Filter {
     pub fn ternary(): Filter { self.kind = "ternary"; return self; }
 }
 
-/// A read-only infolist entry for the resource View page. `kind` is
-/// "text", "badge", "long", or "hidden".
+/// A read-only infolist entry for the resource View page.
 frame InfolistEntry {
     pub var key: str;
     pub var label: str;
@@ -89,30 +139,122 @@ frame InfolistEntry {
     pub fn hidden(): InfolistEntry { self.kind = "hidden"; return self; }
 }
 
-/// A record/table action (view, edit, delete, custom). `method` names the
-/// resource callback or built-in panel operation.
-frame Action {
+/// Relationship manager shown on the View page (related rows from another
+/// registered resource, filtered by a foreign key).
+frame RelationManager {
+    pub var key: str;
     pub var label: str;
-    pub var method: str;
-    pub var kind: str;
-    pub var confirm: str;
+    pub var related_slug: str;
+    pub var foreign_key: str;
+    pub var owner_key: str;
 
-    pub init(label: str, method: str, kind: str = "button") {
+    pub init(key: str, label: str, related_slug: str, foreign_key: str, owner_key: str = "id") {
+        self.key = key;
         self.label = label;
-        self.method = method;
-        self.kind = kind;
-        self.confirm = "";
+        self.related_slug = related_slug;
+        self.foreign_key = foreign_key;
+        self.owner_key = owner_key;
     }
-
-    pub fn danger(): Action { self.kind = "danger"; return self; }
-    pub fn with_confirm(msg: str): Action { self.confirm = msg; return self; }
 }
 
-/// Builder helpers — keep call sites terse:
-///   columns(TextColumn("name"), BadgeColumn("role")) style is avoided in
-///   favour of plain constructors + fluent modifiers (see UserResource).
+/// Dashboard widget card.
+frame Widget {
+    pub var title: str;
+    pub var value: str;
+    pub var note: str;
+    pub var kind: str;
+
+    pub init(title: str, value: str = "", note: str = "", kind: str = "stat") {
+        self.title = title;
+        self.value = value;
+        self.note = note;
+        self.kind = kind;
+    }
+}
+
+/// Panel theme (CSS custom properties used by the admin layout).
+frame Theme {
+    pub var name: str;
+    pub var accent: str;
+    pub var accent_2: str;
+    pub var ink: str;
+    pub var bone: str;
+    pub var paper: str;
+
+    pub init(name: str = "default", accent: str = "", accent_2: str = "", ink: str = "", bone: str = "", paper: str = "") {
+        self.name = name;
+        self.accent = accent;
+        self.accent_2 = accent_2;
+        self.ink = ink;
+        self.bone = bone;
+        self.paper = paper;
+    }
+}
+
+/// A custom page shown in a panel sidebar.
+frame CustomPage {
+    pub var slug: str;
+    pub var title: str;
+    pub var icon: str;
+    pub var view: str;
+    pub var html: str;
+
+    pub init(slug: str, title: str, icon: str = "cube", view: str = "", html: str = "") {
+        self.slug = slug;
+        self.title = title;
+        self.icon = icon;
+        self.view = view;
+        self.html = html;
+    }
+}
+
+/// A Zuma panel: own resources, pages, widgets, and theme.
+frame Panel {
+    pub var slug: str;
+    pub var title: str;
+    pub var icon: str;
+    pub var resources: [str];
+    pub var pages: [CustomPage];
+    pub var widgets: [Widget];
+    pub var theme: Theme;
+
+    pub init(slug: str, title: str, icon: str = "cube") {
+        self.slug = slug;
+        self.title = title;
+        self.icon = icon;
+        self.resources = [] as [str];
+        self.pages = [] as [CustomPage];
+        self.widgets = [] as [Widget];
+        self.theme = Theme();
+    }
+
+    pub fn add_resource(slug: str): Panel { self.resources.append(slug); return self; }
+    pub fn add_page(page: CustomPage): Panel { self.pages.append(page); return self; }
+    pub fn add_widget(w: Widget): Panel { self.widgets.append(w); return self; }
+    pub fn with_theme(t: Theme): Panel { self.theme = t; return self; }
+}
+
+/// In-panel notification.
+frame Notification {
+    pub var message: str;
+    pub var kind: str;
+    pub var read: bool;
+
+    pub init(message: str, kind: str = "info") {
+        self.message = message;
+        self.kind = kind;
+        self.read = false;
+    }
+}
+
+/// Builder helpers.
 pub fn col(key: str, label: str = ""): TableColumn { return TableColumn(key, label); }
 pub fn field(key: str, label: str = ""): FormField { return FormField(key, label); }
 pub fn act(label: str, method: str): Action { return Action(label, method); }
 pub fn flt(key: str, label: str = ""): Filter { return Filter(key, label); }
 pub fn entry(key: str, label: str = ""): InfolistEntry { return InfolistEntry(key, label); }
+pub fn section(title: str, description: str = ""): FormSection { return FormSection(title, description); }
+pub fn relation(key: str, label: str, related_slug: str, foreign_key: str, owner_key: str = "id"): RelationManager {
+    return RelationManager(key, label, related_slug, foreign_key, owner_key);
+}
+pub fn widget(title: str, value: str, note: str = ""): Widget { return Widget(title, value, note); }

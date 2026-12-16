@@ -140,6 +140,12 @@ frame HttpKernel: DispatchesRequests {
             self._bind("zuma.form_new", fn(req: Request): Response { return z.form(req, req.param("slug", ""), ""); });
             self._bind("zuma.form_edit", fn(req: Request): Response { return z.form(req, req.param("slug", ""), req.param("id", "")); });
             self._bind("zuma.view", fn(req: Request): Response { return z.view(req, req.param("slug", ""), req.param("id", "")); });
+            self._bind("zuma.nested_page", fn(req: Request): Response { return z.nested_page(req, req.param("slug", ""), req.param("id", ""), req.param("child", "")); });
+            self._bind("zuma.panel_index", fn(req: Request): Response { return z.panel_index(req, req.param("panel", "")); });
+            self._bind("zuma.panel_page", fn(req: Request): Response { return z.panel_page(req, req.param("panel", ""), req.param("slug", "")); });
+            self._bind("zuma.panel_custom_page", fn(req: Request): Response { return z.panel_custom_page(req, req.param("panel", ""), req.param("page", "")); });
+            self._bind("zuma.custom_page", fn(req: Request): Response { return z.custom_page(req, req.param("slug", "")); });
+            self._bind("zuma.notifications_read", fn(req: Request): Response { return z.notifications_read(req); });
             self._bind("zuma.save", fn(req: Request): Response { return z.save(req, req.param("slug", "")); });
             self._bind("zuma.script", fn(_req: Request): Response {
                 var r = resp.text(z.client_js(), 200);

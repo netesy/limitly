@@ -3,12 +3,25 @@
 //
 // Run from examples/lyvel:  ..\..\bin\lymar_boot.exe run -I ../.. src/main.lm
 
-import std.http.server show Server, ServerRequest, ServerResponse;
+import std.http.server show Server, ServerRequest, ServerResponse, parse_server_request, http1_request_length, request_wants_close;
 import std.http.router show Router, RouteRequest, RouteResponse, router;
 import std.time as time;
 import src.bootstrap.app as bootstrap;
 import src.framework.http.request as request;
 import src.framework.http.response as resp;
+
+// Per-connection incremental state for the non-blocking event loop.
+frame HttpConnectionState {
+    pub var handle: int;
+    pub var buffer: str;
+    pub var closed: bool;
+
+    pub init(handle_: int) {
+        self.handle = handle_;
+        self.buffer = "";
+        self.closed = false;
+    }
+}
 
 // Dispatch a single request in-process (used as the bind-failure fallback).
 fn serve_once(application: bootstrap.Application, method: str, path: str, body: str, headers: {str: str}): str {
@@ -24,6 +37,30 @@ fn dispatch_via_router(r: Router, application: bootstrap.Application, sreq: Serv
     return lres.to_server_response();
 }
 
+// Serve every complete HTTP/1.1 request currently buffered on one
+// connection. Returns true while the connection stays open.
+fn serve_buffered(srv: Server, r: Router, application: bootstrap.Application, state: HttpConnectionState): bool {
+    while (true) {
+        val total = http1_request_length(state.buffer);
+        if (total == 0) { return true; }
+        if (total < 0) {
+            srv.send_handle(state.handle, ServerResponse(status=400, status_text="Bad Request", body="Bad Request"), false, false, 0);
+            state.closed = true;
+            return false;
+        }
+        val raw = _builtin_substring(state.buffer, 0, total);
+        state.buffer = _builtin_substring(state.buffer, total, len(state.buffer));
+        val sreq = parse_server_request(raw);
+        val keep = not request_wants_close(sreq);
+        val sresp = dispatch_via_router(r, application, sreq);
+        srv.send_handle(state.handle, sresp, keep, false, 0);
+        if (not keep) {
+            state.closed = true;
+            return false;
+        }
+    }
+}
+
 fn main(): int {
     val app = bootstrap.create_app();
     app.migrate();
@@ -36,7 +73,7 @@ fn main(): int {
 
     val ws_started = app.websocket.start();
     if (ws_started) {
-        print("WebSocket server listening on ws://127.0.0.1:{app.config.ws_port} (native WebSocket resource)...");
+        print("WebSocket server listening on ws://127.0.0.1:{app.config.ws_port} (std.wss)...");
     } else {
         print("WebSocket server failed to bind ws://127.0.0.1:{app.config.ws_port}; HTTP server continues.");
     }
@@ -54,8 +91,12 @@ fn main(): int {
         },
         val handle => {
             print("=== {app.config.name} HTTP Server Ready ({app.config.url}) ===");
-            print("Listening on http://{host}:{port} (HTTP/3 + HTTP/2 + HTTP/1.1, socket {handle}, non-blocking event loop)...");
+            print("Listening on http://{host}:{port} (HTTP/3 + HTTP/2 + HTTP/1.1, socket {handle}, non-blocking connection loop)...");
 
+            // Non-blocking multiplexed connections: each socket accumulates
+            // its own bytes and only complete requests are dispatched. A
+            // slow/partial client never blocks other connected clients.
+            var conns: [HttpConnectionState] = [] as [HttpConnectionState];
             while (srv.is_running) {
                 app.websocket.poll();
                 if (srv.poll_h3()) {
@@ -66,26 +107,45 @@ fn main(): int {
                         srv.send_h3_response(h3_req, sresp);
                     }
                 }
-                if (srv.poll_listen()) {
+
+                var accepted = 0;
+                while (srv.poll_listen() and len(conns) < 1024) {
                     val h = srv.try_accept_handle();
-                    if (h >= 0) {
-                        var sreq_opt = srv.read_handle(h);
-                        var tries = 0;
-                        while (tries < 25 and sreq_opt == nil) {
-                            time.sleep_ms(2);
-                            sreq_opt = srv.read_handle(h);
-                            tries = tries + 1;
-                        }
-                        if (sreq_opt == nil) {
-                            srv.close_handle(h);
+                    if (h < 0) { break; }
+                    conns.append(HttpConnectionState(h));
+                    accepted = accepted + 1;
+                }
+
+                var alive: [HttpConnectionState] = [] as [HttpConnectionState];
+                iter (state in conns) {
+                    var open = not state.closed;
+                    while (open and srv.poll_handle(state.handle)) {
+                        val chunk = srv.receive_handle(state.handle);
+                        if (chunk == nil) {
+                            open = false;
                         } else {
-                            val sreq = sreq_opt as ServerRequest;
-                            val sresp = dispatch_via_router(r, app, sreq);
-                            srv.send_handle(h, sresp, false, true, sreq.h2_stream_id);
+                            val data = chunk as str;
+                            if (len(data) == 0) {
+                                open = false;
+                            } else {
+                                state.buffer = state.buffer + data;
+                            }
                         }
                     }
+                    if (open) {
+                        open = serve_buffered(srv, r, app, state);
+                    }
+                    if (open) {
+                        alive.append(state);
+                    } else {
+                        srv.close_handle(state.handle);
+                    }
                 }
-                time.sleep_ms(1);
+                conns = alive;
+
+                if (accepted == 0) {
+                    time.sleep_ms(1);
+                }
             }
         }
     }

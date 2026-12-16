@@ -1,15 +1,17 @@
 // src/framework/zuma/resource.lm
-// Zuma resource contract + registry. A resource is a frame implementing
-// AdminResource; the registry collects them for navigation and dispatch —
-// compile-time checked, no string-convention scanning like Filament's.
+// Zuma resource contract + registry.
 
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
 import src.framework.database.store show Database;
 import std.json as json;
 
+/// Safe string cell read from a row dict (missing/nil -> "").
+pub fn row_attr(row: {str: str}, key: str): str {
+    if (row[key] == nil) { return ""; }
+    return row[key];
+}
+
 /// Decode a flat {str: str} attribute map encoded as a JSON object string.
-/// Trait dispatch cannot carry managed dict arguments, so resource save()
-/// takes attrs_json and decodes here — one boundary, all resources share it.
 pub fn attrs_from_json(raw: str): {str: str} {
     var out: {str: str} = {} as {str: str};
     val parsed = json.parse(raw)? else { return out; };
@@ -25,40 +27,42 @@ pub fn attrs_from_json(raw: str): {str: str} {
     return out;
 }
 
-/// Contract every admin resource satisfies. Methods are requirements — the
-/// compiler enforces signatures, unlike PHP's duck-typed conventions.
-/// `icon` has a default so resources only override it when they want a
-/// distinct sidebar glyph.
+/// Contract every admin resource satisfies.
 trait AdminResource {
-    /// URL segment, e.g. "users" -> /zuma/users
     fn slug(): str;
-    /// Plural display name for nav, e.g. "Users"
     fn title(): str;
-    /// Sidebar glyph key: "users", "posts", or "cube"
     fn icon(): str { return "cube"; }
-    /// Table columns in display order
     fn columns(): [TableColumn];
-    /// Form schema for create/edit
     fn fields(): [FormField];
-    /// Row actions (view, edit, delete, custom)
     fn actions(): [Action];
-    /// Table filters (select / ternary); default is none
     fn filters(): [Filter] { return [] as [Filter]; }
-    /// Bulk actions for selected rows; default is none
     fn bulk_actions(): [Action] { return [] as [Action]; }
-    /// Read-only entries for the View page; default derives from columns
     fn infolist(): [InfolistEntry] { return [] as [InfolistEntry]; }
-    /// All rows as {field: value} dicts (Zuma's "table data" boundary —
-    /// models adapt to this once, resources stay storage-agnostic)
+    /// Optional grouped form layout. When empty, fields() renders flat.
+    fn form_sections(): [FormSection] { return [] as [FormSection]; }
+    /// Related-record managers shown on the View page.
+    fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    /// Rows per page (default 15).
+    fn per_page(): int { return 15; }
+    /// Soft-delete capability and flows.
+    fn soft_deletes(): bool { return false; }
+    fn rows_with_trashed(db: Database): [{str: str}] { return self.rows(db); }
+    fn restore(db: Database, id: str): bool { return false; }
+    fn force_remove(db: Database, id: str): bool { return false; }
+    /// Nested resource: parent resource slug and foreign-key column.
+    fn parent_slug(): str { return ""; }
+    fn parent_key(): str { return ""; }
+    /// Multitenancy: column scoped to the active tenant (empty = global).
+    fn tenant_key(): str { return ""; }
+    /// All visible rows as {field: value} dicts.
     fn rows(db: Database): [{str: str}];
-    /// Persist validated attributes (JSON object string); id="" means create
+    /// Persist validated attributes (JSON object string); id="" means create.
     fn save(db: Database, id: str, attrs_json: str): bool;
-    /// Delete by id
+    /// Delete by id (soft delete when soft_deletes() is true).
     fn remove(db: Database, id: str): bool;
 }
 
-/// Registry of admin resources. Resources self-register via
-/// `zuma.register(MyResource())` at boot — explicit, ordered, typed.
+/// Registry of admin resources.
 frame ResourceRegistry {
     var resources: [AdminResource];
 
@@ -81,7 +85,6 @@ frame ResourceRegistry {
         return self.resources;
     }
 
-    /// Navigation model: [{label, url, slug, icon}] for the admin sidebar.
     pub fn nav(): [{str: str}] {
         var out: [{str: str}] = [] as [{str: str}];
         iter (r in self.resources) {

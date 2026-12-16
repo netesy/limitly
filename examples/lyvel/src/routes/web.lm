@@ -34,9 +34,15 @@ pub fn register(rt: Router): nil {
     rt.get("/zuma/login", "zuma.login_page", "zuma.login");
     rt.post("/zuma/login", "zuma.login", "zuma.login_post");
     rt.get("/zuma/logout", "zuma.logout", "zuma.logout");
+    rt.post("/zuma/notifications/read", "zuma.notifications_read", "zuma.notifications_read");
     rt.get("/zuma", "zuma.index", "zuma.index");
+    rt.get("/zuma/p/<panel>/pages/<page>", "zuma.panel_custom_page", "zuma.panel_custom_page");
+    rt.get("/zuma/p/<panel>/<slug>", "zuma.panel_page", "zuma.panel_page");
+    rt.get("/zuma/p/<panel>", "zuma.panel_index", "zuma.panel_index");
+    rt.get("/zuma/pages/<slug>", "zuma.custom_page", "zuma.custom_page");
     rt.get("/zuma/<slug>/new", "zuma.form_new", "zuma.form_new");
     rt.get("/zuma/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
+    rt.get("/zuma/<slug>/<id>/<child>", "zuma.nested_page", "zuma.nested_page");
     rt.get("/zuma/<slug>/<id>", "zuma.view", "zuma.view");
     rt.post("/zuma/<slug>/save", "zuma.save", "zuma.save");
     rt.get("/zuma/<slug>", "zuma.page", "zuma.page");

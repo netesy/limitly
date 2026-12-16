@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <title>@yield("title", "Zuma")</title>
+    {!! theme_style !!}
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="lyv-body">
+<body class="lyv-body {{ theme_class }}">
 @if(user_email)
     <div class="lyv-admin-shell">
         <aside class="lyv-sidebar">
@@ -15,7 +16,7 @@
                 <a href="{{ url_zuma }}">
                     <span class="lyv-brand-badge">Z</span>
                     <span>
-                        <span class="lyv-sidebar-name">Zuma</span>
+                        <span class="lyv-sidebar-name">{{ panel_title }}</span>
                         <span class="lyv-sidebar-sub">Admin panel</span>
                     </span>
                 </a>
@@ -47,6 +48,7 @@
                     <span class="lyv-crumb-current">@yield("crumb", "Overview")</span>
                 </div>
                 <div class="lyv-topbar-tools">
+                    {!! notifications_html !!}
                     <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
                     <a href="/" class="lyv-btn lyv-btn-ghost lyv-btn-sm">View site &#8599;</a>
                 </div>

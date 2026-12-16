@@ -2,9 +2,9 @@
 // Zuma resource: users table CRUD over the existing ORM.
 // Implements AdminResource — the compiler enforces every method signature.
 
-import src.framework.zuma.resource show AdminResource, attrs_from_json;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
-import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.schema show col, field, act, flt, entry, relation;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
@@ -22,16 +22,28 @@ frame UserResource: AdminResource {
         cols.append(col("name", "Name"));
         cols.append(col("email", "Email"));
         cols.append(col("role", "Role").badge().no_sort());
-        cols.append(TableColumn("created_at", "Created", "text").no_sort());
+        cols.append(TableColumn("created_at", "Created", "datetime").no_sort());
         return cols;
     }
 
     pub fn fields(): [FormField] {
         var fs: [FormField] = [] as [FormField];
-        fs.append(field("name", "Full name").required());
+        fs.append(field("name", "Full name").required().min_len(2));
         fs.append(field("email", "Email address").required().email());
         fs.append(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
         return fs;
+    }
+
+    pub fn form_sections(): [FormSection] {
+        var out: [FormSection] = [] as [FormSection];
+        var s1 = FormSection("Profile", "Identity details shown to the team.");
+        s1.with(field("name", "Full name").required().min_len(2));
+        s1.with(field("email", "Email address").required().email());
+        out.append(s1);
+        var s2 = FormSection("Access", "Panel permissions.");
+        s2.with(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
+        out.append(s2);
+        return out;
     }
 
     pub fn actions(): [Action] {
@@ -64,9 +76,29 @@ frame UserResource: AdminResource {
         return es;
     }
 
-    pub fn rows(db: Database): [{str: str}] {
+    pub fn relation_managers(): [RelationManager] {
+        var out: [RelationManager] = [] as [RelationManager];
+        out.append(relation("posts", "Posts", "posts", "user_id", "id"));
+        return out;
+    }
+
+    pub fn per_page(): int { return 15; }
+    pub fn parent_slug(): str { return ""; }
+    pub fn parent_key(): str { return ""; }
+    pub fn tenant_key(): str { return ""; }
+    pub fn soft_deletes(): bool { return true; }
+
+    pub fn rows_with_trashed(db: Database): [{str: str}] {
         val qb = orm.table(db, USERS_TABLE);
         return qb.order_by("name", "ASC").get();
+    }
+
+    pub fn rows(db: Database): [{str: str}] {
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (row in self.rows_with_trashed(db)) {
+            if (len(row_attr(row, "deleted_at")) == 0) { out.append(row); }
+        }
+        return out;
     }
 
     pub fn save(db: Database, id: str, attrs_json: str): bool {
@@ -81,6 +113,23 @@ frame UserResource: AdminResource {
     }
 
     pub fn remove(db: Database, id: str): bool {
+        if (not self.soft_deletes()) { return self.force_remove(db, id); }
+        val patch: {str: str} = {} as {str: str};
+        patch["deleted_at"] = "2026-12-16 12:00:00";
+        val qb = orm.table(db, USERS_TABLE);
+        qb.where_eq("id", id);
+        return qb.update(patch) > 0;
+    }
+
+    pub fn restore(db: Database, id: str): bool {
+        val patch: {str: str} = {} as {str: str};
+        patch["deleted_at"] = "";
+        val qb = orm.table(db, USERS_TABLE);
+        qb.where_eq("id", id);
+        return qb.update(patch) > 0;
+    }
+
+    pub fn force_remove(db: Database, id: str): bool {
         val qb = orm.table(db, USERS_TABLE);
         qb.where_eq("id", id);
         return qb.delete() > 0;

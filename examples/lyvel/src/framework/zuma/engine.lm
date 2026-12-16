@@ -11,7 +11,7 @@
 // server-rendered and guarded by the unified AuthManager session.
 
 import src.framework.zuma.resource show AdminResource, ResourceRegistry;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager, Widget, Theme, CustomPage, Panel, Notification;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.lycan.lycan show LycanEngine, state_to_json, parse_state;
 import src.framework.view.view show ViewEngine;
@@ -77,10 +77,59 @@ fn _sel_count(sel: str): int {
     return commas;
 }
 
-// Row search + schema filters + sort. Shared by table data and select-page.
+fn _per_page(res: AdminResource, st: {str: str}): int {
+    var n = res.per_page();
+    if (n < 1) { n = PER_PAGE; }
+    if (st["per_page"] != nil and len(st["per_page"]) > 0) {
+        n = st["per_page"] as int;
+    }
+    if (n < 1) { n = PER_PAGE; }
+    return n;
+}
+
+fn _list_has(items: [str], needle: str): bool {
+    iter (it in items) {
+        if (it == needle) { return true; }
+    }
+    return false;
+}
+
+fn _row_trashed(row: {str: str}): bool {
+    return len(_row_cell(row, "deleted_at")) > 0;
+}
+
+fn _resource_rows(res: AdminResource, db: Database, st: {str: str}): [{str: str}] {
+    if (not res.soft_deletes()) { return res.rows(db); }
+    var trash = "";
+    if (st["trash"] != nil) { trash = st["trash"]; }
+    if (trash == "with") { return res.rows_with_trashed(db); }
+    if (trash == "only") {
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (row in res.rows_with_trashed(db)) {
+            if (_row_trashed(row)) { out.append(row); }
+        }
+        return out;
+    }
+    return res.rows(db);
+}
+
+// Row search + schema filters + tenant/nested scoping + soft-delete view + sort.
 fn _filter_and_sort(res: AdminResource, db: Database, st: {str: str}): [{str: str}] {
     val cols = res.columns();
-    val all_rows = res.rows(db);
+    val base_rows = _resource_rows(res, db, st);
+    var all_rows: [{str: str}] = [] as [{str: str}];
+    var tenant = "";
+    if (st["_tenant"] != nil) { tenant = st["_tenant"]; }
+    val tenant_key = res.tenant_key();
+    var parent_id = "";
+    if (st["_parent_id"] != nil) { parent_id = st["_parent_id"]; }
+    val parent_key = res.parent_key();
+    iter (row in base_rows) {
+        var keep = true;
+        if (len(tenant) > 0 and len(tenant_key) > 0 and _row_cell(row, tenant_key) != tenant) { keep = false; }
+        if (len(parent_id) > 0 and len(parent_key) > 0 and _row_cell(row, parent_key) != parent_id) { keep = false; }
+        if (keep) { all_rows.append(row); }
+    }
     var q = "";
     if (st["q"] != nil) { q = _builtin_string_to_lower(st["q"]); }
 
@@ -138,16 +187,17 @@ fn _filter_and_sort(res: AdminResource, db: Database, st: {str: str}): [{str: st
 fn _page_rows(res: AdminResource, db: Database, st: {str: str}): [{str: str}] {
     val filtered = _filter_and_sort(res, db, st);
     val total = len(filtered);
+    val per_page = _per_page(res, st);
     var page = 1;
     if (st["page"] != nil and len(st["page"]) > 0) { page = st["page"] as int; }
     if (page < 1) { page = 1; }
     var last_page = 1;
-    if (total > 0) { last_page = (total + PER_PAGE - 1) / PER_PAGE; }
+    if (total > 0) { last_page = (total + per_page - 1) / per_page; }
     if (page > last_page) { page = last_page; }
-    val start = (page - 1) * PER_PAGE;
+    val start = (page - 1) * per_page;
     var out: [{str: str}] = [] as [{str: str}];
     var i = start;
-    while (i < len(filtered) and i < start + PER_PAGE) {
+    while (i < len(filtered) and i < start + per_page) {
         out.append(filtered[i]);
         i = i + 1;
     }
@@ -163,6 +213,27 @@ fn _redirect(url: str): Response {
 fn _has_rule(rules: str, name: str): bool {
     if (rules == name) { return true; }
     return _builtin_string_contains(rules, "|" + name) or _builtin_string_contains(rules, name + "|");
+}
+
+fn _rule_arg(rules: str, name: str): str {
+    val parts = string.split(rules, "|");
+    iter (p in parts) {
+        if (_builtin_string_starts_with(p, name + ":")) {
+            return _builtin_substring(p, len(name) + 1, len(p));
+        }
+    }
+    return "";
+}
+
+fn _all_numeric(v: str): bool {
+    if (len(v) == 0) { return false; }
+    var i = 0;
+    while (i < len(v)) {
+        val c = _builtin_string_byte_at(v, i);
+        if (not ((c >= 48 and c <= 57) or (i == 0 and c == 45))) { return false; }
+        i = i + 1;
+    }
+    return true;
 }
 
 // JSON-string escaper for attribute keys/values (encode_object does not
@@ -253,15 +324,36 @@ fn _icon(name: str): str {
     return "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lyv-icon\"><path d=\"M12 3 4 7.5v9L12 21l8-4.5v-9z\"/><path d=\"M4 7.5 12 12l8-4.5\"/><path d=\"M12 12v9\"/></svg>";
 }
 
-fn _nav_items(reg: ResourceRegistry): [{str: str}] {
+fn _nav_items(reg: ResourceRegistry, panel: Panel): [{str: str}] {
     var out: [{str: str}] = [] as [{str: str}];
     var dash: {str: str} = {} as {str: str};
     dash["label"] = "Overview";
-    dash["url"] = "/zuma";
+    if (panel.slug == "admin") { dash["url"] = "/zuma"; }
+    else { dash["url"] = "/zuma/p/" + panel.slug; }
     dash["slug"] = "__dashboard";
     dash["icon"] = "overview";
     out.append(dash);
-    iter (it in reg.nav()) { out.append(it); }
+    iter (r in reg.all()) {
+        var in_panel = len(panel.resources) == 0 or _list_has(panel.resources, r.slug());
+        if (in_panel) {
+            var item: {str: str} = {} as {str: str};
+            item["label"] = r.title();
+            if (panel.slug == "admin") { item["url"] = "/zuma/" + r.slug(); }
+            else { item["url"] = "/zuma/p/" + panel.slug + "/" + r.slug(); }
+            item["slug"] = r.slug();
+            item["icon"] = r.icon();
+            out.append(item);
+        }
+    }
+    iter (p in panel.pages) {
+        var pg: {str: str} = {} as {str: str};
+        pg["label"] = p.title;
+        if (panel.slug == "admin") { pg["url"] = "/zuma/pages/" + p.slug; }
+        else { pg["url"] = "/zuma/p/" + panel.slug + "/pages/" + p.slug; }
+        pg["slug"] = "page:" + p.slug;
+        pg["icon"] = p.icon;
+        out.append(pg);
+    }
     return out;
 }
 
@@ -283,17 +375,64 @@ fn _render_nav(items: [{str: str}], active: str): str {
     return out;
 }
 
-fn _render_cards(reg: ResourceRegistry, db: Database): str {
+fn _render_cards(reg: ResourceRegistry, db: Database, panel: Panel): str {
     var out = "<div class=\"lyv-grid-3\">";
     iter (r in reg.all()) {
-        val count = len(r.rows(db));
-        out = out + "<a href=\"/zuma/" + _esc(r.slug()) + "\" class=\"lyv-card lyv-card-hover lyv-resource-card\">";
-        out = out + "<div class=\"lyv-card-head\"><span class=\"lyv-card-icon\">" + _icon(r.icon()) + "</span><span class=\"lyv-kicker\">" + _esc(r.slug()) + "</span></div>";
-        out = out + "<div class=\"lyv-resource-count\">" + (count as str) + "</div>";
-        out = out + "<div class=\"lyv-resource-foot\"><span>" + _esc(r.title()) + "</span><span class=\"lyv-arrow\" aria-hidden=\"true\">&rarr;</span></div>";
-        out = out + "</a>";
+        if (len(panel.resources) == 0 or _list_has(panel.resources, r.slug())) {
+            val count = len(r.rows(db));
+            var href = "/zuma/" + _esc(r.slug());
+            if (panel.slug != "admin") { href = "/zuma/p/" + panel.slug + "/" + _esc(r.slug()); }
+            out = out + "<a href=\"" + href + "\" class=\"lyv-card lyv-card-hover lyv-resource-card\">";
+            out = out + "<div class=\"lyv-card-head\"><span class=\"lyv-card-icon\">" + _icon(r.icon()) + "</span><span class=\"lyv-kicker\">" + _esc(r.slug()) + "</span></div>";
+            out = out + "<div class=\"lyv-resource-count\">" + (count as str) + "</div>";
+            out = out + "<div class=\"lyv-resource-foot\"><span>" + _esc(r.title()) + "</span><span class=\"lyv-arrow\" aria-hidden=\"true\">&rarr;</span></div>";
+            out = out + "</a>";
+        }
     }
     out = out + "</div>";
+    return out;
+}
+
+fn _theme_style(t: Theme): str {
+    var css = "";
+    if (len(t.accent) > 0) { css = css + "--lyv-accent:" + t.accent + ";"; }
+    if (len(t.accent_2) > 0) { css = css + "--lyv-accent-2:" + t.accent_2 + ";"; }
+    if (len(t.ink) > 0) { css = css + "--lyv-ink:" + t.ink + ";"; }
+    if (len(t.bone) > 0) { css = css + "--lyv-bone:" + t.bone + ";"; }
+    if (len(t.paper) > 0) { css = css + "--lyv-paper:" + t.paper + ";"; }
+    if (len(css) == 0) { return ""; }
+    return "<style>:root,body.zuma-theme-" + _esc(t.name) + "{" + css + "}</style>";
+}
+
+fn _render_widgets(panel: Panel): str {
+    if (len(panel.widgets) == 0) { return ""; }
+    var out = "<div class=\"lyv-widget-grid\" style=\"margin-top: 24px;\">";
+    iter (w in panel.widgets) {
+        out = out + "<div class=\"lyv-card lyv-widget\" data-zuma-widget=\"" + _esc(w.kind) + "\">";
+        out = out + "<p class=\"lyv-kicker\">" + _esc(w.title) + "</p>";
+        out = out + "<div class=\"lyv-widget-value\">" + _esc(w.value) + "</div>";
+        if (len(w.note) > 0) { out = out + "<p class=\"lyv-muted lyv-widget-note\">" + _esc(w.note) + "</p>"; }
+        out = out + "</div>";
+    }
+    out = out + "</div>";
+    return out;
+}
+
+fn _render_notifications(notes: [Notification], csrf: str): str {
+    var unread = 0;
+    iter (n in notes) {
+        if (not n.read) { unread = unread + 1; }
+    }
+    var out = "<details class=\"lyv-notif\"><summary class=\"lyv-notif-btn\"><span>Notifications</span><span class=\"lyv-notif-count\">" + (unread as str) + "</span></summary><div class=\"lyv-notif-panel\">";
+    if (len(notes) == 0) { out = out + "<p class=\"lyv-muted\">No notifications.</p>"; }
+    else {
+        iter (n in notes) {
+            var cls = "lyv-notif-item";
+            if (not n.read) { cls = cls + " is-unread"; }
+            out = out + "<div class=\"" + cls + "\">" + _esc(n.message) + "</div>";
+        }
+    }
+    out = out + "<form method=\"POST\" action=\"/zuma/notifications/read\" class=\"lyv-notif-foot\"><input type=\"hidden\" name=\"csrf_token\" value=\"" + _esc(csrf) + "\"><button type=\"submit\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Mark all read</button></form></div></details>";
     return out;
 }
 
@@ -320,6 +459,8 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
         st["dir"] = "asc";
         st["page"] = "1";
         st["sel"] = "";
+        st["trash"] = "";
+        st["per_page"] = "";
         if (r != nil) {
             iter (f in (r as AdminResource).filters()) {
                 st["f_" + f.key] = "";
@@ -352,18 +493,52 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
         if (st["sel"] != nil) { sel = st["sel"]; }
         st["sel"] = _sel_remove(sel, param);
         st["_dispatch"] = "zuma:deleted";
+    } elif (action == "restore") {
+        if (r != nil) { (r as AdminResource).restore(db, param); }
+        st["_dispatch"] = "zuma:restored";
+    } elif (action == "force_delete") {
+        if (r != nil) { (r as AdminResource).force_remove(db, param); }
+        var sel = "";
+        if (st["sel"] != nil) { sel = st["sel"]; }
+        st["sel"] = _sel_remove(sel, param);
+        st["_dispatch"] = "zuma:force-deleted";
     } elif (action == "bulk_delete") {
         if (r != nil) {
             val res = r as AdminResource;
             var sel = "";
             if (st["sel"] != nil) { sel = st["sel"]; }
-            iter (row in res.rows(db)) {
+            iter (row in _resource_rows(res, db, st)) {
                 val rid = _row_cell(row, "id");
                 if (_sel_has(sel, rid)) { res.remove(db, rid); }
             }
         }
         st["sel"] = "";
         st["_dispatch"] = "zuma:bulk-deleted";
+    } elif (action == "bulk_restore" or action == "bulk_force_delete") {
+        if (r != nil) {
+            val res = r as AdminResource;
+            var sel = "";
+            if (st["sel"] != nil) { sel = st["sel"]; }
+            iter (row in res.rows_with_trashed(db)) {
+                val rid = _row_cell(row, "id");
+                if (_sel_has(sel, rid)) {
+                    if (action == "bulk_restore") { res.restore(db, rid); }
+                    else { res.force_remove(db, rid); }
+                }
+            }
+        }
+        st["sel"] = "";
+        if (action == "bulk_restore") { st["_dispatch"] = "zuma:bulk-restored"; }
+        else { st["_dispatch"] = "zuma:bulk-force-deleted"; }
+    } else {
+        if (r != nil) {
+            val res = r as AdminResource;
+            iter (c in res.columns()) {
+                iter (ha in c.header_actions) {
+                    if (ha.method == action) { st["_dispatch"] = "zuma:header-" + action; }
+                }
+            }
+        }
     }
     return state_to_json(st);
 }
@@ -388,21 +563,22 @@ fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: str): 
 
     val filtered = _filter_and_sort(res, db, st);
     val total = len(filtered);
+    val per_page = _per_page(res, st);
     var page = 1;
     if (st["page"] != nil and len(st["page"]) > 0) { page = st["page"] as int; }
     if (page < 1) { page = 1; }
     var last_page = 1;
-    if (total > 0) { last_page = (total + PER_PAGE - 1) / PER_PAGE; }
+    if (total > 0) { last_page = (total + per_page - 1) / per_page; }
     if (page > last_page) { page = last_page; }
-    val start = (page - 1) * PER_PAGE;
+    val start = (page - 1) * per_page;
     var page_rows: [{str: str}] = [] as [{str: str}];
     var i = start;
-    while (i < len(filtered) and i < start + PER_PAGE) {
+    while (i < len(filtered) and i < start + per_page) {
         page_rows.append(filtered[i]);
         i = i + 1;
     }
 
-    out["table_html"] = _render_table(res, cols, actions, page_rows, st, total, page, last_page, slug, q);
+    out["table_html"] = _render_table(res, cols, actions, page_rows, st, total, page, last_page, per_page, slug, q);
     out["title"] = res.title();
     out["slug"] = slug;
     return out;
@@ -419,11 +595,43 @@ fn _badge_class(cell: str): str {
     return "lyv-badge lyv-badge-muted";
 }
 
-fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, slug: str, q: str): str {
+fn _cell_html(c: TableColumn, cell: str): str {
+    if (c.kind == "badge") {
+        return "<span class=\"" + _badge_class(cell) + "\">" + _esc(cell) + "</span>";
+    }
+    if (c.kind == "boolean") {
+        if (_is_truthy(cell)) { return "<span class=\"lyv-badge lyv-badge-green\">Yes</span>"; }
+        return "<span class=\"lyv-badge lyv-badge-muted\">No</span>";
+    }
+    if (c.kind == "date") {
+        if (len(cell) >= 10) { return _esc(_builtin_substring(cell, 0, 10)); }
+        return _esc(cell);
+    }
+    if (c.kind == "datetime") {
+        var v = cell;
+        if (len(v) >= 16) { v = _builtin_substring(v, 0, 16); }
+        v = string.replace(v, "T", " ");
+        return _esc(v);
+    }
+    if (c.kind == "long") {
+        if (len(cell) > 60) { return _esc(_builtin_substring(cell, 0, 60) + "..."); }
+        return _esc(cell);
+    }
+    if (c.kind == "link") {
+        if (len(cell) == 0) { return ""; }
+        return "<a href=\"" + _esc(cell) + "\" class=\"lyv-link\" target=\"_blank\" rel=\"noopener\">" + _esc(cell) + "</a>";
+    }
+    if (c.kind == "money") {
+        return _esc("$" + cell);
+    }
+    return _esc(cell);
+}
+
+fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str): str {
     var h = "";
     val filters = res.filters();
     val bulk = res.bulk_actions();
-    val has_bulk = len(bulk) > 0;
+    val has_bulk = len(bulk) > 0 or res.soft_deletes();
     var sel = "";
     if (st["sel"] != nil) { sel = st["sel"]; }
     val sel_count = _sel_count(sel);
@@ -434,7 +642,29 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
     h = h + "<input type=\"text\" lycan:model.live=\"q\" value=\"" + _esc(q) + "\" placeholder=\"Search " + _esc(res.title()) + "...\" class=\"lyv-input lyv-search-input\"></div>";
     h = h + "<button lycan:click=\"reset\" class=\"lyv-btn lyv-btn-secondary\">Reset</button>";
     h = h + "<span class=\"lyv-count\">" + (total as str) + " record(s)</span>";
-    h = h + "<a href=\"/zuma/" + _esc(slug) + "/new\" class=\"lyv-btn lyv-btn-primary lyv-push\"><span class=\"lyv-plus\">+</span> New " + _esc(_singular(res.title())) + "</a>";
+    h = h + "<label class=\"lyv-filter\"><span class=\"lyv-filter-label\">Per page</span><select lycan:model.live=\"per_page\" class=\"lyv-select lyv-select-sm\">";
+    val sizes = [5, 10, 15, 25, 50];
+    iter (sz in sizes) {
+        var ssel = "";
+        if (sz == per_page) { ssel = " selected"; }
+        h = h + "<option value=\"" + (sz as str) + "\"" + ssel + ">" + (sz as str) + "</option>";
+    }
+    h = h + "</select></label>";
+    if (res.soft_deletes()) {
+        var trash = "";
+        if (st["trash"] != nil) { trash = st["trash"]; }
+        h = h + "<label class=\"lyv-filter\"><span class=\"lyv-filter-label\">Trash</span><select lycan:model.live=\"trash\" class=\"lyv-select lyv-select-sm\">";
+        h = h + "<option value=\"\"";
+        if (len(trash) == 0) { h = h + " selected"; }
+        h = h + ">Active</option><option value=\"with\"";
+        if (trash == "with") { h = h + " selected"; }
+        h = h + ">With trashed</option><option value=\"only\"";
+        if (trash == "only") { h = h + " selected"; }
+        h = h + ">Only trashed</option></select></label>";
+    }
+    var new_href = "/zuma/" + _esc(slug) + "/new";
+    if (st["_parent_id"] != nil and len(st["_parent_id"]) > 0) { new_href = new_href + "?parent_id=" + _esc(st["_parent_id"]); }
+    h = h + "<a href=\"" + new_href + "\" class=\"lyv-btn lyv-btn-primary lyv-push\"><span class=\"lyv-plus\">+</span> New " + _esc(_singular(res.title())) + "</a>";
     h = h + "</div>";
 
     // Schema filters: select / ternary, bound to f_<key> state.
@@ -490,6 +720,13 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
                 h = h + " class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(ba.label) + "</button>";
             }
         }
+        if (res.soft_deletes()) {
+            var dis_restore = "";
+            var dis_force = "";
+            if (sel_count == 0) { dis_restore = " disabled"; dis_force = " disabled"; }
+            h = h + "<button lycan:click=\"bulk_restore\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\"" + dis_restore + ">Restore selected</button>";
+            h = h + "<button lycan:click=\"bulk_force_delete\" lycan:confirm=\"Permanently delete selected records?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\"" + dis_force + ">Force delete selected</button>";
+        }
         if (sel_count > 0) {
             h = h + "<button lycan:click=\"clear_selection\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Clear selection</button>";
         }
@@ -517,11 +754,16 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
                 if (st["dir"] == "desc") { arrow = " ↓"; } else { arrow = " ↑"; }
                 cls = "lyv-sort is-sorted";
             }
+            h = h + "<th>";
             if (c.sortable) {
-                h = h + "<th><a href=\"#\" lycan:click=\"sort('" + _esc(c.key) + "')\" class=\"" + cls + "\">" + _esc(c.label) + arrow + "</a></th>";
+                h = h + "<a href=\"#\" lycan:click=\"sort('" + _esc(c.key) + "')\" class=\"" + cls + "\">" + _esc(c.label) + arrow + "</a>";
             } else {
-                h = h + "<th><span>" + _esc(c.label) + "</span></th>";
+                h = h + "<span>" + _esc(c.label) + "</span>";
             }
+            iter (ha in c.header_actions) {
+                h = h + " <button lycan:click=\"" + _esc(ha.method) + "\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(ha.label) + "</button>";
+            }
+            h = h + "</th>";
         }
     }
     h = h + "<th class=\"lyv-cell-actions\"><span>Actions</span></th>";
@@ -542,12 +784,10 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
         iter (c in cols) {
             if (c.kind != "hidden") {
                 val cell = _row_cell(row, c.key);
-                if (c.kind == "badge") {
-                    h = h + "<td><span class=\"" + _badge_class(cell) + "\">" + _esc(cell) + "</span></td>";
-                } elif (c.key == "id") {
+                if (c.key == "id" and c.kind == "text") {
                     h = h + "<td class=\"lyv-cell-id\">" + _esc(cell) + "</td>";
                 } else {
-                    h = h + "<td>" + _esc(cell) + "</td>";
+                    h = h + "<td>" + _cell_html(c, cell) + "</td>";
                 }
             }
         }
@@ -561,9 +801,17 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
                 h = h + "<button lycan:click=\"delete('" + _esc(rid) + "')\"";
                 if (len(a.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(a.confirm) + "\""; }
                 h = h + " class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
+            } elif (a.method == "restore") {
+                h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
+            } elif (a.method == "force_delete") {
+                h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
             } else {
-                h = h + "<button class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                h = h + "<button lycan:click=\"" + _esc(a.method) + "\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
             }
+        }
+        if (_row_trashed(row)) {
+            h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">Restore</button>";
+            h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">Force delete</button>";
         }
         h = h + "</td></tr>";
     }
@@ -586,39 +834,80 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
     return h;
 }
 
+fn _field_html(f: FormField, v: str): str {
+    val key = _esc(f.key);
+    val label = _esc(f.label);
+    if (f.kind == "hidden") {
+        return "<input type=\"hidden\" id=\"f_" + key + "\" name=\"" + key + "\" value=\"" + _esc(v) + "\">";
+    }
+    if (f.kind == "checkbox") {
+        var ck = "";
+        if (_is_truthy(v)) { ck = " checked"; }
+        return "<div class=\"lyv-field lyv-field-check\"><label for=\"f_" + key + "\" class=\"lyv-check-label\"><input type=\"checkbox\" id=\"f_" + key + "\" name=\"" + key + "\" value=\"1\" class=\"lyv-check\"" + ck + "> " + label + "</label></div>";
+    }
+    var out = "<div class=\"lyv-field\">";
+    out = out + "<label for=\"f_" + key + "\" class=\"lyv-label\">" + label + "</label>";
+    if (f.kind == "select") {
+        out = out + "<select id=\"f_" + key + "\" name=\"" + key + "\" class=\"lyv-select\">";
+        iter (opt_key, opt_val in f.options) {
+            var sel = "";
+            if (opt_key == v) { sel = " selected"; }
+            out = out + "<option value=\"" + _esc(opt_key) + "\"" + sel + ">" + _esc(opt_val) + "</option>";
+        }
+        out = out + "</select>";
+    } elif (f.kind == "textarea") {
+        out = out + "<textarea id=\"f_" + key + "\" name=\"" + key + "\" rows=\"5\" class=\"lyv-textarea\">" + _esc(v) + "</textarea>";
+    } else {
+        var t = "text";
+        if (f.kind == "email") { t = "email"; }
+        elif (f.kind == "number") { t = "number"; }
+        elif (f.kind == "date") { t = "date"; }
+        elif (f.kind == "datetime") { t = "datetime-local"; }
+        elif (f.kind == "password") { t = "password"; }
+        out = out + "<input id=\"f_" + key + "\" type=\"" + t + "\" name=\"" + key + "\" value=\"" + _esc(v) + "\" class=\"lyv-input\">";
+    }
+    out = out + "</div>";
+    return out;
+}
+
 fn _render_inputs(res: AdminResource, db: Database, id: str): str {
     var cur: {str: str} = {} as {str: str};
     if (len(id) > 0) {
-        iter (row in res.rows(db)) {
+        iter (row in res.rows_with_trashed(db)) {
             if (_row_cell(row, "id") == id) {
                 iter (k, v in row) { cur[k] = v; }
             }
         }
     }
-    var out = "<div class=\"lyv-form-fields\">";
-    iter (f in res.fields()) {
-        val v = _row_cell(cur, f.key);
-        out = out + "<div class=\"lyv-field\">";
-        out = out + "<label for=\"f_" + _esc(f.key) + "\" class=\"lyv-label\">" + _esc(f.label) + "</label>";
-        if (f.kind == "select") {
-            out = out + "<select id=\"f_" + _esc(f.key) + "\" name=\"" + _esc(f.key) + "\" class=\"lyv-select\">";
-            iter (opt_key, opt_val in f.options) {
-                var sel = "";
-                if (opt_key == v) { sel = " selected"; }
-                out = out + "<option value=\"" + _esc(opt_key) + "\"" + sel + ">" + _esc(opt_val) + "</option>";
-            }
-            out = out + "</select>";
-        } elif (f.kind == "textarea") {
-            out = out + "<textarea id=\"f_" + _esc(f.key) + "\" name=\"" + _esc(f.key) + "\" rows=\"5\" class=\"lyv-textarea\">" + _esc(v) + "</textarea>";
-        } else {
-            var t = "text";
-            if (f.kind == "email") { t = "email"; }
-            out = out + "<input id=\"f_" + _esc(f.key) + "\" type=\"" + t + "\" name=\"" + _esc(f.key) + "\" value=\"" + _esc(v) + "\" class=\"lyv-input\">";
+    var out = "";
+    val sections = res.form_sections();
+    if (len(sections) > 0) {
+        iter (s in sections) {
+            out = out + "<fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>";
+            if (len(s.description) > 0) { out = out + "<p class=\"lyv-form-section-desc\">" + _esc(s.description) + "</p>"; }
+            out = out + "<div class=\"lyv-form-fields\">";
+            iter (f in s.fields) { out = out + _field_html(f, _row_cell(cur, f.key)); }
+            out = out + "</div></fieldset>";
         }
+    } else {
+        out = out + "<div class=\"lyv-form-fields\">";
+        iter (f in res.fields()) { out = out + _field_html(f, _row_cell(cur, f.key)); }
         out = out + "</div>";
     }
-    out = out + "</div>";
     return out;
+}
+
+fn _validate_field(f: FormField, v: str): str {
+    val trimmed = _builtin_string_trim(v);
+    if (_has_rule(f.rules, "required") and len(trimmed) == 0) { return "is required"; }
+    if (_has_rule(f.rules, "email") and len(trimmed) > 0 and _builtin_string_index_of(v, "@") == -1) { return "must be a valid email address"; }
+    if (_has_rule(f.rules, "numeric") and len(trimmed) > 0 and not _all_numeric(trimmed)) { return "must be a number"; }
+    val min_arg = _rule_arg(f.rules, "min");
+    if (len(min_arg) > 0 and len(v) < (min_arg as int)) { return "must be at least " + min_arg + " characters"; }
+    val max_arg = _rule_arg(f.rules, "max");
+    if (len(max_arg) > 0 and len(v) > (max_arg as int)) { return "must be at most " + max_arg + " characters"; }
+    if (_has_rule(f.rules, "in") and len(v) > 0 and len(f.options) > 0 and f.options[v] == nil) { return "has an invalid choice"; }
+    return "";
 }
 
 fn _infolist_row(label: str, value: str, kind: str): str {
@@ -627,10 +916,61 @@ fn _infolist_row(label: str, value: str, kind: str): str {
         val_html = "<span class=\"" + _badge_class(value) + "\">" + _esc(value) + "</span>";
     } elif (kind == "long") {
         val_html = "<div class=\"lyv-infolist-value lyv-infolist-long\">" + _esc(value) + "</div>";
+    } elif (kind == "date") {
+        var dv = value;
+        if (len(dv) >= 10) { dv = _builtin_substring(dv, 0, 10); }
+        val_html = "<div class=\"lyv-infolist-value\">" + _esc(dv) + "</div>";
+    } elif (kind == "datetime") {
+        var dtv = value;
+        if (len(dtv) >= 16) { dtv = _builtin_substring(dtv, 0, 16); }
+        dtv = string.replace(dtv, "T", " ");
+        val_html = "<div class=\"lyv-infolist-value\">" + _esc(dtv) + "</div>";
+    } elif (kind == "boolean") {
+        if (_is_truthy(value)) { val_html = "<span class=\"lyv-badge lyv-badge-green\">Yes</span>"; }
+        else { val_html = "<span class=\"lyv-badge lyv-badge-muted\">No</span>"; }
+    } elif (kind == "link") {
+        val_html = "<a href=\"" + _esc(value) + "\" class=\"lyv-link\" target=\"_blank\" rel=\"noopener\">" + _esc(value) + "</a>";
+    } elif (kind == "money") {
+        val_html = "<div class=\"lyv-infolist-value\">" + _esc("$" + value) + "</div>";
     } else {
         val_html = "<div class=\"lyv-infolist-value\">" + _esc(value) + "</div>";
     }
     return "<div class=\"lyv-infolist-item\"><dt class=\"lyv-infolist-label\">" + _esc(label) + "</dt><dd>" + val_html + "</dd></div>";
+}
+
+fn _render_relations(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}): str {
+    val managers = res.relation_managers();
+    if (len(managers) == 0) { return ""; }
+    var out = "<div class=\"lyv-card lyv-relations-card\" style=\"margin-top: 24px;\"><p class=\"lyv-kicker\">Relations</p>";
+    iter (m in managers) {
+        val related_opt = reg.find(m.related_slug);
+        out = out + "<div class=\"lyv-relation\"><div class=\"lyv-relation-head\"><h2 class=\"lyv-relation-title\">" + _esc(m.label) + "</h2>";
+        if (related_opt == nil) {
+            out = out + "<span class=\"lyv-muted\">Related resource not registered.</span></div></div>";
+        } else {
+            val related = related_opt as AdminResource;
+            val owner_val = _row_cell(row, m.owner_key);
+            var items_html = "";
+            var count = 0;
+            iter (rr in related.rows(db)) {
+                if (_row_cell(rr, m.foreign_key) == owner_val) {
+                    count = count + 1;
+                    val rid = _row_cell(rr, "id");
+                    val cols = related.columns();
+                    var label_text = "#" + rid;
+                    if (len(cols) > 1) { label_text = _row_cell(rr, cols[1].key); }
+                    if (len(label_text) == 0) { label_text = "#" + rid; }
+                    items_html = items_html + "<li><a href=\"/zuma/" + _esc(m.related_slug) + "/" + _esc(rid) + "\">" + _esc(label_text) + "</a></li>";
+                }
+            }
+            out = out + "<span class=\"lyv-badge lyv-badge-muted\">" + (count as str) + " related</span></div>";
+            if (count == 0) { out = out + "<p class=\"lyv-muted\">No related records yet.</p>"; }
+            else { out = out + "<ul class=\"lyv-relation-list\">" + items_html + "</ul>"; }
+            out = out + "</div>";
+        }
+    }
+    out = out + "</div>";
+    return out;
 }
 
 fn _render_infolist(res: AdminResource, row: {str: str}): str {
@@ -654,7 +994,7 @@ fn _render_infolist(res: AdminResource, row: {str: str}): str {
 }
 
 fn _find_row(res: AdminResource, db: Database, id: str): {str: str} | nil {
-    iter (row in res.rows(db)) {
+    iter (row in res.rows_with_trashed(db)) {
         if (_row_cell(row, "id") == id) { return row; }
     }
     return nil;
@@ -667,6 +1007,9 @@ frame ZumaEngine {
     pub var lycan: LycanEngine;
     pub var sessions: SessionStore;
     pub var auth: AuthManager | nil;
+    pub var panels: [Panel];
+    pub var tenant: str;
+    pub var notifications: [Notification];
 
     pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil) {
         self.registry = ResourceRegistry();
@@ -675,6 +1018,10 @@ frame ZumaEngine {
         self.lycan = l;
         self.sessions = s;
         self.auth = a;
+        self.panels = [] as [Panel];
+        self.panels.append(Panel("admin", "Zuma", "overview"));
+        self.tenant = "";
+        self.notifications = [] as [Notification];
         if (assets != nil) {
             val am = assets as AssetManager;
             am.style("/assets/lyvel.css", file_version("resources/lyvel/lyvel.css"));
@@ -682,16 +1029,104 @@ frame ZumaEngine {
         }
     }
 
+    pub fn panel(slug: str): Panel | nil {
+        iter (p in self.panels) {
+            if (p.slug == slug) { return p; }
+        }
+        return nil;
+    }
+
+    pub fn register_panel(p: Panel): nil {
+        var i = 0;
+        while (i < len(self.panels)) {
+            if (self.panels[i].slug == p.slug) {
+                self.panels[i] = p;
+                return;
+            }
+            i = i + 1;
+        }
+        self.panels.append(p);
+    }
+
+    fn _ensure_panel(slug: str): Panel {
+        val found = self.panel(slug);
+        if (found != nil) { return found as Panel; }
+        val p = Panel(slug, slug);
+        self.panels.append(p);
+        return p;
+    }
+
+    pub fn register_in(panel_slug: str, r: AdminResource): nil {
+        self.register(r);
+        val p = self._ensure_panel(panel_slug);
+        if (not _list_has(p.resources, r.slug())) { p.resources.append(r.slug()); }
+    }
+
+    pub fn register_custom_page(page: CustomPage): nil {
+        val p = self._ensure_panel("admin");
+        p.pages.append(page);
+    }
+
+    pub fn register_custom_page_in(panel_slug: str, page: CustomPage): nil {
+        val p = self._ensure_panel(panel_slug);
+        p.pages.append(page);
+    }
+
+    pub fn register_widget(w: Widget): nil {
+        val p = self._ensure_panel("admin");
+        p.widgets.append(w);
+    }
+
+    pub fn register_widget_in(panel_slug: str, w: Widget): nil {
+        val p = self._ensure_panel(panel_slug);
+        p.widgets.append(w);
+    }
+
+    pub fn set_theme(t: Theme): nil {
+        val p = self._ensure_panel("admin");
+        p.theme = t;
+    }
+
+    pub fn set_tenant(id: str): nil {
+        self.tenant = id;
+    }
+
+    pub fn clear_tenant(): nil {
+        self.tenant = "";
+    }
+
+    pub fn notify(message: str, kind: str = "info"): nil {
+        self.notifications.append(Notification(message, kind));
+    }
+
+    pub fn unread_notifications(): int {
+        var n = 0;
+        iter (nt in self.notifications) {
+            if (not nt.read) { n = n + 1; }
+        }
+        return n;
+    }
+
+    pub fn mark_notifications_read(): nil {
+        var i = 0;
+        while (i < len(self.notifications)) {
+            self.notifications[i].read = true;
+            i = i + 1;
+        }
+    }
+
     // Register a resource and mount its reactive table as a Lycan component.
     pub fn register(r: AdminResource): nil {
         self.registry.register(r);
         val slug = r.slug();
+        val admin_panel = self._ensure_panel("admin");
+        if (not _list_has(admin_panel.resources, slug)) { admin_panel.resources.append(slug); }
         val reg_ref = self.registry;
         val db_ref = self.db;
         self.lycan.register(
             "zuma-table-" + slug,
             "zuma.table",
-            {"slug": slug, "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "_errors": "", "_dispatch": ""},
+            {"slug": slug, "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "per_page": "", "trash": "", "_tenant": "", "_parent_id": "", "_errors": "", "_dispatch": ""},
             fn(raw_state: str, action: str, param: str): str {
                 return _table_action(reg_ref, db_ref, slug, raw_state, action, param);
             },
@@ -715,30 +1150,54 @@ frame ZumaEngine {
         return self.sessions.is_authenticated(sid);
     }
 
-    fn _page_data(res: AdminResource, slug: str, extra: {str: str}, sid: str): {str: str} {
+    fn _chrome(data: {str: str}, panel: Panel, sid: str): nil {
+        data["panel_title"] = panel.title;
+        data["theme_class"] = "zuma-theme-" + panel.theme.name;
+        data["theme_style"] = _theme_style(panel.theme);
+        data["notifications_html"] = _render_notifications(self.notifications, self.sessions.csrf_token(sid));
+    }
+
+    fn _page_data(res: AdminResource, slug: str, extra: {str: str}, sid: str, panel_slug: str = "admin"): {str: str} {
         var data: {str: str} = {} as {str: str};
+        var panel = self.panels[0];
+        val p_opt = self.panel(panel_slug);
+        if (p_opt != nil) { panel = p_opt as Panel; }
         val email = self.sessions.auth_email(sid);
         data["title"] = "Zuma · " + res.title();
-        data["nav_html"] = _render_nav(_nav_items(self.registry), slug);
+        data["nav_html"] = _render_nav(_nav_items(self.registry, panel), slug);
         data["user_email"] = email;
         data["user_initial"] = _initial(email);
         data["active_label"] = res.title();
+        self._chrome(data, panel, sid);
         iter (k, v in extra) { data[k] = v; }
         return data;
     }
 
-    pub fn index(req: Request): Response {
+    fn _dashboard_impl(req: Request, panel_slug: str): Response {
         if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        val p_opt = self.panel(panel_slug);
+        if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
+        val panel = p_opt as Panel;
         val sid = self._sid(req);
         val email = self.sessions.auth_email(sid);
         var data: {str: str} = {} as {str: str};
-        data["title"] = "Zuma · Overview";
-        data["nav_html"] = _render_nav(_nav_items(self.registry), "__dashboard");
+        data["title"] = "Zuma · " + panel.title;
+        data["nav_html"] = _render_nav(_nav_items(self.registry, panel), "__dashboard");
         data["user_email"] = email;
         data["user_initial"] = _initial(email);
-        data["cards_html"] = _render_cards(self.registry, self.db);
-        data["resource_count"] = "{len(self.registry.all())}";
+        data["cards_html"] = _render_cards(self.registry, self.db, panel);
+        data["widgets_html"] = _render_widgets(panel);
+        data["resource_count"] = "{len(panel.resources)}";
+        self._chrome(data, panel, sid);
         return resp.html(self.view.render("zuma.dashboard", data));
+    }
+
+    pub fn index(req: Request): Response {
+        return self._dashboard_impl(req, "admin");
+    }
+
+    pub fn panel_index(req: Request, panel_slug: str): Response {
+        return self._dashboard_impl(req, panel_slug);
     }
 
     pub fn login_page(req: Request): Response {
@@ -776,14 +1235,75 @@ frame ZumaEngine {
     }
 
     pub fn page(req: Request, slug: str): Response {
+        return self.panel_page(req, "admin", slug);
+    }
+
+    pub fn panel_page(req: Request, panel_slug: str, slug: str): Response {
         if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        val p_opt = self.panel(panel_slug);
+        if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
         var extra: {str: str} = {} as {str: str};
-        extra["table_html"] = self.lycan.mount("zuma-table-" + slug);
+        extra["table_html"] = self.lycan.mount("zuma-table-" + slug, {"_tenant": self.tenant});
         if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
-        return resp.html(self.view.render("zuma.page", self._page_data(res, slug, extra, self._sid(req))));
+        return resp.html(self.view.render("zuma.page", self._page_data(res, slug, extra, self._sid(req), panel_slug)));
+    }
+
+    pub fn nested_page(req: Request, parent_slug: str, parent_id: str, child_slug: str): Response {
+        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        val r = self.registry.find(child_slug);
+        if (r == nil) { return resp.not_found("Unknown zuma resource: " + child_slug); }
+        val res = r as AdminResource;
+        if (res.parent_slug() != parent_slug) { return resp.not_found("Not a nested resource of " + parent_slug); }
+        var extra: {str: str} = {} as {str: str};
+        extra["table_html"] = self.lycan.mount("zuma-table-" + child_slug, {"_parent_id": parent_id, "_tenant": self.tenant});
+        if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
+        var data = self._page_data(res, child_slug, extra, self._sid(req));
+        data["active_label"] = res.title() + " · " + parent_slug + " #" + parent_id;
+        data["title"] = "Zuma · " + res.title();
+        return resp.html(self.view.render("zuma.page", data));
+    }
+
+    pub fn custom_page(req: Request, page_slug: str): Response {
+        return self.panel_custom_page(req, "admin", page_slug);
+    }
+
+    pub fn panel_custom_page(req: Request, panel_slug: str, page_slug: str): Response {
+        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        val p_opt = self.panel(panel_slug);
+        if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
+        val panel = p_opt as Panel;
+        var page_idx = -1;
+        var pi = 0;
+        while (pi < len(panel.pages)) {
+            if (panel.pages[pi].slug == page_slug) { page_idx = pi; }
+            pi = pi + 1;
+        }
+        if (page_idx < 0) { return resp.not_found("Unknown zuma page: " + page_slug); }
+        val page = panel.pages[page_idx];
+        val sid = self._sid(req);
+        val email = self.sessions.auth_email(sid);
+        var data: {str: str} = {} as {str: str};
+        data["title"] = "Zuma · " + page.title;
+        data["nav_html"] = _render_nav(_nav_items(self.registry, panel), "page:" + page.slug);
+        data["user_email"] = email;
+        data["user_initial"] = _initial(email);
+        data["active_label"] = page.title;
+        data["page_heading"] = page.title;
+        data["page_html"] = page.html;
+        self._chrome(data, panel, sid);
+        if (len(page.view) > 0) {
+            return resp.html(self.view.render(page.view, data));
+        }
+        return resp.html(self.view.render("zuma.custom", data));
+    }
+
+    pub fn notifications_read(req: Request): Response {
+        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        self.mark_notifications_read();
+        return _redirect("/zuma");
     }
 
     pub fn view(req: Request, slug: str, id: str): Response {
@@ -796,6 +1316,7 @@ frame ZumaEngine {
         val row = row_opt as {str: str};
         var extra: {str: str} = {} as {str: str};
         extra["entry_html"] = _render_infolist(res, row);
+        extra["relations_html"] = _render_relations(self.registry, self.db, res, row);
         extra["heading"] = _singular(res.title()) + " #" + id;
         extra["subheading"] = "Read-only view with infolist entries.";
         extra["back_url"] = "/zuma/" + slug;
@@ -814,6 +1335,7 @@ frame ZumaEngine {
         extra["form_id"] = id;
         extra["action_url"] = "/zuma/" + slug + "/save";
         extra["cancel_url"] = "/zuma/" + slug;
+        extra["parent_id"] = req.input("parent_id", "");
         extra["errors_html"] = err_html;
         extra["heading"] = res.title();
         if (len(id) > 0) { extra["mode"] = "Edit"; } else { extra["mode"] = "New"; }
@@ -840,17 +1362,26 @@ frame ZumaEngine {
         var errs = "";
         iter (f in res.fields()) {
             val v = req.input(f.key, "");
-            if (_has_rule(f.rules, "required") and len(_builtin_string_trim(v)) == 0) {
-                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " is required</li>";
-            } elif (_has_rule(f.rules, "email") and len(v) > 0 and _builtin_string_index_of(v, "@") == -1) {
-                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " must be a valid email address</li>";
+            val reason = _validate_field(f, v);
+            if (len(reason) > 0) {
+                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
             }
             attrs[f.key] = v;
         }
         if (len(errs) > 0) {
             return self._form_impl(req, slug, id, "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\">" + errs + "</ul>");
         }
+        val parent_id = req.input("parent_id", "");
+        if (len(parent_id) > 0 and len(res.parent_slug()) > 0 and len(res.parent_key()) > 0) {
+            attrs[res.parent_key()] = parent_id;
+        }
+        if (len(self.tenant) > 0 and len(res.tenant_key()) > 0) {
+            attrs[res.tenant_key()] = self.tenant;
+        }
         if (res.save(self.db, id, _attrs_json(attrs))) {
+            if (len(parent_id) > 0 and len(res.parent_slug()) > 0) {
+                return _redirect("/zuma/" + res.parent_slug() + "/" + parent_id + "/" + slug + "?saved=1");
+            }
             return _redirect("/zuma/" + slug + "?saved=1");
         }
         return self._form_impl(req, slug, id, "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\"><li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>Save failed. Check the values and try again.</li></ul>");

@@ -1,0 +1,18 @@
+@extends("layouts.zuma")
+
+@section("title", "{{ title }}")
+@section("crumb", "{{ active_label }}")
+
+@section("content")
+<section class="lyv-rise">
+    <div class="lyv-page-head">
+        <div>
+            <p class="lyv-kicker">Page</p>
+            <h1 class="lyv-page-title">{{ page_heading }}</h1>
+        </div>
+    </div>
+    <div class="lyv-card lyv-custom-page" style="margin-top: 28px;">
+        {!! page_html !!}
+    </div>
+</section>
+@endsection
