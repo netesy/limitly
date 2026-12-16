@@ -624,6 +624,43 @@ fn _cell_html(c: TableColumn, cell: str): str {
     if (c.kind == "money") {
         return _esc("$" + cell);
     }
+    if (c.kind == "toggle") {
+        if (_is_truthy(cell)) {
+            return "<span class=\"lyv-toggle lyv-toggle-on\"><span class=\"lyv-toggle-track\"><span class=\"lyv-toggle-thumb\"></span></span></span>";
+        }
+        return "<span class=\"lyv-toggle lyv-toggle-off\"><span class=\"lyv-toggle-track\"><span class=\"lyv-toggle-thumb\"></span></span></span>";
+    }
+    if (c.kind == "icon") {
+        if (len(cell) == 0) { return ""; }
+        return "<span class=\"lyv-icon\">" + _esc(cell) + "</span>";
+    }
+    if (c.kind == "image") {
+        if (len(cell) == 0) { return ""; }
+        return "<img src=\"" + _esc(cell) + "\" alt=\"\" class=\"lyv-image-thumb\">";
+    }
+    if (c.kind == "tags") {
+        var out = "<div class=\"lyv-tags\">";
+        val parts = string.split(cell, ",");
+        iter (tag in parts) {
+            val t = _builtin_string_trim(tag);
+            if (len(t) > 0) {
+                out = out + "<span class=\"lyv-tag\">" + _esc(t) + "</span>";
+            }
+        }
+        out = out + "</div>";
+        return out;
+    }
+    if (c.kind == "progress") {
+        var pct = 0;
+        if (_all_numeric(cell)) { pct = cell as int; }
+        if (pct < 0) { pct = 0; }
+        if (pct > 100) { pct = 100; }
+        return "<div class=\"lyv-progress\"><div class=\"lyv-progress-fill\" style=\"width:{pct}%\"></div></div>";
+    }
+    if (c.kind == "color") {
+        if (len(cell) == 0) { return ""; }
+        return "<span class=\"lyv-color-swatch\" style=\"background-color:" + _esc(cell) + "\"></span>";
+    }
     return _esc(cell);
 }
 
@@ -928,10 +965,23 @@ fn _infolist_row(label: str, value: str, kind: str): str {
     } elif (kind == "boolean") {
         if (_is_truthy(value)) { val_html = "<span class=\"lyv-badge lyv-badge-green\">Yes</span>"; }
         else { val_html = "<span class=\"lyv-badge lyv-badge-muted\">No</span>"; }
+    } elif (kind == "toggle") {
+        if (_is_truthy(value)) { val_html = "<span class=\"lyv-toggle lyv-toggle-on\"><span class=\"lyv-toggle-track\"><span class=\"lyv-toggle-thumb\"></span></span></span>"; }
+        else { val_html = "<span class=\"lyv-toggle lyv-toggle-off\"><span class=\"lyv-toggle-track\"><span class=\"lyv-toggle-thumb\"></span></span></span>"; }
     } elif (kind == "link") {
         val_html = "<a href=\"" + _esc(value) + "\" class=\"lyv-link\" target=\"_blank\" rel=\"noopener\">" + _esc(value) + "</a>";
     } elif (kind == "money") {
         val_html = "<div class=\"lyv-infolist-value\">" + _esc("$" + value) + "</div>";
+    } elif (kind == "icon" or kind == "image") {
+        val_html = _esc(value);
+    } elif (kind == "tags") {
+        val_html = _esc(value);
+    } elif (kind == "progress") {
+        var pct = 0;
+        if (_all_numeric(value)) { pct = value as int; }
+        val_html = "<div class=\"lyv-infolist-value\">" + (pct as str) + "%</div>";
+    } elif (kind == "color") {
+        val_html = _esc(value);
     } else {
         val_html = "<div class=\"lyv-infolist-value\">" + _esc(value) + "</div>";
     }

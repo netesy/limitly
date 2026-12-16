@@ -16,7 +16,7 @@
 //   @auth ... @endauth, @guest ... @endguest, @can("ability") ... @endcan
 //   @switch(key) @case("v") ... @default ... @endswitch
 //   @empty(key) ... @endempty    render body when key is empty/null
-//   @php ... @endphp              pass raw PHP/HTML through (literal passthrough)
+//   @lm ... @endlm              pass raw Lymar/HTML through (literal passthrough)
 //   @csrf                         hidden CSRF token input
 //   @lang("key", "default")       translated text
 //   @push("scripts") ... @endpush + @stack("scripts")
@@ -587,7 +587,7 @@ frame ViewEngine {
             val c_pos = _index_of_from(src, "@csrf", pos);
             val l_pos = _index_of_from(src, "@lang", pos);
             val e_pos = _index_of_from(src, "@empty", pos);
-            val p_pos = _index_of_from(src, "@php", pos);
+            val p_pos = _index_of_from(src, "@lm", pos);
             var next = -1;
             var kind = "";
             if (c_pos != -1) { next = c_pos; kind = "csrf"; }
@@ -653,14 +653,14 @@ frame ViewEngine {
                 }
             } else {
                 out = out + _builtin_substring(src, pos, next);
-                val php_end = _index_of_from(src, "@endphp", next + 4);
-                if (php_end == -1) {
-                    out = out + "@php";
+                val lm_end = _index_of_from(src, "@endlm", next + 3);
+                if (lm_end == -1) {
+                    out = out + "@lm";
                     pos = next + 4;
                 } else {
-                    val body = _builtin_substring(src, next + 4, php_end);
+                    val body = _builtin_substring(src, next + 3, lm_end);
                     out = out + body;
-                    pos = php_end + len("@endphp");
+                    pos = lm_end + len("@endlm");
                 }
             }
         }

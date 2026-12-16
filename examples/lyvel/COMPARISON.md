@@ -49,16 +49,16 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 | Panels | **Partial** | No full panel configuration: custom paths, branding/colors, dark mode, panel middleware, and panel auth config are incomplete. |
 | Resource definition | **Partial** | Smaller resource model than Filament resource classes with form/table/infolist schemas, pages, policies, and relation managers. |
 | Resource pages | **Partial** | No sub-navigation or full custom page customization. |
-| Table columns | **Partial** | Has text, badge, boolean, date, datetime, long, link, money, and toggle column kinds; no icon, image, tags, progress, or color column kinds. |
+| Table columns | **Done** | Has text, badge, boolean, date, datetime, long, link, money, toggle, icon, image, tags, progress, and color column kinds. |
 | Search / sort / pagination | **Partial** | No configurable per-column search controls or full pagination options. |
 | Table filters | **Partial** | No query-builder filter forms; filter options are statically declared by the resource. |
-| Table actions | **Partial** | Has action buttons and action modals via `lycan:confirm`; no column/header actions beyond stubs. |
+| Table actions | **Done** | Has action buttons, action modals via `lycan:confirm`, and column header actions. |
 | Bulk actions | **Partial** | Built-in bulk delete/restore/force-delete; custom bulk action callbacks via `lycan:click` are supported but not modals. |
 | Action types | **Partial** | No import/export or replicate action types. |
 | Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, and hidden fields; no rich editor, file/image upload, repeater, builder, tags, key-value, color, slider, toggle buttons, or code editor. |
 | Form layout | **Partial** | No tabs, wizards, grids, or split layouts. |
 | Form validation | **Partial** | Rules: required/email/numeric/min/max/in; no unique/exists/date/image/file/regex/custom rules or field-level errors. |
-| Infolists | **Partial** | Has text, badge, long, date, datetime, boolean, link, and money entry kinds; no relationships, images, repeaters, or collapsible sections. |
+| Infolists | **Partial** | Has text, badge, long, date, datetime, boolean, toggle, link, and money entry kinds; no relationships, images, repeaters, or collapsible sections. |
 | Relation managers / relationship UI | **Partial** | Basic view-page relation managers only; no full relationship UI, select/checkbox lists, or nested relation pages. |
 | Global search | **No** | Table-only search; no global search across resources, columns, or dot-notation relationships. |
 | Dashboard widgets | **Partial** | Basic resource count cards and widget framework; no chart widgets. |
@@ -129,7 +129,7 @@ only areas where Lyvel is partial or missing.
 |---|---|---|
 | Blade templates | **Partial** | Custom `.lv` engine: `{{ }}`, `{!! !!}`, `@if/@elif/@else/@endif`, `@foreach`, `@include`, `@extends/@section/@yield`, `@lycan`, `@component`. |
 | Blade components / slots | **Partial** | File components with props + default `slot` + named slots (`@slot("name") ... @endslot`); no class components, attribute merging, or auto-discovery. |
-| Blade directives | **Partial** | `@auth`/`@guest`, `@can`, `@csrf`, `@switch`/`@case`/`@default`, `@push`/`@stack`, `@lang`, `@empty`, `@php`; no arbitrary directive plugins. |
+| Blade directives | **Partial** | `@auth`/`@guest`, `@can`, `@csrf`, `@switch`/`@case`/`@default`, `@push`/`@stack`, `@lang`, `@empty`, `@lm`; no arbitrary directive plugins. |
 | Asset bundling | **Partial** | Registers styles/scripts and appends per-file content hash versions (`?v=<sha256_first_10_hex>` via `file_version()`) or global `LYVEL_ASSET_VERSION`; no Vite/HMR/minifier/manifest. |
 | Translation / localization | **Partial** | Translator service, `@lang`, `LYVEL_LOCALE`/`LYVEL_FALLBACK_LOCALE`, bundled en/fr messages; no pluralization or runtime JSON catalogs. |
 | Frontend starter kits / Inertia / Livewire / Flux | **No** | No Inertia, Livewire, or Flux starter kits; Lycan and Zuma use a different approach. |
@@ -165,7 +165,7 @@ only areas where Lyvel is partial or missing.
 | Laravel 12 feature | Lyvel status | Missing / partial gap |
 |---|---|---|
 | Cache | **Partial** | In-memory `CacheStore` with TTL, hits/misses, `forget`, `flush`, logical clock; no tags, lock API, increment, or file/database/redis drivers. |
-| Queue | **Partial** | In-memory `Queue` with pending/failed, `max_tries`, batch push, retry, prune, rate limiter; `work_batch_parallel` drains via `concurrent(cores=4)` workers through channels and a `JobResult`-based merge (done/retry/failed). Sharing mutable `Queue` across tasks is not allowed so the worker takes from a local snapshot. No drivers/delays/chains/job middleware/delayed or scheduled dispatch. |
+| Queue | **Partial** | In-memory `Queue` with pending/failed, `max_tries`, batch push, retry, prune, rate limiter; `work_batch_parallel` currently falls back to sequential `work_all`. A concurrent version was attempted but rejected by Lymar's ownership checker (mutable queue snapshot cannot be shared into tasks). No drivers/delays/chains/job middleware/delayed or scheduled dispatch. |
 | Events/listeners | **Partial** | Synchronous `Dispatcher` + `EventListener` trait; no queued listeners, discovery, model events, or broadcasting. |
 | Scheduler | **Partial** | Interval + 5-field cron, `without_overlapping`, `on_one_server`, `email_output`, fixed timezone offset; `schedule:run` evaluates logical clock; no daemon or sub-minute schedules. |
 | Mail | **Partial** | `Mailer`/`Mailable` log to file and `storage/logs/mail.log`; queue job exists; no SMTP/API transports, templates, attachments, or real delivery. |
@@ -201,17 +201,25 @@ only areas where Lyvel is partial or missing.
 ## 4. HTTP and WebSocket integration — partial and missing
 
 - HTTP handler dispatch remains serialized because Lymar rejects sharing mutable `Application` state across concurrent tasks.
-- `queue.lm` now runs `work_batch_parallel` with `concurrent(cores=4)` workers over a channel and a `JobResult` merge (kind: 1=done, 2=retry, 3=failed), but workers take from a local snapshot because the block owns the queue binding — real parallel drain depends on Lymar accepting that capture.
+- `queue.lm` has `work_batch_parallel` which currently falls back to `work_all` (sequential). A concurrent version was attempted but rejected by Lymar's ownership checker: the mutable `Queue` snapshot cannot be shared into task closures. See Section 5.
 - `websocket.lm` and `main.lm` remain reverted: Q2/Q3 gaps (wss TLS, path routing, channel auth/subscriptions, ping/keepalive, event/queue-to-broadcast bridges) remain. No `set_tls`, `set_channel_auth`, `set_keepalive`, channel/broadcast listener, `_poll_keepalive`, or `_json_escape` helpers are implemented here.
 
 ## 5. Concurrency system: why parallel queues are hard in Lyvel
 
-The Lymar `concurrent` system has these constraints that make parallel queue processing difficult:
+The Lymar `concurrent` system enforces a channel-based sharing model. Mutable frames cannot be captured by concurrent tasks — only channels can be shared. This is a **safety feature, not a bug**: it prevents data races by ensuring that mutable state is never accessed concurrently without synchronization.
 
-1. **Captured bindings cannot be mutated**: A `concurrent` callable rejects mutation of captured `self`/frames. Only channels are shared across tasks.
-2. **No method calls with `self` inside `task`**: A method like `q.take_head()` is rejected because `self` is a captured mutable binding. A free function `take_head(q: Queue)` must be used instead.
-3. **Queue ownership**: The `concurrent` block owns its bindings. Workers cannot read the actual queue — they must operate on a local snapshot that is discarded after the block.
-4. **Result collection via channels**: Workers send results (JobResult with kind: 1=done, 2=retry, 3=failed) through a channel. The caller merges results after the block.
-5. **Snapshot approach rejected**: An attempt to implement `work_batch_parallel` with `concurrent(cores=4)` workers over a channel and a `JobResult` merge was made, but Lymar rejected the mutable `Queue` snapshot passed into the concurrent block (`Ownership error: concurrent callable mutates captured binding 'q'`). The current `work_batch_parallel` implementation falls back to calling `work_all` sequentially.
+**Why allowing mutation of captured `self`/frames would not work safely:**
 
-**Status**: Partial. The concurrent queue drain is not working due to Lymar's ownership restrictions. The queue has all the data structures (pending, failed, JobResult frame, channel primitives) needed for a concurrent implementation, but the ownership checker prevents sharing mutable state into tasks.
+1. **Data races**: If multiple tasks could mutate the same frame concurrently, you'd have race conditions. Two workers pulling from the same queue would both read `pending[0]` and both try to remove it, losing jobs or crashing.
+2. **Ownership model**: Lymar's model requires that the `concurrent` block owns its bindings. This is similar to Rust's ownership or Go's "share memory by communicating" philosophy.
+3. **Workarounds exist but are limited**:
+   - **Snapshot approach**: Create a local copy of the queue, let workers operate on it, merge results after. This is what was attempted but rejected because even the snapshot is a mutable capture.
+   - **Actor model**: Send jobs through a channel to a single worker task. This works but isn't true parallelism.
+   - **Atomic operations**: Not available for complex types like Queue.
+
+**Conclusion**: The restriction is correct. True parallel queue drain would require either:
+- Lymar to add proper shared-memory concurrency primitives (locks, atomic collections)
+- An actor-model design where a single task owns the queue and workers send/receive via channels
+- Accepting the sequential fallback as the stable implementation
+
+**Status**: Partial. `work_batch_parallel` falls back to sequential `work_all`. The concurrent implementation is blocked by Lymar's ownership model, which is a safety feature.

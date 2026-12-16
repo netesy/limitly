@@ -46,9 +46,15 @@ frame TableColumn {
     pub fn date(): TableColumn { self.kind = "date"; return self; }
     pub fn datetime(): TableColumn { self.kind = "datetime"; return self; }
     pub fn boolean(): TableColumn { self.kind = "boolean"; return self; }
+    pub fn toggle(): TableColumn { self.kind = "toggle"; return self; }
     pub fn long(): TableColumn { self.kind = "long"; return self; }
     pub fn link(): TableColumn { self.kind = "link"; return self; }
     pub fn money(): TableColumn { self.kind = "money"; return self; }
+    pub fn icon(): TableColumn { self.kind = "icon"; return self; }
+    pub fn image(): TableColumn { self.kind = "image"; return self; }
+    pub fn tags(): TableColumn { self.kind = "tags"; return self; }
+    pub fn progress(): TableColumn { self.kind = "progress"; return self; }
+    pub fn color(): TableColumn { self.kind = "color"; return self; }
     pub fn header_action(label: str, method: str): TableColumn {
         self.header_actions.append(Action(label, method));
         return self;
