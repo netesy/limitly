@@ -1,5 +1,5 @@
 // src/framework/http/pipeline.lm
-// Middleware pipeline (mirrors Laravel's Illuminate\Pipeline): before
+// Middleware pipeline (middleware pipeline): before
 // hooks run in registration order, the router runs once none
 // short-circuit, and after hooks run in reverse for every pipe.
 //

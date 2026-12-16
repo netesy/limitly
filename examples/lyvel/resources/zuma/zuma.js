@@ -32,7 +32,7 @@
   window.addEventListener("zuma:denied", function () { showToast("You are not authorized to do that"); });
 
   // Global record search: debounced fetch against /zuma/search with a
-  // keyboard-navigable dropdown (Filament-style command palette lite).
+  // keyboard-navigable dropdown (command palette).
   document.addEventListener("DOMContentLoaded", function () {
     var input = document.getElementById("zuma-gsearch");
     var box = document.getElementById("zuma-gsearch-results");

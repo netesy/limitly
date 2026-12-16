@@ -1,5 +1,5 @@
 // src/framework/events/dispatcher.lm
-// Synchronous Event Dispatcher (mirrors Illuminate\Events\Dispatcher).
+// Synchronous Event Dispatcher (synchronous event dispatcher).
 //
 // Listeners are stored as ListenerEntry frames in a flat list: trait-typed
 // values do not survive a round-trip through a {str: [Trait]} dictionary.

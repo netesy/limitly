@@ -304,7 +304,7 @@ frame SessionStore {
 }
 
 // ============================================================
-// Signed & encrypted cookies (Laravel-style Cookie::make)
+// Signed & encrypted cookies (signed & encrypted cookies)
 // ============================================================
 
 fn _b64e(s: str): str {

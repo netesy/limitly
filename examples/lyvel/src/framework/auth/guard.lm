@@ -1,5 +1,5 @@
 // src/framework/auth/guard.lm
-// Authentication guard (mirrors Laravel's Sanctum + password broker +
+// Authentication guard (personal access tokens, password reset broker,
 // email verification). Issues personal access tokens, resets passwords,
 // and verifies emails. All expiry math runs on the caller's logical
 // clock (cache.clock_sec in this app) so tests stay deterministic.

@@ -1,5 +1,5 @@
 // src/framework/scheduling/scheduler.lm
-// Task Scheduler (mirrors Illuminate\Console\Scheduling\Schedule):
+// Task Scheduler (cron-style task scheduler):
 // interval tasks, 5-field cron expressions, withoutOverlapping,
 // onOneServer cache locks, timezone offset, and output "mailing"
 // (captured to mail_log — a real SMTP mailer is out of scope).

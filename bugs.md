@@ -119,3 +119,74 @@ first task each worker ran (after which `execute_function` expanded the
 window). This caused missing channel sends in later parallel blocks. Workers
 now grow their register window to match the saved parent registers before
 copying capture slots.
+
+## 6. `continue` inside `iter` breaks LIR region tracking (OPEN)
+
+**Status:** Open — worked around in lyvel by rewriting `continue` as nested
+`if` blocks.
+
+`iter (x in coll) { ... continue; ... }` fails LIR generation with:
+
+`Invalid canonical memory contract in function <fn> — control-flow
+predecessors disagree on active regions`
+
+Repro: `examples/lyvel/dbg_fq.lm`-era `model._eager_load` (children loop
+with `if (fk == nil) { continue; }`). Rewriting the guard as a nested `if`
+compiles cleanly. `break` inside `iter` is untested and may share the issue.
+
+## 7. `self.` calls inside `? else { }` fallible-else blocks (OPEN)
+
+**Status:** Open — worked around by hoisting the fallible call into a
+`match` or moving `self` usage out of the else arm.
+
+Pattern that fails at LIR with `Unresolved method: append` (or the called
+method name):
+
+```lymar
+val parsed = json.parse(line)? else {
+    var flines = self._read_lines(path);   // self.* inside else arm
+    flines.append(line);                    // -> Unresolved method: append
+    self._write_lines(path, flines);
+    return;
+};
+```
+
+The ownership/provenance tracking loses `self` (and apparently the list
+receiver derived from it) inside the `?`-else lowering. Same file,
+`src/framework/queue/queue.lm` `_fail_line` — fixed by matching on
+`json.parse(line)` with `val`/`err` arms instead.
+
+## 8. Nested `iter` + union fn-call return trips ownership check (OPEN)
+
+**Status:** Open — worked around by extracting the loop into a module fn.
+
+Two nested `iter` loops where the inner body calls a union-typed function
+pointer and casts the result (`val early = h(req); if (early != nil)
+{ res = early as Response; }`) fails in larger functions with:
+
+`Invalid canonical memory contract — ownership read is unavailable or has
+stale alias provenance`
+
+Seen in `src/app/http/kernel.lm` `_route_dispatch` (named route middleware
+loop); extracting `_run_named_mw()` as a separate module function compiled
+cleanly. Same bug family as #2/#3 — provenance is lost through the
+`Response | nil` union return across the nested-loop boundary.
+
+## 9. Trait-typed / managed values in dicts are unreliable (OPEN, design note)
+
+**Status:** Open — worked around with wrapper frames.
+
+`{str: Policy}` (trait values) fails the checker with a nominal-identity
+error (`expected Dict<String, Trait<Policy>> but found same`), so
+`src/framework/auth/policy.lm` uses a `PolicyMap` frame holding the dict
+instead. Managed dict *arguments* also cannot cross opaque trait dispatch —
+`AdminResource.save`/`ZumaEngine` pass rows as JSON strings for the same
+reason. Treat `{str: <trait>}` and managed-dict trait-call params as
+unsupported until fixed.
+
+## 10. String interpolation is identifier-only (LIMITATION, by design?)
+
+`"{obj.field}"` and `"{expr + expr}"` do not interpolate — only bare
+identifiers work. Hit repeatedly in lyvel views/kernel (`{page - 1}`,
+`{req.method}`). If unintended, the template/lexer should reject these at
+parse time with a clear error instead of emitting literal `{...}` text.

@@ -1,5 +1,5 @@
 // src/framework/zuma/engine.lm
-// Zuma admin panel engine — FilamentPHP-style resources mounted on Lycan.
+// Zuma admin panel engine — admin resources mounted on Lycan.
 // Integrated like LycanEngine: constructed in bootstrap, assets registered
 // with the framework AssetManager, actions bound by the HTTP kernel, and
 // views rendered through the view engine.
@@ -480,7 +480,7 @@ fn _render_notifications(notes: [Notification], csrf: str): str {
 
 // Policy check shared by the page handlers and the lycan table callbacks.
 // Abilities: view_any, view, create, update, delete, restore, force_delete.
-// No registered policy means allow (opt-in authorization, like Filament).
+// No registered policy means allow (opt-in authorization).
 fn _policy_allows(pmap: PolicyMap, slug: str, ability: str, actor: str, row_json: str): bool {
     return pmap.allows(slug, ability, actor, row_json);
 }

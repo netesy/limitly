@@ -1,5 +1,5 @@
 // src/app/http/requests/user_requests.lm
-// Form Request classes for user endpoints (Laravel's app/Http/Requests).
+// Form Request classes for user endpoints (form request classes).
 // `embed` flattens the base frame — Lymar has no frame inheritance.
 
 import src.framework.http.request show Request;

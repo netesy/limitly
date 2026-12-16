@@ -1,5 +1,5 @@
 // src/framework/console/artisan.lm
-// Artisan CLI registry (mirrors Illuminate\Console\Application). Commands
+// Artisan CLI registry (CLI command registry). Commands
 // implement the ConsoleCommand contract; the registry dispatches through it.
 
 trait ConsoleCommand {

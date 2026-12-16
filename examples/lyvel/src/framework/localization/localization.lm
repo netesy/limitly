@@ -1,5 +1,5 @@
 // src/framework/localization/localization.lm
-// Translation and localization service (Laravel's Translator analogue).
+// Translation and localization service .
 // Messages are plain key -> text maps per locale, with :placeholder
 // replacement and a fallback locale.
 

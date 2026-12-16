@@ -202,7 +202,7 @@ frame HttpKernel: DispatchesRequests {
         return nil;
     }
 
-    /// Register a named route middleware (Laravel's ->middleware('name')).
+    /// Register a named route middleware (named route middleware).
     /// The handler runs inside _route_dispatch before auth checks; return
     /// a Response to short-circuit or nil to continue.
     pub fn add_middleware(name: str, handler: (fn(Request): Response | nil)): nil {

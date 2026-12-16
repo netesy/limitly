@@ -1,6 +1,5 @@
 // src/framework/testing/test_case.lm
-// Laravel-style HTTP & Database Feature TestCase
-// (mirrors Illuminate\Foundation\Testing\TestCase). Depends only on the
+// HTTP & Database Feature TestCase. Depends only on the
 // framework's DispatchesRequests contract, not on the application kernel.
 
 import std.testing as testing;

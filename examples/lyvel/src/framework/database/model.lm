@@ -4,7 +4,7 @@
 import src.framework.database.store show Database, WhereClause, WhereOp, InsertFailed, op_symbol;
 import std.json as json;
 
-// Laravel-style pagination result (LengthAwarePaginator analogue).
+// Pagination result.
 frame Page {
     pub var rows_json: str;
     pub var total: int;
@@ -54,7 +54,7 @@ fn rows_to_json(rows: [{str: str}]): str {
 }
 
 // --- Eager loading -------------------------------------------------------
-// Laravel-style with(): related rows are attached to each parent row as a
+// Eager loading with(): related rows are attached to each parent row as a
 // JSON string under "__rel_<name>" (array for has_many, object|null for
 // belongs_to). Rows stay {str:str}; consumers parse with std.json.
 
@@ -360,7 +360,7 @@ frame QueryBuilder {
         return len(self.db.select_rows(self.table_name, self.wheres, nil));
     }
 
-    // Laravel-style paginate: fetch matching rows, slice the requested page.
+    // paginate: fetch matching rows, slice the requested page.
     pub fn paginate(page_num: int, per_page: int): Page {
         var safe_per = per_page;
         if (safe_per < 1) { safe_per = 1; }

@@ -1,5 +1,5 @@
 // src/framework/http/response.lm
-// HTTP Response builder (mirrors Illuminate\Http\Response / JsonResponse).
+// HTTP Response builder (HTTP response builder).
 
 import std.http.server show ServerResponse;
 import src.framework.security.security show cookie_header;

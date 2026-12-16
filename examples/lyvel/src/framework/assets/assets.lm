@@ -62,7 +62,7 @@ frame AssetManager {
         return self;
     }
 
-    // Resolve a public asset path (Laravel's asset() helper).
+    // Resolve a public asset path (asset path resolver).
     pub fn asset(path: str): str {
         if (len(self.base_url) == 0) { return path; }
         return self.base_url + path;

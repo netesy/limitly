@@ -1,0 +1,29 @@
+// src/routes/web/zuma.lm
+// Zuma admin panel routes. Literal routes register before /zuma/<slug>
+// so "login"/"logout"/"search" are not captured as resource slugs.
+// requires_auth stays false: the engine performs its own session
+// check and redirects to /zuma/login.
+
+import src.framework.routing.router show Router;
+
+pub fn register(rt: Router): nil {
+    rt.group("/zuma", false, "", fn(r: Router): nil {
+        r.get("/zuma.js", "zuma.script", "zuma.script");
+        r.get("/login", "zuma.login_page", "zuma.login");
+        r.post("/login", "zuma.login", "zuma.login_post");
+        r.get("/logout", "zuma.logout", "zuma.logout");
+        r.post("/notifications/read", "zuma.notifications_read", "zuma.notifications_read");
+        r.get("/search", "zuma.search", "zuma.search");
+        r.get("", "zuma.index", "zuma.index");
+        r.get("/p/<panel>/pages/<page>", "zuma.panel_custom_page", "zuma.panel_custom_page");
+        r.get("/p/<panel>/<slug>", "zuma.panel_page", "zuma.panel_page");
+        r.get("/p/<panel>", "zuma.panel_index", "zuma.panel_index");
+        r.get("/pages/<slug>", "zuma.custom_page", "zuma.custom_page");
+        r.get("/<slug>/new", "zuma.form_new", "zuma.form_new");
+        r.get("/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
+        r.get("/<slug>/<id>/<child>", "zuma.nested_page", "zuma.nested_page");
+        r.get("/<slug>/<id>", "zuma.view", "zuma.view");
+        r.post("/<slug>/save", "zuma.save", "zuma.save");
+        r.get("/<slug>", "zuma.page", "zuma.page");
+    });
+}

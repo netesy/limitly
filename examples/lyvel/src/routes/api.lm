@@ -1,25 +1,26 @@
 // src/routes/api.lm
 // API route definitions (action strings resolved by the HTTP kernel).
-// Placeholders use the `<name>` syntax.
+// Placeholders use the `<name>` syntax. Groups use rt.group(prefix,
+// requires_auth, name_prefix, body) — context pops on closure return.
 
 import src.framework.routing.router show Router;
 
 pub fn register(rt: Router): nil {
-    rt.push_group("/api", false);
-    rt.get("/health", "home.health", "api.health");
-    rt.get("/users", "users.index", "api.users.index");
-    // Registered before /users/<id> so "paginated" isn't captured as an id.
-    rt.get("/users/paginated", "users.paginated", "api.users.paginated");
-    rt.get("/users/<id>", "users.detail", "api.users.show");
-    rt.get("/users/<id>/posts", "users.posts", "api.users.posts");
+    rt.group("/api", false, "", fn(r: Router): nil {
+        r.get("/health", "home.health", "api.health");
+        r.get("/users", "users.index", "api.users.index");
+        // Registered before /users/<id> so "paginated" isn't captured as an id.
+        r.get("/users/paginated", "users.paginated", "api.users.paginated");
+        r.get("/users/<id>", "users.detail", "api.users.show");
+        r.get("/users/<id>/posts", "users.posts", "api.users.posts");
 
-    rt.push_group("", true);
-    rt.post("/users", "users.store", "api.users.store");
-    rt.put("/users/<id>", "users.update", "api.users.update");
-    rt.delete("/users/<id>", "users.destroy", "api.users.destroy");
-    // Implicit route-model binding demo: <user> resolves via the binder.
-    rt.get("/authors/<user>", "users.author", "api.users.author");
-    rt.pop_group(true);
-
-    rt.pop_group(false);
+        // State-changing endpoints require an authenticated session.
+        r.group("", true, "", fn(ra: Router): nil {
+            ra.post("/users", "users.store", "api.users.store");
+            ra.put("/users/<id>", "users.update", "api.users.update");
+            ra.delete("/users/<id>", "users.destroy", "api.users.destroy");
+            // Implicit route-model binding demo: <user> resolves via the binder.
+            ra.get("/authors/<user>", "users.author", "api.users.author");
+        });
+    });
 }

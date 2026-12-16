@@ -1,5 +1,5 @@
 // src/framework/auth/policy.lm
-// Framework-wide authorization policies — the FilamentPHP/Laravel policy
+// Framework-wide authorization policies — framework-wide authorization policies
 // analogue, expressed as a Lymar trait with safe defaults.
 //
 // This is NOT zuma-specific: any layer (zuma resources, HTTP controllers,

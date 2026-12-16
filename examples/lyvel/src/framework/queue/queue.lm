@@ -1,5 +1,5 @@
 // src/framework/queue/queue.lm
-// Job Queue & Worker (mirrors Illuminate\Queue).
+// Job Queue & Worker (job queue & worker).
 //
 // Two backends share this file:
 //  - Queue: in-process pending/failed lists for QueueJob trait objects.
@@ -40,7 +40,7 @@ frame QueuedItem {
     }
 }
 
-// Fixed-window rate limiter (Laravel's RateLimiter analogue), keyed by an
+// Fixed-window rate limiter (fixed-window rate limiter), keyed by an
 // arbitrary string and driven by the caller's logical clock.
 frame RateWindow {
     pub var count: int;
@@ -149,7 +149,7 @@ frame Queue {
         self._route(item);
     }
 
-    // Laravel-style bus::batch(): push a set of jobs atomically-ish and
+    // batch dispatch: push a set of jobs atomically-ish and
     // return how many were queued.
     pub fn push_batch(jobs: [QueueJob], queue_name: str = "default"): int {
         iter (job in jobs) {

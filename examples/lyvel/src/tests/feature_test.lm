@@ -189,7 +189,7 @@ pub fn run_suite(): int {
 
     // 2b. Blade-lite view engine: named template + @extends/@yield/@include
     ft.assert_body_contains(home_res, "cdn.tailwindcss.com", "Layout renders Tailwind CDN");
-    ft.assert_body_contains(home_res, "Laravel-inspired", "Footer partial included via @include");
+    ft.assert_body_contains(home_res, "web framework", "Footer partial included via @include");
     ft.assert_body_contains(home_res, "/lycan/lycan.js?v=", "AssetManager versioned Lycan script");
 
     // 2b-ii. Non-reactive components: @component directive + Lycan registry

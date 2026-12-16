@@ -1,5 +1,5 @@
 // src/framework/validation/validator.lm
-// Laravel-style Request/Data Validator (mirrors Illuminate\Validation\Validator).
+// Request/Data Validator.
 
 import std.string as string;
 import std.validation as std_val;
@@ -198,7 +198,7 @@ frame Validator {
                 if (present and len(raw) > 0) {
                     var pat = pr.arg;
                     var flags = 0;
-                    // Laravel-style /pattern/ or /pattern/i delimiters.
+                    // /pattern/ or /pattern/i delimiters.
                     if (len(pat) > 2 and _builtin_string_byte_at(pat, 0) == 47) {
                         var end = len(pat) - 1;
                         val last = _builtin_string_byte_at(pat, end);

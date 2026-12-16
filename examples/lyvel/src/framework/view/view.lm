@@ -1,5 +1,5 @@
 // src/framework/view/view.lm
-// Blade-lite template engine (mirrors Illuminate\View).
+// Template engine.
 //
 // Named templates live in `resources/views` (dot notation maps to paths:
 // "users.index" -> resources/views/users/index.lv) or are registered inline
@@ -452,7 +452,7 @@ frame ViewEngine {
         self.templates[name] = source;
     }
 
-    // Share a value with every template (Laravel's View::share).
+    // Share a value with every template (View::share).
     pub fn share(key: str, value: str): nil {
         self.shared[key] = value;
     }

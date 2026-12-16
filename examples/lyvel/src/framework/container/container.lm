@@ -1,5 +1,5 @@
 // src/framework/container/container.lm
-// IoC Container (mirrors Illuminate\Container\Container).
+// IoC Container (IoC container).
 //
 // The container is intentionally the single dynamic boundary of the
 // framework: factories and stored instances are `any`, and consumers narrow

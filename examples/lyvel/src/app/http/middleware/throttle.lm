@@ -1,5 +1,5 @@
 // src/app/http/middleware/throttle.lm
-// Rate-limit middleware (Laravel's throttle:api analogue). Fixed-window
+// Rate-limit middleware (fixed-window rate limiting). Fixed-window
 // counters live in the app cache, keyed by bearer token or "anon".
 // Adds X-RateLimit-* and Retry-After headers.
 

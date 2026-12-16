@@ -108,7 +108,7 @@ frame UserController {
     }
 
     // GET /api/authors/<user> — the <user> param arrives already resolved
-    // by the route-model binder (implicit binding, Laravel-style).
+    // by the route-model binder (implicit route-model binding).
     pub fn author(req: Request): Response {
         return resp.json(resp.json_wrap("data", req.param("user", "")));
     }

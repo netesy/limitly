@@ -1,5 +1,5 @@
 // src/framework/http/form_request.lm
-// Form Request base class (Laravel's FormRequest): bundles authorize(),
+// Form Request base class (form request base class): bundles authorize(),
 // rules(), and validation so controllers stop hand-rolling checks.
 
 import src.framework.http.request show Request;

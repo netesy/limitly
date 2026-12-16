@@ -1,5 +1,5 @@
 // src/framework/database/schema.lm
-// Schema Builder & Blueprint (mirrors Illuminate\Database\Schema).
+// Schema Builder & Blueprint (schema builder & blueprint).
 // Column/DDL rendering is driver-aware (sqlite, mysql, pgsql).
 
 frame ColumnDef {

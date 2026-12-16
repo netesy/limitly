@@ -1,0 +1,44 @@
+// src/routes/web/auth.lm
+// Auth entry points plus the password-reset, email-verification,
+// account, and SSO groups. Guest-accessible; controllers enforce state.
+
+import src.framework.routing.router show Router;
+
+pub fn register(rt: Router): nil {
+    rt.get("/register", "auth.register_page", "auth.register");
+    rt.post("/register", "auth.register", "auth.register_post");
+    rt.get("/login", "auth.login_page", "auth.login");
+    rt.post("/login", "auth.login", "auth.login_post");
+    rt.get("/logout", "auth.logout", "auth.logout");
+
+    // Password reset broker (AuthGuard tokens + mail log).
+    rt.group("/password", false, "", fn(r: Router): nil {
+        r.get("/reset", "auth.forgot_page", "auth.forgot");
+        r.post("/reset", "auth.forgot", "auth.forgot_post");
+        r.get("/reset/<token>", "auth.reset_page", "auth.reset_page");
+        r.post("/reset/<token>", "auth.reset", "auth.reset_post");
+    });
+
+    // Email verification broker.
+    rt.group("/verify-email", false, "", fn(r: Router): nil {
+        r.get("", "auth.verify_page", "auth.verify");
+        r.post("/resend", "auth.verify_resend", "auth.verify_resend");
+        r.get("/<token>", "auth.verify_confirm", "auth.verify_confirm");
+    });
+
+    // Authenticated account management: profile, MFA, passkeys.
+    rt.group("/account", false, "", fn(r: Router): nil {
+        r.get("", "auth.account", "auth.account");
+        r.post("/profile", "auth.profile", "auth.profile");
+        r.post("/mfa/setup", "auth.mfa_setup", "auth.mfa_setup");
+        r.post("/mfa/confirm", "auth.mfa_confirm", "auth.mfa_confirm");
+        r.post("/mfa/disable", "auth.mfa_disable", "auth.mfa_disable");
+        r.post("/passkeys", "auth.passkey_register", "auth.passkey_register");
+    });
+
+    // Social SSO: /sso/<provider> starts, /sso/<provider>/callback returns.
+    rt.group("/sso", false, "", fn(r: Router): nil {
+        r.get("/<provider>/callback", "auth.sso_callback", "auth.sso_callback");
+        r.get("/<provider>", "auth.sso_start", "auth.sso_start");
+    });
+}

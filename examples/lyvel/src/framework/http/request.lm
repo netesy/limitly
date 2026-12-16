@@ -1,5 +1,5 @@
 // src/framework/http/request.lm
-// HTTP Request abstraction (mirrors Illuminate\Http\Request).
+// HTTP Request abstraction (HTTP request abstraction).
 
 import std.http.common show parse_query_string;
 import std.http.server show ServerRequest;
@@ -78,7 +78,7 @@ frame Request {
     }
 
     // application/x-www-form-urlencoded bodies merge into `query` so
-    // input() sees them (Laravel's $request->input covers form posts).
+    // input() sees them (covers form posts too).
     pub fn _parse_form_body(): nil {
         val ct = self.header("content-type", "");
         if (not _builtin_string_contains(ct, "application/x-www-form-urlencoded")) { return; }

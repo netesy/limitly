@@ -1,5 +1,5 @@
 // src/app/services/user_service.lm
-// Application service layer (mirrors app/Services in Laravel): all user
+// Application service layer (application service layer): all user
 // business logic — validation, persistence, cache, events, and queued jobs —
 // lives here so controllers stay thin.
 

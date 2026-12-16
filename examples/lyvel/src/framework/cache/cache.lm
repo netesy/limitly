@@ -1,5 +1,5 @@
 // src/framework/cache/cache.lm
-// TTL-aware Cache Store (mirrors Illuminate\Cache\Repository).
+// TTL-aware Cache Store .
 //
 // clock_sec is unix-epoch seconds (DateTime.now()), so TTLs, the throttle
 // limiter, queue retry times and the scheduler's cron fields all share one
@@ -219,7 +219,7 @@ frame CacheStore {
         self._persist();
     }
 
-    // Atomic-style counter helpers (Laravel Cache::increment/decrement).
+    // Atomic-style counter helpers (counter helpers).
     pub fn increment(key: str, by: int = 1): int {
         var cur = 0;
         if (self.has(key)) { cur = self.get(key, "0") as int; }

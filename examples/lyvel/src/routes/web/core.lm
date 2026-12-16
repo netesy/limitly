@@ -1,0 +1,15 @@
+// src/routes/web/core.lm
+// Public pages, assets, and the Lycan realtime endpoint.
+
+import src.framework.routing.router show Router;
+
+pub fn register(rt: Router): nil {
+    rt.get("/", "home.welcome", "home").with_middleware("request-id");
+    rt.get("/users", "users.page", "users.page");
+    rt.get("/lycan/lycan.js", "lycan.script", "lycan.script");
+    rt.post("/lycan/update", "lycan.update", "lycan.update");
+    rt.post("/lycan/upload", "lycan.upload", "lycan.upload");
+
+    // Unified design system stylesheet (shared by app, Lycan and Zuma pages).
+    rt.get("/assets/lyvel.css", "assets.style", "assets.style");
+}

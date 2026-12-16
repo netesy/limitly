@@ -178,7 +178,7 @@ frame Application {
         self._register_view_shares();
     }
 
-    // Laravel's View::share — globals available to every template. Named-route
+    // View::share — globals available to every template. Named-route
     // URLs are resolved here so views never hardcode paths.
     fn _register_view_shares(): nil {
         self.view.share("app_name", self.config.name);

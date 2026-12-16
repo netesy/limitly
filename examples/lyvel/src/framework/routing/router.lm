@@ -1,5 +1,5 @@
 // src/framework/routing/router.lm
-// Laravel-style Router with HTTP verbs, prefix/auth groups, named routes,
+// Router with HTTP verbs, prefix/auth groups, named routes,
 // pattern parameters, and route:list.
 
 import std.string as string;
@@ -24,7 +24,7 @@ frame Route {
         self.middleware = [] as [str];
     }
 
-    // Laravel-style ->middleware("name") route decorator.
+    // Named route middleware decorator.
     pub fn with_middleware(name: str): Route {
         self.middleware.append(name);
         return self;
@@ -100,7 +100,7 @@ frame BinderEntry {
     }
 }
 
-// Append an HMAC-SHA256 signature to a URL (Laravel URL::signed).
+// Append an HMAC-SHA256 signature to a URL (HMAC-SHA256 URL signing).
 pub fn sign_url(url: str, secret: str): str {
     val sig = crypto.hmac_sha256(secret, url);
     if (_builtin_string_contains(url, "?")) {
@@ -173,6 +173,18 @@ frame Router {
         }
     }
 
+    /// Route group: pushes prefix/auth/name context, runs
+    /// `body` with the router, then pops — groups cannot leak even when
+    /// the body early-returns are impossible (closures always complete).
+    ///   rt.group("/admin", true, "admin.", fn(r: Router): nil {
+    ///       r.get("/users", "admin.users", "users");
+    ///   });
+    pub fn group(prefix: str, requires_auth: bool = false, name_prefix: str = "", body: (fn(Router): nil) | nil = nil): nil {
+        self.push_group(prefix, requires_auth, name_prefix);
+        if (body != nil) { (body as (fn(Router): nil))(self); }
+        self.pop_group(requires_auth);
+    }
+
     pub fn add(method: str, path: str, action: str, name: str = ""): Route {
         val full = self._full_path(path);
         var full_name = name;
@@ -234,7 +246,7 @@ frame Router {
     }
 
     // Named-route URL with optional query params and HMAC signature
-    // (Laravel URL::signedRoute / URL::temporarySignedRoute analogue).
+    // (signed URL generation).
     pub fn signed_url(name: str, params: {str: str} = {} as {str: str}, query: {str: str} = {} as {str: str}, secret: str = ""): str {
         var url = self.route_url(name, params);
         val qs = common.build_query_string(query);
