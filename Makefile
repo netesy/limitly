@@ -531,7 +531,7 @@ ssl-lib: $(BIN_DIR) $(LYMAR_SSL_LIB)
 
 $(LYMAR_SSL_LIB): src/native/openssl_wrapper.c
 	@echo "[BUILD] Building OpenSSL native bridge beside lymar in bin/ -> $@"
-	$(CC) $(SSL_SHARED_FLAGS) -o $@ src/native/openssl_wrapper.c $(SSL_LIBS)
+	$(CC) $(SSL_SHARED_FLAGS) -Wno-deprecated-declarations -o $@ src/native/openssl_wrapper.c $(SSL_LIBS)
 	@echo "[OK] $@ built."
 
 ssl-lib-android: src/native/openssl_wrapper.c
