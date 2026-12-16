@@ -49,21 +49,17 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 | Panels | **Partial** | No full panel configuration: custom paths, branding/colors, dark mode, panel middleware, and panel auth config are incomplete. |
 | Resource definition | **Partial** | Smaller resource model than Filament resource classes with form/table/infolist schemas, pages, policies, and relation managers. |
 | Resource pages | **Partial** | No sub-navigation or full custom page customization. |
-| Table columns | **Done** | Has text, badge, boolean, date, datetime, long, link, money, toggle, icon, image, tags, progress, and color column kinds. |
 | Search / sort / pagination | **Partial** | No configurable per-column search controls or full pagination options. |
 | Table filters | **Partial** | No query-builder filter forms; filter options are statically declared by the resource. |
-| Table actions | **Done** | Has action buttons, action modals via `lycan:confirm`, and column header actions. |
 | Bulk actions | **Partial** | Built-in bulk delete/restore/force-delete; custom bulk action callbacks via `lycan:click` are supported but not modals. |
 | Action types | **Partial** | No import/export or replicate action types. |
-| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, hidden, boolean/toggle, and file/image upload fields; no rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, or code editor. |
-| Form layout | **Partial** | No tabs, wizards, grids, or split layouts. |
-| Form validation | **Partial** | Rules: required/email/numeric/min/max/min_val/max_val/unique/exists/in; no regex/date comparison/file size/type validation or field-level error rendering. |
+| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, hidden, boolean/toggle, and file/image upload fields; missing rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, code editor, tabs, wizards, grids, split layouts, regex/date comparison/file size/type validation, and field-level error rendering. |
 | Infolists | **Partial** | Has text, badge, long, date, datetime, boolean, toggle, link, and money entry kinds; no relationships, images, repeaters, or collapsible sections. |
 | Relation managers / relationship UI | **Partial** | Basic view-page relation managers only; no full relationship UI, select/checkbox lists, or nested relation pages. |
 | Global search | **No** | Table-only search; no global search across resources, columns, or dot-notation relationships. |
 | Dashboard widgets | **Partial** | Basic resource count cards and widget framework; no chart widgets. |
 | Notifications | **Partial** | Basic in-memory notifications with mark-read and flash notifications; optional database-backed notifications via `use_database_notifications()`; no notification actions or persistent user-specific notifications. |
-| Authentication | **Partial** | No registration, password reset, email verification, profile, or MFA UI in Zuma. |
+| Authentication | **No** | Zuma login does not work; auth pages do not render. |
 | Authorization | **No** | No per-resource/model policies or panel access gates. |
 | Multi-tenancy | **Partial** | Basic tenant scoping in the table/save engine; no full panel tenancy configuration. |
 | Theming / accessibility | **Partial** | Fixed light theme baseline; no dark mode or i18n. |
@@ -73,11 +69,13 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 
 ### 2.2 Highest-value Zuma gaps to close next
 
-1. More column/field kinds (icon, image, tags, progress, color, relationship select).
-2. Notifications API (flash/database), action modals, and custom bulk action callbacks.
-3. Policies per resource and password-reset/profile flows.
-4. Configurable pagination/column visibility, query-builder filter forms, and global search.
-5. Widgets/charts, relation managers, and nested resources.
+1. Working authentication and authorization (login, registration, policies).
+2. Forms: rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, code editor, tabs, wizards, grids, split layouts.
+3. Form validation: regex/date comparison/file size/type validation, field-level error rendering.
+4. Notifications API: notification actions, persistent user-specific notifications.
+5. Authorization: per-resource/model policies or panel access gates.
+6. Configurable pagination/column visibility, query-builder filter forms, global search.
+7. Widgets/charts, relation managers, and nested resources.
 
 ---
 
@@ -156,7 +154,7 @@ only areas where Lyvel is partial or missing.
 | Password hashing | **Partial** | Salted iterated SHA-256 (`s1$...`/`s2$...`, 128 rounds); no bcrypt/argon2 drivers. |
 | Password reset / email verification | **Partial** | Broker logic + expiring tokens exist; no routes, mail delivery, or UI flows. |
 | Authorization | **No** | Only auth-required routes; no gates or per-model policies. |
-| Registration / profile / MFA / passkeys / SSO | **Partial** | Registration/profile/account pages, `std.crypto` MFA (HMAC-SHA1 TOTP) and ECDSA P-256 passkeys, and an SSO redirect/state/callback manager exist; no email verification/reset delivery or external identity-provider flows. |
+| Registration / profile / MFA / passkeys / SSO | **No** | Auth pages do not render or function. |
 | Session drivers | **No** | Sessions live in memory per process; no database/redis persistence or cookie encryption by default. |
 | Broadcasting auth / channels | **Partial** | WebSocket server exists, but no channel authorization, guards, or event broadcasting integration. |
 
