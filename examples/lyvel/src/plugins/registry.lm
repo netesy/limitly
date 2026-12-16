@@ -9,6 +9,7 @@ pub fn entries(): [PluginEntry] {
     var m: PluginManifest = _p0.manifest();
     var r: nil = _p0.register();
     var b: nil = _p0.boot();
+
     return [
         PluginEntry("blog", "1.0.0", ["views", "events", "console"], "./../plugins/blog/resources/views", "", "", m, r, b),
     ] as [PluginEntry];

@@ -158,56 +158,5 @@ Targets:
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Plugin system | Partial | Lymar-native plugin registry with `PluginEntry` and `PluginContext` exists; blog plugin compiles; generated registry now calls manifest/register/boot first and stores them in typed locals before constructing `PluginEntry`. Runtime plugin dispatch is defined but not yet wired as a complete app-level plugin lifecycle in the bootstrap, and the cross-module function reference typing limitation is still tracked in bugs.md. |
+| Plugin system | Partial | Lymar-native plugin registry with `PluginEntry` and `PluginContext` exists; blog plugin compiles. Runtime plugin dispatch is defined but not yet wired as a complete app-level plugin lifecycle in the bootstrap, and the cross-module function reference typing limitation is tracked in bugs.md. |
 | Dynamic field/column registry | No | No runtime custom field/column registry. |
-
----
-
-## 4. How the registry was fixed for this session
-
-The failing module was `src/plugins/registry.lm`. The error was:
-
-- `Unknown expression type`
-- `Failed to type check module: src.plugins.registry`
-
-The plugin system stores three entry functions on each `PluginEntry`:
-
-- `manifest_fn: (fn(): PluginManifest)`
-- `register_fn: (fn(): nil)`
-- `boot_fn: (fn(): nil)`
-
-The registry was failing when `PluginEntry(...)` was constructed directly from cross-module `pub fn` references. The current workaround that compiles is:
-
-1. Import the plugin module, for example `import blog_plugin as _p0;`
-2. Call each entry function first and store it in a typed local
-3. Construct `PluginEntry` from the locals
-
-The current generated `entries()` now reads:
-
-```lm
-pub fn entries(): [PluginEntry] {
-    var m: PluginManifest = _p0.manifest();
-    var r: nil = _p0.register();
-    var b: nil = _p0.boot();
-    return [
-        PluginEntry("blog", "1.0.0", ["views", "events", "console"], "./../plugins/blog/resources/views", "", "", m, r, b),
-    ] as [PluginEntry];
-}
-```
-
-This is what `examples/lyvel/src/plugins/registry.lm` now contains, and it is what
-`PluginManager` consumes in `manager.lm`.
-
----
-
-## 5. Current known compiler limitation
-
-The workaround above makes the registry compile on the current compiler. The underlying
-limitation is still in the Lymar compiler:
-
-- Cross-module `pub fn` references are not accepted as typed function values in
-  constructor and typed-field positions.
-- Changing `PluginEntry` function fields to `any` was also tried, but that broke
-  `manager.lm` field access.
-
-That limitation is now tracked as `bugs.md` item 11.
