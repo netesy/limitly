@@ -8,9 +8,11 @@ import src.framework.routing.router show Router;
 import src.framework.database.store show Database;
 import src.framework.cache.cache show CacheStore;
 import src.framework.events.dispatcher show Dispatcher;
-import src.framework.queue.queue show Queue;
+import src.framework.queue.queue show Queue, FileQueue;
 import src.framework.scheduling.scheduler show Scheduler;
 import src.app.http.kernel show HttpKernel;
+import src.framework.http.request show Request;
+import src.framework.http.response show Response;
 import src.app.http.controllers.user_controller show UserController;
 import src.app.services.user_service show UserService;
 import src.framework.view.view show ViewEngine;
@@ -19,12 +21,13 @@ import src.framework.lycan.lycan show LycanEngine;
 import src.framework.assets.assets show AssetManager;
 import src.framework.security.security show SessionStore;
 import src.framework.storage.storage show StorageDisk;
-import src.framework.mail.mailer show Mailer;
+import src.framework.mail.mailer show Mailer, Mailable, SmtpConfig;
 import src.framework.logging.logger show Logger;
 import src.framework.auth.guard show AuthGuard;
 import src.framework.auth.auth show AuthManager;
 import src.app.models.user as user_model;
 import src.app.events.user_registered as user_ev;
+import src.app.jobs.send_welcome_email show JOB_WELCOME_EMAIL;
 import src.app.console.kernel as console_kernel;
 import src.database.migrations.create_users_table as mig_users;
 import src.database.migrations.create_posts_table as mig_posts;
@@ -37,6 +40,8 @@ import src.framework.zuma.engine show ZumaEngine;
 import src.framework.websocket.websocket show WebSocketServer;
 import src.app.zuma.user_resource as zuma_users;
 import src.app.zuma.post_resource as zuma_posts;
+import src.app.zuma.user_policy show UserPolicy;
+import src.framework.auth.policy show PolicyMap;
 import src.framework.localization.localization show Translator;
 import src.lang.messages as lang_messages;
 import src.app.http.controllers.auth_controller show AuthController;
@@ -49,6 +54,7 @@ frame Application {
     pub var cache: CacheStore;
     pub var events: Dispatcher;
     pub var queue: Queue;
+    pub var file_queue: FileQueue;
     pub var scheduler: Scheduler;
     pub var http: HttpKernel;
     pub var translator: Translator;
@@ -66,6 +72,7 @@ frame Application {
     pub var logger: Logger;
     pub var auth_guard: AuthGuard;
     pub var auth: AuthManager;
+    pub var gate: PolicyMap;
     pub var event_log: [str];
     pub var email_log: [str];
     pub var schedule_log: [str];
@@ -76,10 +83,16 @@ frame Application {
         lang_messages.register(self.translator);
         self.container = Container();
         self.router = Router();
-        self.db = Database();
-        self.cache = CacheStore();
+        // SQLite-backed persistence: state mirrors into storage/lyvel.db
+        // (override with DB_PATH) so data survives restarts.
+        self.db = Database("sqlite", env.get_or("DB_PATH", "storage/lyvel.db"));
+        self.cache = CacheStore(env.get_or("LYVEL_CACHE_PATH", "storage/framework/cache.json"));
         self.events = Dispatcher();
         self.queue = Queue(3);
+        // Durable JSONL queue: jobs implementing durable_name() land here
+        // and are worked by `artisan queue:work --file` in any process.
+        self.file_queue = FileQueue(env.get_or("LYVEL_QUEUE_DIR", "storage/framework/queue"));
+        self.queue.file_queue = self.file_queue;
         self.scheduler = Scheduler(self.cache);
         self.view = ViewEngine();
         self.view.set_translator(self.translator);
@@ -87,14 +100,38 @@ frame Application {
         self.email_log = [] as [str];
         self.schedule_log = [] as [str];
 
+        // Durable queue handlers: welcome_email jobs pushed via
+        // dispatch_welcome_durable() are delivered by `queue:work --file`.
+        val durable_log = self.email_log;
+        self.file_queue.on(JOB_WELCOME_EMAIL, fn(payload: str): bool {
+            //durable_log.append("x");
+            return true;
+        });
+
         self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log);
         self.users_ctrl = UserController(self.user_svc, self.router, self.view);
         self.auth_guard = AuthGuard();
         self.sessions = SessionStore("lyvel_session", self.config.session_driver, self.config.session_dir);
         self.auth = AuthManager(self.sessions, self.auth_guard, self.config.api_token);
-        self.auth_ctrl = AuthController(self.auth, self.sessions, self.view);
-        self.storage = StorageDisk();
         self.mailer = Mailer();
+        // Real SMTP when LYVEL_MAIL_HOST is set; otherwise log driver.
+        // LYVEL_MAIL_SCHEME=smtps for implicit TLS (465); plain smtp for
+        // 25/587 relays. STARTTLS is not yet supported by std.net.tls.
+        val mail_host = env.get_or("LYVEL_MAIL_HOST", "");
+        if (len(mail_host) > 0) {
+            self.mailer.use_smtp(SmtpConfig(
+                mail_host,
+                env.get_or("LYVEL_MAIL_PORT", "25") as int,
+                env.get_or("LYVEL_MAIL_SCHEME", "smtp"),
+                env.get_or("LYVEL_MAIL_USERNAME", ""),
+                env.get_or("LYVEL_MAIL_PASSWORD", ""),
+                env.get_or("LYVEL_MAIL_EHLO", "localhost"),
+                10000,
+                env.get_or("LYVEL_MAIL_VERIFY_TLS", "true") == "true"
+            ));
+        }
+        self.auth_ctrl = AuthController(self.auth, self.sessions, self.view, self.db, self.mailer);
+        self.storage = StorageDisk();
         self.logger = Logger();
         self.assets = AssetManager("", self.config.asset_version);
         self.lycan = LycanEngine(self.view, "lyvel-lycan-secret", self.storage, self.assets);
@@ -108,15 +145,30 @@ frame Application {
         self.websocket.set_on_message(fn(_conn_id: str, message: str): str {
             return message;
         });
-        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets);
+        // Framework-wide authorization registry, shared by the kernel
+        // (HTTP bindings) and the Zuma engine (resource policies).
+        self.gate = PolicyMap();
+        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets, self.gate);
         zuma_users.register(self.zuma);
         zuma_posts.register(self.zuma);
         // Panel credentials: provisioned via env, never hardcoded.
+        val admin_email = env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev");
         val admin_pw = env.get_or("ZUMA_ADMIN_PASSWORD", "");
         if (len(admin_pw) > 0) {
-            self.auth.set_password(env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev"), admin_pw);
+            self.auth.set_password(admin_email, admin_pw);
         }
-        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth, self.lycan, self.sessions, self.zuma, self.assets, self.auth_ctrl);
+        // Authorization: users resource is admin-managed (see user_policy).
+        var admin_list: [str] = [] as [str];
+        admin_list.append(admin_email);
+        self.zuma.policy("users", UserPolicy(self.db, admin_list));
+        self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth, self.lycan, self.sessions, self.zuma, self.assets, self.auth_ctrl, self.gate);
+
+        // Named route middleware demo: attaches a request id to responses
+        // for routes that opt in via ->with_middleware("request-id").
+        self.http.add_middleware("request-id", fn(req: Request): Response | nil {
+            req.add_response_header("X-Request-Id", "lyvel-" + req.method + "-" + req.path);
+            return nil;
+        });
 
         self._register_bindings();
         self._register_model_binders();

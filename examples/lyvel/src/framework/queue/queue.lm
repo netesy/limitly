@@ -1,9 +1,27 @@
 // src/framework/queue/queue.lm
 // Job Queue & Worker (mirrors Illuminate\Queue).
+//
+// Two backends share this file:
+//  - Queue: in-process pending/failed lists for QueueJob trait objects.
+//  - FileQueue: durable JSONL queue dispatched through a name→handler
+//    registry ({str: fn(str): bool}), so jobs survive restarts and can be
+//    worked by a separate `artisan queue:work --file` process. Trait
+//    objects cannot be serialized; durable jobs implement
+//    durable_name()/durable_payload() on QueueJob and Queue.push routes
+//    them to the FileQueue when one is attached.
+
+import std.json as json;
+import std.io as io;
+import std.string as string;
+import std.fs.directory as fsdir;
 
 trait QueueJob {
     fn job_name(): str;
     fn handle(): bool;
+    /// Non-empty name opts the job into durable (file) dispatch.
+    fn durable_name(): str { return ""; }
+    /// JSON payload persisted alongside durable_name().
+    fn durable_payload(): str { return ""; }
 }
 
 frame QueuedItem {
@@ -99,6 +117,9 @@ frame Queue {
     pub var failed: [QueuedItem];
     pub var processed_count: int;
     pub var max_tries: int;
+    /// When set, jobs implementing durable_name() are written to this
+    /// FileQueue instead of the in-memory pending list.
+    pub var file_queue: FileQueue | nil;
     var next_job_id: int;
 
     pub init(max_tries: int = 3) {
@@ -106,14 +127,26 @@ frame Queue {
         self.failed = [] as [QueuedItem];
         self.processed_count = 0;
         self.max_tries = max_tries;
+        self.file_queue = nil;
         self.next_job_id = 0;
+    }
+
+    fn _route(item: QueuedItem): nil {
+        if (self.file_queue != nil) {
+            val dname = item.job.durable_name();
+            if (len(dname) > 0) {
+                (self.file_queue as FileQueue).push(dname, item.job.durable_payload(), item.queue_name);
+                return;
+            }
+        }
+        self.pending.append(item);
     }
 
     pub fn push(job: QueueJob, queue_name: str = "default"): nil {
         val item = QueuedItem(job, queue_name);
         item.job_id = self.next_job_id;
         self.next_job_id = self.next_job_id + 1;
-        self.pending.append(item);
+        self._route(item);
     }
 
     // Laravel-style bus::batch(): push a set of jobs atomically-ish and
@@ -123,7 +156,7 @@ frame Queue {
             val item = QueuedItem(job, queue_name);
             item.job_id = self.next_job_id;
             self.next_job_id = self.next_job_id + 1;
-            self.pending.append(item);
+            self._route(item);
         }
         return len(jobs);
     }
@@ -217,4 +250,290 @@ frame Queue {
 frame JobResult {
     pub var kind: int;
     pub var item: QueuedItem;
+}
+
+// ---- Durable file-backed queue ------------------------------------------
+// JSONL per queue name under a directory; handlers are registered by job
+// name and receive the JSON payload string. Survives process restarts and
+// is worked by a separate process (`artisan queue:work --file`).
+
+frame HandlerBinding {
+    pub var name: str;
+    pub var handler: (fn(str): bool);
+
+    pub init(name: str, callback: (fn(str): bool)) {
+        self.name = name;
+        self.handler = callback;
+    }
+}
+
+frame FileQueue {
+    pub var dir: str;
+    pub var max_tries: int;
+    var handlers: [HandlerBinding];
+
+    pub init(dir_path: str = "storage/framework/queue", max_tries: int = 3) {
+        self.dir = dir_path;
+        self.max_tries = max_tries;
+        self.handlers = [] as [HandlerBinding];
+        fsdir.create_dir("storage")? else { };
+        fsdir.create_dir("storage/framework")? else { };
+        fsdir.create_dir(dir_path)? else { };
+    }
+
+    pub fn on(name: str, handler: (fn(str): bool)): nil {
+        iter (b in self.handlers) {
+            if (b.name == name) { b.handler = handler; return; }
+        }
+        self.handlers.append(HandlerBinding(name, handler));
+    }
+
+    fn _handler(name: str): (fn(str): bool) | nil {
+        iter (b in self.handlers) {
+            if (b.name == name) { return b.handler; }
+        }
+        return nil;
+    }
+
+    fn _queue_path(queue_name: str): str {
+        return self.dir + "/" + queue_name + ".jsonl";
+    }
+
+    fn _failed_path(): str {
+        return self.dir + "/failed.jsonl";
+    }
+
+    fn _read_lines(path: str): [str] {
+        var out: [str] = [] as [str];
+        var content = "";
+        match (io.open(path, "r")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                match (f.read([])) {
+                    val data_any => { content = data_any as str; },
+                    err _e => {}
+                }
+                f.close();
+            },
+            err _e => { return out; }
+        }
+        val lines = string.split(content, "\n");
+        iter (line in lines) {
+            val t = _builtin_string_trim(line);
+            if (len(t) > 0) { out.append(t); }
+        }
+        return out;
+    }
+
+    fn _write_lines(path: str, lines: [str]): nil {
+        var out = "";
+        iter (line in lines) { out = out + line + "\n"; }
+        match (io.open(path, "w")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(out);
+                f.close();
+            },
+            err _e => {}
+        }
+    }
+
+    fn _job_line(name: str, payload: str, queue_name: str, attempts: int): str {
+        val obj = json.make_object(
+            ["name", "payload", "queue", "attempts"],
+            [json.make_string(name), json.make_string(payload),
+             json.make_string(queue_name), json.make_number(attempts)]
+        );
+        return json.stringify(obj);
+    }
+
+    pub fn push(name: str, payload: str, queue_name: str = "default"): nil {
+        val path = self._queue_path(queue_name);
+        val line = self._job_line(name, payload, queue_name, 0);
+        match (io.open(path, "a")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(line + "\n");
+                f.close();
+            },
+            err _e => {}
+        }
+    }
+
+    pub fn size(queue_name: str = "default"): int {
+        return len(self._read_lines(self._queue_path(queue_name)));
+    }
+
+    pub fn failed_size(): int {
+        return len(self._read_lines(self._failed_path()));
+    }
+
+    fn _jq(obj: json.Value, key: str): json.Value | nil {
+        var i = 0;
+        while (i < len(obj.obj_keys)) {
+            if (obj.obj_keys[i] == key) { return obj.obj_vals[i] as json.Value; }
+            i = i + 1;
+        }
+        return nil;
+    }
+
+    fn _jstr(obj: json.Value, key: str): str {
+        val v = self._jq(obj, key);
+        if (v == nil) { return ""; }
+        val vv = v as json.Value;
+        if (vv.is_string()) { return vv.str_val; }
+        return "";
+    }
+
+    fn _jint(obj: json.Value, key: str): int {
+        val v = self._jq(obj, key);
+        if (v == nil) { return 0; }
+        val vv = v as json.Value;
+        if (vv.is_number()) { return vv.num_val; }
+        return 0;
+    }
+
+    fn _fail_line(line: str, now_sec: int): nil {
+        // Unparseable lines go to failed as-is; parseable ones get a
+        // failed_at stamp appended.
+        val fpath = self._failed_path();
+        var stamped = line;
+        var obj: json.Value | nil = nil;
+        match (json.parse(line)) {
+            val v => { obj = v; },
+            err _e => {},
+            _ => {}
+        }
+        if (obj != nil) {
+            val ov = obj as json.Value;
+            var keys: [str] = [] as [str];
+            var vals: [any] = [] as [any];
+            var i = 0;
+            while (i < len(ov.obj_keys)) {
+                keys.append(ov.obj_keys[i]);
+                vals.append(ov.obj_vals[i]);
+                i = i + 1;
+            }
+            keys.append("failed_at");
+            vals.append(json.make_number(now_sec));
+            stamped = json.stringify(json.make_object(keys, vals));
+        }
+        var flines = self._read_lines(fpath);
+        flines.append(stamped);
+        self._write_lines(fpath, flines);
+    }
+
+    // Pop and run the first pending job on `queue_name`.
+    // Returns false when the queue is empty.
+    pub fn work_next(queue_name: str = "default", now_sec: int = -1): bool {
+        val path = self._queue_path(queue_name);
+        var lines = self._read_lines(path);
+        if (len(lines) == 0) { return false; }
+        val first = lines[0];
+        var rest: [str] = [] as [str];
+        iter (i in 1..len(lines)) { rest.append(lines[i]); }
+        self._write_lines(path, rest);
+
+        var name = "";
+        var payload = "";
+        var attempts = 0;
+        var qname = queue_name;
+        val parsed = json.parse(first)? else {
+            // Corrupt line: quarantine it rather than dropping silently.
+            self._fail_line(first, now_sec);
+            return true;
+        };
+        val obj = parsed as json.Value;
+        name = self._jstr(obj, "name");
+        payload = self._jstr(obj, "payload");
+        attempts = self._jint(obj, "attempts") + 1;
+        qname = self._jstr(obj, "queue");
+        if (len(qname) == 0) { qname = queue_name; }
+        val parsed_ok = len(name) > 0;
+
+        var succeeded = false;
+        var handler_missing = false;
+        if (parsed_ok) {
+            val h = self._handler(name);
+            if (h == nil) {
+                handler_missing = true;
+            } else {
+                succeeded = (h as (fn(str): bool))(payload);
+            }
+        }
+
+        if (succeeded) { return true; }
+        if (handler_missing or attempts >= self.max_tries) {
+            self._fail_line(first, now_sec);
+            return true;
+        }
+        // Retry: requeue at the tail with bumped attempts.
+        val retry = self._job_line(name, payload, qname, attempts);
+        var all = self._read_lines(path);
+        all.append(retry);
+        self._write_lines(path, all);
+        return true;
+    }
+
+    pub fn work_all(queue_name: str = "default", now_sec: int = -1): int {
+        var ran = 0;
+        while (self.work_next(queue_name, now_sec)) { ran = ran + 1; }
+        return ran;
+    }
+
+    // Move a failed job back onto its queue (0-based index into failed.jsonl).
+    pub fn retry_failed(index: int): bool {
+        val fpath = self._failed_path();
+        var flines = self._read_lines(fpath);
+        if (index < 0 or index >= len(flines)) { return false; }
+        val line = flines[index];
+        var rest: [str] = [] as [str];
+        iter (i in 0..len(flines)) {
+            if (i != index) { rest.append(flines[i]); }
+        }
+        self._write_lines(fpath, rest);
+        // Strip failed_at and requeue under its original queue.
+        var qname = "default";
+        var name = "";
+        var payload = "";
+        var attempts = 0;
+        val parsed = json.parse(line)? else { return false; };
+        val obj = parsed as json.Value;
+        name = self._jstr(obj, "name");
+        payload = self._jstr(obj, "payload");
+        attempts = self._jint(obj, "attempts");
+        qname = self._jstr(obj, "queue");
+        if (len(qname) == 0) { qname = "default"; }
+        if (len(name) == 0) { return false; }
+        val rq = self._job_line(name, payload, qname, attempts);
+        val qpath = self._queue_path(qname);
+        var qlines = self._read_lines(qpath);
+        qlines.append(rq);
+        self._write_lines(qpath, qlines);
+        return true;
+    }
+
+    // Drop failed jobs older than older_than_sec (uses failed_at stamp).
+    pub fn prune_failed(older_than_sec: int, now_sec: int): int {
+        val fpath = self._failed_path();
+        var flines = self._read_lines(fpath);
+        var kept: [str] = [] as [str];
+        var removed = 0;
+        iter (line in flines) {
+            var drop = false;
+            val parsed = json.parse(line)? else { drop = false; };
+            if (parsed != nil) {
+                val obj = parsed as json.Value;
+                val fa = self._jq(obj, "failed_at");
+                if (fa != nil) {
+                    val fv = fa as json.Value;
+                    if (fv.is_number() and (now_sec - fv.num_val) > older_than_sec) { drop = true; }
+                }
+            }
+            if (drop) { removed = removed + 1; }
+            else { kept.append(line); }
+        }
+        if (removed > 0) { self._write_lines(fpath, kept); }
+        return removed;
+    }
 }

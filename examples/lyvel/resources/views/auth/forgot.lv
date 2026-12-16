@@ -1,0 +1,25 @@
+@extends("layouts.app")
+
+@section("title", "Reset password")
+
+@section("content")
+<section class="lyv-rise" style="max-width: 420px; margin: 48px auto 0;">
+    <p class="lyv-kicker">Account</p>
+    <h1 class="lyv-page-title" style="font-size: clamp(36px, 5vw, 44px);">Forgot password</h1>
+    @if(error)
+    <div class="lyv-alert lyv-alert-error lyv-alert-row" role="alert"><span class="lyv-alert-dot"></span>{{ error }}</div>
+    @endif
+    @if(sent)
+    <div class="lyv-alert lyv-alert-row" role="status"><span class="lyv-alert-dot"></span>If that address is registered, a reset link is on its way.</div>
+    @endif
+    <form method="POST" action="/password/reset" class="lyv-form-card" style="margin-top: 24px; display: flex; flex-direction: column; gap: 16px;">
+        @csrf
+        <div class="lyv-field">
+            <label for="email" class="lyv-label">Email</label>
+            <input id="email" type="email" name="email" class="lyv-input" required>
+        </div>
+        <button type="submit" class="lyv-btn lyv-btn-primary">Send reset link</button>
+        <p class="lyv-muted" style="font-size: 13px;"><a href="/login" class="lyv-sort">Back to sign in</a></p>
+    </form>
+</section>
+@endsection

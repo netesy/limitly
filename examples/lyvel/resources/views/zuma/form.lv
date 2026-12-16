@@ -16,7 +16,7 @@
 
         <div class="lyv-form-card" style="margin-top: 28px;">
             {!! errors_html !!}
-            <form method="POST" action="{{ action_url }}">
+            <form method="POST" action="{{ action_url }}" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="id" value="{{ form_id }}">
                 <input type="hidden" name="parent_id" value="{{ parent_id }}">

@@ -153,6 +153,13 @@ frame QueueWorkCommand: ConsoleCommand {
     pub fn description(): str { return "Process pending jobs on the queue (--loop keeps polling, --sleep=Nms poll interval)"; }
 
     pub fn run(args: str): int {
+        val want_file = _builtin_string_contains(args, "--file");
+        if (want_file and not _builtin_string_contains(args, "--loop")) {
+            // Stamp failures with the app's logical clock so prune works.
+            val ran = self.app.file_queue.work_all("default", self.app.cache.clock_sec);
+            print("Processed {ran} durable job(s).");
+            return 0;
+        }
         if (_builtin_string_contains(args, "--loop")) {
             var sleep_ms = 1000;
             val marker = "--sleep=";
@@ -166,6 +173,9 @@ frame QueueWorkCommand: ConsoleCommand {
             }
             print("Queue worker started (poll every {sleep_ms}ms). Ctrl+C to stop.");
             while (true) {
+                if (want_file) {
+                    if (self.app.file_queue.work_next("default", self.app.cache.clock_sec)) { continue; }
+                }
                 if (self.app.queue.work_next(self.app.cache.clock_sec)) { continue; }
                 time.sleep_ms(sleep_ms);
             }

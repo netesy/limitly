@@ -87,6 +87,33 @@ pub fn download(filename: str, content: str, content_type: str = "application/oc
     return r;
 }
 
+fn _hex(n: int): str {
+    if (n == 0) { return "0"; }
+    var digits = "0123456789abcdef";
+    var out = "";
+    var v = n;
+    while (v > 0) {
+        out = _builtin_substring(digits, v % 16, (v % 16) + 1) + out;
+        v = v / 16;
+    }
+    return out;
+}
+
+// Chunked-transfer response: the body is pre-encoded as HTTP/1.1 chunks
+// so the existing send path emits valid chunked framing (SSE endpoints,
+// large exports, progressive renders).
+pub fn stream(chunks: [str], status_code: int = STATUS_OK, content_type: str = "text/event-stream"): Response {
+    var body = "";
+    iter (chunk in chunks) {
+        body = body + _hex(len(chunk)) + "\r\n" + chunk + "\r\n";
+    }
+    body = body + "0\r\n\r\n";
+    val r = Response(status_code, body, content_type);
+    r.headers["Transfer-Encoding"] = "chunked";
+    r.headers["Cache-Control"] = "no-cache";
+    return r;
+}
+
 pub fn json_obj(fields: {str: str}): str {
     val ob = "{";
     val cb = "}";

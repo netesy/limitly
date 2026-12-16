@@ -14,6 +14,7 @@ import src.app.http.middleware.auth show AuthMiddleware;
 import src.app.http.middleware.throttle show ThrottleMiddleware;
 import src.framework.cache.cache show CacheStore;
 import src.framework.auth.auth show AuthManager;
+import src.framework.auth.policy show PolicyMap;
 import src.app.http.controllers.home_controller as home;
 import src.app.http.controllers.user_controller show UserController;
 import src.framework.view.view show ViewEngine;
@@ -36,6 +37,18 @@ frame ActionBinding {
     }
 }
 
+// Named route middleware: handler returns a Response to short-circuit,
+// or nil to pass the request through to the next middleware/action.
+frame NamedMiddleware {
+    pub var name: str;
+    pub var handler: (fn(Request): Response | nil) | nil;
+
+    pub init(name: str, handler: (fn(Request): Response | nil) | nil) {
+        self.name = name;
+        self.handler = handler;
+    }
+}
+
 frame HttpKernel: DispatchesRequests {
     pub var router: Router;
     var cfg: AppConfig;
@@ -50,10 +63,15 @@ frame HttpKernel: DispatchesRequests {
     var throttle: ThrottleMiddleware;
     var pipeline: Pipeline;
     var actions: [ActionBinding];
+    var named_mw: [NamedMiddleware];
     pub var errors: ErrorPages;
     var auth_ctrl: AuthController | nil;
+    /// Framework-wide authorization registry (src/framework/auth/policy).
+    /// Shared with ZumaEngine; HTTP bindings check abilities via
+    /// `gate.allows(subject, ability, actor_email, row_json)`.
+    pub var gate: PolicyMap;
 
-    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, auth_mgr: AuthManager | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil, assets_mgr: AssetManager | nil = nil, auth_controller: AuthController | nil = nil) {
+    pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, auth_mgr: AuthManager | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil, assets_mgr: AssetManager | nil = nil, auth_controller: AuthController | nil = nil, gate_map: PolicyMap | nil = nil) {
         self.router = rt;
         self.cfg = cfg;
         self.users = users;
@@ -68,6 +86,9 @@ frame HttpKernel: DispatchesRequests {
             self.assets = AssetManager();
         }
         self.sessions = sess;
+        if (gate_map != nil) { self.gate = gate_map as PolicyMap; }
+        else { self.gate = PolicyMap(); }
+        self.view.gate = self.gate;
         self.cors = CorsMiddleware(cfg.cors_origins, cfg.cors_methods, cfg.cors_headers, cfg.cors_credentials);
         self.auth = AuthMiddleware(auth_mgr);
         self.throttle = ThrottleMiddleware(cache_store, cfg.throttle_max, cfg.throttle_decay);
@@ -75,6 +96,7 @@ frame HttpKernel: DispatchesRequests {
         self.pipeline.push(self.cors);
         self.pipeline.push(self.throttle);
         self.actions = [] as [ActionBinding];
+        self.named_mw = [] as [NamedMiddleware];
 
         val cfg_ref = self.cfg;
         val users_ref = self.users;
@@ -92,12 +114,15 @@ frame HttpKernel: DispatchesRequests {
         self._bind("users.author", fn(req: Request): Response { return users_ref.author(req); });
 
         val lyc_ref = self.lycan;
+        val sess_ref = self.sessions;
         self._bind("lycan.script", fn(_req: Request): Response {
             var r = resp.text(lyc_ref.client_js(), 200);
             r.header("Content-Type", "application/javascript; charset=utf-8");
             return r;
         });
         self._bind("lycan.update", fn(req: Request): Response {
+            // Server-derived actor for policy checks inside components.
+            lyc_ref.actor = sess_ref.auth_email(req.session_id);
             val out = lyc_ref.handle_update(req.body);
             return resp.json(out.1, out.0);
         });
@@ -128,6 +153,13 @@ frame HttpKernel: DispatchesRequests {
             self._bind("auth.passkey_register", fn(req: Request): Response { return ac.passkey_register(req); });
             self._bind("auth.sso_start", fn(req: Request): Response { return ac.sso_start(req, req.param("provider", "")); });
             self._bind("auth.sso_callback", fn(req: Request): Response { return ac.sso_callback(req, req.param("provider", "")); });
+            self._bind("auth.forgot_page", fn(req: Request): Response { return ac.forgot_page(req); });
+            self._bind("auth.forgot", fn(req: Request): Response { return ac.forgot(req); });
+            self._bind("auth.reset_page", fn(req: Request): Response { return ac.reset_page(req, req.param("token", "")); });
+            self._bind("auth.reset", fn(req: Request): Response { return ac.reset(req, req.param("token", "")); });
+            self._bind("auth.verify_page", fn(req: Request): Response { return ac.verify_page(req); });
+            self._bind("auth.verify_resend", fn(req: Request): Response { return ac.verify_resend(req); });
+            self._bind("auth.verify_confirm", fn(req: Request): Response { return ac.verify_confirm(req, req.param("token", "")); });
         }
 
         if (zuma_eng != nil) {
@@ -146,6 +178,7 @@ frame HttpKernel: DispatchesRequests {
             self._bind("zuma.panel_custom_page", fn(req: Request): Response { return z.panel_custom_page(req, req.param("panel", ""), req.param("page", "")); });
             self._bind("zuma.custom_page", fn(req: Request): Response { return z.custom_page(req, req.param("slug", "")); });
             self._bind("zuma.notifications_read", fn(req: Request): Response { return z.notifications_read(req); });
+            self._bind("zuma.search", fn(req: Request): Response { return z.search(req); });
             self._bind("zuma.save", fn(req: Request): Response { return z.save(req, req.param("slug", "")); });
             self._bind("zuma.script", fn(_req: Request): Response {
                 var r = resp.text(z.client_js(), 200);
@@ -167,6 +200,13 @@ frame HttpKernel: DispatchesRequests {
             }
         }
         return nil;
+    }
+
+    /// Register a named route middleware (Laravel's ->middleware('name')).
+    /// The handler runs inside _route_dispatch before auth checks; return
+    /// a Response to short-circuit or nil to continue.
+    pub fn add_middleware(name: str, handler: (fn(Request): Response | nil)): nil {
+        self.named_mw.append(NamedMiddleware(name, handler));
     }
 
     pub fn dispatch_request(req: Request): Response {
@@ -207,7 +247,7 @@ frame HttpKernel: DispatchesRequests {
         val rt2 = self.router;
         val auth2 = self.auth;
         val acts2 = self.actions;
-        var res = _route_dispatch(rt2, auth2, acts2, req);
+        var res = _route_dispatch(rt2, auth2, acts2, self.named_mw, req);
         if (res.status_code == 404 and _wants_html(req)) {
             res = self.errors.not_found();
         }
@@ -245,7 +285,7 @@ fn _wants_html(req: Request): bool {
 
 // Route resolution + auth + model binding, run inside the middleware
 // pipeline as the innermost destination.
-fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], req: Request): Response {
+fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], mw: [NamedMiddleware], req: Request): Response {
     val rm = rt.resolve(req.method, req.path);
     var res = resp.not_found("Route not found: {req.method} {req.path}");
 
@@ -272,6 +312,15 @@ fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], r
             res = resp.not_found("Route model binding failed");
             blocked = true;
         }
+        // Named route middleware, in declaration order; first non-nil
+        // Response short-circuits the request.
+        if (not blocked and len(rm.middleware) > 0) {
+            val early_mw = _run_named_mw(mw, rm.middleware, req);
+            if (early_mw != nil) {
+                res = early_mw as Response;
+                blocked = true;
+            }
+        }
         if (rm.requires_auth and not blocked) {
             val early_auth = auth_mw.before(req);
             if (early_auth != nil) {
@@ -289,6 +338,21 @@ fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], r
         }
     }
     return res;
+}
+
+// Run named route middleware in order; returns the first non-nil
+// Response (short-circuit) or nil when the request may proceed.
+fn _run_named_mw(mw: [NamedMiddleware], names: [str], req: Request): Response | nil {
+    iter (mname in names) {
+        iter (b in mw) {
+            if (b.name == mname and b.handler != nil) {
+                val h = b.handler as (fn(Request): Response | nil);
+                val early = h(req);
+                if (early != nil) { return early as Response; }
+            }
+        }
+    }
+    return nil;
 }
 
 fn _dispatch_bound(acts: [ActionBinding], action: str, req: Request): Response | nil {

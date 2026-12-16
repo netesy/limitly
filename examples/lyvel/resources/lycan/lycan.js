@@ -197,13 +197,33 @@
     lycanSend(root, form.getAttribute("lycan:submit"), "", collectModels(root));
   });
 
-  // Polling support (lycan:poll / lycan:poll.5s)
-  document.querySelectorAll("[lycan\\:id] [lycan\\:poll], [lycan\\:id][lycan\\:poll]").forEach(function (el) {
-    var root = el.hasAttribute("lycan:id") ? el : el.closest("[lycan\\:id]");
-    if (!root) return;
-    var method = el.getAttribute("lycan:poll") || "__poll";
-    setInterval(function () {
-      lycanSend(root, method, "", collectModels(root));
-    }, 5000);
+  // Polling support: lycan:poll (5s default) or lycan:poll.<interval>
+  // where interval is e.g. 500ms, 2s, 5m, 1h (Livewire wire:poll parity).
+  function pollMs(suffix) {
+    if (!suffix) return 5000;
+    var m = suffix.match(/^([\d.]+)(ms|s|m|h)?$/);
+    if (!m) return 5000;
+    var n = parseFloat(m[1]);
+    var unit = m[2] || "s";
+    if (unit === "ms") return n;
+    if (unit === "m") return n * 60000;
+    if (unit === "h") return n * 3600000;
+    return n * 1000;
+  }
+
+  document.querySelectorAll("[lycan\\:id]").forEach(function (root) {
+    var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")));
+    els.forEach(function (el) {
+      for (var i = 0; i < el.attributes.length; i++) {
+        var an = el.attributes[i].name;
+        if (an === "lycan:poll" || an.indexOf("lycan:poll.") === 0) {
+          var suffix = an === "lycan:poll" ? "" : an.slice("lycan:poll.".length);
+          var method = el.getAttribute(an) || "__poll";
+          setInterval(function () {
+            lycanSend(root, method, "", collectModels(root));
+          }, pollMs(suffix));
+        }
+      }
+    });
   });
 })();

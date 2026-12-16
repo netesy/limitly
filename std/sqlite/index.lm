@@ -1,0 +1,217 @@
+// std/sqlite/index.lm
+// SQLite driver via the std.ffi C-ABI bridge (sqlite3 C API).
+//
+// Loads the platform SQLite shared library at runtime — no link-time
+// dependency, no bundled binary:
+//   Windows: winsqlite3.dll (inbox since Windows 10) or sqlite3.dll
+//   POSIX:   libsqlite3.so / libsqlite3.dylib
+//
+// Values round-trip as text (sqlite3_column_text converts numerics), so
+// this driver is schema-faithful but not type-faithful — fine for
+// persistence and admin tooling. Use `exec` for DDL/DML and `query` for
+// SELECTs; `scalar` returns the first column of the first row.
+
+import std.ffi as ffi;
+
+// SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+const OPEN_FLAGS: int = 0x6 | 0x10000;
+const ROW: int = 100;
+const DONE: int = 101;
+
+frame SqlRow {
+    pub var cols: [str];
+    pub var vals: [str];
+
+    pub init(c: [str], v: [str]) {
+        self.cols = c;
+        self.vals = v;
+    }
+
+    pub fn get(name: str): str {
+        var i = 0;
+        while (i < len(self.cols)) {
+            if (self.cols[i] == name) { return self.vals[i]; }
+            i = i + 1;
+        }
+        return "";
+    }
+}
+
+var _lib: int = 0;
+var _lib_tried: bool = false;
+
+fn _open_lib(): int {
+    if (_lib_tried) { return _lib; }
+    _lib_tried = true;
+    unsafe {
+        var h = ffi.library_load("winsqlite3.dll");
+        if (h == 0) { h = ffi.library_load("sqlite3.dll"); }
+        if (h == 0) { h = ffi.library_load("libsqlite3.so"); }
+        if (h == 0) { h = ffi.library_load("libsqlite3.dylib"); }
+        if (h == 0) { h = ffi.library_load("sqlite3"); }
+        _lib = h;
+    }
+    return _lib;
+}
+
+fn _sym(name: str): int {
+    val lib = _open_lib();
+    if (lib == 0) { return 0; }
+    unsafe {
+        return ffi.library_get_symbol(lib, name) as int;
+    }
+}
+
+/// Escape a string literal for embedding in SQL text.
+pub fn escape(s: str): str {
+    var out = "";
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        if (ch == "'") { out = out + "''"; }
+        else { out = out + ch; }
+        i = i + 1;
+    }
+    return out;
+}
+
+frame Database {
+    pub var path: str;
+    var _db: int;
+    var _open: bool;
+
+    pub init(path: str) {
+        self.path = path;
+        self._db = 0;
+        self._open = false;
+        val lib = _open_lib();
+        if (lib == 0) { return; }
+        unsafe {
+            val fn_open = _sym("sqlite3_open_v2");
+            if (fn_open != 0) {
+                val dbbuf = ffi.alloc(8);
+                val cs = ffi.string_to_cstring(path);
+                val rc = ffi.foreign_call(
+                    fn_open,
+                    [ffi.cstring_as_ptr(cs), dbbuf, OPEN_FLAGS, 0],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR]
+                );
+                ffi.cstring_free(cs);
+                if (rc == 0) {
+                    self._db = ffi.load_ptr(dbbuf);
+                    self._open = self._db != 0;
+                }
+            }
+        }
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn is_open(): bool { return self._open; }
+
+    pub fn close(): nil {
+        if (self._open and self._db != 0) {
+            unsafe {
+                val fn_close = _sym("sqlite3_close");
+                if (fn_close != 0) {
+                    ffi.foreign_call(fn_close, [self._db], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+                }
+            }
+            self._open = false;
+            self._db = 0;
+        }
+    }
+
+    /// Last error message from the connection.
+    pub fn error(): str {
+        if (not self._open) { return "database is not open"; }
+        unsafe {
+            val fn_errmsg = _sym("sqlite3_errmsg");
+            if (fn_errmsg == 0) { return ""; }
+            val p = ffi.foreign_call(fn_errmsg, [self._db], ffi.TYPE_PTR, [ffi.TYPE_PTR]);
+            if (p == 0) { return ""; }
+            return ffi.cstring_to_string(p);
+        }
+    }
+
+    /// Execute one or more SQL statements (DDL/DML). Returns true on success.
+    pub fn exec(sql: str): bool {
+        if (not self._open) { return false; }
+        unsafe {
+            val fn_exec = _sym("sqlite3_exec");
+            if (fn_exec == 0) { return false; }
+            val cs = ffi.string_to_cstring(sql);
+            val rc = ffi.foreign_call(
+                fn_exec,
+                [self._db, ffi.cstring_as_ptr(cs), 0, 0, 0],
+                ffi.TYPE_I32,
+                [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_PTR]
+            );
+            ffi.cstring_free(cs);
+            return rc == 0;
+        }
+    }
+
+    /// Run a SELECT and return all rows as SqlRow records.
+    pub fn query(sql: str): [SqlRow] {
+        var rows: [SqlRow] = [] as [SqlRow];
+        if (not self._open) { return rows; }
+        unsafe {
+            val fn_prep = _sym("sqlite3_prepare_v2");
+            val fn_step = _sym("sqlite3_step");
+            val fn_coltext = _sym("sqlite3_column_text");
+            val fn_colname = _sym("sqlite3_column_name");
+            val fn_colcount = _sym("sqlite3_column_count");
+            val fn_final = _sym("sqlite3_finalize");
+            if (fn_prep == 0 or fn_step == 0 or fn_coltext == 0 or fn_colname == 0 or fn_colcount == 0) { return rows; }
+            val stmtbuf = ffi.alloc(8);
+            val cs = ffi.string_to_cstring(sql);
+            val prc = ffi.foreign_call(
+                fn_prep,
+                [self._db, ffi.cstring_as_ptr(cs), -1, stmtbuf, 0],
+                ffi.TYPE_I32,
+                [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
+            );
+            ffi.cstring_free(cs);
+            if (prc != 0) { return rows; }
+            val stmt = ffi.load_ptr(stmtbuf);
+            if (stmt == 0) { return rows; }
+            val ncols = ffi.foreign_call(fn_colcount, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            var src = ffi.foreign_call(fn_step, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            while (src == ROW) {
+                var cols: [str] = [] as [str];
+                var vals: [str] = [] as [str];
+                var ci = 0;
+                while (ci < ncols) {
+                    val np = ffi.foreign_call(fn_colname, [stmt, ci], ffi.TYPE_PTR, [ffi.TYPE_PTR, ffi.TYPE_I32]);
+                    var cname = "";
+                    if (np != 0) { cname = ffi.cstring_to_string(np); }
+                    cols.append(cname);
+                    val tp = ffi.foreign_call(fn_coltext, [stmt, ci], ffi.TYPE_PTR, [ffi.TYPE_PTR, ffi.TYPE_I32]);
+                    var cval = "";
+                    if (tp != 0) { cval = ffi.cstring_to_string(tp); }
+                    vals.append(cval);
+                    ci = ci + 1;
+                }
+                rows.append(SqlRow(cols, vals));
+                src = ffi.foreign_call(fn_step, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            }
+            if (fn_final != 0) {
+                ffi.foreign_call(fn_final, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            }
+        }
+        return rows;
+    }
+
+    /// Convenience: first column of the first row, "" when empty.
+    pub fn scalar(sql: str): str {
+        val rows = self.query(sql);
+        if (len(rows) == 0) { return ""; }
+        val r = rows[0];
+        if (len(r.vals) == 0) { return ""; }
+        return r.vals[0];
+    }
+}

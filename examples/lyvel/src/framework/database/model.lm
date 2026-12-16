@@ -2,6 +2,7 @@
 // Fluent QueryBuilder (mirrors Eloquent's query builder surface).
 
 import src.framework.database.store show Database, WhereClause, WhereOp, InsertFailed, op_symbol;
+import std.json as json;
 
 // Laravel-style pagination result (LengthAwarePaginator analogue).
 frame Page {
@@ -52,6 +53,111 @@ fn rows_to_json(rows: [{str: str}]): str {
     return out + "]";
 }
 
+// --- Eager loading -------------------------------------------------------
+// Laravel-style with(): related rows are attached to each parent row as a
+// JSON string under "__rel_<name>" (array for has_many, object|null for
+// belongs_to). Rows stay {str:str}; consumers parse with std.json.
+
+frame EagerSpec {
+    pub var name: str;
+    pub var rel_table: str;
+    pub var foreign_key: str;
+    pub var local_key: str;
+    pub var many: bool;
+
+    pub init(name: str, rel_table: str, foreign_key: str, local_key: str, many: bool) {
+        self.name = name;
+        self.rel_table = rel_table;
+        self.foreign_key = foreign_key;
+        self.local_key = local_key;
+        self.many = many;
+    }
+}
+
+fn _row_json_value(row: {str: str}): json.Value {
+    var ks: [str] = [] as [str];
+    var vs: [any] = [] as [any];
+    iter (k, v in row) {
+        ks.append(k);
+        vs.append(json.make_string(v));
+    }
+    return json.make_object(ks, vs);
+}
+
+fn _rows_json_value(rows: [{str: str}]): str {
+    var items: [any] = [] as [any];
+    iter (row in rows) {
+        items.append(_row_json_value(row));
+    }
+    return json.stringify(json.make_array(items));
+}
+
+fn _eager_load(db: Database, rows: [{str: str}], specs: [EagerSpec]): nil {
+    iter (spec in specs) {
+        val key = "__rel_" + spec.name;
+        if (spec.many) {
+            // has_many: parent.local_key <- child.foreign_key
+            var keys: [str] = [] as [str];
+            var seen: {str: bool} = {} as {str: bool};
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and seen[lv] == nil) {
+                    seen[lv] = true;
+                    keys.append(lv);
+                }
+            }
+            var groups: {str: [{str: str}]} = {} as {str: [{str: str}]};
+            if (len(keys) > 0) {
+                val children = db.select_rows(spec.rel_table, [WhereClause(spec.foreign_key, WhereOp.In, "", keys)], nil);
+                iter (ch in children) {
+                    val fk = ch[spec.foreign_key];
+                    if (fk != nil) {
+                        if (groups[fk] == nil) { groups[fk] = [] as [{str: str}]; }
+                        var g = groups[fk];
+                        g.append(ch);
+                        groups[fk] = g;
+                    }
+                }
+            }
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and groups[lv] != nil) {
+                    row[key] = _rows_json_value(groups[lv]);
+                } else {
+                    row[key] = "[]";
+                }
+            }
+        } else {
+            // belongs_to: parent.foreign_key -> related.local_key
+            var keys: [str] = [] as [str];
+            var seen: {str: bool} = {} as {str: bool};
+            iter (row in rows) {
+                val lv = row[spec.foreign_key];
+                if (lv != nil and len(lv) > 0 and seen[lv] == nil) {
+                    seen[lv] = true;
+                    keys.append(lv);
+                }
+            }
+            var by_key: {str: {str: str}} = {} as {str: {str: str}};
+            if (len(keys) > 0) {
+                val rel_rows = db.select_rows(spec.rel_table, [WhereClause(spec.local_key, WhereOp.In, "", keys)], nil);
+                iter (rr in rel_rows) {
+                    val rk = rr[spec.local_key];
+                    if (rk != nil) { by_key[rk] = rr; }
+                }
+            }
+            iter (row in rows) {
+                val lv = row[spec.foreign_key];
+                if (lv != nil and by_key[lv] != nil) {
+                    row[key] = json.stringify(_row_json_value(by_key[lv]));
+                } else {
+                    row[key] = "null";
+                }
+            }
+        }
+    }
+}
+
 frame QueryBuilder {
     var db: Database;
     var table_name: str;
@@ -60,6 +166,7 @@ frame QueryBuilder {
     var order_col: str;
     var order_dir: str;
     var limit_val: int | nil;
+    var eager: [EagerSpec];
 
     pub init(db: Database, table_name: str) {
         self.db = db;
@@ -69,6 +176,23 @@ frame QueryBuilder {
         self.order_col = "";
         self.order_dir = "ASC";
         self.limit_val = nil;
+        self.eager = [] as [EagerSpec];
+    }
+
+    // Eager-load a has_many relation: children in `rel_table` whose
+    // `foreign_key` column references this table's `local_key` (default id).
+    // Results land on each row as "__rel_<name>" (JSON array).
+    pub fn with_many(name: str, rel_table: str, foreign_key: str, local_key: str = "id"): QueryBuilder {
+        self.eager.append(EagerSpec(name, rel_table, foreign_key, local_key, true));
+        return self;
+    }
+
+    // Eager-load a belongs_to relation: this table's `local_fk` column
+    // references `rel_table`.`parent_key` (default id). Result lands as
+    // "__rel_<name>" (JSON object or null).
+    pub fn with_one(name: str, rel_table: str, local_fk: str, parent_key: str = "id"): QueryBuilder {
+        self.eager.append(EagerSpec(name, rel_table, local_fk, parent_key, false));
+        return self;
     }
 
     pub fn filter(column: str, op: WhereOp, value: str): QueryBuilder {
@@ -216,12 +340,15 @@ frame QueryBuilder {
     }
 
     pub fn get(): [{str: str}] {
-        return _project(self.db.select_rows(self.table_name, self.wheres, self.limit_val), self.select_cols);
+        val rows = _project(self.db.select_rows(self.table_name, self.wheres, self.limit_val), self.select_cols);
+        if (len(self.eager) > 0) { _eager_load(self.db, rows, self.eager); }
+        return rows;
     }
 
     pub fn first(): {str: str} | nil {
         val rows = _project(self.db.select_rows(self.table_name, self.wheres, 1), self.select_cols);
         if (len(rows) == 0) { return nil; }
+        if (len(self.eager) > 0) { _eager_load(self.db, rows, self.eager); }
         return rows[0];
     }
 
@@ -250,6 +377,7 @@ frame QueryBuilder {
             slice.append(all_rows[i]);
             i = i + 1;
         }
+        if (len(self.eager) > 0) { _eager_load(self.db, slice, self.eager); }
         return Page(rows_to_json(slice), total, safe_page, safe_per, last);
     }
 

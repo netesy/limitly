@@ -25,6 +25,9 @@ frame Socket {
     pub var resource: res.Resource | nil;
     pub var kind: SocketKind;
     pub var options: socket_opts.SocketOptions;
+    /// Leftover bytes from recv_line/recv_until that arrived past the
+    /// requested delimiter; consumed by the next read helper.
+    pub var rx_buf: str;
     
     mixin ConnectionMetadata;
     mixin ConnectionStats;
@@ -32,6 +35,7 @@ frame Socket {
     pub init(addr: str = "", port: int = 0, kind: SocketKind = SocketKind.Tcp, r: res.Resource | nil = nil) {
         self.resource = r;
         self.kind = kind;
+        self.rx_buf = "";
         self.remote_addr = addr;
         self.remote_port = port;
         self.created_at = time.Instant.now();
@@ -129,6 +133,67 @@ frame Socket {
         if (self.resource == nil or self.closed) { return false; }
         val r = self.resource as res.Resource;
         return r.is_open();
+    }
+
+    // ---- Synchronous protocol IO ---------------------------------------
+    // Blocking-with-deadline helpers over the non-blocking resource:
+    // poll + sleep backoff until data arrives or timeout_ms elapses.
+    // Gives line-oriented protocols (SMTP, IMAP, RESP, custom) a simple
+    // surface without an event loop. For true async use ReaderWorker.
+
+    /// Write the entire string, looping on partial writes.
+    pub fn send_all(data: str): bool {
+        var sent = 0;
+        while (sent < len(data)) {
+            val w = self.write(_builtin_substring(data, sent, len(data)));
+            if (w == nil) { return false; }
+            val wn = w as int;
+            if (wn <= 0) {
+                if (not self.is_open()) { return false; }
+                time.sleep_ms(1);
+            } else {
+                sent = sent + wn;
+            }
+        }
+        return true;
+    }
+
+    /// Send data followed by CRLF (SMTP/FTP/IMAP line convention).
+    pub fn send_line(data: str): bool {
+        return self.send_all(data + "\r\n");
+    }
+
+    /// Read until `delim` appears in the stream; returns everything
+    /// received (including the delimiter). On timeout or close returns
+    /// whatever was buffered. Leftover bytes stay in rx_buf.
+    pub fn recv_until(delim: str, timeout_ms: int = 10000): str {
+        val start = time.Instant.now();
+        while (true) {
+            val pos = _builtin_string_index_of(self.rx_buf, delim);
+            if (pos >= 0) {
+                val out = _builtin_substring(self.rx_buf, 0, pos + len(delim));
+                self.rx_buf = _builtin_substring(self.rx_buf, pos + len(delim), len(self.rx_buf));
+                return out;
+            }
+            val chunk = self.read();
+            if (chunk != nil) { self.rx_buf = self.rx_buf + (chunk as str); }
+            if (start.elapsed().to_milliseconds() > timeout_ms or not self.is_open()) {
+                val rest = self.rx_buf;
+                self.rx_buf = "";
+                return rest;
+            }
+            time.sleep_ms(2);
+        }
+    }
+
+    /// Read one CRLF/LF-terminated line (delimiter stripped). Extra bytes
+    /// already received are kept in rx_buf for the next call.
+    pub fn recv_line(timeout_ms: int = 10000): str {
+        val raw = self.recv_until("\n", timeout_ms);
+        var end = len(raw);
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 10) { end = end - 1; }
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 13) { end = end - 1; }
+        return _builtin_substring(raw, 0, end);
     }
 }
 

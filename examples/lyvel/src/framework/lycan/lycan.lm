@@ -10,6 +10,7 @@
 
 import std.json as json;
 import std.io as io;
+import std.crypto as crypto;
 import src.framework.view.view show ViewEngine;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.http.response as resp;
@@ -137,14 +138,16 @@ frame LycanComponent {
     pub var on_action: (fn(str, str, str): str) | nil;
     pub var on_compute: (fn(str): str) | nil;
     pub var on_data: (fn(str): {str: str}) | nil;
+    pub var on_hydrate: (fn(str): str) | nil;
 
-    pub init(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil) {
+    pub init(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil) {
         self.name = name;
         self.view_name = view_name;
         self.initial_state = initial_state;
         self.on_action = on_action;
         self.on_compute = on_compute;
         self.on_data = on_data;
+        self.on_hydrate = on_hydrate;
     }
 }
 
@@ -168,6 +171,10 @@ frame LycanEngine {
     pub var components: [LycanComponent];
     pub var view_components: [ViewComponent];
     pub var secret: str;
+    /// Authenticated actor for the in-flight update request. Set by the
+    /// HTTP kernel from the session before handle_update runs; read-only
+    /// for component callbacks (never client-supplied).
+    pub var actor: str;
     var next_id: int;
 
     pub init(view: ViewEngine, secret: str = "lyvel-lycan-secret", storage: StorageDisk | nil = nil, assets: AssetManager | nil = nil) {
@@ -180,6 +187,7 @@ frame LycanEngine {
         self.components = [] as [LycanComponent];
         self.view_components = [] as [ViewComponent];
         self.secret = secret;
+        self.actor = "";
         self.next_id = 1;
         if (assets != nil) {
             val version = file_version("resources/lycan/lycan.js");
@@ -187,8 +195,8 @@ frame LycanEngine {
         }
     }
 
-    pub fn register(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil): LycanEngine {
-        self.components.append(LycanComponent(name, view_name, initial_state, on_action, on_compute, on_data));
+    pub fn register(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil): LycanEngine {
+        self.components.append(LycanComponent(name, view_name, initial_state, on_action, on_compute, on_data, on_hydrate));
         return self;
     }
 
@@ -233,7 +241,10 @@ frame LycanEngine {
     }
 
     pub fn compute_checksum(id: str, name: str, state: {str: str}): str {
-        return _fnv1a(self.secret + "|" + id + "|" + name + "|" + state_to_json(state));
+        // HMAC-SHA256 keyed by the engine secret — snapshots can't be forged
+        // or tampered with client-side (FNV-1a was integrity-only).
+        val raw = crypto.hmac_sha256(self.secret, id + "|" + name + "|" + state_to_json(state));
+        return _builtin_substring(raw, 0, 32);
     }
 
     pub fn encode_snapshot(id: str, name: str, state: {str: str}): str {
@@ -347,6 +358,17 @@ frame LycanEngine {
             iter (k, v in ups) {
                 state[k] = v;
             }
+        }
+
+        // Hydrate hook (Livewire parity): runs after model/upload updates are
+        // merged, before the action — can normalize or authorize state.
+        if (comp.on_hydrate != nil) {
+            val hyd = comp.on_hydrate as (fn(str): str);
+            val next_json = hyd(state_to_json(state));
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component hydrate error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
         }
 
         // Execute server-side action (if provided)

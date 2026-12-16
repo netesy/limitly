@@ -1,0 +1,39 @@
+// src/app/zuma/user_policy.lm
+// Authorization policy for the users resource: everyone signed in can
+// browse, but only administrators may create, edit, or delete accounts.
+// Admin status comes from the users.role column, plus an explicit email
+// allowlist for panel accounts that live outside the users table (env
+// credentials like ZUMA_ADMIN_EMAIL).
+
+import src.framework.auth.policy show Policy;
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+frame UserPolicy: Policy {
+    var db: Database;
+    var admin_emails: [str];
+
+    pub init(d: Database, admins: [str] = [] as [str]) {
+        self.db = d;
+        self.admin_emails = admins;
+    }
+
+    fn _is_admin(user: str): bool {
+        iter (e in self.admin_emails) {
+            if (e == user) { return true; }
+        }
+        val row = orm.table(self.db, "users").where_eq("email", user).first();
+        if (row == nil) { return false; }
+        val r = row as {str: str};
+        if (r["role"] == nil) { return false; }
+        return r["role"] == "admin";
+    }
+
+    pub fn view_any(user: str): bool { return true; }
+    pub fn view(user: str, row_json: str): bool { return true; }
+    pub fn create(user: str): bool { return self._is_admin(user); }
+    pub fn update(user: str, row_json: str): bool { return self._is_admin(user); }
+    pub fn delete(user: str, row_json: str): bool { return self._is_admin(user); }
+    pub fn restore(user: str, row_json: str): bool { return self._is_admin(user); }
+    pub fn force_delete(user: str, row_json: str): bool { return self._is_admin(user); }
+}

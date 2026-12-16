@@ -1,7 +1,8 @@
 // src/app/jobs/send_welcome_email.lm
 // Welcome email queue job.
 
-import src.framework.queue.queue show Queue, QueueJob;
+import src.framework.queue.queue show Queue, QueueJob, FileQueue;
+import std.json as json;
 
 pub const JOB_WELCOME_EMAIL: str = "welcome_email";
 
@@ -28,4 +29,14 @@ frame SendWelcomeEmailJob: QueueJob {
 
 pub fn dispatch_welcome(job_queue: Queue, email: str, name: str, sent_log: [str]): nil {
     job_queue.push(SendWelcomeEmailJob(email, name, sent_log));
+}
+
+// Durable variant: persists {"email","name"} to the JSONL file queue so any
+// `queue:work --file` process can deliver it (survives restarts).
+pub fn dispatch_welcome_durable(file_queue: FileQueue, email: str, name: str): nil {
+    val obj = json.make_object(
+        ["email", "name"],
+        [json.make_string(email), json.make_string(name)]
+    );
+    file_queue.push(JOB_WELCOME_EMAIL, json.stringify(obj));
 }

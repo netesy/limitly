@@ -1,0 +1,14 @@
+@extends("layouts.app")
+
+@section("title", "Email verified")
+
+@section("content")
+<section class="lyv-rise" style="max-width: 420px; margin: 48px auto 0;">
+    <p class="lyv-kicker">Account</p>
+    <h1 class="lyv-page-title" style="font-size: clamp(36px, 5vw, 44px);">Email verified</h1>
+    <div class="lyv-form-card" style="margin-top: 24px;">
+        <p class="lyv-muted" style="font-size: 14px;">Your email address is confirmed. You can continue to your account.</p>
+        <p style="margin-top: 16px;"><a href="/account" class="lyv-btn lyv-btn-primary">Go to account</a></p>
+    </div>
+</section>
+@endsection

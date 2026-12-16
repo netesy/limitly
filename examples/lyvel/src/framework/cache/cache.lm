@@ -1,5 +1,18 @@
 // src/framework/cache/cache.lm
 // TTL-aware Cache Store (mirrors Illuminate\Cache\Repository).
+//
+// clock_sec is unix-epoch seconds (DateTime.now()), so TTLs, the throttle
+// limiter, queue retry times and the scheduler's cron fields all share one
+// real wall clock. advance_time() remains for deterministic tests.
+//
+// Optional file persistence: CacheStore("storage/framework/cache.json")
+// snapshots entries+tags to JSON on every mutation and reloads at boot.
+
+import std.json as json;
+import std.time.datetime as dt;
+import std.io as io;
+import std.string as string;
+import std.fs.directory as fsdir;
 
 frame CacheEntry {
     pub var value: str;
@@ -13,16 +26,150 @@ frame CacheEntry {
 
 frame CacheStore {
     var entries: {str: CacheEntry};
+    var tags: {str: [str]};
     pub var clock_sec: int;
     pub var hits: int;
     pub var misses: int;
+    var path: str;
 
-    pub init() {
+    pub init(cache_path: str = "") {
         self.entries = {} as {str: CacheEntry};
-        self.clock_sec = 0;
+        self.tags = {} as {str: [str]};
+        self.clock_sec = dt.DateTime.now().timestamp;
         self.hits = 0;
         self.misses = 0;
+        self.path = cache_path;
+        if (len(self.path) > 0) {
+            // Best-effort parent directory creation.
+            val slash = _last_slash(self.path);
+            if (slash > 0) {
+                val dir = _builtin_substring(self.path, 0, slash);
+                fsdir.create_dir(dir)? else { };
+            }
+            self._load();
+        }
     }
+
+    pub deinit() {
+        self._persist();
+    }
+
+    // ---- File persistence ----------------------------------------------
+
+    fn _entry_json(key: str, e: CacheEntry): (str, any) {
+        var exp_val: any = json.make_null();
+        if (e.expires_at != nil) { exp_val = json.make_number(e.expires_at as int); }
+        val obj = json.make_object(["value", "expires_at"], [json.make_string(e.value), exp_val]);
+        return (key, obj);
+    }
+
+    fn _persist(): nil {
+        if (len(self.path) == 0) { return; }
+        var ekeys: [str] = [] as [str];
+        var evals: [any] = [] as [any];
+        iter (k, v in self.entries) {
+            val pair = self._entry_json(k, v);
+            ekeys.append(pair.0);
+            evals.append(pair.1);
+        }
+        var tkeys: [str] = [] as [str];
+        var tvals: [any] = [] as [any];
+        iter (tk, tv in self.tags) {
+            var items: [any] = [] as [any];
+            iter (kk in tv) { items.append(json.make_string(kk)); }
+            tkeys.append(tk);
+            tvals.append(json.make_array(items));
+        }
+        val root = json.make_object(
+            ["v", "clock", "entries", "tags"],
+            [json.make_number(1), json.make_number(self.clock_sec),
+             json.make_object(ekeys, evals), json.make_object(tkeys, tvals)]
+        );
+        match (io.open(self.path, "w")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(json.stringify(root));
+                f.close();
+            },
+            err _e => {}
+        }
+    }
+
+    fn _load(): nil {
+        var content = "";
+        match (io.open(self.path, "r")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                match (f.read([])) {
+                    val data_any => { content = data_any as str; },
+                    err _e => {}
+                }
+                f.close();
+            },
+            err _e => { return; }
+        }
+        if (len(content) == 0) { return; }
+        val parsed = json.parse(content)? else { return; };
+        val root = parsed as json.Value;
+        val clock_v = _jget(root, "clock");
+        if (clock_v != nil) {
+            val cv = clock_v as json.Value;
+            if (cv.is_number()) {
+                // Resume the logical clock where it left off, but never
+                // move it backwards past wall time.
+                self.clock_sec = cv.num_val;
+                val wall = dt.DateTime.now().timestamp;
+                if (wall > self.clock_sec) { self.clock_sec = wall; }
+            }
+        }
+        val entries_v = _jget(root, "entries");
+        if (entries_v != nil) {
+            val ev_root = entries_v as json.Value;
+            if (ev_root.is_object()) {
+                var i = 0;
+                while (i < len(ev_root.obj_keys)) {
+                    val ev = ev_root.obj_vals[i] as json.Value;
+                    if (ev.is_object()) {
+                        val vk = _jget(ev, "value");
+                        val ex = _jget(ev, "expires_at");
+                        var exp: int | nil = nil;
+                        if (ex != nil) {
+                            val exv = ex as json.Value;
+                            if (exv.is_number()) { exp = exv.num_val; }
+                        }
+                        var val_str = "";
+                        if (vk != nil) {
+                            val vkv = vk as json.Value;
+                            if (vkv.is_string()) { val_str = vkv.str_val; }
+                        }
+                        self.entries[ev_root.obj_keys[i]] = CacheEntry(val_str, exp);
+                    }
+                    i = i + 1;
+                }
+            }
+        }
+        val tags_v = _jget(root, "tags");
+        if (tags_v != nil) {
+            val tv_root = tags_v as json.Value;
+            if (tv_root.is_object()) {
+                var i = 0;
+                while (i < len(tv_root.obj_keys)) {
+                    val tv = tv_root.obj_vals[i] as json.Value;
+                    if (tv.is_array()) {
+                        var keys: [str] = [] as [str];
+                        iter (item in tv.list_val) {
+                            val iv = item as json.Value;
+                            if (iv.is_string()) { keys.append(iv.str_val); }
+                        }
+                        self.tags[tv_root.obj_keys[i]] = keys;
+                    }
+                    i = i + 1;
+                }
+            }
+        }
+    }
+
+    // ---- Core API --------------------------------------------------------
 
     pub fn advance_time(seconds: int): nil {
         self.clock_sec = self.clock_sec + seconds;
@@ -34,6 +181,7 @@ frame CacheStore {
             exp = self.clock_sec + (ttl_seconds as int);
         }
         self.entries[key] = CacheEntry(value, exp);
+        self._persist();
     }
 
     pub fn has(key: str): bool {
@@ -62,9 +210,62 @@ frame CacheStore {
             if (k != key) { next_entries[k] = v; }
         }
         self.entries = next_entries;
+        self._persist();
     }
 
     pub fn flush(): nil {
         self.entries = {} as {str: CacheEntry};
+        self.tags = {} as {str: [str]};
+        self._persist();
     }
+
+    // Atomic-style counter helpers (Laravel Cache::increment/decrement).
+    pub fn increment(key: str, by: int = 1): int {
+        var cur = 0;
+        if (self.has(key)) { cur = self.get(key, "0") as int; }
+        val nv = cur + by;
+        self.put(key, "{nv}");
+        return nv;
+    }
+
+    pub fn decrement(key: str, by: int = 1): int {
+        return self.increment(key, 0 - by);
+    }
+
+    // Tag a key so flush_tag(tag) can invalidate a group at once.
+    pub fn tag(key: str, tag: str): nil {
+        var keys = self.tags[tag];
+        if (keys == nil) { keys = [] as [str]; }
+        keys.append(key);
+        self.tags[tag] = keys;
+        self._persist();
+    }
+
+    pub fn flush_tag(tag: str): nil {
+        val keys = self.tags[tag];
+        if (keys == nil) { return; }
+        iter (k in keys) { self.forget(k); }
+        self.tags[tag] = [] as [str];
+        self._persist();
+    }
+}
+
+// Last '/' index in a path, or -1.
+fn _last_slash(s: str): int {
+    var i = len(s) - 1;
+    while (i >= 0) {
+        if (_builtin_string_byte_at(s, i) == 47) { return i; }
+        i = i - 1;
+    }
+    return -1;
+}
+
+// Minimal JSON object field lookup (avoids importing store helpers).
+fn _jget(obj: json.Value, key: str): json.Value | nil {
+    var i = 0;
+    while (i < len(obj.obj_keys)) {
+        if (obj.obj_keys[i] == key) { return obj.obj_vals[i] as json.Value; }
+        i = i + 1;
+    }
+    return nil;
 }

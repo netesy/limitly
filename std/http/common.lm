@@ -297,6 +297,38 @@ pub fn build_headers_block(headers: {str: str}): str {
     return block;
 }
 
+// Percent-decode a URL-encoded component (+ -> space, %XX -> UTF-8 bytes).
+fn _pct_decode(s: str): str {
+    var out = "";
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        if (ch == "+") {
+            out = out + " ";
+            i = i + 1;
+        } elif (ch == "%" and i + 2 < len(s)) {
+            var bs: [int] = [] as [int];
+            while (i + 2 < len(s) and _builtin_substring(s, i, i + 1) == "%") {
+                val hi = _hex_nibble(_builtin_substring(s, i + 1, i + 2));
+                val lo = _hex_nibble(_builtin_substring(s, i + 2, i + 3));
+                if (hi < 0 or lo < 0) { break; }
+                bs.append(hi * 16 + lo);
+                i = i + 3;
+            }
+            if (len(bs) == 0) {
+                out = out + ch;
+                i = i + 1;
+            } else {
+                out = out + bytes_to_str(bs);
+            }
+        } else {
+            out = out + ch;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
 // Parse URL-encoded query string or form body into a dictionary
 pub fn parse_query_string(qs: str): {str: str} {
     var result: {str: str} = {};
@@ -326,11 +358,11 @@ pub fn parse_query_string(qs: str): {str: str} {
         var pair = pairs[p];
         var eq = _builtin_string_index_of(pair, "=");
         if (eq > 0) {
-            var k = _builtin_substring(pair, 0, eq);
-            var v = _builtin_substring(pair, eq + 1, len(pair));
+            var k = _pct_decode(_builtin_substring(pair, 0, eq));
+            var v = _pct_decode(_builtin_substring(pair, eq + 1, len(pair)));
             result[k] = v;
         } elif (len(pair) > 0) {
-            result[pair] = "";
+            result[_pct_decode(pair)] = "";
         }
         p = p + 1;
     }

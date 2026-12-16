@@ -10,8 +10,10 @@ pub fn run(db: Database): int {
     if (len(existing) > 0) {
         return 0;
     }
-    val ada = user_model.create(db, "Ada Lovelace", "ada@lyvel.dev", "admin");
-    val taylor = user_model.create(db, "Taylor Otwell", "taylor@lyvel.dev", "user");
+    // Demo password for all seeded accounts ("password"); override per-env
+    // by changing these calls — hashes are computed by user_model.create.
+    val ada = user_model.create(db, "Ada Lovelace", "ada@lyvel.dev", "admin", "password");
+    val taylor = user_model.create(db, "Taylor Otwell", "taylor@lyvel.dev", "user", "password");
     post_model.create(db, "Notes on the Analytical Engine", "The engine weaves algebraic patterns.", ada.id);
     post_model.create(db, "First Impressions", "A framework for the artisan.", taylor.id);
     return 2;

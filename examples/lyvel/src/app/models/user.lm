@@ -4,6 +4,7 @@
 
 import src.framework.database.store show Database;
 import src.framework.database.model as orm;
+import src.framework.security.security show hash_password;
 import src.app.models.post as post_model;
 
 pub const TABLE_NAME: str = "users";
@@ -100,11 +101,14 @@ pub fn find_by_email(db: Database, email: str): User | nil {
     return from_row(db, row as {str: str});
 }
 
-pub fn create(db: Database, name: str, email: str, role: str = "user"): User {
+pub fn create(db: Database, name: str, email: str, role: str = "user", password: str = ""): User {
     var attrs: {str: str} = {} as {str: str};
     attrs["name"] = name;
     attrs["email"] = email;
     attrs["role"] = role;
+    if (len(password) > 0) {
+        attrs["password"] = hash_password(password);
+    }
     val row = orm.table(db, TABLE_NAME).create(attrs)? else { return User(); };
     return from_row(db, row);
 }

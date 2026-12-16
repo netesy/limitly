@@ -60,12 +60,15 @@ frame TLSSocket {
     pub var host: str;
     pub var port: int;
     pub var is_open: bool;
+    /// Leftover bytes past the last requested delimiter (recv_line etc.).
+    pub var rx_buf: str;
 
     pub init(h: any = nil, host: str = "", port: int = 0) {
         self.handle = h;
         self.host = host;
         self.port = port;
         self.is_open = (h != nil and h != 0);
+        self.rx_buf = "";
     }
 
     pub fn write(data: str): int {
@@ -184,6 +187,57 @@ frame TLSSocket {
         }
         self.is_open = false;
         self.handle = nil;
+    }
+
+    // ---- Synchronous protocol IO (mirrors std.net.tcp.Socket) ----------
+
+    /// Write the entire string, looping on partial writes.
+    pub fn send_all(data: str): bool {
+        var sent = 0;
+        while (sent < len(data)) {
+            val w = self.write(_builtin_substring(data, sent, len(data)));
+            if (w < 0) { return false; }
+            if (w == 0) { return false; }
+            sent = sent + w;
+        }
+        return true;
+    }
+
+    /// Send data followed by CRLF.
+    pub fn send_line(data: str): bool {
+        return self.send_all(data + "\r\n");
+    }
+
+    /// Read until `delim` appears; returns everything received including
+    /// the delimiter. tls_read blocks per call, so the iteration cap
+    /// approximates the deadline.
+    pub fn recv_until(delim: str, timeout_ms: int = 10000): str {
+        var spins = 0;
+        val max_spins = timeout_ms / 50;
+        while (spins < max_spins) {
+            val pos = _builtin_string_index_of(self.rx_buf, delim);
+            if (pos >= 0) {
+                val out = _builtin_substring(self.rx_buf, 0, pos + len(delim));
+                self.rx_buf = _builtin_substring(self.rx_buf, pos + len(delim), len(self.rx_buf));
+                return out;
+            }
+            val chunk = self.read(8192);
+            if (len(chunk) > 0) { self.rx_buf = self.rx_buf + chunk; }
+            else { spins = spins + 1; }
+            if (not self.is_open) { break; }
+        }
+        val rest = self.rx_buf;
+        self.rx_buf = "";
+        return rest;
+    }
+
+    /// Read one CRLF/LF-terminated line (delimiter stripped).
+    pub fn recv_line(timeout_ms: int = 10000): str {
+        val raw = self.recv_until("\n", timeout_ms);
+        var end = len(raw);
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 10) { end = end - 1; }
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 13) { end = end - 1; }
+        return _builtin_substring(raw, 0, end);
     }
 }
 

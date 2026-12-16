@@ -7,6 +7,26 @@
     <title>@yield("title", "Zuma")</title>
     {!! theme_style !!}
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .lyv-gsearch { position: relative; }
+        .lyv-gsearch input {
+            width: 220px; padding: 7px 12px 7px 30px; font-size: 13px;
+            border: 1px solid var(--lyv-border, #e5e7eb); border-radius: 8px;
+            background: var(--lyv-surface, #fff) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 10px center;
+            color: inherit;
+        }
+        .lyv-gsearch input:focus { outline: 2px solid var(--lyv-accent, #4f46e5); outline-offset: 1px; border-color: transparent; }
+        .lyv-gsearch-results {
+            position: absolute; top: calc(100% + 6px); right: 0; width: 320px; max-height: 380px; overflow-y: auto;
+            background: var(--lyv-surface, #fff); border: 1px solid var(--lyv-border, #e5e7eb); border-radius: 10px;
+            box-shadow: 0 12px 32px rgba(0,0,0,.14); z-index: 60; padding: 4px;
+        }
+        .lyv-gsearch-item { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 7px; text-decoration: none; color: inherit; }
+        .lyv-gsearch-item:hover { background: var(--lyv-hover, #f3f4f6); }
+        .lyv-gsearch-item .gs-label { font-size: 13px; font-weight: 600; }
+        .lyv-gsearch-item .gs-sub { font-size: 11px; color: var(--lyv-muted, #6b7280); text-transform: capitalize; }
+        .lyv-gsearch-empty { padding: 10px; font-size: 13px; color: var(--lyv-muted, #6b7280); }
+    </style>
 </head>
 <body class="lyv-body {{ theme_class }}">
 @if(user_email)
@@ -48,6 +68,10 @@
                     <span class="lyv-crumb-current">@yield("crumb", "Overview")</span>
                 </div>
                 <div class="lyv-topbar-tools">
+                    <div class="lyv-gsearch" id="zuma-gsearch-wrap">
+                        <input id="zuma-gsearch" type="text" placeholder="Search records…" autocomplete="off" spellcheck="false">
+                        <div id="zuma-gsearch-results" class="lyv-gsearch-results" hidden></div>
+                    </div>
                     {!! notifications_html !!}
                     <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
                     <a href="/" class="lyv-btn lyv-btn-ghost lyv-btn-sm">View site &#8599;</a>

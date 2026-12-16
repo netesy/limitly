@@ -1,7 +1,17 @@
 // src/framework/mail/mailer.lm
 // Mailer and Mailable frames with queue integration for Lyvel.
+//
+// Drivers: "log" (default, appends to storage/logs/mail.log) and "smtp"
+// (real SMTP via std.net — plain on port 25/587, implicit TLS on 465 via
+// LYVEL_MAIL_SCHEME=smtps). STARTTLS upgrade is not yet supported by
+// std.net.tls (no mid-connection wrap); use smtps or a local relay.
 
 import std.io as io;
+import std.string as string;
+import std.net.tcp as tcp;
+import std.net.tls as tls;
+import std.encoding.base64 as b64;
+import std.http.common as common;
 import src.framework.queue.queue show Queue, QueueJob;
 
 frame Mailable {
@@ -47,20 +57,163 @@ frame SendMailJob: QueueJob {
     }
 }
 
+// ---- SMTP ----------------------------------------------------------------
+
+frame SmtpConfig {
+    pub var host: str;
+    pub var port: int;
+    /// "smtp" (plain, 25/587) or "smtps" (implicit TLS, 465).
+    pub var scheme: str;
+    pub var username: str;
+    pub var password: str;
+    pub var helo: str;
+    pub var timeout_ms: int;
+    pub var verify_tls: bool;
+
+    pub init(host: str = "127.0.0.1", port: int = 25, scheme: str = "smtp",
+             username: str = "", password: str = "", helo: str = "localhost",
+             timeout_ms: int = 10000, verify_tls: bool = true) {
+        self.host = host;
+        self.port = port;
+        self.scheme = scheme;
+        self.username = username;
+        self.password = password;
+        self.helo = helo;
+        self.timeout_ms = timeout_ms;
+        self.verify_tls = verify_tls;
+    }
+}
+
+// Unified line transport over tcp.Socket or tls.TLSSocket (identical
+// helper methods on both). `use_tls` selects the concrete cast.
+frame SmtpSession {
+    var conn: any;
+    var use_tls: bool;
+    var timeout_ms: int;
+
+    pub init(c: any, tls_mode: bool, timeout_ms: int) {
+        self.conn = c;
+        self.use_tls = tls_mode;
+        self.timeout_ms = timeout_ms;
+    }
+
+    pub fn _close(): nil {
+        if (self.use_tls) { (self.conn as tls.TLSSocket).close(); }
+        else { (self.conn as tcp.Socket).close(); }
+    }
+
+    pub fn send_line(line: str): bool {
+        if (self.use_tls) { return (self.conn as tls.TLSSocket).send_line(line); }
+        return (self.conn as tcp.Socket).send_line(line);
+    }
+
+    pub fn send_all(data: str): bool {
+        if (self.use_tls) { return (self.conn as tls.TLSSocket).send_all(data); }
+        return (self.conn as tcp.Socket).send_all(data);
+    }
+
+    pub fn recv_line(): str {
+        if (self.use_tls) { return (self.conn as tls.TLSSocket).recv_line(self.timeout_ms); }
+        return (self.conn as tcp.Socket).recv_line(self.timeout_ms);
+    }
+
+    // Read a (possibly multi-line) SMTP reply; returns the last line.
+    // Continuation lines look like "250-..."; the final line is "250 ".
+    pub fn read_reply(): str {
+        var last = "";
+        while (true) {
+            val line = self.recv_line();
+            if (len(line) < 4) { return last; }
+            last = line;
+            // Multi-line while char 3 is '-'; final line has ' ' at 3.
+            if (_builtin_string_byte_at(line, 3) != 45) { return last; }
+        }
+    }
+
+    pub fn expect(code: str): bool {
+        val reply = self.read_reply();
+        if (len(reply) < 3) { return false; }
+        return _builtin_substring(reply, 0, 3) == code;
+    }
+
+    pub fn cmd(line: str, code: str): bool {
+        if (not self.send_line(line)) { return false; }
+        return self.expect(code);
+    }
+}
+
+fn _smtp_send(cfg: SmtpConfig, mail: Mailable, from_addr: str): bool {
+    var sess: SmtpSession | nil = nil;
+    if (cfg.scheme == "smtps") {
+        var tcfg = tls.TLSConfig();
+        tcfg.verify_peer = cfg.verify_tls;
+        tcfg.timeout_ms = cfg.timeout_ms;
+        tcfg.sni = cfg.host;
+        val t = tls.connect(cfg.host, cfg.port, tcfg)? else { return false; };
+        sess = SmtpSession(t, true, cfg.timeout_ms);
+    } else {
+        val s = tcp.Socket();
+        if (not s.connect(cfg.host, cfg.port)) { s.close(); return false; }
+        sess = SmtpSession(s, false, cfg.timeout_ms);
+    }
+    val se = sess as SmtpSession;
+    var delivered = false;
+    // Greeting
+    if (not se.expect("220")) { se._close(); return false; }
+    if (not se.cmd("EHLO " + cfg.helo, "250")) {
+        if (not se.cmd("HELO " + cfg.helo, "250")) { se._close(); return false; }
+    }
+    // AUTH LOGIN (only when credentials are configured)
+    if (len(cfg.username) > 0) {
+        if (not se.cmd("AUTH LOGIN", "334")) { se._close(); return false; }
+        val u = b64.encode_base64(common.str_to_bytes(cfg.username));
+        if (not se.cmd(u, "334")) { se._close(); return false; }
+        val p = b64.encode_base64(common.str_to_bytes(cfg.password));
+        if (not se.cmd(p, "235")) { se._close(); return false; }
+    }
+    if (not se.cmd("MAIL FROM:<" + from_addr + ">", "250")) { se._close(); return false; }
+    if (not se.cmd("RCPT TO:<" + mail.to + ">", "250")) { se._close(); return false; }
+    if (not se.cmd("DATA", "354")) { se._close(); return false; }
+    // Headers + body; dot-stuff lines beginning with '.' per RFC 5321.
+    var data = "From: " + from_addr + "\r\n";
+    data = data + "To: " + mail.to + "\r\n";
+    data = data + "Subject: " + mail.subject + "\r\n";
+    if (mail.is_html) { data = data + "Content-Type: text/html; charset=utf-8\r\n"; }
+    else { data = data + "Content-Type: text/plain; charset=utf-8\r\n"; }
+    data = data + "\r\n" + mail.body;
+    data = string.replace(data, "\n.", "\n..");
+    data = data + "\r\n.\r\n";
+    if (se.send_all(data) and se.expect("250")) {
+        se.cmd("QUIT", "221");
+        delivered = true;
+    }
+    se._close();
+    return delivered;
+}
+
+// ---- Mailer ---------------------------------------------------------------
+
 frame Mailer {
     pub var from_addr: str;
     pub var log_path: str;
     pub var sent_log: [Mailable];
+    /// When set, send() delivers via SMTP instead of only logging.
+    pub var smtp: SmtpConfig | nil;
 
     pub init(from_addr: str = "noreply@lyvel.local", log_path: str = "storage/logs/mail.log") {
         self.from_addr = from_addr;
         self.log_path = log_path;
         self.sent_log = [] as [Mailable];
+        self.smtp = nil;
     }
 
-    pub fn send(mail: Mailable): bool {
-        self.sent_log.append(mail);
-        val entry = "[MAIL] from=" + self.from_addr + " to=" + mail.to + " subject=" + mail.subject + "\n";
+    pub fn use_smtp(cfg: SmtpConfig): Mailer {
+        self.smtp = cfg;
+        return self;
+    }
+
+    fn _log(mail: Mailable, tag: str): nil {
+        val entry = "[" + tag + "] from=" + self.from_addr + " to=" + mail.to + " subject=" + mail.subject + "\n" + mail.body + "\n---\n";
         match (io.open(self.log_path, "a")) {
             val opened_any => {
                 val f = opened_any as io.File;
@@ -69,6 +222,20 @@ frame Mailer {
             },
             err _e => {}
         }
+    }
+
+    pub fn send(mail: Mailable): bool {
+        self.sent_log.append(mail);
+        if (self.smtp != nil) {
+            val cfg = self.smtp as SmtpConfig;
+            if (_smtp_send(cfg, mail, self.from_addr)) {
+                self._log(mail, "SMTP");
+                return true;
+            }
+            self._log(mail, "SMTP-FAIL");
+            return false;
+        }
+        self._log(mail, "MAIL");
         return true;
     }
 

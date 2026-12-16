@@ -1,0 +1,71 @@
+// src/framework/auth/policy.lm
+// Framework-wide authorization policies — the FilamentPHP/Laravel policy
+// analogue, expressed as a Lymar trait with safe defaults.
+//
+// This is NOT zuma-specific: any layer (zuma resources, HTTP controllers,
+// console commands, queue jobs) can register a Policy under a subject slug
+// and check abilities through the shared PolicyMap carried by the kernel
+// (`kernel.gate`) or injected directly.
+//
+// Rows cross trait dispatch as JSON strings (managed dict arguments are
+// not supported on opaque trait calls), so each method receives the record
+// serialized with the same {"k":"v"} shape the resource layer uses.
+// Parse it with the engine's row helpers or json.parse when needed.
+//
+// Register:  gate.set("users", UserPolicy());   or   zuma.policy("users", p);
+// Check:     gate.allows("users", "delete", actor_email, row_json);
+// Abilities are open-ended strings — the engine checks the canonical set:
+//   view_any, view, create, update, delete, restore, force_delete.
+// Custom abilities (e.g. "publish", "export") are dispatched dynamically:
+// a policy may implement extra methods, but PolicyMap.allows only knows
+// the canonical names — extend allows() for new verbs.
+
+trait Policy {
+    /// List/table access for the whole resource.
+    fn view_any(user: str): bool { return true; }
+    /// Read-only view of one record.
+    fn view(user: str, row_json: str): bool { return true; }
+    /// Create form + create save.
+    fn create(user: str): bool { return true; }
+    /// Edit form + update save for one record.
+    fn update(user: str, row_json: str): bool { return true; }
+    /// Soft delete, single and bulk.
+    fn delete(user: str, row_json: str): bool { return true; }
+    /// Restore from trash (defaults to denied — opt in per resource).
+    fn restore(user: str, row_json: str): bool { return false; }
+    /// Permanent delete (defaults to denied — opt in per resource).
+    fn force_delete(user: str, row_json: str): bool { return false; }
+}
+
+/// Slug → Policy registry shared framework-wide. Wrapped in a frame
+/// because trait-typed dict values do not survive being passed between
+/// function boundaries. One instance is created in bootstrap and shared
+/// by the HTTP kernel (`gate`) and the Zuma engine.
+frame PolicyMap {
+    var policies: {str: Policy};
+
+    pub init() {
+        self.policies = {} as {str: Policy};
+    }
+
+    pub fn set(slug: str, p: Policy): nil {
+        self.policies[slug] = p;
+    }
+
+    /// Ability check; no registered policy means allow.
+    pub fn allows(slug: str, ability: str, actor: str, row_json: str): bool {
+        val p = self.policies[slug];
+        if (p == nil) { return true; }
+        val pol = p as Policy;
+        if (ability == "view_any") { return pol.view_any(actor); }
+        if (ability == "view") { return pol.view(actor, row_json); }
+        if (ability == "create") { return pol.create(actor); }
+        if (ability == "update") { return pol.update(actor, row_json); }
+        if (ability == "delete") { return pol.delete(actor, row_json); }
+        if (ability == "restore") { return pol.restore(actor, row_json); }
+        if (ability == "force_delete") { return pol.force_delete(actor, row_json); }
+        // Fail closed: a registered policy that doesn't recognize the
+        // verb denies it. Abilities with no policy at all allow above.
+        return false;
+    }
+}

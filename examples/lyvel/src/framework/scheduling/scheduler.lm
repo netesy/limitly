@@ -5,6 +5,7 @@
 // (captured to mail_log — a real SMTP mailer is out of scope).
 
 import src.framework.cache.cache show CacheStore;
+import std.json as json;
 
 trait ScheduledAction {
     fn run(): nil;
@@ -254,7 +255,52 @@ frame Scheduler {
     pub fn schedule_task(name: str, action: ScheduledAction): ScheduledTask {
         val t = ScheduledTask(name, action);
         self.tasks.append(t);
+        self._restore_state(t);
         return t;
+    }
+
+    // ---- Last-run persistence -------------------------------------------
+    // Task run state (last_run_minute, last_cron_key, run_count) is stored
+    // in the cache under "sched:state:<name>". With the file cache driver
+    // this survives restarts, so interval/cron tasks don't refire.
+
+    fn _state_key(t: ScheduledTask): str {
+        return "sched:state:" + t.name;
+    }
+
+    fn _sync_state(t: ScheduledTask): nil {
+        if (self.cache == nil) { return; }
+        var lm = -1;
+        if (t.last_run_minute != nil) { lm = t.last_run_minute as int; }
+        val obj = json.make_object(
+            ["lm", "ck", "rc"],
+            [json.make_number(lm), json.make_string(t.last_cron_key), json.make_number(t.run_count)]
+        );
+        (self.cache as CacheStore).put(self._state_key(t), json.stringify(obj));
+    }
+
+    fn _restore_state(t: ScheduledTask): nil {
+        if (self.cache == nil) { return; }
+        val c = self.cache as CacheStore;
+        val raw = c.get(self._state_key(t), "");
+        if (len(raw) == 0) { return; }
+        val parsed = json.parse(raw)? else { return; };
+        val obj = parsed as json.Value;
+        var i = 0;
+        var lm = -1;
+        var ck = "";
+        var rc = 0;
+        while (i < len(obj.obj_keys)) {
+            val k = obj.obj_keys[i];
+            val v = obj.obj_vals[i] as json.Value;
+            if (k == "lm" and v.is_number()) { lm = v.num_val; }
+            elif (k == "ck" and v.is_string()) { ck = v.str_val; }
+            elif (k == "rc" and v.is_number()) { rc = v.num_val; }
+            i = i + 1;
+        }
+        if (lm >= 0) { t.last_run_minute = lm; }
+        t.last_cron_key = ck;
+        t.run_count = rc;
     }
 
     // Fixed-offset timezone (e.g. 60 for UTC+1, -300 for UTC-5).
@@ -303,6 +349,7 @@ frame Scheduler {
                 self._execute(t, executed);
                 t.last_run_minute = current_minute;
                 t.run_count = t.run_count + 1;
+                self._sync_state(t);
             }
         }
         return executed;
@@ -330,11 +377,13 @@ frame Scheduler {
                     t.last_cron_key = key;
                     self._execute(t, executed);
                     t.run_count = t.run_count + 1;
+                    self._sync_state(t);
                 }
             } elif (t.is_due(minute_of_day)) {
                 self._execute(t, executed);
                 t.last_run_minute = minute_of_day;
                 t.run_count = t.run_count + 1;
+                self._sync_state(t);
             }
         }
         return executed;

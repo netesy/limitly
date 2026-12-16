@@ -1,0 +1,26 @@
+@extends("layouts.app")
+
+@section("title", "Choose a new password")
+
+@section("content")
+<section class="lyv-rise" style="max-width: 420px; margin: 48px auto 0;">
+    <p class="lyv-kicker">Account</p>
+    <h1 class="lyv-page-title" style="font-size: clamp(36px, 5vw, 44px);">New password</h1>
+    @if(error)
+    <div class="lyv-alert lyv-alert-error lyv-alert-row" role="alert"><span class="lyv-alert-dot"></span>{{ error }}</div>
+    @endif
+    <form method="POST" action="/password/reset/{{ token }}" class="lyv-form-card" style="margin-top: 24px; display: flex; flex-direction: column; gap: 16px;">
+        @csrf
+        <div class="lyv-field">
+            <label for="email" class="lyv-label">Email</label>
+            <input id="email" type="email" name="email" class="lyv-input" required>
+        </div>
+        <div class="lyv-field">
+            <label for="password" class="lyv-label">New password</label>
+            <input id="password" type="password" name="password" class="lyv-input" required minlength="8">
+        </div>
+        <button type="submit" class="lyv-btn lyv-btn-primary">Update password</button>
+        <p class="lyv-muted" style="font-size: 13px;"><a href="/login" class="lyv-sort">Back to sign in</a></p>
+    </form>
+</section>
+@endsection

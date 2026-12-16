@@ -1,0 +1,21 @@
+@extends("layouts.app")
+
+@section("title", "Verify your email")
+
+@section("content")
+<section class="lyv-rise" style="max-width: 420px; margin: 48px auto 0;">
+    <p class="lyv-kicker">Account</p>
+    <h1 class="lyv-page-title" style="font-size: clamp(36px, 5vw, 44px);">Verify your email</h1>
+    @if(status == "sent")
+    <div class="lyv-alert lyv-alert-row" role="status"><span class="lyv-alert-dot"></span>A new verification link is on its way.</div>
+    @endif
+    <div class="lyv-form-card" style="margin-top: 24px; display: flex; flex-direction: column; gap: 16px;">
+        <p class="lyv-muted" style="font-size: 14px;">We sent a confirmation link to <strong>{{ email }}</strong>. Click it to activate your account.</p>
+        <form method="POST" action="/verify-email/resend">
+            @csrf
+            <button type="submit" class="lyv-btn lyv-btn-primary">Resend verification email</button>
+        </form>
+        <p class="lyv-muted" style="font-size: 13px;"><a href="/account" class="lyv-sort">Back to account</a></p>
+    </div>
+</section>
+@endsection

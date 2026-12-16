@@ -32,6 +32,6 @@ frame FormRequest {
     }
 
     pub fn validate(): Validator {
-        return Validator(self.input_data(), self.rules());
+        return Validator(self.input_data(), self.rules(), self.messages());
     }
 }

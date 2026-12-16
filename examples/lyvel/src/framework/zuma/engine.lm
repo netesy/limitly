@@ -11,6 +11,7 @@
 // server-rendered and guarded by the unified AuthManager session.
 
 import src.framework.zuma.resource show AdminResource, ResourceRegistry;
+import src.framework.auth.policy show Policy, PolicyMap;
 import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager, Widget, Theme, CustomPage, Panel, Notification;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.lycan.lycan show LycanEngine, state_to_json, parse_state;
@@ -18,13 +19,15 @@ import src.framework.view.view show ViewEngine;
 import src.framework.database.store show Database;
 import src.framework.database.model as orm;
 import src.framework.database.store show WhereOp;
-import src.framework.security.security show SessionStore;
+import src.framework.security.security show SessionStore, hash_password, verify_password;
 import src.framework.auth.auth show AuthManager;
-import src.framework.http.request show Request;
+import src.framework.http.request show Request, UploadedFile;
 import src.framework.http.response as resp;
 import src.framework.http.response show Response;
+import src.framework.storage.storage show StorageDisk;
 import std.string as string;
 import std.io as io;
+import std.regex.index as re;
 
 const PER_PAGE: int = 15;
 
@@ -33,6 +36,43 @@ fn _esc(s: str): str {
     out = string.replace(out, "<", "&lt;");
     out = string.replace(out, ">", "&gt;");
     out = string.replace(out, "\"", "&quot;");
+    return out;
+}
+
+fn _file_ext(name: str): str {
+    var last = -1;
+    var i = 0;
+    while (i < len(name)) {
+        if (_builtin_substring(name, i, i + 1) == ".") { last = i; }
+        i = i + 1;
+    }
+    if (last < 0) { return ""; }
+    return _builtin_string_to_lower(_builtin_substring(name, last + 1, len(name)));
+}
+
+// Basename-only, restricted to [a-z0-9._-] — blocks path traversal in
+// uploaded filenames before they hit the storage disk.
+fn _safe_name(name: str): str {
+    var base = name;
+    var i = len(name) - 1;
+    var cut = -1;
+    while (i >= 0) {
+        val ch = _builtin_substring(name, i, i + 1);
+        if (ch == "/" or ch == "\\") { cut = i; break; }
+        i = i - 1;
+    }
+    if (cut >= 0) { base = _builtin_substring(name, cut + 1, len(name)); }
+    var out = "";
+    i = 0;
+    while (i < len(base)) {
+        val ch = _builtin_substring(base, i, i + 1);
+        val lc = _builtin_string_to_lower(ch);
+        var ok_ch = false;
+        if (_builtin_string_index_of("abcdefghijklmnopqrstuvwxyz0123456789._-", lc) >= 0) { ok_ch = true; }
+        if (ok_ch) { out = out + ch; }
+        i = i + 1;
+    }
+    if (len(out) == 0) { out = "file"; }
     return out;
 }
 
@@ -438,10 +478,18 @@ fn _render_notifications(notes: [Notification], csrf: str): str {
     return out;
 }
 
+// Policy check shared by the page handlers and the lycan table callbacks.
+// Abilities: view_any, view, create, update, delete, restore, force_delete.
+// No registered policy means allow (opt-in authorization, like Filament).
+fn _policy_allows(pmap: PolicyMap, slug: str, ability: str, actor: str, row_json: str): bool {
+    return pmap.allows(slug, ability, actor, row_json);
+}
+
 // Lycan on_action for a resource table: mutates sort/page/q/filter state,
 // toggles bulk selection, and performs single/bulk deletes. Runs inside the
-// /lycan/update pipeline.
-fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str, action: str, param: str): str {
+// /lycan/update pipeline. `actor` is the session-derived user email set by
+// the kernel — never client input.
+fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str, action: str, param: str, pmap: PolicyMap, actor: str): str {
     var st = parse_state(raw_state);
     val r = reg.find(slug);
     if (action == "sort") {
@@ -489,17 +537,42 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
         st["sel"] = "";
     } elif (action == "delete") {
         if (r != nil) {
-            (r as AdminResource).remove(db, param);
+            val res = r as AdminResource;
+            val row_opt = _find_row(res, db, param);
+            var allowed = true;
+            if (row_opt != nil) {
+                allowed = _policy_allows(pmap, slug, "delete", actor, _attrs_json(row_opt as {str: str}));
+            }
+            if (allowed) { res.remove(db, param); }
+            else { st["_dispatch"] = "zuma:denied"; }
         }
         var sel = "";
         if (st["sel"] != nil) { sel = st["sel"]; }
         st["sel"] = _sel_remove(sel, param);
         st["_dispatch"] = "zuma:deleted";
     } elif (action == "restore") {
-        if (r != nil) { (r as AdminResource).restore(db, param); }
+        if (r != nil) {
+            val res = r as AdminResource;
+            val row_opt = _find_row(res, db, param);
+            var allowed = true;
+            if (row_opt != nil) {
+                allowed = _policy_allows(pmap, slug, "restore", actor, _attrs_json(row_opt as {str: str}));
+            }
+            if (allowed) { res.restore(db, param); }
+            else { st["_dispatch"] = "zuma:denied"; }
+        }
         st["_dispatch"] = "zuma:restored";
     } elif (action == "force_delete") {
-        if (r != nil) { (r as AdminResource).force_remove(db, param); }
+        if (r != nil) {
+            val res = r as AdminResource;
+            val row_opt = _find_row(res, db, param);
+            var allowed = true;
+            if (row_opt != nil) {
+                allowed = _policy_allows(pmap, slug, "force_delete", actor, _attrs_json(row_opt as {str: str}));
+            }
+            if (allowed) { res.force_remove(db, param); }
+            else { st["_dispatch"] = "zuma:denied"; }
+        }
         var sel = "";
         if (st["sel"] != nil) { sel = st["sel"]; }
         st["sel"] = _sel_remove(sel, param);
@@ -511,7 +584,9 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
             if (st["sel"] != nil) { sel = st["sel"]; }
             iter (row in _resource_rows(res, db, st)) {
                 val rid = _row_cell(row, "id");
-                if (_sel_has(sel, rid)) { res.remove(db, rid); }
+                if (_sel_has(sel, rid) and _policy_allows(pmap, slug, "delete", actor, _attrs_json(row))) {
+                    res.remove(db, rid);
+                }
             }
         }
         st["sel"] = "";
@@ -521,9 +596,11 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
             val res = r as AdminResource;
             var sel = "";
             if (st["sel"] != nil) { sel = st["sel"]; }
+            var ability = "restore";
+            if (action == "bulk_force_delete") { ability = "force_delete"; }
             iter (row in res.rows_with_trashed(db)) {
                 val rid = _row_cell(row, "id");
-                if (_sel_has(sel, rid)) {
+                if (_sel_has(sel, rid) and _policy_allows(pmap, slug, ability, actor, _attrs_json(row))) {
                     if (action == "bulk_restore") { res.restore(db, rid); }
                     else { res.force_remove(db, rid); }
                 }
@@ -548,7 +625,7 @@ fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: str,
 // Lycan on_data: turns table state into view data. rows_html is fully
 // rendered server-side (columns are schema-driven, so cell HTML is built
 // here rather than in the template language).
-fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: str): {str: str} {
+fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: str, pmap: PolicyMap, actor: str): {str: str} {
     var out: {str: str} = {} as {str: str};
     var st = parse_state(raw_state);
     val r = reg.find(slug);
@@ -580,7 +657,7 @@ fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: str): 
         i = i + 1;
     }
 
-    out["table_html"] = _render_table(res, cols, actions, page_rows, st, total, page, last_page, per_page, slug, q);
+    out["table_html"] = _render_table(res, cols, actions, page_rows, st, total, page, last_page, per_page, slug, q, pmap, actor);
     out["title"] = res.title();
     out["slug"] = slug;
     return out;
@@ -666,7 +743,7 @@ fn _cell_html(c: TableColumn, cell: str): str {
     return _esc(cell);
 }
 
-fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str): str {
+fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str, pmap: PolicyMap, actor: str): str {
     var h = "";
     val filters = res.filters();
     val bulk = res.bulk_actions();
@@ -703,7 +780,9 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
     }
     var new_href = "/zuma/" + _esc(slug) + "/new";
     if (st["_parent_id"] != nil and len(st["_parent_id"]) > 0) { new_href = new_href + "?parent_id=" + _esc(st["_parent_id"]); }
-    h = h + "<a href=\"" + new_href + "\" class=\"lyv-btn lyv-btn-primary lyv-push\"><span class=\"lyv-plus\">+</span> New " + _esc(_singular(res.title())) + "</a>";
+    if (_policy_allows(pmap, slug, "create", actor, "")) {
+        h = h + "<a href=\"" + new_href + "\" class=\"lyv-btn lyv-btn-primary lyv-push\"><span class=\"lyv-plus\">+</span> New " + _esc(_singular(res.title())) + "</a>";
+    }
     h = h + "</div>";
 
     // Schema filters: select / ternary, bound to f_<key> state.
@@ -740,18 +819,24 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
         h = h + "</div>";
     }
 
-    // Bulk action bar: visible when the resource defines bulk actions.
-    if (has_bulk) {
+    // Bulk action bar: visible when the resource defines bulk actions and
+    // the actor's policy allows at least one destructive ability.
+    var can_bulk_delete = _policy_allows(pmap, slug, "delete", actor, "");
+    var can_bulk_restore = _policy_allows(pmap, slug, "restore", actor, "");
+    var can_bulk_force = _policy_allows(pmap, slug, "force_delete", actor, "");
+    if (has_bulk and (can_bulk_delete or can_bulk_restore or can_bulk_force)) {
         var bar_cls = "lyv-bulk-bar";
         if (sel_count > 0) { bar_cls = bar_cls + " is-active"; }
         h = h + "<div class=\"" + bar_cls + "\">";
         h = h + "<span class=\"lyv-bulk-count\" data-zuma-selected=\"" + (sel_count as str) + "\">" + (sel_count as str) + " selected</span>";
         iter (ba in bulk) {
             if (ba.method == "bulk_delete" or ba.method == "delete") {
-                h = h + "<button lycan:click=\"bulk_delete\"";
-                if (len(ba.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(ba.confirm) + "\""; }
-                if (sel_count == 0) { h = h + " disabled"; }
-                h = h + " class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(ba.label) + "</button>";
+                if (can_bulk_delete) {
+                    h = h + "<button lycan:click=\"bulk_delete\"";
+                    if (len(ba.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(ba.confirm) + "\""; }
+                    if (sel_count == 0) { h = h + " disabled"; }
+                    h = h + " class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(ba.label) + "</button>";
+                }
             } else {
                 h = h + "<button lycan:click=\"" + _esc(ba.method) + "\"";
                 if (len(ba.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(ba.confirm) + "\""; }
@@ -763,8 +848,12 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
             var dis_restore = "";
             var dis_force = "";
             if (sel_count == 0) { dis_restore = " disabled"; dis_force = " disabled"; }
-            h = h + "<button lycan:click=\"bulk_restore\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\"" + dis_restore + ">Restore selected</button>";
-            h = h + "<button lycan:click=\"bulk_force_delete\" lycan:confirm=\"Permanently delete selected records?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\"" + dis_force + ">Force delete selected</button>";
+            if (can_bulk_restore) {
+                h = h + "<button lycan:click=\"bulk_restore\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\"" + dis_restore + ">Restore selected</button>";
+            }
+            if (can_bulk_force) {
+                h = h + "<button lycan:click=\"bulk_force_delete\" lycan:confirm=\"Permanently delete selected records?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\"" + dis_force + ">Force delete selected</button>";
+            }
         }
         if (sel_count > 0) {
             h = h + "<button lycan:click=\"clear_selection\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Clear selection</button>";
@@ -814,6 +903,12 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
     }
     iter (row in rows) {
         val rid = _row_cell(row, "id");
+        val row_json = _attrs_json(row);
+        val can_view = _policy_allows(pmap, slug, "view", actor, row_json);
+        val can_update = _policy_allows(pmap, slug, "update", actor, row_json);
+        val can_delete = _policy_allows(pmap, slug, "delete", actor, row_json);
+        val can_restore = _policy_allows(pmap, slug, "restore", actor, row_json);
+        val can_force = _policy_allows(pmap, slug, "force_delete", actor, row_json);
         h = h + "<tr>";
         if (has_bulk) {
             var ck_attr = "";
@@ -833,24 +928,38 @@ fn _render_table(res: AdminResource, cols: [TableColumn], actions: [Action], row
         h = h + "<td class=\"lyv-cell-actions\">";
         iter (a in actions) {
             if (a.method == "view") {
-                h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                if (can_view) {
+                    h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                }
             } elif (a.method == "edit") {
-                h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "/edit\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                if (can_update) {
+                    h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "/edit\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                }
             } elif (a.method == "delete") {
-                h = h + "<button lycan:click=\"delete('" + _esc(rid) + "')\"";
-                if (len(a.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(a.confirm) + "\""; }
-                h = h + " class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                if (can_delete) {
+                    h = h + "<button lycan:click=\"delete('" + _esc(rid) + "')\"";
+                    if (len(a.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(a.confirm) + "\""; }
+                    h = h + " class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                }
             } elif (a.method == "restore") {
-                h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                if (can_restore) {
+                    h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                }
             } elif (a.method == "force_delete") {
-                h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                if (can_force) {
+                    h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">" + _esc(a.label) + "</button>";
+                }
             } else {
                 h = h + "<button lycan:click=\"" + _esc(a.method) + "\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</button>";
             }
         }
         if (_row_trashed(row)) {
-            h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">Restore</button>";
-            h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">Force delete</button>";
+            if (can_restore) {
+                h = h + "<button lycan:click=\"restore('" + _esc(rid) + "')\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">Restore</button>";
+            }
+            if (can_force) {
+                h = h + "<button lycan:click=\"force_delete('" + _esc(rid) + "')\" lycan:confirm=\"Permanently delete this record?\" class=\"lyv-btn lyv-btn-danger lyv-btn-sm\">Force delete</button>";
+            }
         }
         h = h + "</td></tr>";
     }
@@ -918,7 +1027,10 @@ fn _field_html(f: FormField, v: str): str {
         elif (f.kind == "date") { t = "date"; }
         elif (f.kind == "datetime") { t = "datetime-local"; }
         elif (f.kind == "password") { t = "password"; }
-        out = out + "<input id=\"f_" + key + "\" type=\"" + t + "\" name=\"" + key + "\" value=\"" + _esc(v) + "\" class=\"lyv-input\">";
+        // Never render a stored password/hash back into the input.
+        var disp = v;
+        if (f.kind == "password") { disp = ""; }
+        out = out + "<input id=\"f_" + key + "\" type=\"" + t + "\" name=\"" + key + "\" value=\"" + _esc(disp) + "\" class=\"lyv-input\">";
     }
     out = out + "</div>";
     return out;
@@ -961,6 +1073,19 @@ fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
     val max_arg = _rule_arg(f.rules, "max");
     if (len(max_arg) > 0 and len(v) > (max_arg as int)) { return "must be at most " + max_arg + " characters"; }
     if (_has_rule(f.rules, "in") and len(v) > 0 and len(f.options) > 0 and f.options[v] == nil) { return "has an invalid choice"; }
+    val rx_arg = _rule_arg(f.rules, "regex");
+    if (len(rx_arg) > 0 and len(v) > 0) {
+        var pat = rx_arg;
+        var flags = 0;
+        if (len(pat) > 2 and _builtin_string_byte_at(pat, 0) == 47) {
+            var end = len(pat) - 1;
+            val last = _builtin_string_byte_at(pat, end);
+            if (last == 105) { flags = 1; end = end - 1; }
+            elif (last == 109) { flags = flags + 2; end = end - 1; }
+            if (_builtin_string_byte_at(pat, end) == 47) { pat = _builtin_substring(pat, 1, end); }
+        }
+        if (not re.Regex(pat, flags).is_match(v)) { return "has an invalid format"; }
+    }
     // Numeric range validation
     val min_val_arg = _rule_arg(f.rules, "min_val");
     if (len(min_val_arg) > 0 and _all_numeric(trimmed)) {
@@ -1134,11 +1259,12 @@ frame ZumaEngine {
     pub var auth: AuthManager | nil;
     pub var panels: [Panel];
     pub var tenant: str;
+    pub var policies: PolicyMap;
     pub var notifications: [Notification];
     var notifications_table: str;
     var use_db_notifications: bool;
 
-    pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil) {
+    pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil, pm: PolicyMap | nil = nil) {
         self.registry = ResourceRegistry();
         self.view = v;
         self.db = d;
@@ -1148,6 +1274,8 @@ frame ZumaEngine {
         self.panels = [] as [Panel];
         self.panels.append(Panel("admin", "Zuma", "overview"));
         self.tenant = "";
+        if (pm != nil) { self.policies = pm as PolicyMap; }
+        else { self.policies = PolicyMap(); }
         self.notifications = [] as [Notification];
         self.notifications_table = "notifications";
         self.use_db_notifications = false;
@@ -1312,6 +1440,26 @@ frame ZumaEngine {
     }
 
     // Register a resource and mount its reactive table as a Lycan component.
+    /// Attach an authorization policy to a resource slug. Policies are
+    /// opt-in: resources without one allow every authenticated user.
+    pub fn policy(slug: str, p: Policy): nil {
+        self.policies.set(slug, p);
+    }
+
+    /// Server-side ability check for page handlers. `row_json` is the
+    /// _attrs_json-serialized record for per-record abilities.
+    fn _authorize(req: Request, slug: str, ability: str, row_json: str = ""): bool {
+        val sid = self._sid(req);
+        val actor = self.sessions.auth_email(sid);
+        return _policy_allows(self.policies, slug, ability, actor, row_json);
+    }
+
+    fn _deny(req: Request): Response {
+        val sid = self._sid(req);
+        self.flash("You are not authorized to perform that action.", "error", self.sessions.csrf_token(sid));
+        return _redirect("/zuma");
+    }
+
     pub fn register(r: AdminResource): nil {
         self.registry.register(r);
         val slug = r.slug();
@@ -1319,16 +1467,18 @@ frame ZumaEngine {
         if (not _list_has(admin_panel.resources, slug)) { admin_panel.resources.append(slug); }
         val reg_ref = self.registry;
         val db_ref = self.db;
+        val pol_ref = self.policies;
+        val lyc_ref = self.lycan;
         self.lycan.register(
             "zuma-table-" + slug,
             "zuma.table",
             {"slug": slug, "sort": "", "dir": "asc", "page": "1", "q": "", "sel": "", "per_page": "", "trash": "", "_tenant": "", "_parent_id": "", "_errors": "", "_dispatch": ""},
             fn(raw_state: str, action: str, param: str): str {
-                return _table_action(reg_ref, db_ref, slug, raw_state, action, param);
+                return _table_action(reg_ref, db_ref, slug, raw_state, action, param, pol_ref, lyc_ref.actor);
             },
             nil,
             fn(raw_state: str): {str: str} {
-                return _table_data(reg_ref, db_ref, slug, raw_state);
+                return _table_data(reg_ref, db_ref, slug, raw_state, pol_ref, lyc_ref.actor);
             }
         );
     }
@@ -1412,6 +1562,19 @@ frame ZumaEngine {
             passed = (self.auth as AuthManager).attempt(sid, email, pass);
         }
         if (not passed) {
+            // Fall back to DB-backed credentials: users.password holds an
+            // s2$ hash written by user_model.create / the panel save path.
+            val urow = orm.table(self.db, "users").without_trashed().where_eq("email", email).first();
+            if (urow != nil) {
+                val r = urow as {str: str};
+                val stored = _row_cell(r, "password");
+                if (len(stored) > 0 and verify_password(pass, stored)) {
+                    self.sessions.login(sid, _row_cell(r, "id"), email, _row_cell(r, "role"), "*");
+                    passed = true;
+                }
+            }
+        }
+        if (not passed) {
             var data: {str: str} = {} as {str: str};
             data["error"] = "Those credentials do not match our records.";
             data["title"] = "Zuma · Sign in";
@@ -1441,6 +1604,8 @@ frame ZumaEngine {
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
+        if (not self._authorize(req, slug, "view_any")) { return self._deny(req); }
+        self.lycan.actor = self.sessions.auth_email(self._sid(req));
         var extra: {str: str} = {} as {str: str};
         extra["table_html"] = self.lycan.mount("zuma-table-" + slug, {"_tenant": self.tenant});
         if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
@@ -1453,6 +1618,8 @@ frame ZumaEngine {
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + child_slug); }
         val res = r as AdminResource;
         if (res.parent_slug() != parent_slug) { return resp.not_found("Not a nested resource of " + parent_slug); }
+        if (not self._authorize(req, child_slug, "view_any")) { return self._deny(req); }
+        self.lycan.actor = self.sessions.auth_email(self._sid(req));
         var extra: {str: str} = {} as {str: str};
         extra["table_html"] = self.lycan.mount("zuma-table-" + child_slug, {"_parent_id": parent_id, "_tenant": self.tenant});
         if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
@@ -1510,6 +1677,8 @@ frame ZumaEngine {
         val row_opt = _find_row(res, self.db, id);
         if (row_opt == nil) { return resp.not_found("Unknown zuma record: " + id); }
         val row = row_opt as {str: str};
+        if (not self._authorize(req, slug, "view_any")) { return self._deny(req); }
+        if (not self._authorize(req, slug, "view", _attrs_json(row))) { return self._deny(req); }
         var extra: {str: str} = {} as {str: str};
         extra["entry_html"] = _render_infolist(res, row);
         extra["relations_html"] = _render_relations(self.registry, self.db, res, row);
@@ -1526,6 +1695,13 @@ frame ZumaEngine {
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
+        if (len(id) == 0) {
+            if (not self._authorize(req, slug, "create")) { return self._deny(req); }
+        } else {
+            val row_opt = _find_row(res, self.db, id);
+            if (row_opt == nil) { return resp.not_found("Unknown zuma record: " + id); }
+            if (not self._authorize(req, slug, "update", _attrs_json(row_opt as {str: str}))) { return self._deny(req); }
+        }
         var extra: {str: str} = {} as {str: str};
         extra["inputs_html"] = _render_inputs(res, self.db, id);
         extra["form_id"] = id;
@@ -1554,6 +1730,13 @@ frame ZumaEngine {
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
         val id = req.input("id", "");
+        if (len(id) == 0) {
+            if (not self._authorize(req, slug, "create")) { return self._deny(req); }
+        } else {
+            val row_opt = _find_row(res, self.db, id);
+            if (row_opt == nil) { return resp.not_found("Unknown zuma record: " + id); }
+            if (not self._authorize(req, slug, "update", _attrs_json(row_opt as {str: str}))) { return self._deny(req); }
+        }
         var attrs: {str: str} = {} as {str: str};
         var errs = "";
         iter (f in res.fields()) {
@@ -1562,10 +1745,58 @@ frame ZumaEngine {
             if (len(reason) > 0) {
                 errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
             }
-            attrs[f.key] = v;
+            val is_secret_kind = f.kind == "password";
+            val is_file_kind = f.kind == "file" or f.kind == "image";
+            if ((is_secret_kind or is_file_kind) and len(_builtin_string_trim(v)) == 0) {
+                // Blank secret/file field means "keep existing" — leave unset.
+            } else {
+                attrs[f.key] = v;
+            }
+        }
+        // Hash password-kind fields before they reach the resource layer.
+        iter (f in res.fields()) {
+            if (f.kind == "password" and attrs[f.key] != nil) {
+                attrs[f.key] = hash_password(_builtin_string_trim(attrs[f.key]));
+            }
+        }
+        // File/image fields: validate rules then persist uploads to the
+        // storage disk; the attribute stores the relative path.
+        var disk: StorageDisk | nil = nil;
+        iter (f in res.fields()) {
+            if (f.kind == "file" or f.kind == "image") {
+                val fup = req.file(f.key);
+                if (fup != nil) {
+                    val u = fup as UploadedFile;
+                    var ferr = "";
+                    if (f.kind == "image" and _builtin_string_index_of(_builtin_string_to_lower(u.content_type), "image/") != 0) {
+                        ferr = "must be an image";
+                    }
+                    val sz = _rule_arg(f.rules, "file_size");
+                    if (len(ferr) == 0 and len(sz) > 0 and len(u.content) > (sz as int)) {
+                        ferr = "exceeds the maximum allowed size";
+                    }
+                    val tys = _rule_arg(f.rules, "file_types");
+                    if (len(ferr) == 0 and len(tys) > 0) {
+                        val ext = _file_ext(u.filename);
+                        if (_builtin_string_index_of("," + tys + ",", "," + ext + ",") == -1) {
+                            ferr = "must be one of: " + tys;
+                        }
+                    }
+                    if (len(ferr) > 0) {
+                        errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(ferr) + "</li>";
+                    } else {
+                        if (disk == nil) { disk = StorageDisk(); }
+                        val rel = "uploads/" + _safe_name(u.filename);
+                        if ((disk as StorageDisk).put(rel, u.content)) {
+                            attrs[f.key] = rel;
+                        }
+                    }
+                }
+            }
         }
         // Validate unique/exists rules that require DB access
         iter (f in res.fields()) {
+            if (attrs[f.key] == nil) { continue; }
             val v = attrs[f.key];
             val reason = _validate_db_rules(f, v, self.db);
             if (len(reason) > 0) {
@@ -1589,6 +1820,58 @@ frame ZumaEngine {
             return _redirect("/zuma/" + slug + "?saved=1");
         }
         return self._form_impl(req, slug, id, "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\"><li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>Save failed. Check the values and try again.</li></ul>");
+    }
+
+    /// Global search across every registered resource's searchable columns.
+    /// Returns a JSON array of {resource,id,label,sub,url} hits, capped at
+    /// 20, filtered by each resource's view_any policy and per-record view.
+    pub fn search(req: Request): Response {
+        if (not self._authed(req)) {
+            val ob = "{";
+            val cb = "}";
+            return resp.json(ob + "\"error\":\"unauthorized\"" + cb, 401);
+        }
+        val q = _builtin_string_to_lower(_builtin_string_trim(req.input("q", "")));
+        val ob = "{";
+        val cb = "}";
+        var out = "[";
+        var first = true;
+        var count = 0;
+        if (len(q) >= 2) {
+            iter (res in self.registry.all()) {
+                if (count >= 20) { break; }
+                val slug = res.slug();
+                if (not self._authorize(req, slug, "view_any")) { continue; }
+                val cols = res.columns();
+                iter (row in res.rows(self.db)) {
+                    if (count >= 20) { break; }
+                    var hit = false;
+                    var label = "";
+                    var label_pref = false;
+                    iter (c in cols) {
+                        if (c.searchable) {
+                            val cell = _row_cell(row, c.key);
+                            if (_builtin_string_contains(_builtin_string_to_lower(cell), q)) {
+                                hit = true;
+                                var preferred = c.key == "name" or c.key == "title" or c.key == "email";
+                                if (preferred and not label_pref) { label = cell; label_pref = true; }
+                                elif (len(label) == 0) { label = cell; }
+                            }
+                        }
+                    }
+                    if (hit) {
+                        val rid = _row_cell(row, "id");
+                        if (self._authorize(req, slug, "view", _attrs_json(row))) {
+                            if (not first) { out = out + ","; }
+                            first = false;
+                            out = out + ob + "\"resource\":\"" + _je(res.title()) + "\",\"id\":\"" + _je(rid) + "\",\"label\":\"" + _je(label) + "\",\"sub\":\"" + _je(slug) + "\",\"url\":\"/zuma/" + _je(slug) + "/" + _je(rid) + "\"" + cb;
+                            count = count + 1;
+                        }
+                    }
+                }
+            }
+        }
+        return resp.json(out + "]", 200);
     }
 
     pub fn client_js(): str {

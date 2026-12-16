@@ -30,6 +30,7 @@ import std.string as string;
 import std.io as io;
 import std.json as json;
 import src.framework.localization.localization show Translator;
+import src.framework.auth.policy show PolicyMap;
 
 // _builtin_string_index_of only finds the first occurrence; this wrapper
 // searches from an offset by scanning the tail substring.
@@ -426,6 +427,9 @@ frame ViewEngine {
     pub var templates: {str: str};
     pub var shared: {str: str};
     pub var translator: Translator | nil;
+    /// Shared authorization registry; @can("ability", "resource", "row")
+    /// delegates here when set (wired by HttpKernel).
+    pub var gate: PolicyMap | nil;
     var file_cache: {str: str};
     var stacks: {str: str};
 
@@ -434,6 +438,7 @@ frame ViewEngine {
         self.templates = {} as {str: str};
         self.shared = {} as {str: str};
         self.translator = nil;
+        self.gate = nil;
         self.file_cache = {} as {str: str};
         self.stacks = {} as {str: str};
     }
@@ -680,6 +685,8 @@ frame ViewEngine {
             if (a_pos != -1) { next = a_pos; kind = "auth"; }
             if (g_pos != -1 and (next == -1 or g_pos < next)) { next = g_pos; kind = "guest"; }
             if (c_pos != -1 and (next == -1 or c_pos < next)) { next = c_pos; kind = "can"; }
+            // "@cannot" contains "@can" as a prefix — disambiguate here.
+            if (kind == "can" and _builtin_substring(src, next, next + 7) == "@cannot") { kind = "cannot"; }
             if (next == -1) {
                 out = out + _builtin_substring(src, pos, len(src));
                 scanning = false;
@@ -704,29 +711,52 @@ frame ViewEngine {
                     if (data["user_email"] != nil and len(data["user_email"]) > 0) { authed = true; }
                     cond = not authed;
                 } else {
-                    val c_args = _directive_args(src, next + 4);
+                    var tlen = 4;
+                    if (kind == "cannot") { tlen = 7; }
+                    val c_args = _directive_args(src, next + tlen);
                     if (c_args.1 == -1) {
-                        out = out + "@can";
-                        pos = next + 4;
+                        out = out + _builtin_substring(src, next, next + tlen);
+                        pos = next + tlen;
                         valid = false;
                     } else {
                         body_start = c_args.1;
-                        close_tag = "@endcan";
+                        if (kind == "can") { close_tag = "@endcan"; }
+                        else { close_tag = "@endcannot"; }
                         val parts = _arg_list(c_args.0);
                         if (len(parts) > 0) {
                             val ability = parts[0];
-                            var abilities = "";
-                            if (data["auth_abilities"] != nil) { abilities = data["auth_abilities"]; }
                             var allowed = false;
-                            if (abilities == "*") { allowed = true; }
-                            elif (_builtin_string_contains(abilities, ability)) { allowed = true; }
-                            if (data["auth_role"] != nil and data["auth_role"] == ability) { allowed = true; }
-                            cond = allowed;
+                            var gated = false;
+                            // PolicyMap path: @can("update", "users", "row")
+                            if (self.gate != nil and len(parts) > 1 and len(parts[1]) > 0) {
+                                val resource = parts[1];
+                                var row_json = "{}";
+                                if (len(parts) > 2) {
+                                    // Arg may name a view-data key holding
+                                    // the row JSON, or be literal JSON.
+                                    if (data[parts[2]] != nil) { row_json = data[parts[2]]; }
+                                    else { row_json = parts[2]; }
+                                }
+                                var actor = "";
+                                if (data["auth_email"] != nil) { actor = data["auth_email"]; }
+                                allowed = (self.gate as PolicyMap).allows(resource, ability, actor, row_json);
+                                gated = true;
+                            }
+                            if (not gated) {
+                                var abilities = "";
+                                if (data["auth_abilities"] != nil) { abilities = data["auth_abilities"]; }
+                                if (abilities == "*") { allowed = true; }
+                                elif (_builtin_string_contains(abilities, ability)) { allowed = true; }
+                                if (data["auth_role"] != nil and data["auth_role"] == ability) { allowed = true; }
+                            }
+                            if (kind == "cannot") { cond = not allowed; }
+                            else { cond = allowed; }
                         }
                     }
                 }
                 if (valid) {
-                    val end_pos = _find_block_end(src, next, "@" + kind, close_tag);
+                    val open_tag = "@" + kind;
+                    val end_pos = _find_block_end(src, next, open_tag, close_tag);
                     if (end_pos == -1) {
                         out = out + _builtin_substring(src, next, body_start);
                         pos = body_start;

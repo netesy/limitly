@@ -31,6 +31,7 @@ frame UserResource: AdminResource {
         fs.append(field("name", "Full name").required().min_len(2));
         fs.append(field("email", "Email address").required().email());
         fs.append(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
+        fs.append(field("password", "Password").password());
         return fs;
     }
 
@@ -42,6 +43,7 @@ frame UserResource: AdminResource {
         out.append(s1);
         var s2 = FormSection("Access", "Panel permissions.");
         s2.with(field("role", "Role").select({admin: "Administrator", user: "User", editor: "Editor"}));
+        s2.with(field("password", "Password").password());
         out.append(s2);
         return out;
     }

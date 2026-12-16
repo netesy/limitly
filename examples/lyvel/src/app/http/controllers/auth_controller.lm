@@ -7,7 +7,10 @@ import src.framework.http.response show Response;
 import src.framework.view.view show ViewEngine;
 import src.framework.auth.auth show AuthManager;
 import src.framework.auth.sso show SsoStart;
-import src.framework.security.security show SessionStore;
+import src.framework.security.security show SessionStore, hash_password;
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+import src.framework.mail.mailer show Mailer, Mailable;
 import std.time as time;
 
 fn _parse_int(s: str, fallback: int): int {
@@ -34,15 +37,25 @@ fn _now_step(): int {
     return ms / 30000;
 }
 
+fn _now_sec(): int {
+    val ms = time.Instant.now().elapsed().to_milliseconds();
+    if (ms < 0) { return 0; }
+    return ms / 1000;
+}
+
 frame AuthController {
     var auth: AuthManager;
     var sessions: SessionStore;
     var view: ViewEngine;
+    var db: Database | nil;
+    var mailer: Mailer | nil;
 
-    pub init(a: AuthManager, s: SessionStore, v: ViewEngine) {
+    pub init(a: AuthManager, s: SessionStore, v: ViewEngine, d: Database | nil = nil, m: Mailer | nil = nil) {
         self.auth = a;
         self.sessions = s;
         self.view = v;
+        self.db = d;
+        self.mailer = m;
     }
 
     fn _sid(req: Request): str {
@@ -199,5 +212,111 @@ frame AuthController {
             return resp.html(self.view.render("auth.login", self._page("Sign in", "SSO sign-in could not be verified.")));
         }
         return resp.redirect("/account");
+    }
+
+    // --- Password reset ----------------------------------------------------
+
+    fn _account_exists(email: str): bool {
+        if (self.auth.has_account(email)) { return true; }
+        if (self.db != nil) {
+            val row = orm.table(self.db as Database, "users").without_trashed().where_eq("email", email).first();
+            return row != nil;
+        }
+        return false;
+    }
+
+    pub fn forgot_page(req: Request): Response {
+        var data = self._page("Reset password");
+        data["sent"] = "false";
+        if (req.input("sent", "") == "1") { data["sent"] = "true"; }
+        return resp.html(self.view.render("auth.forgot", data));
+    }
+
+    pub fn forgot(req: Request): Response {
+        val email = _builtin_string_trim(req.input("email", ""));
+        var error = "";
+        if (len(email) == 0 or _builtin_string_index_of(email, "@") == -1) {
+            error = "Enter a valid email address.";
+        }
+        if (len(error) > 0) {
+            var data = self._page("Reset password", error);
+            data["sent"] = "false";
+            return resp.html(self.view.render("auth.forgot", data));
+        }
+        // Always answer the same way (no account enumeration); only mail
+        // when the address is actually registered.
+        if (self._account_exists(email)) {
+            val token = self.auth.request_password_reset(email, _now_sec(), 3600);
+            if (self.mailer != nil) {
+                val link = "/password/reset/" + token;
+                val body = "<p>Reset your password: <a href=\"" + link + "\">" + link + "</a></p><p>This link expires in 1 hour.</p>";
+                (self.mailer as Mailer).send(Mailable(email, "Reset your Lyvel password", body, true));
+            }
+        }
+        return resp.redirect("/password/reset?sent=1");
+    }
+
+    pub fn reset_page(req: Request, token: str): Response {
+        var data = self._page("Choose a new password");
+        data["token"] = token;
+        data["error"] = "";
+        return resp.html(self.view.render("auth.reset", data));
+    }
+
+    pub fn reset(req: Request, token: str): Response {
+        val email = _builtin_string_trim(req.input("email", ""));
+        val password = req.input("password", "");
+        var error = "";
+        if (len(password) < 8) { error = "Password must be at least 8 characters."; }
+        if (len(error) == 0 and not self.auth.reset_password(email, token, password, _now_sec())) {
+            error = "That reset link is invalid or has expired.";
+        }
+        if (len(error) > 0) {
+            var data = self._page("Choose a new password", error);
+            data["token"] = token;
+            return resp.html(self.view.render("auth.reset", data));
+        }
+        // Keep DB-backed credentials in sync when a users row exists.
+        if (self.db != nil) {
+            var patch: {str: str} = {} as {str: str};
+            patch["password"] = hash_password(password);
+            orm.table(self.db as Database, "users").where_eq("email", email).update(patch);
+        }
+        return resp.redirect("/login");
+    }
+
+    // --- Email verification -------------------------------------------------
+
+    pub fn verify_page(req: Request): Response {
+        var data: {str: str} = {} as {str: str};
+        data["title"] = "Verify your email";
+        data["status"] = "pending";
+        val sid = self._sid(req);
+        if (self.auth.is_authenticated(sid)) {
+            data["email"] = self.sessions.auth_email(sid);
+        } else {
+            data["email"] = "";
+        }
+        if (req.input("status", "") == "sent") { data["status"] = "sent"; }
+        return resp.html(self.view.render("auth.verify", data));
+    }
+
+    pub fn verify_resend(req: Request): Response {
+        val sid = self._sid(req);
+        if (not self.auth.is_authenticated(sid)) { return resp.redirect("/login"); }
+        val email = self.sessions.auth_email(sid);
+        val token = self.auth.request_email_verification(email, _now_sec(), 86400);
+        if (self.mailer != nil) {
+            val link = "/verify-email/" + token;
+            val body = "<p>Confirm your email: <a href=\"" + link + "\">" + link + "</a></p><p>This link expires in 24 hours.</p>";
+            (self.mailer as Mailer).send(Mailable(email, "Verify your Lyvel email", body, true));
+        }
+        return resp.redirect("/verify-email?status=sent");
+    }
+
+    pub fn verify_confirm(req: Request, token: str): Response {
+        val email = self.auth.confirm_email(token, _now_sec());
+        if (email == nil) { return resp.not_found("Verification link is invalid or expired."); }
+        return resp.html(self.view.render("auth.verify_done", self._page("Email verified")));
     }
 }

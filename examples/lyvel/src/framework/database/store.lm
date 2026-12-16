@@ -3,6 +3,10 @@
 
 import src.framework.database.schema show Blueprint, ColumnDef, IndexDef;
 import std.validation as std_val;
+import std.sqlite as sqlite;
+import std.json as json;
+import std.string as string;
+import std.fs.directory as fsdir;
 
 enum WhereOp {
     Eq,
@@ -112,6 +116,98 @@ fn row_matches(row: {str: str}, wheres: [WhereClause]): bool {
     return true;
 }
 
+// --- SQLite snapshot persistence -----------------------------------------
+// The query engine stays in-memory; when a path is supplied the whole
+// database state (tables, columns, rows, migrations) is mirrored into a
+// single sqlite row after every mutation and hydrated on boot. Values are
+// strings, matching the store's {str: str} row model.
+
+fn _pje(s: str): str {
+    var out = string.replace(s, "\\", "\\\\");
+    out = string.replace(out, "\"", "\\\"");
+    out = string.replace(out, "\n", "\\n");
+    return out;
+}
+
+fn _pjstr(s: str): str {
+    return "\"" + _pje(s) + "\"";
+}
+
+fn _pjbool(b: bool): str {
+    if (b) { return "true"; }
+    return "false";
+}
+
+fn _pjrow(row: {str: str}): str {
+    val ob = "{";
+    val cb = "}";
+    var out = ob;
+    var first = true;
+    iter (k, v in row) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + _pjstr(k) + ":" + _pjstr(v);
+    }
+    return out + cb;
+}
+
+fn _jget(v: json.Value, key: str): json.Value | nil {
+    if (not v.is_object()) { return nil; }
+    var i = 0;
+    while (i < len(v.obj_keys)) {
+        if (v.obj_keys[i] == key) { return v.obj_vals[i] as json.Value; }
+        i = i + 1;
+    }
+    return nil;
+}
+
+fn _jstr(v: json.Value, key: str, fallback: str = ""): str {
+    val n = _jget(v, key);
+    if (n == nil) { return fallback; }
+    val node = n as json.Value;
+    if (node.is_string()) { return node.str_val; }
+    if (node.is_number()) { return "{node.num_val}"; }
+    if (node.is_bool()) {
+        if (node.bool_val) { return "true"; }
+        return "false";
+    }
+    return fallback;
+}
+
+fn _jint(v: json.Value, key: str, fallback: int = 0): int {
+    val n = _jget(v, key);
+    if (n == nil) { return fallback; }
+    val node = n as json.Value;
+    if (node.is_number()) { return node.num_val; }
+    return fallback;
+}
+
+fn _jbool(v: json.Value, key: str, fallback: bool = false): bool {
+    val n = _jget(v, key);
+    if (n == nil) { return fallback; }
+    val node = n as json.Value;
+    if (node.is_bool()) { return node.bool_val; }
+    return fallback;
+}
+
+fn _jobj_to_map(v: json.Value): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    if (not v.is_object()) { return out; }
+    var i = 0;
+    while (i < len(v.obj_keys)) {
+        val node = v.obj_vals[i] as json.Value;
+        if (node != nil) {
+            if (node.is_string()) { out[v.obj_keys[i]] = node.str_val; }
+            elif (node.is_number()) { out[v.obj_keys[i]] = "{node.num_val}"; }
+            elif (node.is_bool()) {
+                if (node.bool_val) { out[v.obj_keys[i]] = "true"; } else { out[v.obj_keys[i]] = "false"; }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 frame TableData {
     pub var name: str;
     pub var columns: [ColumnDef];
@@ -135,14 +231,217 @@ frame Database {
     pub var driver: str;
     var last_batch: int;
     var current_batch: int;
+    var _sql: sqlite.Database | nil;
+    var _tx_depth: int;
+    var _tx_snapshot: str;
 
-    pub init(driver: str = "sqlite") {
+    pub init(driver: str = "sqlite", path: str = "") {
         self.tables = {} as {str: TableData};
         self.executed_migrations = [] as [str];
         self.migration_batches = {} as {str: int};
         self.driver = driver;
         self.last_batch = 0;
         self.current_batch = 0;
+        self._sql = nil;
+        self._tx_depth = 0;
+        self._tx_snapshot = "";
+        if (len(path) > 0) {
+            fsdir.create_dir("storage")? else { };
+            val sq = sqlite.Database(path);
+            if (sq.is_open()) {
+                sq.exec("CREATE TABLE IF NOT EXISTS lyvel_state(k TEXT PRIMARY KEY, v TEXT)");
+                self._sql = sq;
+                self._load_snapshot();
+            }
+        }
+    }
+
+    pub deinit() {
+        if (self._sql != nil) { (self._sql as sqlite.Database).close(); }
+    }
+
+    // ---- Transactions -------------------------------------------------
+    // Snapshot-based: the whole store serializes to JSON anyway, so a
+    // transaction is a saved snapshot plus deferred persistence. Nested
+    // begins share the outermost snapshot; commit is reference-counted.
+
+    pub fn transaction_depth(): int { return self._tx_depth; }
+
+    pub fn begin_transaction(): nil {
+        if (self._tx_depth == 0) { self._tx_snapshot = self._snapshot_json(); }
+        self._tx_depth = self._tx_depth + 1;
+    }
+
+    pub fn commit(): nil {
+        if (self._tx_depth > 0) { self._tx_depth = self._tx_depth - 1; }
+        if (self._tx_depth == 0) {
+            self._tx_snapshot = "";
+            self._persist();
+        }
+    }
+
+    pub fn rollBack(): nil {
+        if (self._tx_depth > 0) {
+            self._tx_depth = self._tx_depth - 1;
+            if (self._tx_depth == 0) {
+                if (len(self._tx_snapshot) > 0) { self._apply_snapshot(self._tx_snapshot); }
+                self._tx_snapshot = "";
+                self._persist();
+            }
+        }
+    }
+
+    /// Serialize the full database state to the sqlite snapshot row.
+    fn _snapshot_json(): str {
+        val ob = "{";
+        val cb = "}";
+        var out = ob;
+        out = out + "\"v\":1,\"last_batch\":" + (self.last_batch as str) + ",";
+        // executed_migrations
+        out = out + "\"migrations\":[";
+        var first = true;
+        iter (m in self.executed_migrations) {
+            if (not first) { out = out + ","; }
+            first = false;
+            out = out + _pjstr(m);
+        }
+        out = out + "],";
+        // migration_batches {name: batch}
+        out = out + "\"batches\":{";
+        first = true;
+        iter (mn, mb in self.migration_batches) {
+            if (not first) { out = out + ","; }
+            first = false;
+            out = out + _pjstr(mn) + ":" + (mb as str);
+        }
+        out = out + "},";
+        // tables
+        out = out + "\"tables\":[";
+        first = true;
+        iter (tname, tdata in self.tables) {
+            if (not first) { out = out + ","; }
+            first = false;
+            val tbl = tdata as TableData;
+            out = out + ob;
+            out = out + "\"name\":" + _pjstr(tbl.name) + ",";
+            out = out + "\"next_id\":" + (tbl.next_id as str) + ",";
+            out = out + "\"indexes\":[";
+            var fi = true;
+            iter (ix in tbl.indexes) {
+                if (not fi) { out = out + ","; }
+                fi = false;
+                out = out + _pjstr(ix);
+            }
+            out = out + "],";
+            out = out + "\"columns\":[";
+            fi = true;
+            iter (c in tbl.columns) {
+                if (not fi) { out = out + ","; }
+                fi = false;
+                out = out + ob + "\"name\":" + _pjstr(c.name) + ",\"kind\":" + _pjstr(c.kind) + ",\"nullable\":" + _pjbool(c.nullable) + ",\"pk\":" + _pjbool(c.is_primary) + ",\"def\":" + _pjstr(c.default_val) + cb;
+            }
+            out = out + "],";
+            out = out + "\"rows\":[";
+            fi = true;
+            iter (row in tbl.rows) {
+                if (not fi) { out = out + ","; }
+                fi = false;
+                out = out + _pjrow(row);
+            }
+            out = out + "]" + cb;
+        }
+        out = out + "]" + cb;
+        return out;
+    }
+
+    /// Write the snapshot row. Called after every mutating operation.
+    /// Deferred while a transaction is open; commit() flushes once.
+    fn _persist(): nil {
+        if (self._tx_depth > 0) { return; }
+        if (self._sql == nil) { return; }
+        val sq = self._sql as sqlite.Database;
+        if (not sq.is_open()) { return; }
+        val doc = self._snapshot_json();
+        val esc = sqlite.escape(doc);
+        sq.exec("DELETE FROM lyvel_state WHERE k='snapshot:v1'");
+        sq.exec("INSERT INTO lyvel_state(k,v) VALUES('snapshot:v1','" + esc + "')");
+    }
+
+    /// Hydrate tables/migrations from the sqlite snapshot, if present.
+    fn _load_snapshot(): nil {
+        if (self._sql == nil) { return; }
+        val sq = self._sql as sqlite.Database;
+        val doc = sq.scalar("SELECT v FROM lyvel_state WHERE k='snapshot:v1'");
+        if (len(doc) == 0) { return; }
+        self._apply_snapshot(doc);
+    }
+
+    /// Rebuild all in-memory state from a snapshot JSON document.
+    fn _apply_snapshot(doc: str): nil {
+        val parsed = json.parse(doc)? else { return; };
+        self.tables = {} as {str: TableData};
+        self.executed_migrations = [] as [str];
+        self.migration_batches = {} as {str: int};
+        val root = parsed as json.Value;
+        self.last_batch = _jint(root, "last_batch", 0);
+        val migs = _jget(root, "migrations");
+        if (migs != nil and (migs as json.Value).is_array()) {
+            iter (item in (migs as json.Value).list_val) {
+                val mv = item as json.Value;
+                if (mv.is_string()) { self.executed_migrations.append(mv.str_val); }
+            }
+        }
+        val batches = _jget(root, "batches");
+        if (batches != nil) {
+            val bv = batches as json.Value;
+            var bi = 0;
+            while (bi < len(bv.obj_keys)) {
+                val bnode = bv.obj_vals[bi] as json.Value;
+                if (bnode != nil and bnode.is_number()) {
+                    self.migration_batches[bv.obj_keys[bi]] = bnode.num_val;
+                }
+                bi = bi + 1;
+            }
+        }
+        val tables_val = _jget(root, "tables");
+        if (tables_val == nil or not (tables_val as json.Value).is_array()) { return; }
+        iter (titem in (tables_val as json.Value).list_val) {
+            val tv = titem as json.Value;
+            val tname = _jstr(tv, "name");
+            if (len(tname) == 0) { continue; }
+            var cols: [ColumnDef] = [] as [ColumnDef];
+            val cols_val = _jget(tv, "columns");
+            if (cols_val != nil and (cols_val as json.Value).is_array()) {
+                iter (citem in (cols_val as json.Value).list_val) {
+                    val cv = citem as json.Value;
+                    cols.append(ColumnDef(
+                        _jstr(cv, "name"),
+                        _jstr(cv, "kind", "string"),
+                        _jbool(cv, "nullable", false),
+                        _jbool(cv, "pk", false),
+                        _jstr(cv, "def", "")
+                    ));
+                }
+            }
+            var idx: [str] = [] as [str];
+            val idx_val = _jget(tv, "indexes");
+            if (idx_val != nil and (idx_val as json.Value).is_array()) {
+                iter (iitem in (idx_val as json.Value).list_val) {
+                    val iv = iitem as json.Value;
+                    if (iv.is_string()) { idx.append(iv.str_val); }
+                }
+            }
+            val tbl = TableData(tname, cols, idx);
+            tbl.next_id = _jint(tv, "next_id", 1);
+            val rows_val = _jget(tv, "rows");
+            if (rows_val != nil and (rows_val as json.Value).is_array()) {
+                iter (ritem in (rows_val as json.Value).list_val) {
+                    val rv = ritem as json.Value;
+                    tbl.rows.append(_jobj_to_map(rv));
+                }
+            }
+            self.tables[tname] = tbl;
+        }
     }
 
     pub fn sql_for(bp: Blueprint): str {
@@ -154,6 +453,7 @@ frame Database {
             var idx: [str] = [] as [str];
             iter (ix in bp.indexes) { idx.append(ix.name); }
             self.tables[name] = TableData(name, bp.columns, idx);
+            self._persist();
         }
         return self.sql_for(bp);
     }
@@ -167,6 +467,7 @@ frame Database {
             if (c.name == col.name) { return false; }
         }
         tbl.columns.append(col);
+        self._persist();
         return true;
     }
 
@@ -180,6 +481,7 @@ frame Database {
             else { kept.append(c); }
         }
         tbl.columns = kept;
+        if (dropped) { self._persist(); }
         return dropped;
     }
 
@@ -197,6 +499,7 @@ frame Database {
                     r[old_name] = "";
                 }
             }
+            self._persist();
         }
         return changed;
     }
@@ -211,6 +514,7 @@ frame Database {
             else { next[k] = v; }
         }
         self.tables = next;
+        self._persist();
         return true;
     }
 
@@ -221,6 +525,7 @@ frame Database {
             if (ix == index_name) { return false; }
         }
         tbl.indexes.append(index_name);
+        self._persist();
         return true;
     }
 
@@ -234,6 +539,7 @@ frame Database {
             else { kept.append(ix); }
         }
         tbl.indexes = kept;
+        if (removed) { self._persist(); }
         return removed;
     }
 
@@ -289,6 +595,7 @@ frame Database {
         }
         self.migration_batches = next_batches;
         self.last_batch = target - 1;
+        self._persist();
         return out;
     }
 
@@ -299,6 +606,7 @@ frame Database {
                 if (k != name) { next_tables[k] = v; }
             }
             self.tables = next_tables;
+            self._persist();
         }
     }
 
@@ -319,6 +627,7 @@ frame Database {
             tbl.next_id = nid + 1;
         }
         tbl.rows.append(row);
+        self._persist();
         return ok(row);
     }
 
@@ -349,6 +658,7 @@ frame Database {
                 updated = updated + 1;
             }
         }
+        if (updated > 0) { self._persist(); }
         return updated;
     }
 
@@ -365,6 +675,7 @@ frame Database {
             }
         }
         tbl.rows = kept;
+        if (deleted > 0) { self._persist(); }
         return deleted;
     }
 
@@ -379,6 +690,7 @@ frame Database {
         }
         self.executed_migrations.append(name);
         self.migration_batches[name] = batch;
+        self._persist();
         return true;
     }
 
@@ -400,6 +712,7 @@ frame Database {
             }
             self.migration_batches = next_batches;
         }
+        if (removed) { self._persist(); }
         return removed;
     }
 }

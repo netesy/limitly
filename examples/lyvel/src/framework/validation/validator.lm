@@ -3,6 +3,8 @@
 
 import std.string as string;
 import std.validation as std_val;
+import std.regex.index as re;
+import std.time.datetime as dt;
 
 enum Rule {
     Required,
@@ -13,7 +15,12 @@ enum Rule {
     In,
     Sometimes,
     Confirmed,
-    Between
+    Between,
+    Regex,
+    Date,
+    Url,
+    Alpha,
+    Integer
 }
 
 frame ParsedRule {
@@ -64,20 +71,58 @@ fn parse_rule(token: str): ParsedRule | nil {
     if (starts_with(token, "in:")) {
         return ParsedRule(Rule.In, _builtin_substring(token, 3, len(token)));
     }
+    if (starts_with(token, "regex:")) {
+        return ParsedRule(Rule.Regex, _builtin_substring(token, 6, len(token)));
+    }
+    if (token == "date") { return ParsedRule(Rule.Date); }
+    if (token == "url") { return ParsedRule(Rule.Url); }
+    if (token == "alpha") { return ParsedRule(Rule.Alpha); }
+    if (token == "integer") { return ParsedRule(Rule.Integer); }
     return nil;
+}
+
+fn _is_digit_at(s: str, i: int): bool {
+    val c = _builtin_string_byte_at(s, i);
+    return c >= 48 and c <= 57;
+}
+
+// Accepts "YYYY-MM-DD" or full "YYYY-MM-DD HH:MM:SS" timestamps.
+fn _looks_like_date(raw: str): bool {
+    val s = _builtin_string_trim(raw);
+    if (dt.DateTime.from_string(s) != nil) { return true; }
+    if (len(s) != 10) { return false; }
+    if (_builtin_string_byte_at(s, 4) != 45 or _builtin_string_byte_at(s, 7) != 45) { return false; }
+    iter (i in 0..10) {
+        if (i == 4 or i == 7) { continue; }
+        if (not _is_digit_at(s, i)) { return false; }
+    }
+    val mo = to_int(_builtin_substring(s, 5, 7));
+    val dy = to_int(_builtin_substring(s, 8, 10));
+    if (mo < 1 or mo > 12 or dy < 1 or dy > 31) { return false; }
+    return true;
 }
 
 frame Validator {
     pub var data: {str: str};
     pub var rules: {str: str};
     pub var error_bag: {str: [str]};
+    pub var messages: {str: str};
     var has_checked: bool;
 
-    pub init(data: {str: str}, rules: {str: str}) {
+    pub init(data: {str: str}, rules: {str: str}, messages: {str: str} = {} as {str: str}) {
         self.data = data;
         self.rules = rules;
+        self.messages = messages;
         self.error_bag = {} as {str: [str]};
         self.has_checked = false;
+    }
+
+    // Custom message lookup: "field.rule" wins over "field", else fallback.
+    fn _msg(field: str, rule: str, fallback: str): str {
+        val keyed = field + "." + rule;
+        if (self.messages[keyed] != nil) { return self.messages[keyed]; }
+        if (self.messages[field] != nil) { return self.messages[field]; }
+        return fallback;
     }
 
     fn _add_error(field: str, msg: str): nil {
@@ -93,29 +138,29 @@ frame Validator {
         match (pr.kind) {
             Rule.Required => {
                 if (not present or len(_builtin_string_trim(raw)) == 0) {
-                    self._add_error(field, "The {field} field is required.");
+                    self._add_error(field, self._msg(field, "required", "The {field} field is required."));
                 }
             },
             Rule.Email => {
                 if (present and len(raw) > 0 and not std_val.is_email(raw)) {
-                    self._add_error(field, "The {field} must be a valid email address.");
+                    self._add_error(field, self._msg(field, "email", "The {field} must be a valid email address."));
                 }
             },
             Rule.Numeric => {
                 if (present and len(raw) > 0 and not std_val.is_number(raw)) {
-                    self._add_error(field, "The {field} must be a number.");
+                    self._add_error(field, self._msg(field, "numeric", "The {field} must be a number."));
                 }
             },
             Rule.Min => {
                 val min_n = to_int(pr.arg);
                 if (present and len(raw) < min_n) {
-                    self._add_error(field, "The {field} must be at least {min_n} characters.");
+                    self._add_error(field, self._msg(field, "min", "The {field} must be at least {min_n} characters."));
                 }
             },
             Rule.Max => {
                 val max_n = to_int(pr.arg);
                 if (present and len(raw) > max_n) {
-                    self._add_error(field, "The {field} must not exceed {max_n} characters.");
+                    self._add_error(field, self._msg(field, "max", "The {field} must not exceed {max_n} characters."));
                 }
             },
             Rule.In => {
@@ -125,7 +170,7 @@ frame Validator {
                     if (raw == opt) { matched = true; }
                 }
                 if (present and not matched) {
-                    self._add_error(field, "The selected {field} is invalid.");
+                    self._add_error(field, self._msg(field, "in", "The selected {field} is invalid."));
                 }
             },
             Rule.Sometimes => {
@@ -135,7 +180,7 @@ frame Validator {
                 val confirm_field = field + "_confirmation";
                 val confirm_val = self.data[confirm_field];
                 if (present and (confirm_val == nil or confirm_val != raw)) {
-                    self._add_error(field, "The {field} confirmation does not match.");
+                    self._add_error(field, self._msg(field, "confirmed", "The {field} confirmation does not match."));
                 }
             },
             Rule.Between => {
@@ -145,8 +190,47 @@ frame Validator {
                     val hi = to_int(bounds[1]);
                     val n = len(raw);
                     if (present and (n < lo or n > hi)) {
-                        self._add_error(field, "The {field} must be between {lo} and {hi} characters.");
+                        self._add_error(field, self._msg(field, "between", "The {field} must be between {lo} and {hi} characters."));
                     }
+                }
+            },
+            Rule.Regex => {
+                if (present and len(raw) > 0) {
+                    var pat = pr.arg;
+                    var flags = 0;
+                    // Laravel-style /pattern/ or /pattern/i delimiters.
+                    if (len(pat) > 2 and _builtin_string_byte_at(pat, 0) == 47) {
+                        var end = len(pat) - 1;
+                        val last = _builtin_string_byte_at(pat, end);
+                        if (last == 105) { flags = 1; end = end - 1; }
+                        elif (last == 109) { flags = flags + 2; end = end - 1; }
+                        if (_builtin_string_byte_at(pat, end) == 47) {
+                            pat = _builtin_substring(pat, 1, end);
+                        }
+                    }
+                    if (not re.Regex(pat, flags).is_match(raw)) {
+                        self._add_error(field, self._msg(field, "regex", "The {field} format is invalid."));
+                    }
+                }
+            },
+            Rule.Date => {
+                if (present and len(raw) > 0 and not _looks_like_date(raw)) {
+                    self._add_error(field, self._msg(field, "date", "The {field} must be a valid date."));
+                }
+            },
+            Rule.Url => {
+                if (present and len(raw) > 0 and not std_val.is_url(raw)) {
+                    self._add_error(field, self._msg(field, "url", "The {field} must be a valid URL."));
+                }
+            },
+            Rule.Alpha => {
+                if (present and len(raw) > 0 and not std_val.is_alpha(raw)) {
+                    self._add_error(field, self._msg(field, "alpha", "The {field} may only contain letters."));
+                }
+            },
+            Rule.Integer => {
+                if (present and len(raw) > 0 and not std_val.is_integer(raw)) {
+                    self._add_error(field, self._msg(field, "integer", "The {field} must be an integer."));
                 }
             },
         }

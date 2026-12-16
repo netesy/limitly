@@ -12,6 +12,8 @@ frame Route {
     pub var action: str;
     pub var name: str;
     pub var requires_auth: bool;
+    /// Named middleware applied in order before the action runs.
+    pub var middleware: [str];
 
     pub init(method: str, pattern: str, action: str, name: str = "", requires_auth: bool = false) {
         self.method = _builtin_string_to_upper(method);
@@ -19,6 +21,13 @@ frame Route {
         self.action = action;
         self.name = name;
         self.requires_auth = requires_auth;
+        self.middleware = [] as [str];
+    }
+
+    // Laravel-style ->middleware("name") route decorator.
+    pub fn with_middleware(name: str): Route {
+        self.middleware.append(name);
+        return self;
     }
 }
 
@@ -27,12 +36,14 @@ frame RouteMatch {
     pub var action: str;
     pub var requires_auth: bool;
     pub var params: {str: str};
+    pub var middleware: [str];
 
     pub init(found: bool = false, action: str = "", requires_auth: bool = false) {
         self.found = found;
         self.action = action;
         self.requires_auth = requires_auth;
         self.params = {} as {str: str};
+        self.middleware = [] as [str];
     }
 }
 
@@ -256,6 +267,7 @@ frame Router {
                 if (match_pattern(r.pattern, path, params)) {
                     val rm = RouteMatch(true, r.action, r.requires_auth);
                     rm.params = params;
+                    rm.middleware = r.middleware;
                     return rm;
                 }
             }

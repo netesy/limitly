@@ -15,6 +15,7 @@ pub fn up(db: Database): nil {
         .string("name", false)
         .string("email", false)
         .string("role", false)
+        .string("password", true)
         .timestamps()
         .softDeletes();
     db.create_table("users", bp);
