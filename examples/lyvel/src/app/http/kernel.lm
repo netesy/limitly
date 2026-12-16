@@ -52,6 +52,15 @@ frame HttpKernel: DispatchesRequests {
     var actions: [ActionBinding];
     pub var errors: ErrorPages;
     var auth_ctrl: AuthController | nil;
+    var named_middleware: {str: (fn(Request): Response | nil)};
+
+    pub fn add_middleware(name: str, handler: fn(Request): Response | nil): nil {
+        self.named_middleware[name] = handler;
+    }
+
+    pub fn get_middleware(name: str): (fn(Request): Response | nil) | nil {
+        return self.named_middleware[name];
+    }
 
     pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, auth_mgr: AuthManager | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil, assets_mgr: AssetManager | nil = nil, auth_controller: AuthController | nil = nil) {
         self.router = rt;
