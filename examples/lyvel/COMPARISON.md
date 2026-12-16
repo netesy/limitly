@@ -56,6 +56,7 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 | Global search | **Partial** | `/zuma/global-search` endpoint searches across all registered resources and their searchable columns; returns JSON results. |
 | Dashboard | **Partial** | Resource count cards, widgets, sub-navigation breadcrumbs, and panel system. |
 | Custom pages | **Partial** | View-template-driven and raw HTML custom pages with subnav breadcrumb support. |
+| Plugin system | **Partial** | Lymar-native plugin registry with `PluginEntry` + `PluginContext` capability-gated facade exists; blog plugin compiles; registry compiles via workaround. Not wired into app bootstrap; cross-module function reference typing is a compiler limitation. |
 
 ### 2.2 Missing and partial areas
 
@@ -75,7 +76,7 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 | Theming / accessibility | **Partial** | Fixed light theme baseline with CSS custom properties; no dark mode or i18n. |
 | Testing helpers | **No** | No Zuma-specific testing helpers such as table record/action assertions. |
 | Performance | **No** | No large-table benchmark or optimization data; datasets are small. |
-| Extensibility | **No** | No plugin system or dynamic custom field/column registry. |
+| Extensibility | **Partial** | Plugin system started: `PluginEntry`, `PluginContext`, blog plugin, and synced registry exist; registry compiles via workaround. Runtime plugin dispatch is not wired into the app bootstrap; dynamic custom field/column registry does not exist. |
 
 ### 2.3 Highest-value Zuma gaps to close next
 
@@ -110,7 +111,7 @@ only areas where Lyvel is partial or missing.
 | Service providers | **No** | Composition root is a hard-coded `bootstrap/app.lm`; no register/boot or deferred providers. |
 | Facades | **No** | Direct frame/service references only. |
 | Configuration / `.env` | **Partial** | `AppConfig` reads env via `std.env`; one config frame, no config files or cache. |
-| Middleware | **Partial** | Middleware trait + global pipeline (CORS, throttle); auth is a route-group flag; no route-level middleware list/params/priority. |
+| Middleware | **Partial** | Middleware trait + global pipeline (CORS, throttle); auth is a route-group flag; `HttpKernel` has `add_middleware`/`get_middleware`; no route-level middleware list/params/priority. |
 | CSRF protection | **Partial** | Kernel checks `X-CSRF-Token`/`csrf_token`/`_token` on cookie-authenticated writes; `@csrf` Blade directive exists. |
 | Error handling / exception handler | **No** | Plain `not_found`/error responses; no exception renderer, error pages, or logging hooks. |
 | Logging | **Partial** | Text/JSON lines to file; no channels, rotation, stack drivers, or full PSR-3 level set. |
@@ -190,7 +191,7 @@ only areas where Lyvel is partial or missing.
 | Test helpers (HTTP, database, mocking, fakes) | **Partial** | In-process HTTP test helpers and body/status/DB assertions; no mocking/fakes, test database refresh, HTTP client tests, or browser tests. |
 | Packages / ecosystem (Sanctum, Passport, Horizon, Telescope, Pulse, Cashier, Scout, Socialite, Dusk, Octane) | **No** | Not present. |
 | Reverb/WebSocket server | **Partial** | Custom native WebSocket layer; no Reverb-compatible protocol. |
-| Community/plugin/package system | **No** | No package manager or plugin API in Lyvel. |
+| Community/plugin/package system | **Partial** | No package manager; plugin support started with `PluginEntry`, `PluginContext`, blog plugin, and synced registry. Registry compiles via workaround; runtime plugin dispatch is not wired into the app bootstrap. |
 
 ### 3.8 Suggested priority list for Laravel-parity gaps
 
@@ -207,13 +208,55 @@ only areas where Lyvel is partial or missing.
 
 ---
 
-## 4. HTTP and WebSocket integration — partial and missing
+## 4. Plugin system — partial and blocked
+
+The Lyvel plugin system is a Lymar-native package registry. Each plugin is a Lymar package whose `lymar.nol` carries a `lyvel:` manifest section. The framework's `plugin:sync` command scans `lymar.lock` and generates `src/plugins/registry.lm` with static imports of each entry module and a `PluginEntry` row per plugin.
+
+Generated registry entries carry three entry functions on each `PluginEntry`:
+- `manifest_fn: (fn(): PluginManifest)` — the plugin's static manifest.
+- `register_fn: (fn(): nil)` — the plugin's registration hook.
+- `boot_fn: (fn(): nil)` — the plugin's boot hook.
+
+**Status**: Started but not complete.
+
+### 4.1 What works
+
+- `PluginEntry` frame and `PluginContext` capability-gated facade are defined.
+- `PluginContext` exposes router, view, lycan, zuma, assets, events, db, config, middleware, scheduler, queue, mailer, and console accessors gated by declared capabilities.
+- Blog plugin compiles: `ViewEngine` import added to `examples/plugins/blog/src/blog_plugin.lm` and synced to `examples/plugins/blog/blog_plugin.lm`.
+- Plugin registry `entries()` function compiles when entry functions are called first and their return values stored in locals before the `PluginEntry` constructor call.
+
+### 4.2 Current compiler blocker
+
+The plugin registry fails to compile when `PluginEntry(...)` is called directly with cross-module `pub fn` references (`_p0.manifest`, `_p0.register`, `_p0.boot`) as function-typed constructor arguments. The Lymar compiler treats these as unknown expressions rather than typed function values.
+
+Workaround implemented: the generated `entries()` function now calls each entry function first and stores the result in a typed local before the `PluginEntry` constructor call:
+
+```lm
+var m: PluginManifest = _p0.manifest();
+var r: nil = _p0.register();
+var b: nil = _p0.boot();
+return [PluginEntry(..., m, r, b)] as [PluginEntry];
+```
+
+This compiles the registry. The underlying limitation — typed cross-module function references in constructor/typed-field positions — remains in the Lymar compiler.
+
+### 4.3 Missing
+
+- No package manager or plugin API in Lyvel (see Section 3.7).
+- `plugin:sync` is a generator command, not a full package discovery system.
+- Plugin runtime execution (`register`/`boot` dispatch through `PluginContext`) is defined but not wired into the application bootstrap.
+- The cross-module function reference typing limitation is tracked in `bugs.md`.
+
+---
+
+## 5. HTTP and WebSocket integration — partial and missing
 
 - HTTP handler dispatch remains serialized because Lymar rejects sharing mutable `Application` state across concurrent tasks.
-- `queue.lm` has `work_batch_parallel` which currently falls back to `work_all` (sequential). A concurrent version was attempted but rejected by Lymar's ownership checker: the mutable `Queue` snapshot cannot be shared into task closures. See Section 5.
+- `queue.lm` has `work_batch_parallel` which currently falls back to `work_all` (sequential). A concurrent version was attempted but rejected by Lymar's ownership checker: the mutable `Queue` snapshot cannot be shared into task closures. See Section 6.
 - `websocket.lm` and `main.lm` remain reverted: Q2/Q3 gaps (wss TLS, path routing, channel auth/subscriptions, ping/keepalive, event/queue-to-broadcast bridges) remain. No `set_tls`, `set_channel_auth`, `set_keepalive`, channel/broadcast listener, `_poll_keepalive`, or `_json_escape` helpers are implemented here.
 
-## 5. Concurrency system: why parallel queues are hard in Lyvel
+## 6. Concurrency system: why parallel queues are hard in Lyvel
 
 The Lymar `concurrent` system enforces a channel-based sharing model. Mutable frames cannot be captured by concurrent tasks — only channels can be shared. This is a **safety feature, not a bug**: it prevents data races by ensuring that mutable state is never accessed concurrently without synchronization.
 
@@ -221,9 +264,9 @@ The Lymar `concurrent` system enforces a channel-based sharing model. Mutable fr
 
 1. **Data races**: If multiple tasks could mutate the same frame concurrently, you'd have race conditions. Two workers pulling from the same queue would both read `pending[0]` and both try to remove it, losing jobs or crashing.
 2. **Ownership model**: Lymar's model requires that the `concurrent` block owns its bindings. This is similar to Rust's ownership or Go's "share memory by communicating" philosophy.
-3. **Workarounds exist but are limited**:
-   - **Snapshot approach**: Create a local copy of the queue, let workers operate on it, merge results after. This is what was attempted but rejected because even the snapshot is a mutable capture.
-   - **Actor model**: Send jobs through a channel to a single worker task. This works but isn't true parallelism.
+3. **Workarounds exist but are limited**:\
+   - **Snapshot approach**: Create a local copy of the queue, let workers operate on it, merge results after. This is what was attempted but rejected because even the snapshot is a mutable capture.\
+   - **Actor model**: Send jobs through a channel to a single worker task. This works but isn't true parallelism.\
    - **Atomic operations**: Not available for complex types like Queue.
 
 **Conclusion**: The restriction is correct. True parallel queue drain would require either:

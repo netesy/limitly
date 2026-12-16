@@ -6,7 +6,10 @@ import src.framework.plugins.plugin show PluginEntry;
 import blog_plugin as _p0;
 
 pub fn entries(): [PluginEntry] {
+    var m: PluginManifest = _p0.manifest();
+    var r: nil = _p0.register();
+    var b: nil = _p0.boot();
     return [
-        PluginEntry("blog", "1.0.0", ["views", "events", "console"], "./../plugins/blog/resources/views", "", "", _p0.manifest, _p0.register, _p0.boot),
+        PluginEntry("blog", "1.0.0", ["views", "events", "console"], "./../plugins/blog/resources/views", "", "", m, r, b),
     ] as [PluginEntry];
 }
