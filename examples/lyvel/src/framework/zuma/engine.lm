@@ -16,6 +16,8 @@ import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.lycan.lycan show LycanEngine, state_to_json, parse_state;
 import src.framework.view.view show ViewEngine;
 import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+import src.framework.database.store show WhereOp;
 import src.framework.security.security show SessionStore;
 import src.framework.auth.auth show AuthManager;
 import src.framework.http.request show Request;
@@ -890,6 +892,13 @@ fn _field_html(f: FormField, v: str): str {
             "<input type=\"file\" id=\"f_" + key + "\" name=\"" + key + "\" class=\"lyv-file-input\"" + accept + ">" +
             "</div>";
     }
+    if (f.kind == "boolean" or f.kind == "toggle") {
+        var ck = "";
+        if (_is_truthy(v)) { ck = " checked"; }
+        var toggle_cls = "";
+        if (f.kind == "toggle") { toggle_cls = " lyv-field-toggle"; }
+        return "<div class=\"lyv-field lyv-field-check" + toggle_cls + "\"><label for=\"f_" + key + "\" class=\"lyv-check-label\"><input type=\"checkbox\" id=\"f_" + key + "\" name=\"" + key + "\" value=\"1\" class=\"lyv-check\"" + ck + "> " + label + "</label></div>";
+    }
     var out = "<div class=\"lyv-field\">";
     out = out + "<label for=\"f_" + key + "\" class=\"lyv-label\">" + label + "</label>";
     if (f.kind == "select") {
@@ -962,6 +971,39 @@ fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
     if (len(max_val_arg) > 0 and _all_numeric(trimmed)) {
         val val_num = trimmed as int;
         if (val_num > (max_val_arg as int)) { return "must be at most " + max_val_arg; }
+    }
+    return "";
+}
+
+// Validate unique/exists rules that require database access.
+fn _validate_db_rules(f: FormField, v: str, db: Database): str {
+    val trimmed = _builtin_string_trim(v);
+    if (len(trimmed) == 0) { return ""; }
+    // Unique validation: check if value already exists in table/column
+    val unique_arg = _rule_arg(f.rules, "unique");
+    if (len(unique_arg) > 0) {
+        val parts = string.split(unique_arg, ":");
+        if (len(parts) >= 2) {
+            val table = parts[0];
+            val column = parts[1];
+            val qb = orm.table(db, table);
+            qb.filter(column, WhereOp.Eq, trimmed);
+            val count = qb.count();
+            if (count > 0) { return "has already been taken"; }
+        }
+    }
+    // Exists validation: check if value exists in table/column (for foreign keys)
+    val exists_arg = _rule_arg(f.rules, "exists");
+    if (len(exists_arg) > 0) {
+        val parts = string.split(exists_arg, ":");
+        if (len(parts) >= 2) {
+            val table = parts[0];
+            val column = parts[1];
+            val qb = orm.table(db, table);
+            qb.filter(column, WhereOp.Eq, trimmed);
+            val count = qb.count();
+            if (count == 0) { return "does not exist"; }
+        }
     }
     return "";
 }
@@ -1093,6 +1135,8 @@ frame ZumaEngine {
     pub var panels: [Panel];
     pub var tenant: str;
     pub var notifications: [Notification];
+    var notifications_table: str;
+    var use_db_notifications: bool;
 
     pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil) {
         self.registry = ResourceRegistry();
@@ -1105,6 +1149,8 @@ frame ZumaEngine {
         self.panels.append(Panel("admin", "Zuma", "overview"));
         self.tenant = "";
         self.notifications = [] as [Notification];
+        self.notifications_table = "notifications";
+        self.use_db_notifications = false;
         if (assets != nil) {
             val am = assets as AssetManager;
             am.style("/assets/lyvel.css", file_version("resources/lyvel/lyvel.css"));
@@ -1178,8 +1224,33 @@ frame ZumaEngine {
         self.tenant = "";
     }
 
+    /// Enable database-backed notifications. When enabled, notifications are
+    /// stored in the database table instead of in-memory.
+    pub fn use_database_notifications(use_db: bool): nil {
+        self.use_db_notifications = use_db;
+    }
+
     pub fn notify(message: str, kind: str = "info"): nil {
-        self.notifications.append(Notification(message, kind));
+        if (self.use_db_notifications) {
+            // Store in database
+            val row: {str: str} = {} as {str: str};
+            row["type"] = kind;
+            row["notifiable_type"] = "zuma";
+            row["notifiable_id"] = "";
+            var msg_json = "{";
+            msg_json = msg_json + "\"message\":\"";
+            msg_json = msg_json + _je(message);
+            msg_json = msg_json + "\"";
+            msg_json = msg_json + "}";
+            row["data"] = msg_json;
+            row["read_at"] = "";
+            row["created_at"] = "2026-12-16 00:00:00";
+            row["updated_at"] = "2026-12-16 00:00:00";
+            val qb = orm.table(self.db, self.notifications_table);
+            qb.create(row)? else { return; };
+        } else {
+            self.notifications.append(Notification(message, kind));
+        }
     }
 
     /// Flash notification — stored in session, cleared after next request.
@@ -1207,6 +1278,11 @@ frame ZumaEngine {
     }
 
     pub fn unread_notifications(): int {
+        if (self.use_db_notifications) {
+            val qb = orm.table(self.db, self.notifications_table);
+            val rows = qb.where_eq("read_at", "").get();
+            return len(rows);
+        }
         var n = 0;
         iter (nt in self.notifications) {
             if (not nt.read) { n = n + 1; }
@@ -1215,10 +1291,23 @@ frame ZumaEngine {
     }
 
     pub fn mark_notifications_read(): nil {
-        var i = 0;
-        while (i < len(self.notifications)) {
-            self.notifications[i].read = true;
-            i = i + 1;
+        if (self.use_db_notifications) {
+            // Update all unread notifications in DB to read
+            val qb = orm.table(self.db, self.notifications_table);
+            val rows = qb.where_eq("read_at", "").get();
+            iter (row in rows) {
+                row["read_at"] = "2026-12-16 00:00:00";
+                row["updated_at"] = "2026-12-16 00:00:00";
+                val rid = row["id"];
+                qb.filter("id", WhereOp.Eq, rid);
+                qb.update(row);
+            }
+        } else {
+            var i = 0;
+            while (i < len(self.notifications)) {
+                self.notifications[i].read = true;
+                i = i + 1;
+            }
         }
     }
 
@@ -1474,6 +1563,14 @@ frame ZumaEngine {
                 errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
             }
             attrs[f.key] = v;
+        }
+        // Validate unique/exists rules that require DB access
+        iter (f in res.fields()) {
+            val v = attrs[f.key];
+            val reason = _validate_db_rules(f, v, self.db);
+            if (len(reason) > 0) {
+                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
+            }
         }
         if (len(errs) > 0) {
             return self._form_impl(req, slug, id, "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\">" + errs + "</ul>");

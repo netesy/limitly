@@ -1,0 +1,28 @@
+// src/database/migrations/create_notifications_table.lm
+// Migration: creates the `notifications` table for database-backed notifications.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_16_000003_create_notifications_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("notifications")
+        .id("id")
+        .string("type", false)
+        .string("notifiable_type", false)
+        .string("notifiable_id", false)
+        .string("data", false)
+        .string("read_at", true)
+        .string("created_at", false)
+        .string("updated_at", false);
+    db.create_table("notifications", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("notifications");
+    db.forget_migration(MIGRATION_NAME);
+}

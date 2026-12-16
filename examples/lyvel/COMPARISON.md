@@ -55,14 +55,14 @@ Filament 4 is a complete Laravel + Livewire admin framework with multiple packag
 | Table actions | **Done** | Has action buttons, action modals via `lycan:confirm`, and column header actions. |
 | Bulk actions | **Partial** | Built-in bulk delete/restore/force-delete; custom bulk action callbacks via `lycan:click` are supported but not modals. |
 | Action types | **Partial** | No import/export or replicate action types. |
-| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, hidden, and file/image upload fields; no rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, or code editor. |
+| Forms | **Partial** | Has text, email, number, date, datetime, password, textarea, select, checkbox, hidden, boolean/toggle, and file/image upload fields; no rich editor, repeater, builder, tags, key-value, color, slider, toggle buttons, or code editor. |
 | Form layout | **Partial** | No tabs, wizards, grids, or split layouts. |
-| Form validation | **Partial** | Rules: required/email/numeric/min/max/min_val/max_val/regex/date_after/date_before/in; no unique/exists/file size/type validation or field-level error rendering. |
+| Form validation | **Partial** | Rules: required/email/numeric/min/max/min_val/max_val/unique/exists/in; no regex/date comparison/file size/type validation or field-level error rendering. |
 | Infolists | **Partial** | Has text, badge, long, date, datetime, boolean, toggle, link, and money entry kinds; no relationships, images, repeaters, or collapsible sections. |
 | Relation managers / relationship UI | **Partial** | Basic view-page relation managers only; no full relationship UI, select/checkbox lists, or nested relation pages. |
 | Global search | **No** | Table-only search; no global search across resources, columns, or dot-notation relationships. |
 | Dashboard widgets | **Partial** | Basic resource count cards and widget framework; no chart widgets. |
-| Notifications | **Partial** | Basic notifications with mark-read and flash notifications; no database-backed notifications or notification actions. |
+| Notifications | **Partial** | Basic in-memory notifications with mark-read and flash notifications; optional database-backed notifications via `use_database_notifications()`; no notification actions or persistent user-specific notifications. |
 | Authentication | **Partial** | No registration, password reset, email verification, profile, or MFA UI in Zuma. |
 | Authorization | **No** | No per-resource/model policies or panel access gates. |
 | Multi-tenancy | **Partial** | Basic tenant scoping in the table/save engine; no full panel tenancy configuration. |
