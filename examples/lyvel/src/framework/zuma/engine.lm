@@ -1989,18 +1989,27 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
     val row = row_opt as {str: str};
     val managers = res.relation_managers();
     var found = false;
-    var target_m = RelationManager("", "", "", "", "");
     var mi = 0;
+    var tm_slug_local: str = "";
+    var tm_label_local: str = "";
+    var tm_owner_key_local: str = "";
+    var tm_foreign_key_local: str = "";
     while (mi < len(managers)) {
-        val m = managers[mi];
-        if (m.key == relation) { found = true; target_m = m; }
+        if (not found and managers[mi].key == relation) {
+            val m = managers[mi];
+            tm_slug_local = m.related_slug;
+            tm_label_local = m.label;
+            tm_owner_key_local = m.owner_key;
+            tm_foreign_key_local = m.foreign_key;
+            found = true;
+        }
         mi = mi + 1;
     }
     if (not found) { return _not_found("Relation not found"); }
-    val tm_slug = target_m.related_slug;
-    val tm_label = target_m.label;
-    val tm_owner_key = target_m.owner_key;
-    val tm_foreign_key = target_m.foreign_key;
+    val tm_slug = tm_slug_local;
+    val tm_label = tm_label_local;
+    val tm_owner_key = tm_owner_key_local;
+    val tm_foreign_key = tm_foreign_key_local;
     val related_opt = reg.find(tm_slug);
     if (related_opt == nil) { return _not_found("Related resource not found"); }
     val related = related_opt as AdminResource;
