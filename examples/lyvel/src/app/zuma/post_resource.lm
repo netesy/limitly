@@ -28,7 +28,7 @@ frame PostResource: AdminResource {
         var fs: [FormField] = [] as [FormField];
         fs.append(field("title", "Title").required().min_len(2));
         fs.append(field("body", "Body").textarea().required().max_len(4000));
-        fs.append(field("user_id", "Author ID").required());
+        fs.append(field("user_id", "Author").required().relationship_to("users", "name"));
         return fs;
     }
 
@@ -39,7 +39,7 @@ frame PostResource: AdminResource {
         s1.with(field("body", "Body").textarea().required().max_len(4000));
         out.append(s1);
         var s2 = FormSection("Placement", "Owner of this post.");
-        s2.with(field("user_id", "Author ID").required());
+        s2.with(field("user_id", "Author").required().relationship_to("users", "name"));
         out.append(s2);
         return out;
     }
@@ -48,6 +48,7 @@ frame PostResource: AdminResource {
         var acts: [Action] = [] as [Action];
         acts.append(act("View", "view"));
         acts.append(act("Edit", "edit"));
+        acts.append(act("Replicate", "replicate"));
         acts.append(act("Delete", "delete").danger().with_confirm("Delete this post?"));
         return acts;
     }

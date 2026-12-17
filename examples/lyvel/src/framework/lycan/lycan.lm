@@ -11,6 +11,8 @@
 import std.json as json;
 import std.io as io;
 import std.crypto as crypto;
+import std.encoding.base64 as b64;
+import std.http.common as common;
 import src.framework.view.view show ViewEngine;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.http.response as resp;
@@ -96,6 +98,11 @@ fn _obj_get_str(v: json.Value, key: str, fallback: str = ""): str {
     return fallback;
 }
 
+fn _is_json_array(v: json.Value): bool {
+    if (v.is_null() or v.is_bool() or v.is_number() or v.is_string() or v.is_object()) { return false; }
+    return true;
+}
+
 fn _json_obj_to_str_map(v: json.Value): {str: str} {
     var out: {str: str} = {} as {str: str};
     if (not v.is_object()) return out;
@@ -108,11 +115,25 @@ fn _json_obj_to_str_map(v: json.Value): {str: str} {
             elif (node.is_number()) { out[k] = "{node.num_val}"; }
             elif (node.is_bool()) {
                 if (node.bool_val) { out[k] = "true"; } else { out[k] = "false"; }
+            } elif (node.is_object() or _is_json_array(node)) {
+                // Nested arrays/objects are kept as JSON text so they round-trip
+                // as typed JSON values in the snapshot state map.
+                out[k] = json.stringify(node);
             }
         }
         i = i + 1;
     }
     return out;
+}
+
+fn _is_json_container(s: str): bool {
+    val t = _builtin_string_trim(s);
+    if (len(t) == 0) return false;
+    val first = _builtin_substring(t, 0, 1);
+    if (first != "{" and first != "[") return false;
+    val parsed = json.parse(t)? else { return false; };
+    if (parsed.is_object() or _is_json_array(parsed)) return true;
+    return false;
 }
 
 pub fn state_to_json(state: {str: str}): str {
@@ -121,7 +142,11 @@ pub fn state_to_json(state: {str: str}): str {
     iter (k, v in state) {
         if (not first) { out = out + ","; }
         first = false;
-        out = out + "\"" + _json_escape(k) + "\":\"" + _json_escape(v) + "\"";
+        if (_is_json_container(v)) {
+            out = out + "\"" + _json_escape(k) + "\":" + _builtin_string_trim(v);
+        } else {
+            out = out + "\"" + _json_escape(k) + "\":\"" + _json_escape(v) + "\"";
+        }
     }
     return out + "}";
 }
@@ -129,6 +154,44 @@ pub fn state_to_json(state: {str: str}): str {
 pub fn parse_state(raw: str): {str: str} {
     val parsed = json.parse(raw)? else { return {} as {str: str}; };
     return _json_obj_to_str_map(parsed);
+}
+
+fn _safe_upload_name(name: str): str {
+    // Strip any directory part, then keep only safe characters.
+    var base = name;
+    val slash = _builtin_string_index_of(base, "/");
+    if (slash >= 0) { base = _builtin_substring(base, slash + 1, len(base)); }
+    val bslash = _builtin_string_index_of(base, "\\");
+    if (bslash >= 0) { base = _builtin_substring(base, bslash + 1, len(base)); }
+    var out = "";
+    var i = 0;
+    while (i < len(base)) {
+        val ch = _builtin_substring(base, i, i + 1);
+        val code = _builtin_string_byte_at(base, i);
+        val is_lower = code >= 97 and code <= 122;
+        val is_upper = code >= 65 and code <= 90;
+        val is_digit = code >= 48 and code <= 57;
+        if (is_lower or is_upper or is_digit or ch == "." or ch == "-" or ch == "_") {
+            out = out + ch;
+        }
+        i = i + 1;
+    }
+    while (len(out) > 0 and _builtin_substring(out, 0, 1) == ".") {
+        out = _builtin_substring(out, 1, len(out));
+    }
+    if (len(out) == 0) { out = "upload.txt"; }
+    return out;
+}
+
+fn _upload_ext(name: str): str {
+    var dot = -1;
+    var i = 0;
+    while (i < len(name)) {
+        if (_builtin_substring(name, i, i + 1) == ".") { dot = i; }
+        i = i + 1;
+    }
+    if (dot < 0) { return ""; }
+    return _builtin_string_to_lower(_builtin_substring(name, dot + 1, len(name)));
 }
 
 frame LycanComponent {
@@ -139,8 +202,15 @@ frame LycanComponent {
     pub var on_compute: (fn(str): str) | nil;
     pub var on_data: (fn(str): {str: str}) | nil;
     pub var on_hydrate: (fn(str): str) | nil;
+    pub var on_mount: (fn(str): str) | nil;
+    pub var on_before_action: (fn(str, str, str): str) | nil;
+    pub var on_after_action: (fn(str, str, str): str) | nil;
+    pub var on_dehydrate: (fn(str): str) | nil;
+    // Optional island renderer: given (state_json, island_name) returns HTML for
+    // just that region, so updates can swap a part instead of the whole component.
+    pub var on_island: (fn(str, str): str) | nil;
 
-    pub init(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil) {
+    pub init(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil, on_mount: (fn(str): str) | nil = nil, on_before_action: (fn(str, str, str): str) | nil = nil, on_after_action: (fn(str, str, str): str) | nil = nil, on_dehydrate: (fn(str): str) | nil = nil, on_island: (fn(str, str): str) | nil = nil) {
         self.name = name;
         self.view_name = view_name;
         self.initial_state = initial_state;
@@ -148,6 +218,11 @@ frame LycanComponent {
         self.on_compute = on_compute;
         self.on_data = on_data;
         self.on_hydrate = on_hydrate;
+        self.on_mount = on_mount;
+        self.on_before_action = on_before_action;
+        self.on_after_action = on_after_action;
+        self.on_dehydrate = on_dehydrate;
+        self.on_island = on_island;
     }
 }
 
@@ -165,6 +240,24 @@ frame ViewComponent {
     }
 }
 
+/// Class-style (Livewire-like) component contract. A frame implements the
+/// lifecycle methods and registers itself with `register_class()`, which
+/// adapts the methods to the callback-based component registry.
+trait LycanClass {
+    fn class_name(): str;
+    fn class_view(): str;
+    fn class_initial_state(): {str: str};
+    fn class_action(raw: str, method: str, param: str): str;
+    fn class_compute(raw: str): str;
+    fn class_data(raw: str): {str: str};
+    fn class_hydrate(raw: str): str;
+    fn class_mount(raw: str): str;
+    fn class_before_action(raw: str, method: str, param: str): str;
+    fn class_after_action(raw: str, method: str, param: str): str;
+    fn class_dehydrate(raw: str): str;
+    fn class_island(raw: str, target: str): str;
+}
+
 frame LycanEngine {
     pub var view: ViewEngine;
     pub var storage: StorageDisk;
@@ -175,6 +268,8 @@ frame LycanEngine {
     /// HTTP kernel from the session before handle_update runs; read-only
     /// for component callbacks (never client-supplied).
     pub var actor: str;
+    pub var max_upload_bytes: int;
+    pub var allowed_upload_types: [str];
     var next_id: int;
 
     pub init(view: ViewEngine, secret: str = "lyvel-lycan-secret", storage: StorageDisk | nil = nil, assets: AssetManager | nil = nil) {
@@ -188,6 +283,8 @@ frame LycanEngine {
         self.view_components = [] as [ViewComponent];
         self.secret = secret;
         self.actor = "";
+        self.max_upload_bytes = 5242880;
+        self.allowed_upload_types = ["png", "jpg", "jpeg", "gif", "webp", "svg", "txt", "pdf", "csv", "json", "doc", "docx", "xls", "xlsx", "zip"];
         self.next_id = 1;
         if (assets != nil) {
             val version = file_version("resources/lycan/lycan.js");
@@ -195,14 +292,56 @@ frame LycanEngine {
         }
     }
 
-    pub fn register(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil): LycanEngine {
-        self.components.append(LycanComponent(name, view_name, initial_state, on_action, on_compute, on_data, on_hydrate));
+    pub fn register(name: str, view_name: str, initial_state: {str: str}, on_action: (fn(str, str, str): str) | nil = nil, on_compute: (fn(str): str) | nil = nil, on_data: (fn(str): {str: str}) | nil = nil, on_hydrate: (fn(str): str) | nil = nil, on_mount: (fn(str): str) | nil = nil, on_before_action: (fn(str, str, str): str) | nil = nil, on_after_action: (fn(str, str, str): str) | nil = nil, on_dehydrate: (fn(str): str) | nil = nil, on_island: (fn(str, str): str) | nil = nil): LycanEngine {
+        self.components.append(LycanComponent(name, view_name, initial_state, on_action, on_compute, on_data, on_hydrate, on_mount, on_before_action, on_after_action, on_dehydrate, on_island));
         return self;
     }
 
     // Register a non-reactive component backed by a view template.
     pub fn register_component(name: str, view_name: str, default_props: {str: str} = {} as {str: str}): LycanEngine {
-        self.view_components.append(ViewComponent(name, view_name, default_props));
+        if (self._find_component(name) == nil) {
+            self.view_components.append(ViewComponent(name, view_name, default_props));
+        }
+        return self;
+    }
+
+    // Register a class-style component (frame implementing LycanClass).
+    pub fn register_class(cls: LycanClass): LycanEngine {
+        val cname = cls.class_name();
+        val cview = cls.class_view();
+        val cstate = cls.class_initial_state();
+        return self.register(
+            cname,
+            cview,
+            cstate,
+            fn(a: str, m: str, p: str): str { return cls.class_action(a, m, p); },
+            fn(a: str): str { return cls.class_compute(a); },
+            fn(a: str): {str: str} { return cls.class_data(a); },
+            fn(a: str): str { return cls.class_hydrate(a); },
+            fn(a: str): str { return cls.class_mount(a); },
+            fn(a: str, m: str, p: str): str { return cls.class_before_action(a, m, p); },
+            fn(a: str, m: str, p: str): str { return cls.class_after_action(a, m, p); },
+            fn(a: str): str { return cls.class_dehydrate(a); },
+            fn(a: str, t: str): str { return cls.class_island(a, t); }
+        );
+    }
+
+    // Auto-discovery: register every `.lv` file in a view component directory
+    // as a non-reactive component named after the file (without extension).
+    pub fn discover_components(dir: str): LycanEngine {
+        match (io.list_directory(dir)) {
+            val entries_any => {
+                val entries = entries_any as [str];
+                iter (entry in entries) {
+                    val n = len(entry);
+                    if (n > 3 and _builtin_substring(entry, n - 3, n) == ".lv") {
+                        val stem = _builtin_substring(entry, 0, n - 3);
+                        self.register_component(stem, "components." + stem);
+                    }
+                }
+            },
+            err _e => {}
+        }
         return self;
     }
 
@@ -254,6 +393,14 @@ frame LycanEngine {
         return ob + "\"id\":\"" + _json_escape(id) + "\",\"name\":\"" + _json_escape(name) + "\",\"state\":" + state_to_json(state) + ",\"checksum\":\"" + cs + "\"" + cb;
     }
 
+    fn _run_state_hook(hook: (fn(str): str) | nil, state: {str: str}): {str: str} {
+        if (hook == nil) { return state; }
+        val fn_ptr = hook as (fn(str): str);
+        val next_json = fn_ptr(state_to_json(state));
+        val parsed_next = json.parse(next_json)? else { return state; };
+        return _json_obj_to_str_map(parsed_next);
+    }
+
     fn _render_wrapped(id: str, comp: LycanComponent, state: {str: str}): str {
         var view_data: {str: str} = {} as {str: str};
         iter (k, v in state) { view_data[k] = v; }
@@ -291,12 +438,15 @@ frame LycanEngine {
             val ov = overrides as {str: str};
             iter (k, v in ov) { state[k] = v; }
         }
+        // Mount lifecycle hook runs once on first render (Livewire parity).
+        state = self._run_state_hook(comp.on_mount, state);
         if (comp.on_action != nil) {
             val act = comp.on_action as (fn(str, str, str): str);
             val next_json = act(state_to_json(state), "__mount", "");
             val parsed_next = json.parse(next_json)? else { return ""; };
             state = _json_obj_to_str_map(parsed_next);
         }
+        state = self._run_state_hook(comp.on_dehydrate, state);
         val id = "lycan-" + name + "-" + (self.next_id as str);
         self.next_id = self.next_id + 1;
         val html = self._render_wrapped(id, comp, state);
@@ -373,7 +523,22 @@ frame LycanEngine {
 
         // Execute server-side action (if provided)
         val method = _obj_get_str(parsed, "method", "");
-        val param = _obj_get_str(parsed, "param", "");
+        var param = _obj_get_str(parsed, "param", "");
+        val target = _obj_get_str(parsed, "target", "");
+        // Typed action parameters: a typed `params` array is passed as JSON text.
+        val params_val = _obj_get(parsed, "params");
+        if (params_val != nil and _is_json_array(params_val as json.Value)) {
+            param = json.stringify(params_val as json.Value);
+        }
+        // before_action hook can inspect state or veto/redirect before the action.
+        if (comp.on_before_action != nil) {
+            val before = comp.on_before_action as (fn(str, str, str): str);
+            val next_json = before(state_to_json(state), method, param);
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component before-action error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
         if (comp.on_action != nil) {
             val act = comp.on_action as (fn(str, str, str): str);
             val next_json = act(state_to_json(state), method, param);
@@ -382,8 +547,29 @@ frame LycanEngine {
             };
             state = _json_obj_to_str_map(parsed_next);
         }
+        // after_action hook runs after the action mutated state.
+        if (comp.on_after_action != nil) {
+            val after = comp.on_after_action as (fn(str, str, str): str);
+            val next_json = after(state_to_json(state), method, param);
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component after-action error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
+        // dehydrate hook runs before the final render and snapshot signing.
+        state = self._run_state_hook(comp.on_dehydrate, state);
 
-        val html = self._render_wrapped(id, comp, state);
+        // Explicit swap target (island): render only that region instead of the
+        // whole component, so heavy lists/tables don't morph in full.
+        var html = "";
+        var swap_target = "";
+        if (len(target) > 0 and comp.on_island != nil) {
+            val island_fn = comp.on_island as (fn(str, str): str);
+            html = island_fn(state_to_json(state), target);
+            swap_target = target;
+        } else {
+            html = self._render_wrapped(id, comp, state);
+        }
         val new_snap = self.encode_snapshot(id, name, state);
         // _dispatch may be "name" or "name|{json-params}" (Livewire $dispatch)
         var dispatches = "[]";
@@ -415,9 +601,141 @@ frame LycanEngine {
             errors_json = state["_errors"];
             state["_errors"] = "";
         }
+        // Redirect: components set _redirect to a URL to navigate after the cycle.
+        var redirect_url = "";
+        if (state["_redirect"] != nil and len(state["_redirect"]) > 0) {
+            redirect_url = state["_redirect"];
+            state["_redirect"] = "";
+        }
         val ob = "{";
         val cb = "}";
-        val body = ob + "\"html\":\"" + _json_escape(html) + "\",\"snapshot\":" + new_snap + ",\"dispatches\":" + dispatches + ",\"url_query\":\"" + _json_escape(url_query) + "\",\"errors\":" + errors_json + cb;
+        val body = ob + "\"html\":\"" + _json_escape(html) + "\",\"snapshot\":" + new_snap + ",\"dispatches\":" + dispatches + ",\"url_query\":\"" + _json_escape(url_query) + "\",\"errors\":" + errors_json + ",\"redirect\":\"" + _json_escape(redirect_url) + "\",\"target\":\"" + _json_escape(swap_target) + "\"" + cb;
+        return (200, body);
+    }
+
+    // Stateless action: trigger a server method without sending/round-tripping
+    // the component state snapshot. Returns an HTML payload (full or island) plus
+    // dispatches/redirect/errors, but no snapshot, for simple stateless responses.
+    pub fn handle_stateless(raw_body: str): (int, str) {
+        val parsed = json.parse(raw_body)? else {
+            return (400, resp.json_obj({"error": "Invalid JSON payload"}));
+        };
+        if (not parsed.is_object()) {
+            return (400, resp.json_obj({"error": "Expected JSON object"}));
+        }
+        val name = _obj_get_str(parsed, "name", "");
+        if (len(name) == 0) {
+            return (400, resp.json_obj({"error": "Missing component name"}));
+        }
+        val comp_opt = self._find(name);
+        if (comp_opt == nil) {
+            return (404, resp.json_obj({"error": "Component not found"}));
+        }
+        val comp = comp_opt as LycanComponent;
+        val method = _obj_get_str(parsed, "method", "");
+        var param = _obj_get_str(parsed, "param", "");
+        val params_val = _obj_get(parsed, "params");
+        if (params_val != nil and _is_json_array(params_val as json.Value)) {
+            param = json.stringify(params_val as json.Value);
+        }
+        val target = _obj_get_str(parsed, "target", "");
+
+        var state: {str: str} = {} as {str: str};
+        iter (k, v in comp.initial_state) { state[k] = v; }
+
+        if (comp.on_hydrate != nil) {
+            val hyd = comp.on_hydrate as (fn(str): str);
+            val next_json = hyd(state_to_json(state));
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component hydrate error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
+        if (comp.on_before_action != nil) {
+            val before = comp.on_before_action as (fn(str, str, str): str);
+            val next_json = before(state_to_json(state), method, param);
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component before-action error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
+        if (comp.on_action != nil) {
+            val act = comp.on_action as (fn(str, str, str): str);
+            val next_json = act(state_to_json(state), method, param);
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component state error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
+        if (comp.on_after_action != nil) {
+            val after = comp.on_after_action as (fn(str, str, str): str);
+            val next_json = after(state_to_json(state), method, param);
+            val parsed_next = json.parse(next_json)? else {
+                return (500, resp.json_obj({"error": "Component after-action error"}));
+            };
+            state = _json_obj_to_str_map(parsed_next);
+        }
+        state = self._run_state_hook(comp.on_dehydrate, state);
+
+        var html = "";
+        var swap_target = "";
+        if (len(target) > 0 and comp.on_island != nil) {
+            val island_fn = comp.on_island as (fn(str, str): str);
+            html = island_fn(state_to_json(state), target);
+            swap_target = target;
+        } else {
+            var view_data: {str: str} = {} as {str: str};
+            iter (k, v in state) { view_data[k] = v; }
+            if (comp.on_compute != nil) {
+                val comp_fn = comp.on_compute as (fn(str): str);
+                val extra_raw = comp_fn(state_to_json(state));
+                val nl = _builtin_string_index_of(extra_raw, "\n");
+                if (nl >= 0) {
+                    view_data["users"] = _builtin_substring(extra_raw, 0, nl);
+                    view_data["match_count"] = _builtin_substring(extra_raw, nl + 1, len(extra_raw));
+                } else {
+                    val extra = parse_state(extra_raw);
+                    iter (k, v in extra) { view_data[k] = v; }
+                }
+            }
+            if (comp.on_data != nil) {
+                val df = comp.on_data as (fn(str): {str: str});
+                val extra_map = df(state_to_json(state));
+                iter (k, v in extra_map) { view_data[k] = v; }
+            }
+            html = self.view.render(comp.view_name, view_data);
+        }
+
+        var dispatches = "[]";
+        if (state["_dispatch"] != nil and len(state["_dispatch"]) > 0) {
+            val raw_ev = state["_dispatch"];
+            val pipe = _builtin_string_index_of(raw_ev, "|");
+            val dob = "{";
+            val dcb = "}";
+            val dab = "[";
+            val daz = "]";
+            if (pipe >= 0) {
+                val ev_name = _builtin_substring(raw_ev, 0, pipe);
+                val ev_params = _builtin_substring(raw_ev, pipe + 1, len(raw_ev));
+                dispatches = dab + dob + "\"name\":\"" + _json_escape(ev_name) + "\",\"params\":" + ev_params + dcb + daz;
+            } else {
+                dispatches = dab + dob + "\"name\":\"" + _json_escape(raw_ev) + "\",\"params\":" + dob + dcb + dcb + daz;
+            }
+            state["_dispatch"] = "";
+        }
+        var redirect_url = "";
+        if (state["_redirect"] != nil and len(state["_redirect"]) > 0) {
+            redirect_url = state["_redirect"];
+            state["_redirect"] = "";
+        }
+        var errors_json = "null";
+        if (state["_errors"] != nil and len(state["_errors"]) > 0) {
+            errors_json = state["_errors"];
+            state["_errors"] = "";
+        }
+        val ob = "{";
+        val cb = "}";
+        val body = ob + "\"html\":\"" + _json_escape(html) + "\",\"dispatches\":" + dispatches + ",\"redirect\":\"" + _json_escape(redirect_url) + "\",\"errors\":" + errors_json + ",\"target\":\"" + _json_escape(swap_target) + "\"" + cb;
         return (200, body);
     }
 
@@ -425,10 +743,40 @@ frame LycanEngine {
         val parsed = json.parse(raw_body)? else {
             return (400, resp.json_obj({"error": "Invalid upload JSON"}));
         };
-        val filename = _obj_get_str(parsed, "filename", "upload.txt");
-        val content = _obj_get_str(parsed, "content", "");
+        val filename = _safe_upload_name(_obj_get_str(parsed, "filename", "upload.txt"));
+        // Type validation by extension against the allowed list.
+        val ext = _upload_ext(filename);
+        var allowed = false;
+        iter (t in self.allowed_upload_types) {
+            if (_builtin_string_to_lower(t) == ext) { allowed = true; }
+        }
+        if (len(ext) == 0 or not allowed) {
+            return (422, resp.json_obj({"error": "File type is not allowed"}));
+        }
+        // Binary transport: base64 content is decoded to bytes before storing.
+        val encoding = _obj_get_str(parsed, "encoding", "");
+        val b64_field_opt = _obj_get(parsed, "content_base64");
         val rel = "uploads/" + filename;
-        self.storage.put(rel, content);
+        if (encoding == "base64" or b64_field_opt != nil) {
+            var raw_b64 = _obj_get_str(parsed, "content_base64", _obj_get_str(parsed, "content", ""));
+            val comma = _builtin_string_index_of(raw_b64, ",");
+            if (_builtin_string_starts_with(raw_b64, "data:") and comma >= 0) {
+                raw_b64 = _builtin_substring(raw_b64, comma + 1, len(raw_b64));
+            }
+            val bytes = b64.decode_base64(raw_b64);
+            if (len(bytes) > self.max_upload_bytes) {
+                return (422, resp.json_obj({"error": "File is too large", "max_bytes": (self.max_upload_bytes as str)}));
+            }
+            // Preserve NUL bytes: store the raw bytes via put_bytes.
+            self.storage.put_bytes(rel, bytes);
+        } else {
+            var content = _obj_get_str(parsed, "content", "");
+            // Size validation (UTF-8 bytes of the content).
+            if (len(content) > self.max_upload_bytes) {
+                return (422, resp.json_obj({"error": "File is too large", "max_bytes": (self.max_upload_bytes as str)}));
+            }
+            self.storage.put(rel, content);
+        }
         return (200, resp.json_obj({"path": rel, "url": self.storage.url(rel)}));
     }
 

@@ -179,6 +179,11 @@ frame PluginContext {
         return self.host.db;
     }
 
+    pub fn cache(): CacheStore {
+        self.require("cache");
+        return self.host.cache;
+    }
+
     pub fn config(): AppConfig {
         self.require("config");
         return self.host.config;

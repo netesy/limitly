@@ -1,0 +1,207 @@
+// plugins/blog/src/blog_posts.lm
+// Blog post persistence — table ensure/migrate, seeding, and the
+// row-level helpers the controller, views, and zuma resource use.
+// Domain logic lives in blog_post.lm (the BlogPost ORM model).
+
+import src.framework.database.store show Database;
+import src.framework.database.schema show Blueprint, ColumnDef;
+import src.framework.database.model as orm;
+import blog_post as model;
+import std.json as json;
+
+pub const TABLE: str = model.TABLE_NAME;
+
+// Columns the current schema expects; used to migrate older installs.
+fn _expected_columns(): [str] {
+    return ["id", "slug", "title", "body", "user_id", "status", "published", "views", "created_at", "updated_at", "deleted_at"] as [str];
+}
+
+pub fn ensure_table(db: Database): nil {
+    if (not db.has_table(TABLE)) {
+        val bp = Blueprint(TABLE);
+        bp.id("id");
+        bp.string("slug", true);
+        bp.string("title", false);
+        bp.text("body", true);
+        bp.string("user_id", true);
+        bp.string("status", false);
+        bp.boolean("published", true);
+        bp.integer("views", true);
+        bp.timestamps();
+        bp.softDeletes();
+        db.create_table(TABLE, bp);
+        return;
+    }
+    // Migrate pre-slug/pre-relation installs: add missing columns and
+    // drop the retired free-text `author` column.
+    val have = db.column_names(TABLE);
+    var need_slug = true;
+    var need_uid = true;
+    var has_author = false;
+    iter (c in have) {
+        if (c == "slug") { need_slug = false; }
+        elif (c == "user_id") { need_uid = false; }
+        elif (c == "author") { has_author = true; }
+    }
+    if (need_slug) { db.add_column(TABLE, ColumnDef("slug", "VARCHAR", true)); }
+    if (need_uid) { db.add_column(TABLE, ColumnDef("user_id", "VARCHAR", true)); }
+    if (has_author) { db.drop_column(TABLE, "author"); }
+    _backfill_slugs(db);
+}
+
+// Give every slug-less row an auto slug from its title (idempotent).
+fn _backfill_slugs(db: Database): nil {
+    val rows = model.query(db).get();
+    iter (row in rows) {
+        val r = row as {str: str};
+        val s = r["slug"];
+        if (s == nil or s == "" or s == "nil") {
+            var patch: {str: str} = {} as {str: str};
+            patch["slug"] = model.slugify(r["title"]);
+            model.query(db).where_eq("id", r["id"]).update(patch);
+        }
+    }
+}
+
+fn _insert(db: Database, title: str, body: str, user_id: str, status: str, published: str): int {
+    var a: {str: str} = {} as {str: str};
+    a["title"] = title;
+    a["body"] = body;
+    a["user_id"] = user_id;
+    a["status"] = status;
+    a["published"] = published;
+    a["views"] = "0";
+    a["created_at"] = "2026-12-16 10:00:00";
+    a["updated_at"] = "2026-12-16 10:00:00";
+    // save() auto-generates the slug and resolves collisions.
+    return model.save(db, "", a);
+}
+
+pub fn seed(db: Database): int {
+    ensure_table(db);
+    // Upsert by title: fill missing posts, refresh slugs/user_id on
+    // existing ones — safe to run on every boot.
+    var seeded = 0;
+    seeded = seeded + _seed_one(db, "Hello from the Blog Plugin",
+        "<p>This post was seeded by the <strong>blog plugin</strong>'s <code>boot()</code> hook. Plugins own their tables, routes, views, and admin resources.</p><p>Try the like button below — it persists through the cache.</p>",
+        "1", "published", "true");
+    seeded = seeded + _seed_one(db, "Plugin Anatomy",
+        "<p>A lyvel plugin is a <strong>Lyra package</strong> with a <code>lyvel:</code> section in <code>lymar.nol</code>:</p><ul><li><code>entry</code> — the provider module</li><li><code>capabilities</code> — declared subsystem access</li><li><code>views</code> — auto-namespaced <code>blog::</code> templates</li></ul>",
+        "2", "published", "true");
+    seeded = seeded + _seed_one(db, "Draft: Plugin Roadmap",
+        "<p>WIP — asset routes and plugin migrations are next.</p>",
+        "1", "draft", "false");
+    return seeded;
+}
+
+fn _seed_one(db: Database, title: str, body: str, user_id: str, status: str, published: str): int {
+    val existing = model.query(db).where_eq("title", title).first();
+    var attrs: {str: str} = {} as {str: str};
+    attrs["title"] = title;
+    attrs["body"] = body;
+    attrs["user_id"] = user_id;
+    attrs["status"] = status;
+    attrs["published"] = published;
+    attrs["updated_at"] = "2026-12-16 10:00:00";
+    if (existing != nil) {
+        val ex = existing as {str: str};
+        val n = model.save(db, ex["id"], attrs);
+        if (n > 0) { return 1; }
+        return 0;
+    }
+    attrs["views"] = "0";
+    attrs["created_at"] = "2026-12-16 10:00:00";
+    return model.save(db, "", attrs);
+}
+
+pub fn all(db: Database): [{str: str}] {
+    return model.query(db).order_by("id", "DESC").get();
+}
+
+// NULL columns read back as the literal string "nil" — treat both ""
+// and "nil" as not-deleted.
+pub fn is_deleted(row: {str: str}): bool {
+    val d = row["deleted_at"];
+    return d != nil and d != "" and d != "nil";
+}
+
+pub fn published(db: Database): [{str: str}] {
+    var out: [{str: str}] = [] as [{str: str}];
+    iter (row in all(db)) {
+        if (row["published"] == "true" and not is_deleted(row)) { out.append(row); }
+    }
+    return out;
+}
+
+// Accepts a slug or numeric id. The returned row carries a resolved
+// "author" display name (belongs_to users) for views.
+pub fn find(db: Database, slug_or_id: str): {str: str} | nil {
+    var row: {str: str} | nil = nil;
+    val by_slug = model.query(db).where_eq("slug", slug_or_id).first();
+    if (by_slug != nil) { row = by_slug as {str: str}; }
+    else { row = model.query(db).find(slug_or_id); }
+    if (row == nil) { return nil; }
+    val r = row as {str: str};
+    val uid = r["user_id"];
+    if (uid != nil and len(uid) > 0) {
+        val u = orm.table(db, "users").find(uid);
+        if (u != nil) {
+            val ur = u as {str: str};
+            if (ur["name"] != nil) { r["author"] = ur["name"]; }
+            elif (ur["email"] != nil) { r["author"] = ur["email"]; }
+        }
+    }
+    return r;
+}
+
+pub fn record_view(db: Database, id: str): nil {
+    model.record_view(db, id);
+}
+
+pub fn save(db: Database, id: str, attrs: {str: str}): int {
+    return model.save(db, id, attrs);
+}
+
+pub fn remove(db: Database, id: str): bool {
+    return model.remove(db, id);
+}
+
+pub fn restore(db: Database, id: str): bool {
+    return model.restore(db, id);
+}
+
+pub fn force_remove(db: Database, id: str): bool {
+    return model.force_remove(db, id);
+}
+
+fn _row_json(row: {str: str}, db: Database): json.Value {
+    var ks: [str] = [] as [str];
+    var vs: [any] = [] as [any];
+    iter (k, v in row) {
+        if (k != "body" and k != "deleted_at") {
+            ks.append(k);
+            vs.append(json.make_string(v));
+        }
+    }
+    // Resolve the author relation for display (belongs_to users.name).
+    val uid = row["user_id"];
+    if (uid != nil and len(uid) > 0) {
+        val u = orm.table(db, "users").find(uid);
+        if (u != nil) {
+            val ur = u as {str: str};
+            var author = "";
+            if (ur["name"] != nil) { author = ur["name"]; }
+            elif (ur["email"] != nil) { author = ur["email"]; }
+            ks.append("author");
+            vs.append(json.make_string(author));
+        }
+    }
+    return json.make_object(ks, vs);
+}
+
+// Rows -> JSON array string for @foreach consumption in views.
+pub fn to_json_array(rows: [{str: str}], db: Database): str {
+    var items: [any] = [] as [any];
+    iter (row in rows) { items.append(_row_json(row, db)); }
+    return json.stringify(json.make_array(items));
+}

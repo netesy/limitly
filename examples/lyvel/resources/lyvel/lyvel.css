@@ -582,6 +582,14 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- New field types ---------- */
 .lyv-field-rich { gap: 8px; }
+.lyv-rich-editor { border: 1px solid var(--lyv-line); border-radius: 12px; background: var(--lyv-paper); overflow: hidden; box-shadow: var(--lyv-shadow); }
+.lyv-rich-toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--lyv-line-soft); background: #FAF8F3; }
+.lyv-rich-btn { border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 4px 10px; font-size: 13px; font-weight: 600; color: var(--lyv-muted); cursor: pointer; }
+.lyv-rich-btn:hover { background: var(--lyv-bone); color: var(--lyv-ink); }
+.lyv-rich-sep { width: 1px; height: 22px; background: var(--lyv-line); margin: 0 4px; align-self: center; }
+.lyv-rich-content { min-height: 160px; padding: 14px; font-size: 14px; line-height: 1.6; color: var(--lyv-ink); outline: none; }
+.lyv-rich-content:focus { background: var(--lyv-paper); }
+.lyv-rich-hidden { display: none; }
 .lyv-rich-text {
   width: 100%;
   min-height: 180px;
@@ -1017,3 +1025,96 @@ a { color: inherit; text-decoration: none; }
   .lyv-infolist-item { grid-template-columns: 1fr; gap: 6px; }
   .lyv-infolist-card { padding: 8px 18px; }
 }
+
+/* ---------- Zuma form layouts: grid, tabs, wizard, repeater, toggle buttons ---------- */
+
+.lyv-form-grid { display: grid; gap: 20px; align-items: start; }
+.lyv-help { margin: 0; font-size: 12px; color: var(--lyv-faint); }
+.lyv-field-file .lyv-file-input { font-size: 13px; color: var(--lyv-muted); }
+
+.lyv-tabs { display: flex; flex-direction: column; gap: 18px; }
+.lyv-tab-nav { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--lyv-line-soft); padding-bottom: 10px; }
+.lyv-tab-btn { border: 1px solid transparent; border-radius: 10px; background: transparent; padding: 8px 14px; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--lyv-muted); cursor: pointer; }
+.lyv-tab-btn:hover { color: var(--lyv-ink); background: var(--lyv-bone); }
+.lyv-tab-btn.is-active { background: var(--lyv-ink); color: var(--lyv-bone); }
+.lyv-tab-panel { display: none; }
+.lyv-tab-panel.is-active { display: block; }
+
+.lyv-wizard { display: flex; flex-direction: column; gap: 18px; }
+.lyv-wizard-step { display: none; }
+.lyv-wizard-step.is-active { display: block; }
+.lyv-wizard-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+
+.lyv-repeater { display: flex; flex-direction: column; gap: 10px; }
+.lyv-repeater-rows { display: flex; flex-direction: column; gap: 10px; }
+.lyv-repeater-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; border: 1px solid var(--lyv-line-soft); border-radius: 12px; background: #FAF8F3; padding: 12px; }
+.lyv-repeater-cell { display: flex; flex-direction: column; gap: 4px; flex: 1 1 160px; min-width: 0; }
+
+.lyv-toggle-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.lyv-toggle-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--lyv-line); border-radius: 10px; background: var(--lyv-paper); color: var(--lyv-muted); font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
+.lyv-toggle-btn:hover { background: var(--lyv-bone); color: var(--lyv-ink); }
+.lyv-toggle-btn input { accent-color: var(--lyv-ink); }
+.lyv-toggle-btn:has(input:checked) { background: var(--lyv-ink); color: var(--lyv-paper); border-color: var(--lyv-ink); }
+.lyv-toggle-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--lyv-line); border-radius: 10px; background: var(--lyv-paper); padding: 7px 12px; font-size: 13px; font-weight: 500; color: var(--lyv-muted); cursor: pointer; }
+.lyv-toggle-btn:has(input:checked) { border-color: var(--lyv-ink); background: var(--lyv-ink); color: var(--lyv-bone); }
+.lyv-toggle-btn input { accent-color: var(--lyv-accent); }
+
+/* ---------- Lycan loading, modal and upload error states ---------- */
+
+[lycan\:id].lycan-loading { opacity: 0.65; pointer-events: none; transition: opacity 0.15s ease; }
+[lycan\:id].lycan-loading [lycan\:click],
+[lycan\:id].lycan-loading [lycan\:submit] { cursor: wait; }
+
+.lycan-modal-overlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(20, 21, 15, 0.45); padding: 20px; }
+.lycan-modal { width: 100%; max-width: 420px; border: 1px solid var(--lyv-line); border-radius: var(--lyv-radius-lg); background: var(--lyv-paper); padding: 24px; box-shadow: var(--lyv-shadow-lg); }
+.lycan-modal-title { margin: 0 0 8px; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 24px; line-height: 1.1; }
+.lycan-modal-body { font-size: 14px; line-height: 1.6; color: var(--lyv-muted); }
+.lycan-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+/* ---------- Dark mode (system preference) ---------- */
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lyv-ink: #F4F2EC;
+    --lyv-ink-2: #E2DFD5;
+    --lyv-bone: #14150F;
+    --lyv-paper: #1E1F19;
+    --lyv-line: #34352C;
+    --lyv-line-soft: #2A2B23;
+    --lyv-muted: #B8B3A6;
+    --lyv-faint: #8A8578;
+    --lyv-ghost: #6B675C;
+    --lyv-green-bg: #16301F;
+    --lyv-green-line: #245C3B;
+    --lyv-green: #7FD1A3;
+    --lyv-red-bg: #331A13;
+    --lyv-red-line: #6A2B1D;
+    --lyv-red: #F08A6A;
+    color-scheme: dark;
+  }
+  body, .lyv-body { background: var(--lyv-bone); color: var(--lyv-ink); }
+  .lyv-topbar, .lyv-admin-topbar { background: rgba(20, 21, 15, 0.82); border-bottom-color: rgba(52, 53, 44, 0.8); }
+  .lyv-card, .lyv-form-card, .lyv-table-wrap, .lyv-input, .lyv-select, .lyv-textarea, .lyv-tab-btn.is-active, .lyv-toggle-btn:has(input:checked), .lyv-sidebar-link.is-active { color: var(--lyv-ink); }
+  .lyv-table thead th, .lyv-repeater-row, .lyv-bulk-bar { background: #24251E; }
+  .lyv-table tbody td { color: var(--lyv-muted); }
+  .lyv-table tbody tr:hover { background: #26271F; }
+  .lyv-toast, .zuma-toast { background: var(--lyv-bone); color: var(--lyv-ink); }
+}
+
+@media (max-width: 640px) {
+  .lyv-form-grid { grid-template-columns: 1fr !important; }
+  .lyv-repeater-row { flex-direction: column; align-items: stretch; }
+}
+
+/* ---------- Tags chip input + multiselect ---------- */
+.lyv-tags-field { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--lyv-line); border-radius: 12px; padding: 8px 10px; background: var(--lyv-paper); }
+.lyv-tags-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lyv-tags-typing { border: none; outline: none; background: transparent; font-family: inherit; font-size: 14px; color: var(--lyv-ink); padding: 4px 2px; width: 100%; }
+.lyv-tag-remove { background: none; border: none; color: inherit; cursor: pointer; margin-left: 4px; font-size: 14px; line-height: 1; padding: 0; }
+.lyv-field-multiselect { width: 100%; min-height: 140px; padding: 8px; border: 1px solid var(--lyv-line); border-radius: 12px; background: var(--lyv-paper); font-family: inherit; font-size: 14px; color: var(--lyv-ink); }
+.lyv-field-multiselect:focus { border-color: rgba(20, 21, 15, 0.4); box-shadow: 0 0 0 4px rgba(20, 21, 15, 0.05); outline: none; }
+.lyv-field-multiselect option { padding: 6px 10px; border-radius: 8px; margin: 2px 0; }
+.lyv-field-multiselect option:checked { background: var(--lyv-accent, #14150f); color: #fff; }
+.lyv-field-multiselect option:hover { background: rgba(20, 21, 15, 0.06); }
+.lyv-tag-add { padding: 4px 12px; border: 1px solid var(--lyv-line); border-radius: 999px; background: var(--lyv-paper); color: var(--lyv-ink); font-family: inherit; font-size: 12px; cursor: pointer; }
+.lyv-tag-add:hover { background: var(--lyv-accent); color: #fff; border-color: var(--lyv-accent); }

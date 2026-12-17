@@ -1,4 +1,5 @@
 #include "parser.hh"
+#include <cstdio>
 #include "../error/debugger.hh"
 #include <stdexcept>
 #include <limits>
@@ -443,9 +444,12 @@ auto Parser::createNodeWithContext() -> std::conditional_t<std::is_same_v<ASTNod
         CST::Node* rawCstNode = cstNode.get(); // Keep reference before moving
         addChildToCurrentContext(std::move(cstNode));
         
-        // Set this node as current context for its children (if it's a container node)
+        // Track container node so the caller can own a RAII guard that
+        // guarantees a matching push/pop, even on early returns/exceptions.
         if (isContainerNode(cstKind)) {
-            pushCSTContext(rawCstNode);
+            lastContainerCSTNode = rawCstNode;
+        } else {
+            lastContainerCSTNode = nullptr;
         }
         
         // Store CST node for trivia attachment
@@ -559,6 +563,36 @@ void Parser::pushCSTContext(CST::Node* parent) {
     if (cstMode && parent) {
         cstContextStack.push(parent);
     }
+}
+
+Parser::CSTContextGuard::CSTContextGuard(Parser* p, CST::Node* node) : parser(p) {
+    if (parser && parser->cstMode && node) {
+        parser->pushCSTContext(node);
+        active = true;
+    }
+}
+
+Parser::CSTContextGuard::~CSTContextGuard() {
+    if (active && parser) {
+        parser->popCSTContext();
+        active = false;
+    }
+}
+
+Parser::CSTContextGuard::CSTContextGuard(CSTContextGuard&& o) noexcept : parser(o.parser), active(o.active) {
+    o.parser = nullptr;
+    o.active = false;
+}
+
+Parser::CSTContextGuard& Parser::CSTContextGuard::operator=(CSTContextGuard&& o) noexcept {
+    if (this != &o) {
+        if (active && parser) parser->popCSTContext();
+        parser = o.parser;
+        active = o.active;
+        o.parser = nullptr;
+        o.active = false;
+    }
+    return *this;
 }
 
 void Parser::popCSTContext() {
@@ -678,6 +712,7 @@ template auto Parser::createNodeWithContext<LM::Frontend::AST::StagedStatement>(
 // Main parse method
 std::shared_ptr<LM::Frontend::AST::Program> Parser::parse() {
     auto program = createNodeWithContext<LM::Frontend::AST::Program>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     program->line = 1;
 
     // If in CST mode, create CST root for trivia reconstruction

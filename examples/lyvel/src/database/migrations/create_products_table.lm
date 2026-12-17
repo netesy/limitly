@@ -1,0 +1,48 @@
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_17_000002_create_products_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("products");
+    bp.id("id");
+    bp.string("name", false);
+    bp.text("description", true);
+    bp.string("status", false);
+    bp.string("color", true);
+    bp.string("code", true);
+    bp.string("meta", true);
+    bp.string("tags", true);
+    bp.string("data", true);
+    bp.string("builder_data", true);
+    bp.text("content", true);
+    bp.string("image_path", true);
+    bp.string("file_path", true);
+    bp.string("published", true);
+    bp.string("active", true);
+    bp.string("featured", true);
+    bp.string("mode", true);
+    bp.string("secret", true);
+    bp.string("hidden_note", true);
+    bp.string("email", true);
+    bp.string("start_date", true);
+    bp.datetime("start_dt", true);
+    bp.integer("slider_val", true);
+    bp.integer("age", true);
+    bp.string("related_ids", true);
+    bp.string("url", true);
+    bp.integer("price", true);
+    bp.integer("quantity", true);
+    bp.string("user_id", true);
+    bp.timestamps();
+    bp.softDeletes();
+    db.create_table("products", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("products");
+    db.forget_migration(MIGRATION_NAME);
+}

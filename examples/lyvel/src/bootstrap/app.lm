@@ -32,7 +32,9 @@ import src.app.console.kernel as console_kernel;
 import src.database.migrations.create_users_table as mig_users;
 import src.database.migrations.create_posts_table as mig_posts;
 import src.database.migrations.create_notifications_table as mig_notifications;
+import src.database.migrations.create_products_table as mig_products;
 import src.database.seeders.user_seeder as user_seeder;
+import src.database.seeders.product_seeder as product_seeder;
 import src.routes.web as web_routes;
 import src.routes.api as api_routes;
 import std.env as env;
@@ -40,6 +42,7 @@ import src.framework.zuma.engine show ZumaEngine;
 import src.framework.websocket.websocket show WebSocketServer;
 import src.app.zuma.user_resource as zuma_users;
 import src.app.zuma.post_resource as zuma_posts;
+import src.app.zuma.product_resource as zuma_products;
 import src.app.zuma.user_policy show UserPolicy;
 import src.framework.auth.policy show PolicyMap;
 import src.framework.localization.localization show Translator;
@@ -141,6 +144,14 @@ frame Application {
         self.storage = StorageDisk();
         self.logger = Logger();
         self.assets = AssetManager("", self.config.asset_version);
+        // Code editor (CodeMirror) from CDN.
+        self.assets.style("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css");
+        self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js");
+        self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js");
+        self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js");
+        self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js");
+        self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js");
+        self.assets.style("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css");
         self.lycan = LycanEngine(self.view, "lyvel-lycan-secret", self.storage, self.assets);
         self._register_lycan();
         self.websocket = WebSocketServer("127.0.0.1", self.config.ws_port);
@@ -158,6 +169,7 @@ frame Application {
         self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets, self.gate);
         zuma_users.register(self.zuma);
         zuma_posts.register(self.zuma);
+        zuma_products.register(self.zuma);
         // Panel credentials: provisioned via env, never hardcoded.
         val admin_email = env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev");
         val admin_pw = env.get_or("ZUMA_ADMIN_PASSWORD", "");
@@ -202,6 +214,8 @@ frame Application {
         // Non-reactive components (rendered once, no client runtime).
         self.lycan.register_component("alert", "components.alert", {"tone": "error"});
         self.lycan.register_component("badge", "components.badge", {"tone": "muted"});
+        // Auto-discover any additional view components in resources/views/components.
+        self.lycan.discover_components("resources/views/components");
 
         self.lycan.register("counter", "lycan.counter", {"count": "0", "step": "1", "error": "", "_dispatch": ""}, fn(raw_state: str, action: str, _param: str): str {
             var st = lyc.parse_state(raw_state);
@@ -347,20 +361,23 @@ frame Application {
         mig_users.up(self.db);
         mig_posts.up(self.db);
         mig_notifications.up(self.db);
+        mig_products.up(self.db);
     }
 
     pub fn rollback(): nil {
         mig_posts.down(self.db);
         mig_users.down(self.db);
         mig_notifications.down(self.db);
+        mig_products.down(self.db);
     }
 
     pub fn known_migrations(): [str] {
-        return [mig_users.MIGRATION_NAME, mig_posts.MIGRATION_NAME, mig_notifications.MIGRATION_NAME] as [str];
+        return [mig_users.MIGRATION_NAME, mig_posts.MIGRATION_NAME, mig_notifications.MIGRATION_NAME, mig_products.MIGRATION_NAME] as [str];
     }
 
     pub fn seed(): int {
         val count = user_seeder.run(self.db);
+        product_seeder.run(self.db);
         self.lycan.mount_all();
         return count;
     }

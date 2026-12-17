@@ -160,6 +160,7 @@ warning[list-concat]: List concatenation with '+' is unsupported in Lymar
 | `unhandled-fallible` | **Warning** | Flags discarded results from fallible functions (`Type?`) invoked without `?`, `? else`, or assignment. |
 | `unused-import` | **Warning** | Identifies imported modules or symbols that are never referenced in the file. |
 | `unused-var` | **Warning** | Warns on declared variables that are never read. Prefix with `_` if intentionally unused. |
+| `prefer-val` | **Warning** | Warns when a `var` binding is never reassigned; prefer `val` for immutable locals (AGENTS.md). |
 | `dead-code` | **Warning** | Detects unreachable statements after a `return`, `break`, or `continue`. |
 | `empty-block` | **Warning** | Flags empty control flow blocks in `if`, `while`, `for`, or `iter`. |
 | `redundant-bool` | **Warning** | Flags redundant comparisons with boolean literals (e.g., `cond == true`). |
@@ -176,7 +177,7 @@ lymar lint src/ tests/
 lymar lint --deny-warnings src/ tests/
 lymar lint -Werror src/
 
-# Emit structured JSON diagnostics
+# Emit structured JSON diagnostics (file, line, column, span, code, message, help, and an optional edits array with file/start/end/replacement for machine-applicable fixes)
 lymar lint --json src/
 
 # Disable ANSI color escape codes

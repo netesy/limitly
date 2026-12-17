@@ -10,6 +10,7 @@
 
 import std.crypto as crypto;
 import std.io as io;
+import std.json as json;
 
 // Read a file as text. Returns "" when the file cannot be opened.
 pub fn contents(path: str): str {
@@ -41,19 +42,115 @@ pub fn file_version(path: str): str {
     return content_version(contents(path));
 }
 
+// Lightweight CSS minifier: strips /* comments */, collapses whitespace,
+// and removes space around structural punctuation.
+pub fn minify_css(src: str): str {
+    var out = "";
+    var i = 0;
+    val n = len(src);
+    var prev_space = false;
+    while (i < n) {
+        val ch = _builtin_substring(src, i, i + 1);
+        if (ch == "/" and i + 1 < n and _builtin_substring(src, i + 1, i + 2) == "*") {
+            i = i + 2;
+            while (i + 1 < n and not (_builtin_substring(src, i, i + 1) == "*" and _builtin_substring(src, i + 1, i + 2) == "/")) {
+                i = i + 1;
+            }
+            i = i + 2;
+            prev_space = false;
+        } elif (ch == " " or ch == "\n" or ch == "\r" or ch == "\t") {
+            if (not prev_space and len(out) > 0) {
+                out = out + " ";
+                prev_space = true;
+            }
+            i = i + 1;
+        } else {
+            out = out + ch;
+            prev_space = false;
+            i = i + 1;
+        }
+    }
+    return _builtin_string_trim(out);
+}
+
+// Lightweight JS minifier: strips /* block */ and full-line // comments
+// and leading/trailing whitespace. Keeps line breaks so ASI stays valid.
+pub fn minify_js(src: str): str {
+    var out = "";
+    val n = len(src);
+    var i = 0;
+    while (i < n) {
+        val ch = _builtin_substring(src, i, i + 1);
+        if (ch == "/" and i + 1 < n and _builtin_substring(src, i + 1, i + 2) == "*") {
+            i = i + 2;
+            while (i + 1 < n and not (_builtin_substring(src, i, i + 1) == "*" and _builtin_substring(src, i + 1, i + 2) == "/")) {
+                i = i + 1;
+            }
+            i = i + 2;
+        } else {
+            out = out + ch;
+            i = i + 1;
+        }
+    }
+    // Drop whole-line comments and trim each line.
+    var result = "";
+    var line = "";
+    var j = 0;
+    while (j <= len(out)) {
+        if (j == len(out) or _builtin_substring(out, j, j + 1) == "\n") {
+            val t = _builtin_string_trim(line);
+            if (not _builtin_string_starts_with(t, "//")) {
+                if (len(t) > 0) { result = result + t + "\n"; }
+            }
+            line = "";
+        } else {
+            line = line + _builtin_substring(out, j, j + 1);
+        }
+        j = j + 1;
+    }
+    return result;
+}
+
 frame AssetManager {
     pub var styles: [str];
     pub var scripts: [str];
     pub var versions: {str: str};
     pub var version: str;
     pub var base_url: str;
+    /// Optional build manifest: logical asset path -> hashed file path.
+    pub var manifest: {str: str};
 
     pub init(base_url: str = "", version: str = "") {
         self.styles = [] as [str];
         self.scripts = [] as [str];
         self.versions = {} as {str: str};
+        self.manifest = {} as {str: str};
         self.base_url = base_url;
         self.version = version;
+    }
+
+    // Load a Vite-style build manifest (JSON object of logical -> hashed path).
+    pub fn load_manifest(path: str): AssetManager {
+        val raw = contents(path);
+        if (len(raw) == 0) { return self; }
+        val parsed = json.parse(raw)? else { return self; };
+        if (not parsed.is_object()) { return self; }
+        var i = 0;
+        while (i < len(parsed.obj_keys)) {
+            val node = parsed.obj_vals[i] as json.Value;
+            if (node != nil and node.is_string()) {
+                self.manifest[parsed.obj_keys[i]] = node.str_val;
+            }
+            i = i + 1;
+        }
+        return self;
+    }
+
+    // Resolve a logical asset path through the manifest when present.
+    pub fn manifest_file(path: str): str {
+        val mapped = self.manifest[path];
+        if (mapped != nil and len(mapped as str) > 0) { return mapped as str; }
+        return path;
     }
 
     // Global fallback version used when a URL has no per-file version.
@@ -70,7 +167,7 @@ frame AssetManager {
 
     // Resolve a URL and append the cache-busting version query when known.
     pub fn versioned(path: str): str {
-        val url = self.asset(path);
+        val url = self.asset(self.manifest_file(path));
         var v = self.version;
         val per_asset = self.versions[path];
         if (per_asset != nil and len(per_asset) > 0) {

@@ -85,20 +85,32 @@ frame Parser {
     /// Parses a double-quoted JSON string token.
     pub fn parse_string(): value.Value {
         self.idx = self.idx + 1; // skip leading "
-        var start = self.idx;
+        var result = "";
         var length = len(self.text);
         var keep_going = true;
         while (self.idx < length and keep_going) {
             var ch = _builtin_substring(self.text, self.idx, self.idx + 1);
             if (ch == "\"") {
                 keep_going = false;
+            } elif (ch == "\\") {
+                self.idx = self.idx + 1;
+                if (self.idx < length) {
+                    var esc = _builtin_substring(self.text, self.idx, self.idx + 1);
+                    if (esc == "\"") { result = result + "\""; }
+                    elif (esc == "\\") { result = result + "\\"; }
+                    elif (esc == "n") { result = result + "\n"; }
+                    elif (esc == "t") { result = result + "\t"; }
+                    elif (esc == "r") { result = result + "\r"; }
+                    else { result = result + esc; }
+                }
+                self.idx = self.idx + 1;
             } else {
+                result = result + ch;
                 self.idx = self.idx + 1;
             }
         }
-        var s = _builtin_substring(self.text, start, self.idx);
         self.idx = self.idx + 1; // skip trailing "
-        return value.make_string(s);
+        return value.make_string(result);
     }
 
     /// Parses a JSON boolean token (true / false).

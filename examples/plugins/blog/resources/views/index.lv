@@ -1,0 +1,40 @@
+@extends("layouts.app")
+
+@section("title", "Blog")
+
+@section("content")
+<div class="lyv-page-head" style="margin-bottom: 28px;">
+    <div>
+        <p class="lyv-kicker">Blog Plugin</p>
+        <h1 class="lyv-page-title" style="font-size: 48px;">Posts</h1>
+        <p class="lyv-page-sub">{{ post_count }} published post(s) &middot; served by the blog Lyvel plugin</p>
+    </div>
+</div>
+
+<div class="lyv-table-wrap">
+    <div class="lyv-table-scroll">
+        <table class="lyv-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Title</th>
+                    <th>Author</th>
+                    <th>Status</th>
+                    <th>Views</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach(posts as post)
+                <tr>
+                    <td class="lyv-cell-id">{{ __index }}</td>
+                    <td><a href="/blog/{{ id }}">{{ title }}</a></td>
+                    <td>{{ author }}</td>
+                    <td>{{ status }}</td>
+                    <td>{{ views }}</td>
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</div>
+@endsection

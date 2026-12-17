@@ -1,0 +1,228 @@
+// plugins/blog/src/blog_post.lm
+// BlogPost ORM model — Eloquent-style frame following the app's
+// src/app/models conventions: typed fields, from_row hydration,
+// query()/all()/find() module helpers, and a belongs_to author()
+// relation into the app's users table.
+
+import src.framework.database.store show Database, WhereOp;
+import src.framework.database.model as orm;
+import std.json as json;
+
+pub const TABLE_NAME: str = "blog_posts";
+
+frame BlogPost {
+    pub var id: str;
+    pub var slug: str;
+    pub var title: str;
+    pub var body: str;
+    pub var user_id: str;
+    pub var status: str;
+    pub var published: str;
+    pub var views: str;
+    pub var deleted_at: str;
+    pub var db: Database | nil = nil;
+
+    pub init(id: str = "", slug: str = "", title: str = "", body: str = "", user_id: str = "") {
+        self.id = id;
+        self.slug = slug;
+        self.title = title;
+        self.body = body;
+        self.user_id = user_id;
+        self.status = "draft";
+        self.published = "false";
+        self.views = "0";
+        self.deleted_at = "";
+        self.db = nil;
+    }
+
+    // belongs_to: the users row of this post's author (fluent, db bound).
+    pub fn author(): {str: str} | nil {
+        val d = self.db;
+        if (d == nil or len(self.user_id) == 0) { return nil; }
+        return orm.table(d as Database, "users").find(self.user_id);
+    }
+
+    // Display name for templates/zuma: author's name, else email, else id.
+    pub fn author_name(): str {
+        val a = self.author();
+        if (a == nil) { return ""; }
+        val r = a as {str: str};
+        val n = r["name"];
+        if (n != nil and len(n) > 0) { return n; }
+        val e = r["email"];
+        if (e != nil) { return e; }
+        return self.user_id;
+    }
+
+    pub fn is_published(): bool {
+        return self.published == "true" and (self.deleted_at == "" or self.deleted_at == "nil");
+    }
+
+    pub fn to_json(): str {
+        var ks: [str] = [] as [str];
+        var vs: [any] = [] as [any];
+        ks.append("id"); vs.append(json.make_string(self.id));
+        ks.append("slug"); vs.append(json.make_string(self.slug));
+        ks.append("title"); vs.append(json.make_string(self.title));
+        ks.append("body"); vs.append(json.make_string(self.body));
+        ks.append("user_id"); vs.append(json.make_string(self.user_id));
+        ks.append("author"); vs.append(json.make_string(self.author_name()));
+        ks.append("status"); vs.append(json.make_string(self.status));
+        ks.append("published"); vs.append(json.make_string(self.published));
+        ks.append("views"); vs.append(json.make_string(self.views));
+        return json.stringify(json.make_object(ks, vs));
+    }
+}
+
+fn _cell(row: {str: str}, key: str): str {
+    val v = row[key];
+    if (v == nil) { return ""; }
+    return v;
+}
+
+pub fn slugify(title: str): str {
+    var out = "";
+    var last_dash = true;
+    var i = 0;
+    while (i < len(title)) {
+        val code = _builtin_string_byte_at(title, i);
+        var ch = "";
+        if (code >= 65 and code <= 90) { ch = _builtin_substring(title, i, i + 1); }
+        elif (code >= 97 and code <= 122) { ch = _builtin_substring(title, i, i + 1); }
+        elif (code >= 48 and code <= 57) { ch = _builtin_substring(title, i, i + 1); }
+        elif (code == 32 or code == 45 or code == 95 or code == 46) { ch = "-"; }
+        if (len(ch) > 0) {
+            val lower = _builtin_string_to_lower(ch);
+            if (ch == "-") {
+                if (not last_dash and len(out) > 0) { out = out + "-"; last_dash = true; }
+            } else {
+                out = out + lower;
+                last_dash = false;
+            }
+        }
+        i = i + 1;
+    }
+    if (len(out) > 0 and _builtin_substring(out, len(out) - 1, len(out)) == "-") {
+        out = _builtin_substring(out, 0, len(out) - 1);
+    }
+    if (len(out) == 0) { out = "post"; }
+    return out;
+}
+
+pub fn from_row(db: Database, row: {str: str}): BlogPost {
+    val p = BlogPost(
+        _cell(row, "id"),
+        _cell(row, "slug"),
+        _cell(row, "title"),
+        _cell(row, "body"),
+        _cell(row, "user_id")
+    );
+    p.status = _cell(row, "status");
+    if (len(p.status) == 0) { p.status = "draft"; }
+    p.published = _cell(row, "published");
+    if (len(p.published) == 0) { p.published = "false"; }
+    p.views = _cell(row, "views");
+    if (len(p.views) == 0) { p.views = "0"; }
+    p.deleted_at = _cell(row, "deleted_at");
+    p.db = db;
+    return p;
+}
+
+// Eloquent-style entry point: BlogPost::query(db)->where_(...)->get()
+pub fn query(db: Database): orm.QueryBuilder {
+    return orm.table(db, TABLE_NAME);
+}
+
+pub fn all(db: Database): [BlogPost] {
+    val rows = query(db).order_by("id", "DESC").get();
+    var out: [BlogPost] = [] as [BlogPost];
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn published(db: Database): [BlogPost] {
+    var out: [BlogPost] = [] as [BlogPost];
+    iter (p in all(db)) {
+        if (p.is_published()) { out.append(p); }
+    }
+    return out;
+}
+
+// Public lookup: accepts a slug or a numeric id.
+pub fn find(db: Database, slug_or_id: str): BlogPost | nil {
+    val by_slug = query(db).where_eq("slug", slug_or_id).first();
+    if (by_slug != nil) { return from_row(db, by_slug as {str: str}); }
+    val by_id = query(db).find(slug_or_id);
+    if (by_id != nil) { return from_row(db, by_id as {str: str}); }
+    return nil;
+}
+
+// Auto-slug: fills slug from title when the caller left it blank, and
+// avoids collisions by appending -2, -3, ... when the slug is taken.
+pub fn ensure_slug(db: Database, attrs: {str: str}, existing: {str: str} | nil): nil {
+    val title = attrs["title"];
+    if (title == nil or len(title) == 0) { return; }
+    val slug = attrs["slug"];
+    if (slug != nil and len(slug) > 0) { return; }
+    val base = slugify(title);
+    var candidate = base;
+    var n = 2;
+    while (n < 1000) {
+        val taken = query(db).where_eq("slug", candidate).first();
+        if (taken == nil) { break; }
+        if (existing != nil) {
+            val ex = existing as {str: str};
+            if (ex["slug"] == candidate) { break; }
+        }
+        candidate = base + "-" + (n as str);
+        n = n + 1;
+    }
+    attrs["slug"] = candidate;
+}
+
+// Create or update a post from a form attribute dict. Auto-generates
+// the slug; returns the affected row count (0 = failure).
+pub fn save(db: Database, id: str, attrs: {str: str}): int {
+    var existing: {str: str} | nil = nil;
+    if (len(id) > 0) {
+        val row = query(db).find(id);
+        if (row != nil) { existing = row as {str: str}; }
+    }
+    ensure_slug(db, attrs, existing);
+    val qb = query(db);
+    if (len(id) == 0) {
+        val res = qb.create(attrs)? else { return 0; };
+        return 1;
+    }
+    qb.filter("id", WhereOp.Eq, id);
+    return qb.update(attrs);
+}
+
+pub fn remove(db: Database, id: str): bool {
+    var patch: {str: str} = {} as {str: str};
+    patch["deleted_at"] = "2026-12-16 12:00:00";
+    return query(db).where_eq("id", id).update(patch) > 0;
+}
+
+pub fn restore(db: Database, id: str): bool {
+    var patch: {str: str} = {} as {str: str};
+    patch["deleted_at"] = "";
+    return query(db).where_eq("id", id).update(patch) > 0;
+}
+
+pub fn force_remove(db: Database, id: str): bool {
+    return query(db).where_eq("id", id).delete() > 0;
+}
+
+pub fn record_view(db: Database, id: str): nil {
+    val row = query(db).find(id);
+    if (row == nil) { return; }
+    val r = row as {str: str};
+    var views = 0;
+    val v = r["views"];
+    if (v != nil and len(v) > 0) { views = v as int; }
+    var patch: {str: str} = {} as {str: str};
+    patch["views"] = "{views + 1}";
+    patch["updated_at"] = "2026-12-16 10:00:00";
+    query(db).where_eq("id", id).update(patch);
+}

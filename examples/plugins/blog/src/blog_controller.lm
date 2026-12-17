@@ -1,0 +1,77 @@
+// plugins/blog/src/blog_controller.lm
+// Blog HTTP handlers. Module-level refs are installed by setup() during
+// plugin register() — direct calls may pass managed frames, but the
+// (fn(Request): Response) bindings the kernel stores cannot capture
+// them, so handlers read module state instead.
+
+import src.framework.http.request show Request;
+import src.framework.http.response as resp;
+import src.framework.http.response show Response;
+import src.framework.database.store show Database;
+import src.framework.view.view show ViewEngine;
+import src.framework.lycan.lycan show LycanEngine;
+import blog_posts as posts;
+import blog_reactions as reactions;
+
+// Concrete-typed module refs (no union narrowing — the LIR ownership
+// pass rejects `Frame | nil` reads inside hot paths). setup() replaces
+// the defaults during plugin register().
+var _db: Database = Database();
+var _view: ViewEngine = ViewEngine();
+var _lycan: LycanEngine = LycanEngine(ViewEngine());
+
+pub fn setup(d: Database, v: ViewEngine, l: LycanEngine): nil {
+    _db = d;
+    _view = v;
+    _lycan = l;
+}
+
+fn _data(): {str: str} {
+    var d: {str: str} = {} as {str: str};
+    d["app_name"] = "Lyvel";
+    d["env"] = "local";
+    d["url_home"] = "/";
+    d["url_users"] = "/users";
+    d["url_zuma"] = "/zuma";
+    return d;
+}
+
+// GET /blog — published posts list.
+pub fn index(_req: Request): Response {
+    val db = _db;
+    val view = _view;
+    val items = posts.published(db);
+    var data = _data();
+    data["posts"] = posts.to_json_array(items, db);
+    data["post_count"] = "{len(items)}";
+    return resp.html(view.render("blog::index", data));
+}
+
+// GET /blog/<id> — single post; increments the view counter and mounts
+// the blog-likes lycan component with this post's persisted like count.
+pub fn show_post(req: Request): Response {
+    val db = _db;
+    val view = _view;
+    val id = req.param("id", "");
+    val row = posts.find(db, id);
+    if (row == nil) {
+        return resp.html(view.render("blog::missing", _data()), 404);
+    }
+    val r = row as {str: str};
+    posts.record_view(db, r["id"]);
+    var data = _data();
+    data["title"] = r["title"];
+    data["body"] = r["body"];
+    data["author"] = r["author"];
+    data["views"] = r["views"];
+    data["status"] = r["status"];
+
+    // Mount overrides seed the component state: like count from cache,
+    // post id so the action handler knows what to persist against.
+    var overrides: {str: str} = {} as {str: str};
+    overrides["likes"] = reactions.likes_for(r["id"]);
+    overrides["post"] = r["id"];
+    _lycan.mount("blog-likes", overrides);
+
+    return resp.html(view.render("blog::show", data));
+}

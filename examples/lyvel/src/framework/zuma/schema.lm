@@ -7,16 +7,19 @@ frame Action {
     pub var method: str;
     pub var kind: str;
     pub var confirm: str;
+    pub var modal: bool;
 
     pub init(label: str, method: str, kind: str = "button") {
         self.label = label;
         self.method = method;
         self.kind = kind;
         self.confirm = "";
+        self.modal = false;
     }
 
     pub fn danger(): Action { self.kind = "danger"; return self; }
     pub fn with_confirm(msg: str): Action { self.confirm = msg; return self; }
+    pub fn with_modal(): Action { self.modal = true; return self; }
 }
 
 /// A table column. `kind` drives rendering: text, badge, hidden, date,
@@ -84,6 +87,11 @@ frame FormField {
     pub var kind: str;
     pub var rules: str;
     pub var options: {str: str};
+    pub var placeholder: str;
+    pub var help: str;
+    pub var relation: str;
+    pub var relation_key: str;
+    pub var row_fields: [FormField];
 
     pub init(key: str, label: str = "", kind: str = "text", rules: str = "") {
         self.key = key;
@@ -92,11 +100,17 @@ frame FormField {
         self.kind = kind;
         self.rules = rules;
         self.options = {} as {str: str};
+        self.placeholder = "";
+        self.help = "";
+        self.relation = "";
+        self.relation_key = "";
+        self.row_fields = [] as [FormField];
     }
 
     pub fn required(): FormField { self.rules = self.rules + "|required"; return self; }
     pub fn email(): FormField { self.kind = "email"; self.rules = self.rules + "|email"; return self; }
     pub fn select(opts: {str: str}): FormField { self.kind = "select"; self.options = opts; return self; }
+    pub fn multiselect(opts: {str: str}): FormField { self.kind = "multiselect"; self.options = opts; return self; }
     pub fn textarea(): FormField { self.kind = "textarea"; return self; }
     pub fn number(): FormField { self.kind = "number"; self.rules = self.rules + "|numeric"; return self; }
     pub fn date(): FormField { self.kind = "date"; return self; }
@@ -106,6 +120,7 @@ frame FormField {
     pub fn hidden(): FormField { self.kind = "hidden"; return self; }
     pub fn boolean(): FormField { self.kind = "boolean"; return self; }
     pub fn toggle_field(): FormField { self.kind = "toggle"; return self; }
+    pub fn toggle_buttons(): FormField { self.kind = "toggle_buttons"; return self; }
     pub fn min_len(n: int): FormField { self.rules = self.rules + "|min:" + (n as str); return self; }
     pub fn max_len(n: int): FormField { self.rules = self.rules + "|max:" + (n as str); return self; }
     pub fn min_val(n: int): FormField { self.rules = self.rules + "|min_val:" + (n as str); return self; }
@@ -115,21 +130,33 @@ frame FormField {
     pub fn image_field(): FormField { self.kind = "image"; return self; }
     pub fn date_after(field: str): FormField { self.rules = self.rules + "|date_after:" + field; return self; }
     pub fn date_before(field: str): FormField { self.rules = self.rules + "|date_before:" + field; return self; }
+    pub fn file_size(max_bytes: int): FormField { self.rules = self.rules + "|file_size:" + (max_bytes as str); return self; }
+    pub fn file_types(types: str): FormField { self.rules = self.rules + "|file_types:" + types; return self; }
     pub fn unique(table: str, column: str): FormField { self.rules = self.rules + "|unique:" + table + ":" + column; return self; }
     pub fn exists(table: str, column: str): FormField { self.rules = self.rules + "|exists:" + table + ":" + column; return self; }
-    pub fn file(): FormField { self.kind = "file"; return self; }
-    pub fn image_field(): FormField { self.kind = "image"; return self; }
-    pub fn select(opts: {str: str}): FormField { self.kind = "select"; self.options = opts; return self; }
-    pub fn multiselect(opts: {str: str}): FormField { self.kind = "multiselect"; self.options = opts; return self; }
     pub fn rich_text(): FormField { self.kind = "rich_text"; return self; }
     pub fn tags_field(): FormField { self.kind = "tags"; return self; }
-    pub fn multiselect(opts: {str: str}): FormField { self.kind = "multiselect"; self.options = opts; return self; }
     pub fn color_picker(): FormField { self.kind = "color"; return self; }
     pub fn slider(min_val: int = 0, max_val: int = 100): FormField { self.kind = "slider"; self.rules = self.rules + "|min_val:" + (min_val as str) + "|max_val:" + (max_val as str); return self; }
     pub fn code_editor(): FormField { self.kind = "code"; return self; }
     pub fn key_value(): FormField { self.kind = "key_value"; return self; }
-    pub fn date_after(field: str): FormField { self.rules = self.rules + "|date_after:" + field; return self; }
-    pub fn date_before(field: str): FormField { self.rules = self.rules + "|date_before:" + field; return self; }
+    pub fn relationship_to(related_slug: str, display_key: str = "name"): FormField {
+        self.kind = "relationship";
+        self.relation = related_slug;
+        self.relation_key = display_key;
+        return self;
+    }
+    pub fn relationship_to_many(related_slug: str, display_key: str = "name"): FormField {
+        self.kind = "multiselect";
+        self.relation = related_slug;
+        self.relation_key = display_key;
+        return self;
+    }
+    pub fn repeater(): FormField { self.kind = "repeater"; return self; }
+    pub fn builder(): FormField { self.kind = "builder"; return self; }
+    pub fn with_field(sub: FormField): FormField { self.row_fields.append(sub); return self; }
+    pub fn placeholder_text(text: str): FormField { self.placeholder = text; return self; }
+    pub fn help_text(text: str): FormField { self.help = text; return self; }
 }
 
 /// A form layout section grouping fields under a title/description.
@@ -137,14 +164,22 @@ frame FormSection {
     pub var title: str;
     pub var description: str;
     pub var fields: [FormField];
+    pub var layout: str;
+    pub var columns: int;
 
     pub init(title: str, description: str = "", fields: [FormField] = [] as [FormField]) {
         self.title = title;
         self.description = description;
         self.fields = fields;
+        self.layout = "default";
+        self.columns = 1;
     }
 
     pub fn with(f: FormField): FormSection { self.fields.append(f); return self; }
+    pub fn grid(n: int): FormSection { self.layout = "grid"; self.columns = n; return self; }
+    pub fn split(): FormSection { self.layout = "split"; self.columns = 2; return self; }
+    pub fn tabs(): FormSection { self.layout = "tabs"; return self; }
+    pub fn wizard(): FormSection { self.layout = "wizard"; return self; }
 }
 
 /// A table filter. `kind` is "select" or "ternary".

@@ -1,4 +1,5 @@
 #include "linter.hh"
+#include <windows.h>
 #include "frontend/scanner.hh"
 #include "frontend/parser.hh"
 #include "frontend/ast.hh"
@@ -14,7 +15,7 @@
 #include <vector>
 
 #ifdef _WIN32
-#include <windows.h>
+
 #endif
 
 namespace fs = std::filesystem;
@@ -173,9 +174,9 @@ void collect_referenced_type(const std::shared_ptr<Frontend::AST::TypeAnnotation
     }
 }
 
-void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, std::unordered_set<std::string>& used);
+void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, std::unordered_set<std::string>& used, std::unordered_set<std::string>* assigned = nullptr);
 
-void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, std::unordered_set<std::string>& used) {
+void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, std::unordered_set<std::string>& used, std::unordered_set<std::string>* assigned) {
     if (!node) return;
 
     if (auto var_expr = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(node)) {
@@ -184,56 +185,59 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
     }
 
     if (auto bin_expr = std::dynamic_pointer_cast<Frontend::AST::BinaryExpr>(node)) {
-        collect_referenced_vars(bin_expr->left, used);
-        collect_referenced_vars(bin_expr->right, used);
+        collect_referenced_vars(bin_expr->left, used, assigned);
+        collect_referenced_vars(bin_expr->right, used, assigned);
         return;
     }
 
     if (auto un_expr = std::dynamic_pointer_cast<Frontend::AST::UnaryExpr>(node)) {
-        collect_referenced_vars(un_expr->right, used);
+        collect_referenced_vars(un_expr->right, used, assigned);
         return;
     }
 
     if (auto call_expr = std::dynamic_pointer_cast<Frontend::AST::CallExpr>(node)) {
-        collect_referenced_vars(call_expr->callee, used);
-        for (const auto& arg : call_expr->arguments) collect_referenced_vars(arg, used);
-        for (const auto& [k, v] : call_expr->namedArgs) collect_referenced_vars(v, used);
+        collect_referenced_vars(call_expr->callee, used, assigned);
+        for (const auto& arg : call_expr->arguments) collect_referenced_vars(arg, used, assigned);
+        for (const auto& [k, v] : call_expr->namedArgs) collect_referenced_vars(v, used, assigned);
         return;
     }
 
     if (auto member_expr = std::dynamic_pointer_cast<Frontend::AST::MemberExpr>(node)) {
-        collect_referenced_vars(member_expr->object, used);
+        collect_referenced_vars(member_expr->object, used, assigned);
         used.insert(member_expr->name);
         return;
     }
 
     if (auto index_expr = std::dynamic_pointer_cast<Frontend::AST::IndexExpr>(node)) {
-        collect_referenced_vars(index_expr->object, used);
-        collect_referenced_vars(index_expr->index, used);
+        collect_referenced_vars(index_expr->object, used, assigned);
+        collect_referenced_vars(index_expr->index, used, assigned);
         return;
     }
 
     if (auto assign_expr = std::dynamic_pointer_cast<Frontend::AST::AssignExpr>(node)) {
-        collect_referenced_vars(assign_expr->object, used);
-        collect_referenced_vars(assign_expr->index, used);
-        collect_referenced_vars(assign_expr->value, used);
+        if (assigned && !assign_expr->name.empty()) {
+            assigned->insert(assign_expr->name);
+        }
+        collect_referenced_vars(assign_expr->object, used, assigned);
+        collect_referenced_vars(assign_expr->index, used, assigned);
+        collect_referenced_vars(assign_expr->value, used, assigned);
         return;
     }
 
     if (auto list_expr = std::dynamic_pointer_cast<Frontend::AST::ListExpr>(node)) {
-        for (const auto& el : list_expr->elements) collect_referenced_vars(el, used);
+        for (const auto& el : list_expr->elements) collect_referenced_vars(el, used, assigned);
         return;
     }
 
     if (auto tuple_expr = std::dynamic_pointer_cast<Frontend::AST::TupleExpr>(node)) {
-        for (const auto& el : tuple_expr->elements) collect_referenced_vars(el, used);
+        for (const auto& el : tuple_expr->elements) collect_referenced_vars(el, used, assigned);
         return;
     }
 
     if (auto dict_expr = std::dynamic_pointer_cast<Frontend::AST::DictExpr>(node)) {
         for (const auto& el : dict_expr->entries) {
-            collect_referenced_vars(el.first, used);
-            collect_referenced_vars(el.second, used);
+            collect_referenced_vars(el.first, used, assigned);
+            collect_referenced_vars(el.second, used, assigned);
         }
         return;
     }
@@ -241,27 +245,27 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
     if (auto interp = std::dynamic_pointer_cast<Frontend::AST::InterpolatedStringExpr>(node)) {
         for (const auto& part : interp->parts) {
             if (std::holds_alternative<std::shared_ptr<Frontend::AST::Expression>>(part)) {
-                collect_referenced_vars(std::get<std::shared_ptr<Frontend::AST::Expression>>(part), used);
+                collect_referenced_vars(std::get<std::shared_ptr<Frontend::AST::Expression>>(part), used, assigned);
             }
         }
         return;
     }
 
     if (auto cast_expr = std::dynamic_pointer_cast<Frontend::AST::CastExpr>(node)) {
-        collect_referenced_vars(cast_expr->expression, used);
+        collect_referenced_vars(cast_expr->expression, used, assigned);
         collect_referenced_type(cast_expr->targetType, used);
         return;
     }
 
     if (auto grouping = std::dynamic_pointer_cast<Frontend::AST::GroupingExpr>(node)) {
-        collect_referenced_vars(grouping->expression, used);
+        collect_referenced_vars(grouping->expression, used, assigned);
         return;
     }
 
     if (auto range = std::dynamic_pointer_cast<Frontend::AST::RangeExpr>(node)) {
-        collect_referenced_vars(range->start, used);
-        collect_referenced_vars(range->end, used);
-        collect_referenced_vars(range->step, used);
+        collect_referenced_vars(range->start, used, assigned);
+        collect_referenced_vars(range->end, used, assigned);
+        collect_referenced_vars(range->step, used, assigned);
         return;
     }
 
@@ -270,7 +274,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         if (lambda->returnType.has_value() && lambda->returnType.value()) {
             collect_referenced_type(lambda->returnType.value(), used);
         }
-        collect_referenced_vars(lambda->body, used);
+        collect_referenced_vars(lambda->body, used, assigned);
         return;
     }
 
@@ -283,7 +287,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
             used.insert(obj_lit->constructorName);
         }
         for (const auto& [k, v] : obj_lit->properties) {
-            collect_referenced_vars(v, used);
+            collect_referenced_vars(v, used, assigned);
         }
         return;
     }
@@ -296,8 +300,8 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         } else if (!fi->frameName.empty()) {
             used.insert(fi->frameName);
         }
-        for (const auto& a : fi->positionalArgs) collect_referenced_vars(a, used);
-        for (const auto& [k, v] : fi->namedArgs) collect_referenced_vars(v, used);
+        for (const auto& a : fi->positionalArgs) collect_referenced_vars(a, used, assigned);
+        for (const auto& [k, v] : fi->namedArgs) collect_referenced_vars(v, used, assigned);
         return;
     }
 
@@ -314,23 +318,23 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         } else if (!bp->typeName.empty()) {
             used.insert(bp->typeName);
         }
-        for (const auto& p : bp->patterns) collect_referenced_vars(p, used);
+        for (const auto& p : bp->patterns) collect_referenced_vars(p, used, assigned);
         return;
     }
 
     if (auto op = std::dynamic_pointer_cast<Frontend::AST::OrPatternExpr>(node)) {
-        for (const auto& p : op->patterns) collect_referenced_vars(p, used);
+        for (const auto& p : op->patterns) collect_referenced_vars(p, used, assigned);
         return;
     }
 
     if (auto fallible = std::dynamic_pointer_cast<Frontend::AST::FallibleExpr>(node)) {
-        collect_referenced_vars(fallible->expression, used);
-        collect_referenced_vars(fallible->elseHandler, used);
+        collect_referenced_vars(fallible->expression, used, assigned);
+        collect_referenced_vars(fallible->elseHandler, used, assigned);
         return;
     }
 
     if (auto ok_expr = std::dynamic_pointer_cast<Frontend::AST::OkConstructExpr>(node)) {
-        collect_referenced_vars(ok_expr->value, used);
+        collect_referenced_vars(ok_expr->value, used, assigned);
         return;
     }
 
@@ -344,49 +348,49 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
                 used.insert(err_expr->errorType);
             }
         }
-        for (const auto& arg : err_expr->arguments) collect_referenced_vars(arg, used);
+        for (const auto& arg : err_expr->arguments) collect_referenced_vars(arg, used, assigned);
         return;
     }
 
     if (auto block = std::dynamic_pointer_cast<Frontend::AST::BlockStatement>(node)) {
-        for (const auto& s : block->statements) collect_referenced_vars(s, used);
+        for (const auto& s : block->statements) collect_referenced_vars(s, used, assigned);
         return;
     }
 
     if (auto if_stmt = std::dynamic_pointer_cast<Frontend::AST::IfStatement>(node)) {
-        collect_referenced_vars(if_stmt->condition, used);
-        collect_referenced_vars(if_stmt->thenBranch, used);
-        collect_referenced_vars(if_stmt->elseBranch, used);
+        collect_referenced_vars(if_stmt->condition, used, assigned);
+        collect_referenced_vars(if_stmt->thenBranch, used, assigned);
+        collect_referenced_vars(if_stmt->elseBranch, used, assigned);
         return;
     }
 
     if (auto while_stmt = std::dynamic_pointer_cast<Frontend::AST::WhileStatement>(node)) {
-        collect_referenced_vars(while_stmt->condition, used);
-        collect_referenced_vars(while_stmt->body, used);
+        collect_referenced_vars(while_stmt->condition, used, assigned);
+        collect_referenced_vars(while_stmt->body, used, assigned);
         return;
     }
 
     if (auto for_stmt = std::dynamic_pointer_cast<Frontend::AST::ForStatement>(node)) {
-        collect_referenced_vars(for_stmt->initializer, used);
-        collect_referenced_vars(for_stmt->condition, used);
-        collect_referenced_vars(for_stmt->increment, used);
-        collect_referenced_vars(for_stmt->body, used);
+        collect_referenced_vars(for_stmt->initializer, used, assigned);
+        collect_referenced_vars(for_stmt->condition, used, assigned);
+        collect_referenced_vars(for_stmt->increment, used, assigned);
+        collect_referenced_vars(for_stmt->body, used, assigned);
         return;
     }
 
     if (auto iter_stmt = std::dynamic_pointer_cast<Frontend::AST::IterStatement>(node)) {
-        collect_referenced_vars(iter_stmt->iterable, used);
-        collect_referenced_vars(iter_stmt->body, used);
+        collect_referenced_vars(iter_stmt->iterable, used, assigned);
+        collect_referenced_vars(iter_stmt->body, used, assigned);
         return;
     }
 
     if (auto ret_stmt = std::dynamic_pointer_cast<Frontend::AST::ReturnStatement>(node)) {
-        collect_referenced_vars(ret_stmt->value, used);
+        collect_referenced_vars(ret_stmt->value, used, assigned);
         return;
     }
 
     if (auto expr_stmt = std::dynamic_pointer_cast<Frontend::AST::ExprStatement>(node)) {
-        collect_referenced_vars(expr_stmt->expression, used);
+        collect_referenced_vars(expr_stmt->expression, used, assigned);
         return;
     }
 
@@ -394,12 +398,12 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         if (var_decl->type.has_value() && var_decl->type.value()) {
             collect_referenced_type(var_decl->type.value(), used);
         }
-        collect_referenced_vars(var_decl->initializer, used);
+        collect_referenced_vars(var_decl->initializer, used, assigned);
         return;
     }
 
     if (auto destr = std::dynamic_pointer_cast<Frontend::AST::DestructuringDeclaration>(node)) {
-        collect_referenced_vars(destr->initializer, used);
+        collect_referenced_vars(destr->initializer, used, assigned);
         return;
     }
 
@@ -412,9 +416,9 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         }
         for (const auto& p : func_decl->optionalParams) {
             collect_referenced_type(p.second.first, used);
-            collect_referenced_vars(p.second.second, used);
+            collect_referenced_vars(p.second.second, used, assigned);
         }
-        collect_referenced_vars(func_decl->body, used);
+        collect_referenced_vars(func_decl->body, used, assigned);
         return;
     }
 
@@ -431,7 +435,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         for (const auto& field : frame_decl->fields) {
             if (field) {
                 collect_referenced_type(field->type, used);
-                collect_referenced_vars(field->defaultValue, used);
+                collect_referenced_vars(field->defaultValue, used, assigned);
             }
         }
         for (const auto& method : frame_decl->methods) {
@@ -440,21 +444,21 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
                 for (const auto& p : method->parameters) collect_referenced_type(p.second, used);
                 for (const auto& p : method->optionalParams) {
                     collect_referenced_type(p.second.first, used);
-                    collect_referenced_vars(p.second.second, used);
+                    collect_referenced_vars(p.second.second, used, assigned);
                 }
-                collect_referenced_vars(method->body, used);
+                collect_referenced_vars(method->body, used, assigned);
             }
         }
         if (frame_decl->init) {
             for (const auto& p : frame_decl->init->parameters) collect_referenced_type(p.second, used);
             for (const auto& p : frame_decl->init->optionalParams) {
                 collect_referenced_type(p.second.first, used);
-                collect_referenced_vars(p.second.second, used);
+                collect_referenced_vars(p.second.second, used, assigned);
             }
-            collect_referenced_vars(frame_decl->init->body, used);
+            collect_referenced_vars(frame_decl->init->body, used, assigned);
         }
         if (frame_decl->deinit) {
-            collect_referenced_vars(frame_decl->deinit->body, used);
+            collect_referenced_vars(frame_decl->deinit->body, used, assigned);
         }
         for (const auto& emb : frame_decl->embeds) {
             if (emb) {
@@ -481,7 +485,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
             }
         }
         for (const auto& m : trait_decl->methods) {
-            collect_referenced_vars(m, used);
+            collect_referenced_vars(m, used, assigned);
         }
         return;
     }
@@ -490,7 +494,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
         for (const auto& f : mixin_decl->fields) {
             if (f) {
                 collect_referenced_type(f->type, used);
-                collect_referenced_vars(f->defaultValue, used);
+                collect_referenced_vars(f->defaultValue, used, assigned);
             }
         }
         for (const auto& m : mixin_decl->methods) {
@@ -1124,6 +1128,10 @@ public:
     bool in_trait = false;
     bool is_runtime_bridge = false;
 
+    // Assigned variable names for the current function/module scope (for prefer-val)
+    std::unordered_set<std::string> module_assigned;
+    std::vector<std::unordered_set<std::string>> assigned_stack;
+
     void push_scope() {
         scope_stack.emplace_back();
     }
@@ -1210,7 +1218,7 @@ public:
         std::unordered_set<std::string> all_referenced;
         bool has_frame_embeds = false;
         for (const auto& stmt : program->statements) {
-            collect_referenced_vars(stmt, all_referenced);
+            collect_referenced_vars(stmt, all_referenced, &module_assigned);
             if (auto frame = std::dynamic_pointer_cast<Frontend::AST::FrameDeclaration>(stmt)) {
                 if (!frame->embeds.empty()) {
                     has_frame_embeds = true;
@@ -1313,9 +1321,10 @@ public:
                          "prefer concrete return type or trait for static verification");
             }
 
+            std::unordered_set<std::string> func_assigned;
             if (func->body) {
                 std::unordered_set<std::string> used_names;
-                collect_referenced_vars(func->body, used_names);
+                collect_referenced_vars(func->body, used_names, &func_assigned);
 
                 for (const auto& s : func->body->statements) {
                     if (auto vd = std::dynamic_pointer_cast<Frontend::AST::VarDeclaration>(s)) {
@@ -1328,7 +1337,9 @@ public:
                 }
             }
 
+            assigned_stack.push_back(std::move(func_assigned));
             visit_block(func->body);
+            assigned_stack.pop_back();
             pop_scope();
             return;
         }
@@ -1400,6 +1411,17 @@ public:
                 add_diag(var_decl->line, 1, "this-forbidden",
                          "Use of 'this' is forbidden in Lymar",
                          "in Lymar, 'self' is the canonical instance reference; replace 'this' with 'self' (AGENTS.md)");
+            }
+
+            // prefer-val: warn when a 'var' binding is never reassigned
+            if (!var_decl->isConst && !var_decl->name.empty() && var_decl->name[0] != '_') {
+                const std::unordered_set<std::string>& assigned_set =
+                    assigned_stack.empty() ? module_assigned : assigned_stack.back();
+                if (assigned_set.find(var_decl->name) == assigned_set.end()) {
+                    add_diag(var_decl->line, 1, "prefer-val",
+                             "Variable '" + var_decl->name + "' is declared with 'var' but never reassigned",
+                             "use 'val' instead of 'var' for immutable locals (AGENTS.md)");
+                }
             }
 
             if (!var_decl->name.empty() && !is_snake_case(var_decl->name) && !is_all_caps(var_decl->name)) {
@@ -1582,7 +1604,12 @@ public:
             meta.is_list = (type && type->isList);
             scope_stack.back()[param] = meta;
         }
+        std::unordered_set<std::string> method_assigned;
+        std::unordered_set<std::string> dummy;
+        if (m->body) collect_referenced_vars(m->body, dummy, &method_assigned);
+        assigned_stack.push_back(std::move(method_assigned));
         visit_block(m->body);
+        assigned_stack.pop_back();
         pop_scope();
     }
 

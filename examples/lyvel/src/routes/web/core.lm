@@ -9,6 +9,7 @@ pub fn register(rt: Router): nil {
     rt.get("/lycan/lycan.js", "lycan.script", "lycan.script");
     rt.post("/lycan/update", "lycan.update", "lycan.update");
     rt.post("/lycan/upload", "lycan.upload", "lycan.upload");
+    rt.post("/lycan/stateless", "lycan.stateless", "lycan.stateless");
 
     // Unified design system stylesheet (shared by app, Lycan and Zuma pages).
     rt.get("/assets/lyvel.css", "assets.style", "assets.style");

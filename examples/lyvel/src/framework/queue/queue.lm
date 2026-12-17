@@ -398,11 +398,10 @@ frame FileQueue {
         // failed_at stamp appended.
         val fpath = self._failed_path();
         var stamped = line;
-        var obj: json.Value | nil = nil;
+        var obj: any = nil;
         match (json.parse(line)) {
             val v => { obj = v; },
-            err _e => {},
-            _ => {}
+            err _e => {}
         }
         if (obj != nil) {
             val ov = obj as json.Value;

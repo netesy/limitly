@@ -1,0 +1,110 @@
+// plugins/blog/src/blog_post_resource.lm
+// Zuma admin resource for blog_posts — full CRUD in the admin panel.
+// Persistence goes through the BlogPost ORM model (blog_post.lm) via
+// the blog_posts helpers: auto-slug on save, soft deletes, relations.
+
+import src.framework.zuma.resource show AdminResource, attrs_from_json;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.schema show col, field, act, flt, entry, section;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.database.store show Database;
+import blog_posts as posts;
+
+frame BlogPostResource: AdminResource {
+    pub fn slug(): str { return "blog-posts"; }
+    pub fn title(): str { return "Blog Posts"; }
+    pub fn icon(): str { return "posts"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(col("id", "#").no_sort());
+        cols.append(col("title", "Title").link());
+        cols.append(col("slug", "Slug"));
+        cols.append(col("user_id", "Author").relation_to("users", "name"));
+        cols.append(col("status", "Status").badge());
+        cols.append(col("published", "Published").boolean());
+        cols.append(col("views", "Views"));
+        cols.append(col("created_at", "Created").date());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] {
+        var fs: [FormField] = [] as [FormField];
+        fs.append(field("title", "Title").required().min_len(3));
+        fs.append(field("slug", "Slug").help_text("Auto-generated from the title when left blank"));
+        fs.append(field("body", "Body").rich_text().max_len(8000));
+        fs.append(field("user_id", "Author").relationship_to("users", "name"));
+        fs.append(field("status", "Status").select({draft: "Draft", published: "Published", archived: "Archived"}));
+        fs.append(field("published", "Published").checkbox());
+        fs.append(field("views", "Views").number().min_val(0));
+        return fs;
+    }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("View", "view"));
+        acts.append(act("Edit", "edit"));
+        acts.append(act("Delete", "delete").danger().with_confirm("Delete this post?"));
+        return acts;
+    }
+
+    pub fn filters(): [Filter] {
+        var fs: [Filter] = [] as [Filter];
+        fs.append(flt("status", "Status").choices({draft: "Draft", published: "Published", archived: "Archived"}));
+        fs.append(flt("user_id", "Author").relationship_to("users", "name"));
+        return fs;
+    }
+
+    pub fn infolist(): [InfolistEntry] {
+        var es: [InfolistEntry] = [] as [InfolistEntry];
+        es.append(entry("id", "#"));
+        es.append(entry("title", "Title"));
+        es.append(entry("slug", "Slug"));
+        es.append(entry("user_id", "Author"));
+        es.append(entry("status", "Status").badge());
+        es.append(entry("body", "Body").long());
+        es.append(entry("views", "Views"));
+        es.append(entry("created_at", "Created"));
+        return es;
+    }
+
+    pub fn per_page(): int { return 15; }
+    pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn form_sections(): [FormSection] { return [] as [FormSection]; }
+    pub fn parent_slug(): str { return ""; }
+    pub fn parent_key(): str { return ""; }
+    pub fn tenant_key(): str { return ""; }
+    pub fn soft_deletes(): bool { return true; }
+
+    pub fn rows_with_trashed(db: Database): [{str: str}] {
+        return posts.all(db);
+    }
+
+    pub fn rows(db: Database): [{str: str}] {
+        var out: [{str: str}] = [] as [{str: str}];
+        iter (row in self.rows_with_trashed(db)) {
+            if (not posts.is_deleted(row)) { out.append(row); }
+        }
+        return out;
+    }
+
+    // Delegates to the BlogPost model: auto-slug generation and
+    // collision handling live in blog_post.save().
+    pub fn save(db: Database, id: str, attrs_json: str): bool {
+        val attrs = attrs_from_json(attrs_json);
+        return posts.save(db, id, attrs) > 0;
+    }
+
+    pub fn remove(db: Database, id: str): bool {
+        return posts.remove(db, id);
+    }
+
+    pub fn restore(db: Database, id: str): bool {
+        return posts.restore(db, id);
+    }
+
+    pub fn force_remove(db: Database, id: str): bool {
+        return posts.force_remove(db, id);
+    }
+}

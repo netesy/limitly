@@ -105,12 +105,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::equality() {
         if (cstMode && config.detailedExpressionNodes) {
             auto binaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::BINARY_EXPR);
             binaryCSTNode->setDescription("equality expression");
-            pushCSTContext(binaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, binaryCSTNode.get());
             binaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             binaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(binaryCSTNode));
-            popCSTContext();
         }
 
         expr = binaryExpr;
@@ -211,13 +210,12 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::comparison() {
         if (cstMode && config.detailedExpressionNodes) {
             auto rangeCSTNode = std::make_unique<CST::Node>(CST::NodeKind::RANGE_EXPR);
             rangeCSTNode->setDescription("range expression");
-            pushCSTContext(rangeCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, rangeCSTNode.get());
             Token rangeToken = previous();
             rangeCSTNode->addToken(rangeToken);
             attachTriviaFromToken(rangeToken);
             rangeCSTNode->setSourceSpan(rangeToken.start, rangeToken.end);
             addChildToCurrentContext(std::move(rangeCSTNode));
-            popCSTContext();
         }
         
         return rangeExpr;
@@ -247,12 +245,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::comparison() {
         if (cstMode && config.detailedExpressionNodes) {
             auto binaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::BINARY_EXPR);
             binaryCSTNode->setDescription("comparison expression");
-            pushCSTContext(binaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, binaryCSTNode.get());
             binaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             binaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(binaryCSTNode));
-            popCSTContext();
         }
 
         expr = binaryExpr;
@@ -277,12 +274,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::term() {
         if (cstMode && config.detailedExpressionNodes) {
             auto binaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::BINARY_EXPR);
             binaryCSTNode->setDescription("arithmetic term expression");
-            pushCSTContext(binaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, binaryCSTNode.get());
             binaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             binaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(binaryCSTNode));
-            popCSTContext();
         }
 
         expr = binaryExpr;
@@ -307,12 +303,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::factor() {
         if (cstMode && config.detailedExpressionNodes) {
             auto binaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::BINARY_EXPR);
             binaryCSTNode->setDescription("arithmetic factor expression");
-            pushCSTContext(binaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, binaryCSTNode.get());
             binaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             binaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(binaryCSTNode));
-            popCSTContext();
         }
 
         expr = binaryExpr;
@@ -335,12 +330,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::power() {
         if (cstMode && config.detailedExpressionNodes) {
             auto binaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::BINARY_EXPR);
             binaryCSTNode->setDescription("power expression");
-            pushCSTContext(binaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, binaryCSTNode.get());
             binaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             binaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(binaryCSTNode));
-            popCSTContext();
         } else {
             attachTriviaFromToken(op);
         }
@@ -363,12 +357,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::unary() {
         if (cstMode && config.detailedExpressionNodes) {
             auto unaryCSTNode = std::make_unique<CST::Node>(CST::NodeKind::UNARY_EXPR);
             unaryCSTNode->setDescription("unary expression");
-            pushCSTContext(unaryCSTNode.get());
+            auto cstGuard = CSTContextGuard(this, unaryCSTNode.get());
             unaryCSTNode->addToken(op);
             attachTriviaFromToken(op);
             unaryCSTNode->setSourceSpan(op.start, op.end);
             addChildToCurrentContext(std::move(unaryCSTNode));
-            popCSTContext();
         }
 
         return unaryExpr;
@@ -420,14 +413,13 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::call() {
                 if (cstMode && config.detailedExpressionNodes) {
                     auto memberCSTNode = std::make_unique<CST::Node>(CST::NodeKind::MEMBER_EXPR);
                     memberCSTNode->setDescription("member access expression");
-                    pushCSTContext(memberCSTNode.get());
+                    auto cstGuard = CSTContextGuard(this, memberCSTNode.get());
                     memberCSTNode->addToken(dotToken);
                     memberCSTNode->addToken(name);
                     attachTriviaFromToken(dotToken);
                     attachTriviaFromToken(name);
                     memberCSTNode->setSourceSpan(dotToken.start, name.end);
                     addChildToCurrentContext(std::move(memberCSTNode));
-                    popCSTContext();
                 }
                 expr = memberExpr;
             }
@@ -442,14 +434,13 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::call() {
             if (cstMode && config.detailedExpressionNodes) {
                 auto indexCSTNode = std::make_unique<CST::Node>(CST::NodeKind::INDEX_EXPR);
                 indexCSTNode->setDescription("index access expression");
-                pushCSTContext(indexCSTNode.get());
+                auto cstGuard = CSTContextGuard(this, indexCSTNode.get());
                 indexCSTNode->addToken(leftBracket);
                 indexCSTNode->addToken(rightBracket);
                 attachTriviaFromToken(leftBracket);
                 attachTriviaFromToken(rightBracket);
                 indexCSTNode->setSourceSpan(leftBracket.start, rightBracket.end);
                 addChildToCurrentContext(std::move(indexCSTNode));
-                popCSTContext();
             }
             expr = indexExpr;
         } else if (match({TokenType::QUESTION})) {
@@ -496,6 +487,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::finishCall(std::shared_pt
             }
             if (!match({TokenType::COMMA})) break;
             if (cstMode && config.detailedExpressionNodes) callTokens.push_back(previous());
+            if (check(TokenType::RIGHT_PAREN)) break;
         } while (true);
     }
     auto paren = consume(TokenType::RIGHT_PAREN, "Expected ')' after arguments.");
@@ -505,11 +497,10 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::finishCall(std::shared_pt
     if (cstMode && config.detailedExpressionNodes) {
         auto callCSTNode = std::make_unique<CST::Node>(CST::NodeKind::CALL_EXPR);
         callCSTNode->setDescription("function call expression");
-        pushCSTContext(callCSTNode.get());
+        auto cstGuard = CSTContextGuard(this, callCSTNode.get());
         for (const auto& token : callTokens) { callCSTNode->addToken(token); attachTriviaFromToken(token); }
         if (!callTokens.empty()) callCSTNode->setSourceSpan(callTokens.front().start, callTokens.back().end);
         addChildToCurrentContext(std::move(callCSTNode));
-        popCSTContext();
     }
     return callExpr;
 }
@@ -653,7 +644,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
                         else keyToken = consume(TokenType::IDENTIFIER, "Expected field name in frame literal.");
                         consume(TokenType::COLON, "Expected ':' after field name.");
                         frameInst->namedArgs[keyToken.lexeme] = expression();
-                    } while (match({TokenType::COMMA}));
+                    } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
                 }
                 consume(TokenType::RIGHT_BRACE, "Expected '}' after frame literal.");
                 return frameInst;
@@ -678,7 +669,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
         if (check(TokenType::RIGHT_PAREN)) { errorExpr->errorType = "DefaultError"; consume(TokenType::RIGHT_PAREN, "Expected ')' after 'err()'."); return errorExpr; }
         errorExpr->errorType = consume(TokenType::IDENTIFIER, "Expected error type name.").lexeme;
         if (match({TokenType::LEFT_PAREN})) {
-            if (!check(TokenType::RIGHT_PAREN)) { do { errorExpr->arguments.push_back(expression()); } while (match({TokenType::COMMA})); }
+            if (!check(TokenType::RIGHT_PAREN)) { do { errorExpr->arguments.push_back(expression()); } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)); }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after error constructor arguments.");
         }
         consume(TokenType::RIGHT_PAREN, "Expected ')' after error construction."); return errorExpr;
@@ -710,11 +701,11 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
             if (cstMode && config.detailedExpressionNodes) {
                 auto groupingCSTNode = std::make_unique<CST::Node>(CST::NodeKind::GROUPING_EXPR);
                 groupingCSTNode->setDescription("grouping expression");
-                pushCSTContext(groupingCSTNode.get());
+                auto cstGuard = CSTContextGuard(this, groupingCSTNode.get());
                 groupingCSTNode->addToken(leftParen); groupingCSTNode->addToken(rightParen);
                 attachTriviaFromToken(leftParen); attachTriviaFromToken(rightParen);
                 groupingCSTNode->setSourceSpan(leftParen.start, rightParen.end);
-                addChildToCurrentContext(std::move(groupingCSTNode)); popCSTContext();
+                addChildToCurrentContext(std::move(groupingCSTNode));
             }
             return groupingExpr;
         }
@@ -731,7 +722,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
                         advance();
                     }
                 }
-            } while (match({TokenType::COMMA})); 
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACKET)); 
         }
         auto rightBracket = consume(TokenType::RIGHT_BRACKET, "Expected ']' after list elements.");
         auto listExpr = std::make_shared<LM::Frontend::AST::ListExpr>();
@@ -771,7 +762,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
 
                 consume(TokenType::COLON, "Expected ':' after dictionary key.");
                 auto value = expression(); entries.push_back({key, value});
-            } while (match({TokenType::COMMA}));
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
         }
         auto rightBrace = consume(TokenType::RIGHT_BRACE, "Expected '}' after dictionary entries.");
         auto dictExpr = std::make_shared<LM::Frontend::AST::DictExpr>();
@@ -812,7 +803,7 @@ std::shared_ptr<LM::Frontend::AST::LambdaExpr> Parser::lambdaExpression() {
             std::shared_ptr<LM::Frontend::AST::TypeAnnotation> paramType = nullptr;
             if (match({TokenType::COLON})) paramType = parseTypeAnnotation();
             lambda->params.push_back({paramName, paramType});
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
     }
     consume(TokenType::RIGHT_PAREN, "Expected ')' after lambda parameters.");
     if (match({TokenType::COLON})) lambda->returnType = parseTypeAnnotation();

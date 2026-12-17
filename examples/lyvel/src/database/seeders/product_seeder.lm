@@ -1,0 +1,129 @@
+// src/database/seeders/product_seeder.lm
+// Database seeder for initial products.
+//
+// Upsert semantics keyed on `name`: existing rows are updated in place,
+// missing rows are inserted — every defined record is applied on each
+// run, and a failed write reports the error and continues with the rest.
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+// Baseline row covering every products column; callers override the
+// fields that matter per product.
+fn _def(name: str): {str: str} {
+    val ob = "{";
+    val cb = "}";
+    var a: {str: str} = {} as {str: str};
+    a["name"] = name;
+    a["description"] = "";
+    a["status"] = "active";
+    a["color"] = "#E4572E";
+    a["code"] = "<div>seeded</div>";
+    a["meta"] = ob + cb;
+    a["tags"] = "seed";
+    a["data"] = "[]";
+    a["builder_data"] = "[]";
+    a["content"] = "<p>Seeded content.</p>";
+    a["image_path"] = "";
+    a["file_path"] = "";
+    a["published"] = "true";
+    a["active"] = "true";
+    a["featured"] = "false";
+    a["mode"] = "a";
+    a["secret"] = "";
+    a["hidden_note"] = "";
+    a["email"] = "products@lyvel.dev";
+    a["start_date"] = "2026-01-15";
+    a["start_dt"] = "2026-01-15 09:30:00";
+    a["slider_val"] = "50";
+    a["age"] = "30";
+    a["related_ids"] = "1,2";
+    a["url"] = "https://example.com/products/" + name;
+    a["price"] = "10";
+    a["quantity"] = "5";
+    a["user_id"] = "1";
+    a["created_at"] = "2026-01-15 10:00:00";
+    a["updated_at"] = "2026-01-15 10:00:00";
+    return a;
+}
+
+fn _product(name: str, description: str, status: str, color: str, tags: str,
+            content: str, published: str, price: str, quantity: str): {str: str} {
+    val a = _def(name);
+    a["description"] = description;
+    a["status"] = status;
+    a["color"] = color;
+    a["tags"] = tags;
+    a["content"] = content;
+    a["published"] = published;
+    a["price"] = price;
+    a["quantity"] = quantity;
+    return a;
+}
+
+pub fn run(db: Database): int {
+    var records: [{str: str}] = [] as [{str: str}];
+
+    var p1 = _product("Sample Product", "A seeded product for browser verification.", "active", "#E4572E", "seed,demo", "<p>Seeded rich text content.</p>", "true", "10", "5");
+    p1["featured"] = "true";
+    p1["meta"] = "{" + "\"source\":\"seeder\",\"batch\":\"alpha\"" + "}";
+    records.append(p1);
+
+    var p2 = _product("Second Product", "Another seeded row.", "draft", "#0a7", "demo", "<p>More rich text.</p>", "false", "25", "3");
+    p2["mode"] = "b";
+    p2["age"] = "24";
+    records.append(p2);
+
+    var p3 = _product("Wireless Headphones", "Noise-cancelling over-ear headphones.", "active", "#2255ff", "audio,featured", "<p>Premium audio gear.</p>", "true", "199", "12");
+    p3["featured"] = "true";
+    p3["image_path"] = "products/headphones.png";
+    p3["slider_val"] = "80";
+    records.append(p3);
+
+    var p4 = _product("Desk Lamp", "Adjustable LED desk lamp.", "active", "#f5a623", "office", "<p>Warm and cool light modes.</p>", "true", "45", "30");
+    p4["start_date"] = "2026-02-01";
+    p4["start_dt"] = "2026-02-01 18:00:00";
+    records.append(p4);
+
+    var p5 = _product("Notebook Set", "Three dotted notebooks.", "draft", "#7b61ff", "stationery", "<p>Bundle of three.</p>", "false", "15", "50");
+    p5["hidden_note"] = "restock in Q3";
+    records.append(p5);
+
+    var p6 = _product("Mechanical Keyboard", "Hot-swappable 75% board.", "active", "#333333", "tech,featured", "<p>Gasket-mounted.</p>", "true", "129", "8");
+    p6["featured"] = "true";
+    p6["builder_data"] = "[" + "{" + "\"block\":\"hero\",\"text\":\"KB-75\"" + "}" + "]";
+    records.append(p6);
+
+    var p7 = _product("Ceramic Mug", "Hand-glazed 350ml mug.", "draft", "#e4572e", "kitchen", "<p>Dishwasher safe.</p>", "false", "18", "40");
+    p7["file_path"] = "products/mug-spec.pdf";
+    records.append(p7);
+
+    var p8 = _product("Monitor Stand", "Aluminium riser with shelf.", "active", "#0a7", "office,tech", "<p>Frees desk space.</p>", "true", "59", "15");
+    p8["related_ids"] = "3,6";
+    p8["url"] = "https://example.com/monitor-stand";
+    records.append(p8);
+
+    var inserted = 0;
+    var updated = 0;
+    var failed = 0;
+    iter (attrs in records) {
+        val name = attrs["name"];
+        val existing = orm.table(db, "products").where_eq("name", name).first();
+        if (existing != nil) {
+            // Update in place; refreshed updated_at, keep created_at.
+            attrs["updated_at"] = "2026-01-15 10:00:00";
+            val n = orm.table(db, "products").where_eq("name", name).update(attrs);
+            if (n > 0) { updated = updated + n; }
+        } else {
+            match (orm.table(db, "products").create(attrs)) {
+                val row => { inserted = inserted + 1; },
+                err _e => {
+                    failed = failed + 1;
+                    print("product seeder: failed to insert '{name}'");
+                }
+            }
+        }
+    }
+    print("product seeder: {inserted} inserted, {updated} updated, {failed} failed");
+    return inserted + updated;
+}

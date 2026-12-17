@@ -64,7 +64,7 @@ public:
     bool hadError() const { return !errors.empty(); }
 
     // Helper to create an error expression for recovery
-    std::shared_ptr<LM::Frontend::AST::ErrorExpr> makeErrorExpr(const std::string& message = "Unknown error");
+    std::shared_ptr<LM::Frontend::AST::ErrorExpr> makeErrorExpr(const std::string& message = "Expected expression.");
 
     // Unified node creation helper - creates CST::Node or LM::Frontend::AST::Node based on cstMode
     template<typename ASTNodeType>
@@ -97,6 +97,24 @@ public:
     
     // CST context stack for parent-child relationship management
     std::stack<CST::Node*> cstContextStack;
+    
+    // RAII guard that guarantees a matching pop for every pushCSTContext,
+    // even on early returns and exceptions.
+    struct CSTContextGuard {
+        Parser* parser = nullptr;
+        bool active = false;
+        CSTContextGuard() = default;
+        CSTContextGuard(Parser* p, CST::Node* node);
+        ~CSTContextGuard();
+        CSTContextGuard(const CSTContextGuard&) = delete;
+        CSTContextGuard& operator=(const CSTContextGuard&) = delete;
+        CSTContextGuard(CSTContextGuard&& o) noexcept;
+        CSTContextGuard& operator=(CSTContextGuard&& o) noexcept;
+    };
+    
+    // Raw pointer to the CST node most recently created by createNodeWithContext
+    // when it was a container node; used to construct a CSTContextGuard.
+    CST::Node* lastContainerCSTNode = nullptr;
     
     // Method to get the CST root (for printing/analysis)
     const CST::Node* getCST() const { return cstRoot.get(); }

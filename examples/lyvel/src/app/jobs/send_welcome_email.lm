@@ -25,6 +25,9 @@ frame SendWelcomeEmailJob: QueueJob {
         self.sent_log.append("Welcome email sent to {self.name} <{self.email}>");
         return true;
     }
+
+    pub fn durable_name(): str { return ""; }
+    pub fn durable_payload(): str { return ""; }
 }
 
 pub fn dispatch_welcome(job_queue: Queue, email: str, name: str, sent_log: [str]): nil {

@@ -147,7 +147,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::parseBindingPattern() {
         if (!check(TokenType::RIGHT_PAREN)) {
             do {
                 pattern->patterns.push_back(parsePattern());
-            } while (match({TokenType::COMMA}));
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
         }
         consume(TokenType::RIGHT_PAREN, "Expected ')' after binding variables.");
     }
@@ -171,7 +171,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::parseListPattern() {
                 error("Too many elements in list pattern");
                 break;
             }
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACKET));
     }
     consume(TokenType::RIGHT_BRACKET, "Expected ']' after list pattern.");
     return pattern;
@@ -206,7 +206,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::parseDictPattern() {
                 error("Too many fields in dict pattern");
                 break;
             }
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
     }
     consume(TokenType::RIGHT_BRACE, "Expected '}' after dict pattern.");
     return pattern;
@@ -225,7 +225,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::parseTuplePattern() {
                 error("Too many elements in tuple pattern");
                 break;
             }
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
     }
     consume(TokenType::RIGHT_PAREN, "Expected ')' after tuple pattern.");
     return pattern;
@@ -258,7 +258,7 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::parseErrorTypePattern() {
         if (!check(TokenType::RIGHT_PAREN)) {
             do {
                 pattern->parameterNames.push_back(consume(TokenType::IDENTIFIER, "Expected parameter name.").lexeme);
-            } while (match({TokenType::COMMA}));
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
         }
         consume(TokenType::RIGHT_PAREN, "Expected ')' after error parameters.");
     }

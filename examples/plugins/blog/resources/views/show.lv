@@ -1,0 +1,22 @@
+@extends("layouts.app")
+
+@section("title", "{{ title }}")
+
+@section("content")
+<div class="lyv-page-head" style="margin-bottom: 28px;">
+    <div>
+        <p class="lyv-kicker">Blog Plugin</p>
+        <h1 class="lyv-page-title" style="font-size: 40px;">{{ title }}</h1>
+        <p class="lyv-page-sub">by {{ author }} &middot; {{ views }} view(s) &middot; {{ status }}</p>
+    </div>
+    <a href="/blog" class="lyv-btn lyv-btn-secondary">&larr; All posts</a>
+</div>
+
+<div class="lyv-card" style="padding: 28px;">
+    <p style="white-space: pre-wrap;">{{ body }}</p>
+</div>
+
+<div style="margin-top: 24px;">
+    @lycan("blog-likes")
+</div>
+@endsection

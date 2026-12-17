@@ -126,6 +126,33 @@ fn _unquote(s: str): str {
     return t;
 }
 
+fn _json_str_escape(s: str): str {
+    var out = "";
+    var i = 0;
+    while (i < len(s)) {
+        val ch = _builtin_substring(s, i, i + 1);
+        if (ch == "\\") { out = out + "\\\\"; }
+        elif (ch == "\"") { out = out + "\\\""; }
+        elif (ch == "\n") { out = out + "\\n"; }
+        elif (ch == "\r") { out = out + "\\r"; }
+        elif (ch == "\t") { out = out + "\\t"; }
+        else { out = out + ch; }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn _json_encode_map(data: {str: str}): str {
+    var out = "{";
+    var first = true;
+    iter (k, v in data) {
+        if (not first) { out = out + ","; }
+        first = false;
+        out = out + "\"" + _json_str_escape(k) + "\":\"" + _json_str_escape(v) + "\"";
+    }
+    return out + "}";
+}
+
 fn _escape_html(s: str): str {
     var out = "";
     var i = 0;
@@ -435,6 +462,10 @@ frame ViewEngine {
     /// Plugin view namespaces: "blog::post.show" resolves under the
     /// registered directory (see src/framework/plugins).
     pub var namespaces: {str: str};
+    /// Custom Blade-style directive plugins: name -> handler(args, data_json).
+    pub var directives: {str: (fn(str, str): str)};
+    /// Custom block directives: name -> handler(args, body, data_json).
+    pub var block_directives: {str: (fn(str, str, str): str)};
 
     pub init(view_path: str = "resources/views") {
         self.view_path = view_path;
@@ -445,6 +476,20 @@ frame ViewEngine {
         self.file_cache = {} as {str: str};
         self.stacks = {} as {str: str};
         self.namespaces = {} as {str: str};
+        self.directives = {} as {str: (fn(str, str): str)};
+        self.block_directives = {} as {str: (fn(str, str, str): str)};
+    }
+
+    // Register a custom directive: `@name` or `@name(args)` expands through
+    // `handler(args_text, data_json)`. This is the Blade custom-directive hook.
+    pub fn directive(name: str, handler: fn(str, str): str): nil {
+        self.directives[name] = handler;
+    }
+
+    // Register a custom block directive: `@name(args) ... @endname` expands
+    // through `handler(args_text, body_text, data_json)`.
+    pub fn block_directive(name: str, handler: fn(str, str, str): str): nil {
+        self.block_directives[name] = handler;
     }
 
     // Register a view namespace ("blog" -> "plugins/blog/resources/views").
@@ -695,6 +740,88 @@ frame ViewEngine {
         return out;
     }
 
+    // Expand registered custom directives left-to-right.
+    fn _expand_block_directives(src_in: str, data: {str: str}): str {
+        var src = src_in;
+        if (len(self.block_directives) == 0) { return src; }
+        val data_json = _json_encode_map(data);
+        iter (dname, dhandler in self.block_directives) {
+            val handler = dhandler as (fn(str, str, str): str);
+            var out = "";
+            var pos = 0;
+            var scanning = true;
+            val token = "@" + dname;
+            val endtoken = "@end" + dname;
+            while (scanning) {
+                val p = _index_of_from(src, token, pos);
+                if (p == -1) {
+                    out = out + _builtin_substring(src, pos, len(src));
+                    scanning = false;
+                } else {
+                    out = out + _builtin_substring(src, pos, p);
+                    val after = p + len(token);
+                    var args_raw = "";
+                    var body_start = after;
+                    if (after < len(src) and _builtin_substring(src, after, after + 1) == "(") {
+                        val d_args = _directive_args(src, after);
+                        if (d_args.1 != -1) {
+                            args_raw = d_args.0;
+                            body_start = d_args.1;
+                        }
+                    }
+                    val epos = _index_of_from(src, endtoken, body_start);
+                    if (epos == -1) {
+                        // No closing tag: leave the token untouched.
+                        out = out + _builtin_substring(src, p, len(src));
+                        scanning = false;
+                    } else {
+                        val body = _builtin_substring(src, body_start, epos);
+                        out = out + handler(args_raw, body, data_json);
+                        pos = epos + len(endtoken);
+                    }
+                }
+            }
+            src = out;
+        }
+        return src;
+    }
+
+    fn _expand_custom_directives(src_in: str, data: {str: str}): str {
+        var src = src_in;
+        if (len(self.directives) == 0) { return src; }
+        val data_json = _json_encode_map(data);
+        iter (dname, dhandler in self.directives) {
+            val handler = dhandler as (fn(str, str): str);
+            var out = "";
+            var pos = 0;
+            var scanning = true;
+            val token = "@" + dname;
+            while (scanning) {
+                val p = _index_of_from(src, token, pos);
+                if (p == -1) {
+                    out = out + _builtin_substring(src, pos, len(src));
+                    scanning = false;
+                } else {
+                    out = out + _builtin_substring(src, pos, p);
+                    val after = p + len(token);
+                    var args_raw = "";
+                    var next_pos = after;
+                    if (after < len(src) and _builtin_substring(src, after, after + 1) == "(") {
+                        val d_args = _directive_args(src, after);
+                        if (d_args.1 != -1) {
+                            args_raw = d_args.0;
+                            next_pos = d_args.1;
+                        }
+                    }
+                    out = out + handler(args_raw, data_json);
+                    pos = next_pos;
+                }
+            }
+            src = out;
+        }
+        return src;
+    }
+
     fn _expand_auth_blocks(src: str, data: {str: str}): str {
         var out = "";
         var pos = 0;
@@ -929,7 +1056,9 @@ frame ViewEngine {
         val with_components = self._expand_components(with_includes, merged);
         val with_stacks = self._expand_stacks(with_components, merged);
         val with_simple = self._expand_simple_directives(with_stacks, merged);
-        val with_foreach = self._expand_foreach(with_simple, merged);
+        val with_custom = self._expand_custom_directives(with_simple, merged);
+        val with_blocks = self._expand_block_directives(with_custom, merged);
+        val with_foreach = self._expand_foreach(with_blocks, merged);
         val with_auth = self._expand_auth_blocks(with_foreach, merged);
         val with_switch = self._expand_switch(with_auth, merged);
         val rendered = render_blocks(with_switch, merged);

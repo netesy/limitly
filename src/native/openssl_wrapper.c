@@ -30,7 +30,6 @@ typedef int socket_t;
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
-#include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/ec.h>
 #include <openssl/ecdsa.h>
@@ -41,6 +40,10 @@ typedef int socket_t;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef HMAC_CTX
+typedef struct hmac_ctx_st HMAC_CTX;
+#endif
 
 static int g_ssl_initialized = 0;
 
@@ -347,8 +350,22 @@ EXPORT int crypto_hmac(const char* algo,
     unsigned char md_value[EVP_MAX_MD_SIZE];
     unsigned int md_len = 0;
 
-    unsigned char* res = HMAC(md, key, key_len, data, (size_t)data_len, md_value, &md_len);
-    if (!res) return 0;
+#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3
+    HMAC_CTX* hmac_ctx = HMAC_CTX_new();
+    if (!hmac_ctx) return 0;
+    int ok = HMAC_Init_ex(hmac_ctx, key, key_len, md, NULL) &&
+             HMAC_Update(hmac_ctx, data, (size_t)data_len) &&
+             HMAC_Final(hmac_ctx, md_value, &md_len);
+    HMAC_CTX_free(hmac_ctx);
+    if (!ok) return 0;
+#else
+    HMAC_CTX* hmac_ctx = HMAC_CTX_new();
+    if (!hmac_ctx) return 0;
+    HMAC_Init_ex(hmac_ctx, key, key_len, md, NULL);
+    HMAC_Update(hmac_ctx, data, (size_t)data_len);
+    HMAC_Final(hmac_ctx, md_value, &md_len);
+    HMAC_CTX_free(hmac_ctx);
+#endif
 
     bytes_to_hex(md_value, (int)md_len, out_hex);
     return 1;

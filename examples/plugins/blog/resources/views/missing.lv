@@ -1,0 +1,14 @@
+@extends("layouts.app")
+
+@section("title", "Post not found")
+
+@section("content")
+<div class="lyv-page-head" style="margin-bottom: 28px;">
+    <div>
+        <p class="lyv-kicker">Blog Plugin</p>
+        <h1 class="lyv-page-title" style="font-size: 40px;">Post not found</h1>
+        <p class="lyv-page-sub">That post does not exist or is unpublished.</p>
+    </div>
+    <a href="/blog" class="lyv-btn lyv-btn-secondary">&larr; All posts</a>
+</div>
+@endsection

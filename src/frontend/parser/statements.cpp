@@ -1,6 +1,7 @@
 #include "../parser.hh"
 #include "../../error/debugger.hh"
 #include <stdexcept>
+#include <cstdio>
 #include <limits>
 #include <set>
 #include <cmath>
@@ -256,7 +257,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::varDeclaration() {
         Token firstName = consume(TokenType::IDENTIFIER, "Expected variable name in tuple destructuring.");
         destructuring->names.push_back(firstName.lexeme);
         
-        while (match({TokenType::COMMA})) {
+        while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)) {
             Token varName = consume(TokenType::IDENTIFIER, "Expected variable name in tuple destructuring.");
             destructuring->names.push_back(varName.lexeme);
         }
@@ -272,6 +273,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::varDeclaration() {
     }
 
     auto var = createNodeWithContext<LM::Frontend::AST::VarDeclaration>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     var->line = line;
 
     Token name = consume(TokenType::IDENTIFIER, "Expected variable name.");
@@ -341,6 +343,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::statement() {
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::expressionStatement() {
     try {
         auto stmt = createNodeWithContext<LM::Frontend::AST::ExprStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
         stmt->line = peek().line;
         auto expr = expression();
         stmt->expression = expr;
@@ -351,11 +354,13 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::expressionStatement() {
             throw;
         }
         auto stmt = createNodeWithContext<LM::Frontend::AST::ExprStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
         stmt->line = peek().line;
         stmt->expression = nullptr;
         return stmt;
     } catch (const std::exception &e) {
         auto stmt = createNodeWithContext<LM::Frontend::AST::ExprStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
         stmt->line = peek().line;
         stmt->expression = nullptr;
         return stmt;
@@ -364,6 +369,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::expressionStatement() {
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::ifStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::IfStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     Token ifToken = previous();
     stmt->line = ifToken.line;
 
@@ -398,6 +404,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::ifStatement() {
     while (match({TokenType::ELIF})) {
         Token elifToken = previous();
         auto elifStmt = createNodeWithContext<LM::Frontend::AST::IfStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
         elifStmt->line = elifToken.line;
         
         CST::Node* elifCSTNode = nullptr;
@@ -428,7 +435,6 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::ifStatement() {
         
         elifStmt->thenBranch = parseStatementWithContext("elif", elifToken);
         
-        if (cstMode && elifCSTNode && elifCSTNode->kind == CST::NodeKind::IF_STATEMENT) popCSTContext();
         
         if (!stmt->elseBranch) {
             stmt->elseBranch = elifStmt;
@@ -456,12 +462,12 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::ifStatement() {
         }
     }
 
-    if (cstMode && ifCSTNode && ifCSTNode->kind == CST::NodeKind::IF_STATEMENT) popCSTContext();
     return stmt;
 }
 
 std::shared_ptr<LM::Frontend::AST::BlockStatement> Parser::block() {
     auto block = createNodeWithContext<LM::Frontend::AST::BlockStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     Token leftBrace = previous();
     block->line = leftBrace.line;
     
@@ -527,6 +533,7 @@ std::shared_ptr<LM::Frontend::AST::BlockStatement> Parser::block() {
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::forStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::ForStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     Token forToken = previous();
     stmt->line = forToken.line;
 
@@ -594,12 +601,12 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::forStatement() {
     if (cstMode && forCSTNode) forCSTNode->addToken(rightParen);
 
     stmt->body = parseStatementWithContext("for", forToken);
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::whileStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::WhileStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     Token whileToken = previous();
     stmt->line = whileToken.line;
 
@@ -627,12 +634,12 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::whileStatement() {
     if (cstMode && whileCSTNode) whileCSTNode->addToken(rightParen);
 
     stmt->body = parseStatementWithContext("while", whileToken);
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
 std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const std::string& kind, LM::Frontend::AST::GpuStage gpuStage) {
     auto func = createNodeWithContext<LM::Frontend::AST::FunctionDeclaration>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     func->line = previous().line;
     attachTriviaFromToken(previous());
     func->gpuStage = gpuStage;
@@ -644,7 +651,7 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
     if (match({TokenType::LEFT_BRACKET})) {
         do {
             func->genericParams.push_back(consume(TokenType::IDENTIFIER, "Expected generic parameter name.").lexeme);
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACKET));
         consume(TokenType::RIGHT_BRACKET, "Expected ']' after generic parameters.");
     }
 
@@ -669,7 +676,7 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
                 func->params.push_back({paramName, paramType});
                 func->stagedParams.push_back(isStagedParam);
             }
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
     }
 
     consume(TokenType::RIGHT_PAREN, "Expected ')' after parameters.");
@@ -785,7 +792,6 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
         }
     }
 
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return func;
 }
 
@@ -854,6 +860,7 @@ void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std
 
 std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bool staged) {
     auto frameDecl = createNodeWithContext<LM::Frontend::AST::FrameDeclaration>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     frameDecl->line = previous().line;
     Token name = consume(TokenType::IDENTIFIER, "Expected frame name.");
     frameDecl->name = name.lexeme;
@@ -872,7 +879,7 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                     auto pbound = parseTypeAnnotation();
                     if (!pbound) { error("Expected kind bound ('type', 'enum', or 'frame') for staged frame parameter."); break; }
                     frameDecl->templateParams.push_back({pname.lexeme, pbound});
-                } while (match({TokenType::COMMA}));
+                } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
             }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after staged frame parameters.");
         }
@@ -891,9 +898,9 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
     pushBlockContext("frame", leftBrace);
     // Template capture window: every token between the braces is preserved verbatim so the
     // type checker can substitute type arguments for meta-parameters and re-parse.
-    const size_t body_begin = current;
+        const size_t body_begin = current;
     while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
-        LM::Frontend::AST::VisibilityLevel visibility = LM::Frontend::AST::VisibilityLevel::Private;
+            LM::Frontend::AST::VisibilityLevel visibility = LM::Frontend::AST::VisibilityLevel::Private;
         bool memberStatic = false;
         while (check(TokenType::PUB) || check(TokenType::PROT) ||
                check(TokenType::STATIC)) {
@@ -917,7 +924,7 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                         initMethod->optionalParams.push_back({paramName, {paramType, defaultValue}});
                     } else if (paramType && paramType->isOptional) initMethod->optionalParams.push_back({paramName, {paramType, nullptr}});
                     else initMethod->parameters.push_back({paramName, paramType});
-                } while (match({TokenType::COMMA}));
+                } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
             }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after parameters.");
             if (match({TokenType::COLON})) initMethod->returnType = parseTypeAnnotation();
@@ -973,7 +980,7 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
                         frameMethod->optionalParams.push_back({paramName, {paramType, defaultValue}});
                     } else if (paramType && paramType->isOptional) frameMethod->optionalParams.push_back({paramName, {paramType, nullptr}});
                     else frameMethod->parameters.push_back({paramName, paramType});
-                } while (match({TokenType::COMMA}));
+                } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
             }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after parameters.");
             if (match({TokenType::COLON})) frameMethod->returnType = parseTypeAnnotation();
@@ -1127,12 +1134,12 @@ std::shared_ptr<LM::Frontend::AST::FrameDeclaration> Parser::frameDeclaration(bo
             {Token(TokenType::RIGHT_BRACE, "}", frameDecl->line)});
     }
     popBlockContext();
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return frameDecl;
 }
 
 std::shared_ptr<LM::Frontend::AST::MixinDeclaration> Parser::mixinDeclaration() {
     auto mixinDecl = createNodeWithContext<LM::Frontend::AST::MixinDeclaration>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     mixinDecl->line = previous().line;
     Token name = consume(TokenType::IDENTIFIER, "Expected mixin name.");
     mixinDecl->name = name.lexeme;
@@ -1195,7 +1202,7 @@ std::shared_ptr<LM::Frontend::AST::MixinDeclaration> Parser::mixinDeclaration() 
                         frameMethod->optionalParams.push_back({paramName, {paramType, defaultValue}});
                     } else if (paramType && paramType->isOptional) frameMethod->optionalParams.push_back({paramName, {paramType, nullptr}});
                     else frameMethod->parameters.push_back({paramName, paramType});
-                } while (match({TokenType::COMMA}));
+                } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
             }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after parameters.");
             if (match({TokenType::COLON})) frameMethod->returnType = parseTypeAnnotation();
@@ -1211,31 +1218,30 @@ std::shared_ptr<LM::Frontend::AST::MixinDeclaration> Parser::mixinDeclaration() 
     }
     consume(TokenType::RIGHT_BRACE, "Expected '}' after mixin body.");
     popBlockContext();
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return mixinDecl;
 }
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::parallelStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::ParallelStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
     stmt->cores = "auto"; stmt->timeout = "0"; stmt->grace = "0"; stmt->on_error = "stop";
     std::string dummy_channel, dummy_mode, dummy_onError, dummy_onTimeout;
     parseConcurrencyParams(dummy_channel, dummy_mode, stmt->cores, stmt->on_error, stmt->timeout, stmt->grace, dummy_onTimeout);
     consume(TokenType::LEFT_BRACE, "Expected '{' after 'parallel'.");
     in_concurrent_block = true; stmt->body = block(); in_concurrent_block = false;
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::concurrentStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::ConcurrentStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
     stmt->channel = ""; stmt->channelParam = ""; stmt->mode = "batch"; stmt->cores = "auto"; stmt->onError = "stop"; stmt->timeout = "0"; stmt->grace = "0"; stmt->onTimeout = "partial";
     parseConcurrencyParams(stmt->channel, stmt->mode, stmt->cores, stmt->onError, stmt->timeout, stmt->grace, stmt->onTimeout);
     if (!stmt->channel.empty()) stmt->channelParam = "ch";
     consume(TokenType::LEFT_BRACE, "Expected '{' after 'concurrent'.");
     in_concurrent_block = true; stmt->body = block(); in_concurrent_block = false;
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
@@ -1355,7 +1361,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::importStatement() {
                     }
                 }
                 else { error("Expected identifier in import selection list."); return nullptr; }
-            } while (match({TokenType::COMMA}));
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
         }
         consume(TokenType::RIGHT_BRACE, "Expected '}' after import selection list.");
         stmt->filter = filter;
@@ -1397,12 +1403,12 @@ std::shared_ptr<LM::Frontend::AST::EnumDeclaration> Parser::enumDeclaration() {
                 if (!check(TokenType::RIGHT_PAREN)) {
                     do {
                         variantTypes.push_back(parseTypeAnnotation());
-                    } while (match({TokenType::COMMA}));
+                    } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
                 }
                 consume(TokenType::RIGHT_PAREN, "Expected ')' after variant types.");
             }
             enumDecl->variants.push_back({variantName, variantTypes});
-        } while (match({TokenType::COMMA}));
+        } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
     }
     consume(TokenType::RIGHT_BRACE, "Expected '}' after enum body.");
     return enumDecl;
@@ -1410,6 +1416,7 @@ std::shared_ptr<LM::Frontend::AST::EnumDeclaration> Parser::enumDeclaration() {
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::matchStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::MatchStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
     consume(TokenType::LEFT_PAREN, "Expected '(' after 'match'.");
     stmt->value = expression();
@@ -1453,6 +1460,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::matchStatement() {
         } else {
             // Handle expressions in match cases without requiring semicolons
             auto exprStmt = createNodeWithContext<LM::Frontend::AST::ExprStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
             exprStmt->line = peek().line;
             exprStmt->expression = expression();
             matchCase.body = exprStmt;
@@ -1470,7 +1478,6 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::matchStatement() {
     popBlockContext();
     skipTrivia();
     consume(TokenType::RIGHT_BRACE, "Expected '}' after match cases.");
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
@@ -1589,6 +1596,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::moduleDeclaration() {
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::iterStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::IterStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     Token iterToken = previous();
     stmt->line = iterToken.line;
     CST::Node* iterCSTNode = nullptr;
@@ -1654,7 +1662,6 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::iterStatement() {
     Token rightParen = consumeWithTrivia(TokenType::RIGHT_PAREN, "Expected ')' after iter clauses.");
     if (cstMode && iterCSTNode) iterCSTNode->addToken(rightParen);
     stmt->body = parseStatementWithContext("iter", iterToken);
-    if (cstMode && !cstContextStack.empty()) popCSTContext();
     return stmt;
 }
 
@@ -1682,6 +1689,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::unsafeBlock() {
 
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::contractStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::ContractStatement>();
+    auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
     consume(TokenType::LEFT_PAREN, "Expected '(' after 'contract'.");
     stmt->condition = expression();

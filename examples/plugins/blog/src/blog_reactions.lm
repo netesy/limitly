@@ -1,0 +1,40 @@
+// plugins/blog/src/blog_reactions.lm
+// Lycan server component — a like button persisted through the cache.
+// Mounted per-post on the show page via lycan.mount("blog-likes", ...);
+// the post id travels in component state ("post" key).
+
+import src.framework.lycan.lycan as lyc;
+import src.framework.cache.cache show CacheStore;
+
+var _cache: CacheStore = CacheStore();
+
+pub fn setup(c: CacheStore): nil {
+    _cache = c;
+}
+
+fn _count_for(post_id: str): int {
+    if (len(post_id) == 0) { return 0; }
+    val s = _cache.get("blog:likes:" + post_id, "0");
+    if (len(s) == 0) { return 0; }
+    return s as int;
+}
+
+// Initial likes for a post — passed as a mount() override.
+pub fn likes_for(post_id: str): str {
+    return "{_count_for(post_id)}";
+}
+
+pub fn action(raw_state: str, act: str, _param: str): str {
+    var st = lyc.parse_state(raw_state);
+    st["error"] = "";
+    st["_dispatch"] = "";
+    val post_id = st["post"];
+    if (act == "like") {
+        var likes = _count_for(post_id) + 1;
+        _cache.put("blog:likes:" + post_id, "{likes}");
+        st["likes"] = "{likes}";
+        st["liked"] = "true";
+        st["_dispatch"] = "blog-liked";
+    }
+    return lyc.state_to_json(st);
+}

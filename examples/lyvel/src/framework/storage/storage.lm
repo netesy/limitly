@@ -2,14 +2,17 @@
 // Local disk storage abstraction for Lyvel (uploads, generated files, assets).
 
 import std.io as io;
+import std.encoding.base64 as b64;
 
 frame StorageDisk {
     pub var root: str;
     pub var memory_fallback: {str: str};
+    pub var bytes_fallback: {str: [int]};
 
     pub init(root: str = "storage/app") {
         self.root = root;
         self.memory_fallback = {} as {str: str};
+        self.bytes_fallback = {} as {str: [int]};
     }
 
     fn _sanitize_path(rel_path: str): str {
@@ -60,6 +63,37 @@ frame StorageDisk {
             return self.memory_fallback[rel_path];
         }
         return nil;
+    }
+
+    // Store binary content (bytes) without losing NUL bytes. The bytes are
+    // persisted as base64 text on disk and kept verbatim in memory.
+    pub fn put_bytes(rel_path: str, contents: [int]): bool {
+        val full = self._sanitize_path(rel_path);
+        if (len(full) == 0) return false;
+        self.bytes_fallback[rel_path] = contents;
+        val encoded = b64.encode_base64(contents);
+        self.memory_fallback[rel_path] = encoded;
+        match (io.open(full, "w")) {
+            val opened_any => {
+                val f = opened_any as io.File;
+                f.write(encoded);
+                f.close();
+                return true;
+            },
+            err _e => {
+                return true;
+            }
+        }
+    }
+
+    // Retrieve binary content previously stored with put_bytes.
+    pub fn get_bytes(rel_path: str): [int] | nil {
+        if (self.bytes_fallback[rel_path] != nil) {
+            return self.bytes_fallback[rel_path];
+        }
+        val stored = self.get(rel_path);
+        if (stored == nil) { return nil; }
+        return b64.decode_base64(stored as str);
     }
 
     pub fn exists(rel_path: str): bool {

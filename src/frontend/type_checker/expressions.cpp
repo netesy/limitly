@@ -1,5 +1,6 @@
 #include "../type_checker.hh"
 #include "../module_manager.hh"
+#include <typeinfo>
 
 using namespace LM::Frontend;
 
@@ -85,8 +86,11 @@ TypePtr TypeChecker::check_expression(std::shared_ptr<LM::Frontend::AST::Express
             if (t) hole->lexical_bindings.push_back({var_name, t});
         }
         type = hole->expected_type;
+    } else if (auto error_expr = std::dynamic_pointer_cast<LM::Frontend::AST::ErrorExpr>(expr)) {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, expr->line);
+        type = type_system.ANY_TYPE;
     } else {
-        add_error("Unknown expression type", expr->line);
+        add_error(std::string("Unknown expression type [diag] ") + typeid(*expr).name(), expr->line);
         type = type_system.NIL_TYPE; // Default fallback
     }
     
@@ -151,8 +155,11 @@ TypePtr TypeChecker::check_expression_with_expected_type(std::shared_ptr<LM::Fro
             if (t) hole->lexical_bindings.push_back({var_name, t});
         }
         type = hole->expected_type;
+    } else if (auto error_expr = std::dynamic_pointer_cast<LM::Frontend::AST::ErrorExpr>(expr)) {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, expr->line);
+        type = type_system.ANY_TYPE;
     } else {
-        add_error("Unknown expression type", expr->line);
+        add_error(std::string("Unknown expression type [diag] ") + typeid(*expr).name(), expr->line);
         type = type_system.NIL_TYPE; // Default fallback
     }
     

@@ -1,0 +1,68 @@
+// src/app/models/product.lm
+// Eloquent-style Product model.
+
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+pub const TABLE_NAME: str = "products";
+
+frame Product {
+    pub var id: str;
+    pub var name: str;
+    pub var status: str;
+    pub var content: str;
+    pub var tags: str;
+    pub var db: Database | nil = nil;
+
+    pub init(id: str = "", name: str = "", status: str = "draft", content: str = "", tags: str = "") {
+        self.id = id;
+        self.name = name;
+        self.status = status;
+        self.content = content;
+        self.tags = tags;
+        self.db = nil;
+    }
+}
+
+pub fn from_row(db: Database, row: {str: str}): Product {
+    var id = "";
+    var name = "";
+    var status = "draft";
+    var content = "";
+    var tags = "";
+    if (row["id"] != nil) { id = row["id"]; }
+    if (row["name"] != nil) { name = row["name"]; }
+    if (row["status"] != nil) { status = row["status"]; }
+    if (row["content"] != nil) { content = row["content"]; }
+    if (row["tags"] != nil) { tags = row["tags"]; }
+    val p = Product(id, name, status, content, tags);
+    p.db = db;
+    return p;
+}
+
+pub fn query(db: Database): orm.QueryBuilder {
+    return orm.table(db, TABLE_NAME);
+}
+
+pub fn all(db: Database): [Product] {
+    val rows = orm.table(db, TABLE_NAME).without_trashed().get();
+    var out: [Product] = [] as [Product];
+    iter (r in rows) { out.append(from_row(db, r)); }
+    return out;
+}
+
+pub fn find(db: Database, id: str): Product | nil {
+    val row = orm.table(db, TABLE_NAME).without_trashed().find(id);
+    if (row == nil) { return nil; }
+    return from_row(db, row as {str: str});
+}
+
+pub fn create(db: Database, name: str, status: str = "draft", content: str = "", tags: str = ""): Product {
+    var attrs: {str: str} = {} as {str: str};
+    attrs["name"] = name;
+    attrs["status"] = status;
+    attrs["content"] = content;
+    attrs["tags"] = tags;
+    val row = orm.table(db, TABLE_NAME).create(attrs)? else { return Product(); };
+    return from_row(db, row);
+}

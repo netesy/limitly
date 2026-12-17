@@ -7,6 +7,6 @@ dependencies: {}
 
 lyvel: {
     entry: "src/blog_plugin.lm",
-    capabilities: ["views", "events", "console"],
+    capabilities: ["views", "routes", "middleware", "db", "cache", "zuma", "lycan", "console", "events"],
     views: "resources/views"
   }

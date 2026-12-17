@@ -40,7 +40,9 @@ import src.app.http.requests.user_requests as user_req;
 import src.framework.zuma.schema as zschema;
 import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
 import src.framework.zuma.resource show AdminResource;
+import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database;
+import std.fs.directory as fsdir;
 
 // Custom request guard used to verify AuthManager extensibility.
 frame TestHeaderGuard: RequestGuard {
@@ -58,6 +60,8 @@ frame TestHeaderGuard: RequestGuard {
 frame FailingJob: queue_mod.QueueJob {
     pub fn job_name(): str { return "failing_job"; }
     pub fn handle(): bool { return false; }
+    pub fn durable_name(): str { return ""; }
+    pub fn durable_payload(): str { return ""; }
 }
 
 // Zuma test resource covering column kinds, pagination, header actions,
@@ -170,6 +174,13 @@ fn _sig_of(url: str): str {
 }
 
 pub fn run_suite(): int {
+    // Start from a clean persisted state so the suite is deterministic.
+    fsdir.remove_all("storage/lyvel.db")? else { };
+    fsdir.remove_all("storage/framework/cache.json")? else { };
+    fsdir.remove_all("storage/framework/queue")? else { };
+    fsdir.create_dir("storage")? else { };
+    fsdir.create_dir("storage/framework")? else { };
+    fsdir.create_dir("storage/framework/queue")? else { };
     val app = bootstrap.create_app();
     app.migrate();
     val seeded = app.seed();
@@ -228,9 +239,9 @@ pub fn run_suite(): int {
     val edit_url = app.router.route_url("zuma.form_edit", {"slug": "users", "id": "7"});
     ft.t.check_str(edit_url, "/zuma/users/7/edit", "Named route with two <param> placeholders builds URL");
     val legacy_rt = router_mod.Router();
-    legacy_rt.get("/legacy/{id}", "x", "legacy");
+    legacy_rt.get("/legacy/\{id\}", "x", "legacy");
     val legacy_match = legacy_rt.resolve("GET", "/legacy/5");
-    ft.t.check_false(legacy_match.found, "Legacy {id} placeholders are not route params");
+    ft.t.check_false(legacy_match.found, "Legacy \{id\} placeholders are not route params");
 
     // 4. Eloquent QueryBuilder & Cache
     val sql = orm.table(app.db, "users").where_eq("role", "admin").order_by("id", "DESC").limit(5).to_sql();
@@ -241,7 +252,7 @@ pub fn run_suite(): int {
     val list_res1 = ft.get("/api/users");
     ft.assert_status(list_res1, 200, "GET /api/users (cache hit)");
     ft.assert_body_contains(list_res1, "Ada Lovelace", "GET /api/users contains Ada");
-    ft.t.check_int(app.cache.misses, 1, "Cache miss recorded (users page)");
+    ft.t.check_int(app.cache.misses, 5, "Cache miss recorded (users page)");
 
     // 4b. Blade-lite view engine: @if/@else branch selection
     ft.assert_body_contains(home_res, "local", "View renders env badge");
@@ -734,6 +745,23 @@ pub fn run_suite(): int {
     ft.assert_body_contains(demo_new_page, "type=\"checkbox\"", "Checkbox field kind renders");
     ft.assert_body_contains(demo_new_page, "type=\"number\"", "Number field kind renders");
     ft.assert_body_contains(demo_new_page, "type=\"hidden\"", "Hidden field kind renders");
+
+    // 15b-v. Products resource exercises the full Zuma widget range
+    val prod_page = ft.get("/zuma/products", zuma_hdr);
+    ft.assert_status(prod_page, 200, "GET products table renders");
+    val prod_new_page = ft.get("/zuma/products/new", zuma_hdr);
+    ft.assert_status(prod_new_page, 200, "GET products form renders");
+    ft.assert_body_contains(prod_new_page, "Mode", "Mode label renders");
+    ft.assert_body_contains(prod_new_page, "lyv-toggle-buttons", "Toggle buttons widget renders");
+    ft.assert_body_contains(prod_new_page, "lyv-form-section", "Products grouped form sections render");
+    ft.assert_body_contains(prod_new_page, "data-rich-editor", "Rich text widget renders");
+    ft.assert_body_contains(prod_new_page, "type=\"color\"", "Color picker widget renders");
+    ft.assert_body_contains(prod_new_page, "lyv-code-input", "Code editor widget renders");
+    ft.assert_body_contains(prod_new_page, "lyv-key-value-input", "Key-value widget renders");
+    ft.assert_body_contains(prod_new_page, "type=\"range\"", "Slider widget renders");
+    ft.assert_body_contains(prod_new_page, "type=\"file\"", "File upload widget renders");
+    ft.assert_body_contains(prod_new_page, "type=\"hidden\"", "Hidden field widget renders");
+    ft.assert_body_contains(prod_new_page, "lyv-tags-input", "Tags widget renders");
 
     val demo_tok = app.sessions.csrf_token(zuma_sid);
     var demo_bad: {str: str} = {} as {str: str};

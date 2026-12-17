@@ -30,6 +30,90 @@
   window.addEventListener("zuma:bulk-restored", function () { showToast("Records restored"); });
   window.addEventListener("zuma:bulk-force-deleted", function () { showToast("Records permanently deleted"); });
   window.addEventListener("zuma:denied", function () { showToast("You are not authorized to do that"); });
+  window.addEventListener("zuma:replicated", function () { showToast("Record replicated"); });
+
+  // Repeater form fields: add/remove rows and keep the hidden JSON input in sync.
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-repeater]").forEach(function (wrap) {
+      var input = wrap.querySelector("[data-repeater-input]");
+      var rows = wrap.querySelector(".lyv-repeater-rows");
+      var tpl = wrap.querySelector("template[data-repeater-template]");
+      if (!input || !rows || !tpl) return;
+
+      function sync() {
+        var items = [];
+        rows.querySelectorAll(".lyv-repeater-row").forEach(function (row) {
+          var obj = {};
+          row.querySelectorAll("[data-rf]").forEach(function (field) {
+            obj[field.getAttribute("data-rf")] = field.value;
+          });
+          items.push(obj);
+        });
+        input.value = JSON.stringify(items);
+      }
+
+      wrap.addEventListener("input", sync);
+      wrap.addEventListener("click", function (ev) {
+        var add = ev.target.closest("[data-repeater-add]");
+        if (add) {
+          ev.preventDefault();
+          var node = tpl.content.firstElementChild.cloneNode(true);
+          rows.appendChild(node);
+          sync();
+          return;
+        }
+        var rem = ev.target.closest("[data-repeater-remove]");
+        if (rem) {
+          ev.preventDefault();
+          var row = rem.closest(".lyv-repeater-row");
+          if (row && rows.querySelectorAll(".lyv-repeater-row").length > 1) {
+            row.parentNode.removeChild(row);
+          } else if (row) {
+            row.querySelectorAll("[data-rf]").forEach(function (f) { f.value = ""; });
+          }
+          sync();
+        }
+      });
+      sync();
+    });
+
+    // Form tabs: switch panels.
+    document.querySelectorAll("[data-lyv-tabs]").forEach(function (tabs) {
+      tabs.querySelectorAll("[data-lyv-tab]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var idx = btn.getAttribute("data-lyv-tab");
+          tabs.querySelectorAll("[data-lyv-tab]").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          tabs.querySelectorAll("[data-lyv-panel]").forEach(function (p) {
+            p.classList.toggle("is-active", p.getAttribute("data-lyv-panel") === idx);
+          });
+        });
+      });
+    });
+
+    // Form wizard: next/back between steps.
+    document.querySelectorAll("[data-lyv-wizard]").forEach(function (wiz) {
+      var steps = Array.from(wiz.querySelectorAll("[data-lyv-step]"));
+      function show(i) {
+        steps.forEach(function (s, j) { s.classList.toggle("is-active", j === i); });
+      }
+      wiz.querySelectorAll("[data-wizard-next]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var step = btn.closest("[data-lyv-step]");
+          var i = steps.indexOf(step);
+          if (i >= 0 && i < steps.length - 1) show(i + 1);
+        });
+      });
+      wiz.querySelectorAll("[data-wizard-prev]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var step = btn.closest("[data-lyv-step]");
+          var i = steps.indexOf(step);
+          if (i > 0) show(i - 1);
+        });
+      });
+    });
+  });
 
   // Global record search: debounced fetch against /zuma/search with a
   // keyboard-navigable dropdown (command palette).

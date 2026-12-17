@@ -142,7 +142,7 @@ std::shared_ptr<LM::Frontend::AST::TypeAnnotation> Parser::parseBasicType() {
                     auto argAnn = parseTypeAnnotation();
                     if (!argAnn) return nullptr;
                     type->stagedCallArgs.push_back(argAnn);
-                } while (match({TokenType::COMMA}));
+                } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
             }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after staged type constructor arguments.");
         }
@@ -337,7 +337,7 @@ std::shared_ptr<LM::Frontend::AST::TypeAnnotation> Parser::parseContainerType() 
 std::shared_ptr<LM::Frontend::AST::FunctionTypeAnnotation> Parser::parseFunctionTypeAnnotation() {
     auto funcType = std::make_shared<LM::Frontend::AST::FunctionTypeAnnotation>();
     consume(TokenType::LEFT_PAREN, "Expected '(' after 'fn' in function type.");
-    if (!check(TokenType::RIGHT_PAREN)) { do { funcType->parameters.push_back(parseFunctionParameter()); } while (match({TokenType::COMMA})); }
+    if (!check(TokenType::RIGHT_PAREN)) { do { funcType->parameters.push_back(parseFunctionParameter()); } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)); }
     consume(TokenType::RIGHT_PAREN, "Expected ')' after function parameters.");
     if (match({TokenType::COLON})) funcType->returnType = parseTypeAnnotation();
     else {
@@ -357,7 +357,7 @@ std::shared_ptr<LM::Frontend::AST::TypeAnnotation> Parser::parseLegacyFunctionTy
                     peek().lexeme != "bool" && peek().lexeme != "float") {
                     advance(); if (match({TokenType::COLON})) type->functionParams.push_back(parseBasicType());
                 } else type->functionParams.push_back(parseBasicType());
-            } while (match({TokenType::COMMA}));
+            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN));
         }
         consume(TokenType::RIGHT_PAREN, "Expected ')' after function parameters.");
         if (match({TokenType::COLON})) type->returnType = parseBasicType();

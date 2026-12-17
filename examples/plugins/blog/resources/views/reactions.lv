@@ -1,0 +1,9 @@
+<div class="lyv-card" style="padding: 20px 24px; display: flex; align-items: center; gap: 16px;">
+    <span class="lyv-kicker" style="color: var(--lyv-accent);">Reactions</span>
+    <button lycan:click="like" class="lyv-btn lyv-btn-primary" style="background: var(--lyv-accent); color: #fff;">
+        @if(liked)Liked @else Like @endif &middot; {{ likes }}
+    </button>
+    @if(error)
+    <span class="lyv-alert lyv-alert-error">{{ error }}</span>
+    @endif
+</div>

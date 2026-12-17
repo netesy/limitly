@@ -1,36 +1,96 @@
 // plugins/blog/src/blog_plugin.lm
-// Test lyvel plugin — registers a view share and a console command
-// through the capability-gated PluginContext. Entry points take no
-// arguments; the ambient context comes from plugin.current() because
-// managed frames cannot cross opaque callable boundaries.
+// The blog Lyvel plugin — a Lyra package whose lymar.nol carries a
+// `lyvel:` section. Entry points take no arguments; the ambient
+// capability-gated context comes from plugin.current().
 
 import src.framework.plugins.plugin as plugin;
 import src.framework.plugins.plugin show PluginManifest;
 import src.framework.console.artisan show ConsoleCommand;
+import src.framework.routing.router show Router;
 import src.framework.view.view show ViewEngine;
+import src.app.http.kernel show HttpKernel;
+import src.framework.lycan.lycan show LycanEngine;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.events.dispatcher show EventListener, Dispatcher;
+import src.framework.database.store show Database;
+import src.framework.cache.cache show CacheStore;
+import blog_controller as ctrl;
+import blog_posts as posts;
+import blog_reactions as reactions;
+import blog_post_resource as res;
 
-frame BlogHelloCommand: ConsoleCommand {
+frame BlogStatsCommand: ConsoleCommand {
     pub init() {}
 
-    pub fn signature(): str { return "blog:hello"; }
-    pub fn description(): str { return "Greet from the blog plugin"; }
+    pub fn signature(): str { return "blog:stats"; }
+    pub fn description(): str { return "Show blog post counts"; }
 
-    pub fn run(args: str): int {
-        print("Hello from the blog plugin!");
+    pub fn run(_args: str): int {
+        val ctx = plugin.current();
+        val db = ctx.db();
+        posts.ensure_table(db);
+        val all_rows = posts.all(db);
+        val pub_rows = posts.published(db);
+        print("blog: {len(all_rows)} posts ({len(pub_rows)} published)");
         return 0;
     }
 }
 
+// Demonstrates the events capability: any "blog.*" event dispatched on
+// the app dispatcher reaches this listener after boot().
+frame BlogEventListener: EventListener {
+    pub fn on_event(event_name: str, detail: str): nil {
+        print("blog plugin heard '{event_name}': {detail}");
+    }
+}
+
 pub fn manifest(): PluginManifest {
-    return PluginManifest("blog", "1.0.0").provide("blog.posts", "1.0");
+    return PluginManifest("blog", "1.0.0")
+        .provide("blog.posts", "1.0")
+        .provide("blog.admin", "1.0");
+}
+
+fn _routes(rt: Router): nil {
+    rt.get("/", "blog.index", "index");
+    rt.get("/<id>", "blog.show", "show");
 }
 
 pub fn register(): nil {
     val ctx = plugin.current();
+
+    // Views: `blog::name` resolves under resources/views automatically —
+    // the manager applies the lyvel.views convention as a namespace.
     ctx.views().share("blog_name", "The Blog Plugin");
-    ctx.console().append(BlogHelloCommand());
+
+    // HTTP: action bindings + routes under /blog (named blog.index/show).
+    ctx.middleware().bind_action("blog.index", ctrl.index);
+    ctx.middleware().bind_action("blog.show", ctrl.show_post);
+    ctrl.setup(ctx.db(), ctx.views(), ctx.lycan());
+    reactions.setup(ctx.cache());
+    ctx.routes().group("/blog", false, "blog.", _routes);
+
+    // Lycan: like-button server component (state + cache-persisted likes).
+    ctx.lycan().register(
+        "blog-likes",
+        "blog::reactions",
+        {"likes": "0", "liked": "false", "post": "", "error": "", "_dispatch": ""},
+        reactions.action
+    );
+
+    // Zuma: admin CRUD resource on the default panel.
+    ctx.zuma().register(res.BlogPostResource());
+
+    // Console: `lyvel blog:stats`.
+    ctx.console().append(BlogStatsCommand());
 }
 
 pub fn boot(): nil {
-    print("blog plugin booted");
+    val ctx = plugin.current();
+    val db = ctx.db();
+    val seeded = posts.seed(db);
+    if (seeded > 0) {
+        print("blog plugin: seeded {seeded} posts");
+    }
+    ctx.events().listen("blog.post.viewed", BlogEventListener());
+    ctx.events().listen("user.registered", BlogEventListener());
 }
