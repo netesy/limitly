@@ -28,21 +28,21 @@ fn checksum_str(s: str): int {
 
 fn consume(m: any): int {
     // m is (kind:int, payload:any)
-    var kind = (m as (int, any)).0;
-    var payload = (m as (int, any)).1;
+    val kind = (m as (int, any)).0;
+    val payload = (m as (int, any)).1;
     if (kind == 0) {
         return (payload as [int])[0];
     }
     if (kind == 1) {
-        var it = payload as Item;
+        val it = payload as Item;
         return it.id + checksum_str(it.tag);
     }
     return checksum_str(payload as str);
 }
 
 fn run_round(round: int): int {
-    var jobs = channel();
-    var results = channel();
+    val jobs = channel();
+    val results = channel();
     var total = 0;
 
     // Pre-seed jobs before the block so producers/consumers overlap.
@@ -70,7 +70,7 @@ fn run_round(round: int): int {
 }
 
 fn run_tasks(round: int): int {
-    var results = channel();
+    val results = channel();
     var acc = 0;
 
     concurrent(ch = results, cores = 4) {

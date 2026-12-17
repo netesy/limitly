@@ -8,23 +8,23 @@ import std.game as game;
 import std.d3 as d3;
 
 fn main() {
-    var cfg = game.Config(title = "D3+GUI Mix", width = 640, height = 480);
-    var g = game.Game(cfg);
-    var a = app.App(cfg.title, cfg.width, cfg.height);
+    val cfg = game.Config(title = "D3+GUI Mix", width = 640, height = 480);
+    val g = game.Game(cfg);
+    val a = app.App(cfg.title, cfg.width, cfg.height);
     a.open();
 
-    var scene = d3.Scene3D();
+    val scene = d3.Scene3D();
     scene.background_r = 0.2;
     scene.background_g = 0.3;
     scene.background_b = 0.9;
     scene.background_a = 1.0;
 
-    var cam = d3.orthographic_camera(0.0, 640.0, 0.0, 480.0, 0.1, 100.0);
+    val cam = d3.orthographic_camera(0.0, 640.0, 0.0, 480.0, 0.1, 100.0);
     cam.set_position(0.0, 0.0, 10.0);
-    var renderer3d = d3.Renderer3D(g.width, g.height);
+    val renderer3d = d3.Renderer3D(g.width, g.height);
     renderer3d.clear_color = true;
 
-    var box = d3.Mesh(d3.box(80.0, 80.0, 10.0), d3.basic_material(0.0, 0.95, 1.0, 1.0), "box");
+    val box = d3.Mesh(d3.box(80.0, 80.0, 10.0), d3.basic_material(0.0, 0.95, 1.0, 1.0), "box");
     scene.add(box);
 
     var ticks = 0;

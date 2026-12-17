@@ -1,5 +1,5 @@
 // Linear slice capabilities permit one exclusive element per iteration.
-var values = [1, 2, 3, 4];
+val values = [1, 2, 3, 4];
 
 parallel(cores=2) {
     iter(i in 0..4) {

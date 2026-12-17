@@ -79,7 +79,7 @@ fn find_capture(c: comp.Component): int {
     while (i >= 0) {
         val ch = c.child_at(i);
         if (ch != nil) {
-            var id = find_capture(ch as comp.Component);
+            val id = find_capture(ch as comp.Component);
             if (id != 0) { return id; }
         }
         i = i - 1;
@@ -95,7 +95,7 @@ pub fn push_overlay(c: comp.Component): nil {
 }
 
 pub fn remove_overlay(c: comp.Component): nil {
-    var kept: [comp.Component] = [];
+    val kept: [comp.Component] = [];
     var i = 0;
     while (i < len(overlays)) {
         if (overlays[i].widget_id() != c.widget_id()) {
@@ -266,7 +266,7 @@ pub fn find_widget(root: comp.Component, id: int): any {
     if (root.widget_id() == id) {
         return root;
     }
-    var n: int = root.child_count();
+    val n: int = root.child_count();
     var i: int = 0;
     while (i < n) {
         val c = root.child_at(i);
@@ -286,7 +286,7 @@ pub fn find_widget(root: comp.Component, id: int): any {
 // snapshot palette() at init re-apply theme-derived fields here.
 pub fn apply_theme(root: comp.Component): nil {
     root.on_theme_changed();
-    var n: int = root.child_count();
+    val n: int = root.child_count();
     var i: int = 0;
     while (i < n) {
         val c = root.child_at(i);

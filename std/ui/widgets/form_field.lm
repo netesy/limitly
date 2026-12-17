@@ -158,12 +158,12 @@ frame FormField {
         self.rect.w = w;
         self.rect.h = h;
         if (self.child != nil) {
-            var lh: float = tm.line_height(self.font_scale);
+            val lh: float = tm.line_height(self.font_scale);
             self._lh = lh;
             var top_y: float = y;
             var avail_h: float = h;
             if (len(self.label_text) > 0) {
-                var lbl_h: float = lh + 4.0;
+                val lbl_h: float = lh + 4.0;
                 top_y = top_y + lbl_h;
                 avail_h = avail_h - lbl_h;
             }

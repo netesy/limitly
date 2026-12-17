@@ -1,11 +1,11 @@
 import std.native.vulkan as vk;
 import std.ffi as ffi;
-var SPV_WORDS: [int] = [119734787,65536,0,4,0,131089,1,196622,0,1,327695,5,1,1852399981,0,393232,1,17,1,1,1,131091,2,196628,3,2,262198,2,1,3,65784,65789,65592];
+val SPV_WORDS: [int] = [119734787,65536,0,4,0,131089,1,196622,0,1,327695,5,1,1852399981,0,393232,1,17,1,1,1,131091,2,196628,3,2,262198,2,1,3,65784,65789,65592];
 fn main() {
-    var init = vk.gpu_init();
+    val init = vk.gpu_init();
     print("init=" + (init as str));
     if (init == 0) { return 0; }
-    var buf = vk.gpu_buffer_create(256);
+    val buf = vk.gpu_buffer_create(256);
     print("buf=" + (buf as str));
     if (buf == 0) { return 0; }
     unsafe {

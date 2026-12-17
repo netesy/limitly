@@ -121,7 +121,7 @@ frame Builder {
     ///
     /// @return Newly constructed `url.URL` object.
     pub fn build(): url.URL {
-        var u = url.URL("");
+        val u = url.URL("");
         u.scheme = self.scheme;
         u.host = self.host;
         u.port = self.port;

@@ -2,7 +2,7 @@
 print("=== Concurrency Smoke Test ===");
 
 // Channel for communication
-var results = channel();
+val results = channel();
 
 print("Testing concurrent task iteration");
 
@@ -28,7 +28,7 @@ print("Final task count: {task_count}");
 print("=== Concurrency Smoke Test ===");
 
 // Channel for communication
-var results = channel();
+val results = channel();
 
 print("Testing concurrent task iteration");
 
@@ -54,7 +54,7 @@ print("Final task count: {task_count}");
 // Test worker statements
 print("=== Testing Worker Statements ===");
 
-var worker_results = channel();
+val worker_results = channel();
 
 concurrent(ch=worker_results, cores=2) {
     worker(datas) {

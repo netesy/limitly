@@ -372,7 +372,7 @@ frame Room {
     }
 
     pub fn leave(id: str): int {
-        var next: {str: Connection} = {} as {str: Connection};
+        val next: {str: Connection} = {} as {str: Connection};
         iter (k, v in self.connections) {
             if (k != id) { next[k] = v; }
         }
@@ -386,7 +386,7 @@ frame Room {
 
     // Send text to every connected member; returns messages delivered.
     pub fn broadcast(message: str): int {
-        var count = 0;
+        val count = 0;
         iter (id, conn in self.connections) {
             if (conn.connected and conn.is_connected()) {
                 match (conn.send(message=message)) {

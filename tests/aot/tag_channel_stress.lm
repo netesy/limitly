@@ -15,8 +15,8 @@ frame Box {
 
 fn main() {
     // ---- sequential mixed-value channel round-trip (FIFO, deterministic) ----
-    var ch = channel();
-    var big = 1152921504606846976; // 2^60 -> boxed TYPE_I64
+    val ch = channel();
+    val big = 1152921504606846976; // 2^60 -> boxed TYPE_I64
     ch.send(0);
     ch.send(-1);
     ch.send(42);
@@ -79,7 +79,7 @@ fn main() {
     }
 
     // ---- [any] list reallocation (memmove) with boxed ints + strings ----
-    var mix = [big, "s1", true, nil, 7];
+    val mix = [big, "s1", true, nil, 7];
     iter (i in 0..200) {
         mix.append(i);
         mix.append("x{i}");

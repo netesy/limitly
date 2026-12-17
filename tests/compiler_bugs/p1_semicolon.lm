@@ -1,5 +1,5 @@
 fn main() {
-    var x = 1;
+    val x = 1;
     ;
     print(x);
     return 0;

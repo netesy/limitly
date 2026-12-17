@@ -3,7 +3,7 @@ frame Point {
     pub var y: int;
 }
 
-var p = Point(x=10, y=20);
+val p = Point(x=10, y=20);
 print("P.x: ");
 print(p.x);
 

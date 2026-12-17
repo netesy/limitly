@@ -19,22 +19,22 @@ import std.image.tga as tga;
 fn test_semantic_colors(): int {
     print("--- Test 1: Semantic Colors & Constructors ---");
 
-    var p1 = image.rgb(255, 128, 64);
+    val p1 = image.rgb(255, 128, 64);
     assert(p1.r == 255, "p1.r mismatch");
     assert(p1.g == 128, "p1.g mismatch");
     assert(p1.b == 64,  "p1.b mismatch");
     assert(p1.a == 255, "p1.a mismatch");
 
-    var p2 = image.rgba(10, 20, 30, 200);
+    val p2 = image.rgba(10, 20, 30, 200);
     assert(p2.r == 10,  "p2.r mismatch");
     assert(p2.a == 200, "p2.a mismatch");
 
-    var p3 = image.color_rgb(1.0, 0.0, 0.5);
+    val p3 = image.color_rgb(1.0, 0.0, 0.5);
     assert(p3.r == 255, "p3.r mismatch");
     assert(p3.g == 0,   "p3.g mismatch");
     assert(p3.b == 127, "p3.b mismatch");
 
-    var p4 = p3.with_alpha(100);
+    val p4 = p3.with_alpha(100);
     assert(p4.a == 100, "p4.with_alpha mismatch");
 
     assert(image.white.r == 255 and image.white.g == 255 and image.white.b == 255, "white mismatch");
@@ -48,8 +48,8 @@ fn test_semantic_colors(): int {
 fn test_fluent_chaining(): int {
     print("--- Test 2: Fluent Canvas Chaining (150x150) ---");
 
-    var img_opt = image.create(150, 150, 4);
-    var img = img_opt? else {
+    val img_opt = image.create(150, 150, 4);
+    val img = img_opt? else {
         print("[FAIL] image.create failed");
         return 0;
     };
@@ -61,19 +61,19 @@ fn test_fluent_chaining(): int {
     .line(0, 0, 149, 149, image.white)
     .set(0, 0, image.yellow);
 
-    var p_bg = img.get(75, 120);
+    val p_bg = img.get(75, 120);
     assert(p_bg.r == image.dark_gray.r, "background pixel mismatch");
 
-    var p_red = img.get(30, 40);
+    val p_red = img.get(30, 40);
     assert(p_red.r == image.red.r and p_red.g == image.red.g, "red rect pixel mismatch");
 
-    var p_blue = img.get(90, 40);
+    val p_blue = img.get(90, 40);
     assert(p_blue.b == image.blue.b, "blue rect pixel mismatch");
 
-    var p_diag = img.get(75, 75);
+    val p_diag = img.get(75, 75);
     assert(p_diag.r == image.white.r, "line diagonal pixel mismatch");
 
-    var p_yell = img.get(0, 0);
+    val p_yell = img.get(0, 0);
     assert(p_yell.r == image.yellow.r and p_yell.g == image.yellow.g, "set yellow pixel mismatch");
 
     print("[PASS] 2. Fluent canvas chaining (150x150)");
@@ -84,8 +84,8 @@ fn test_fluent_chaining(): int {
 fn test_fluent_transforms(): int {
     print("--- Test 3: Fluent Transform Chaining (150x150) ---");
 
-    var img_opt = image.create(150, 150, 4);
-    var img = img_opt? else { return 0; };
+    val img_opt = image.create(150, 150, 4);
+    val img = img_opt? else { return 0; };
 
     img.fill(image.black)
     .set(0, 0, image.red);
@@ -93,22 +93,22 @@ fn test_fluent_transforms(): int {
     // In-place flip chain
     img.flip_h().flip_v();
     // After horizontal & vertical flip: (0,0) -> (149,149)
-    var p_corner = img.get(149, 149);
+    val p_corner = img.get(149, 149);
     assert(p_corner.r == image.red.r, "flipped pixel not at (149,149)");
 
     // Out-of-place resize to 200x150
-    var resized_opt = img.resize(200, 150);
-    var resized = resized_opt? else { return 0; };
+    val resized_opt = img.resize(200, 150);
+    val resized = resized_opt? else { return 0; };
     assert(resized.width == 200 and resized.height == 150, "resized dimensions mismatch");
 
     // Out-of-place crop to 150x100
-    var cropped_opt = resized.crop(10, 10, 150, 100);
-    var cropped = cropped_opt? else { return 0; };
+    val cropped_opt = resized.crop(10, 10, 150, 100);
+    val cropped = cropped_opt? else { return 0; };
     assert(cropped.width == 150 and cropped.height == 100, "cropped dimensions mismatch");
 
     // Rotate 90: (150x100) -> (100x150)
-    var rotated_opt = cropped.rotate_90();
-    var rotated = rotated_opt? else { return 0; };
+    val rotated_opt = cropped.rotate_90();
+    val rotated = rotated_opt? else { return 0; };
     assert(rotated.width == 100 and rotated.height == 150, "rotated dimensions mismatch");
 
     img.free();
@@ -123,27 +123,27 @@ fn test_fluent_transforms(): int {
 fn test_unified_save_autodetect(): int {
     print("--- Test 4: Unified Save Auto-Detection (150x150) ---");
 
-    var img_opt = image.create(150, 150, 4);
-    var img = img_opt? else { return 0; };
+    val img_opt = image.create(150, 150, 4);
+    val img = img_opt? else { return 0; };
     img.fill(image.indigo);
 
-    var s1 = img.save("tests/ffi/fluent_out.png")? else { return 0; };
+    val s1 = img.save("tests/ffi/fluent_out.png")? else { return 0; };
     assert(s1, "save png failed");
 
-    var s2 = img.save("tests/ffi/fluent_out.jpg", 80)? else { return 0; };
+    val s2 = img.save("tests/ffi/fluent_out.jpg", 80)? else { return 0; };
     assert(s2, "save jpg failed");
 
-    var s3 = img.save("tests/ffi/fluent_out.bmp")? else { return 0; };
+    val s3 = img.save("tests/ffi/fluent_out.bmp")? else { return 0; };
     assert(s3, "save bmp failed");
 
-    var s4 = img.save("tests/ffi/fluent_out.tga")? else { return 0; };
+    val s4 = img.save("tests/ffi/fluent_out.tga")? else { return 0; };
     assert(s4, "save tga failed");
 
     // Verify loading the saved files
-    var l1 = image.load("tests/ffi/fluent_out.png")? else { return 0; };
+    val l1 = image.load("tests/ffi/fluent_out.png")? else { return 0; };
     assert(l1.width == 150 and l1.height == 150, "reloaded png mismatch (150x150)");
 
-    var l2 = image.load("tests/ffi/fluent_out.bmp")? else { return 0; };
+    val l2 = image.load("tests/ffi/fluent_out.bmp")? else { return 0; };
     assert(l2.width == 150 and l2.height == 150, "reloaded bmp mismatch (150x150)");
 
     img.free();
@@ -157,37 +157,37 @@ fn test_unified_save_autodetect(): int {
 fn test_format_facades(): int {
     print("--- Test 5: Format Facades & Submodules (150x150) ---");
 
-    var img_opt = image.create(150, 150, 3);
-    var img = img_opt? else { return 0; };
+    val img_opt = image.create(150, 150, 3);
+    val img = img_opt? else { return 0; };
     img.fill(image.green);
 
     // Using format submodules via top-level image namespace
-    var ok1 = image.png.save(img, "tests/ffi/facade_out.png")? else { return 0; };
+    val ok1 = image.png.save(img, "tests/ffi/facade_out.png")? else { return 0; };
     assert(ok1, "image.png.save failed");
 
-    var ok2 = image.jpg.save(img, "tests/ffi/facade_out.jpg", 85)? else { return 0; };
+    val ok2 = image.jpg.save(img, "tests/ffi/facade_out.jpg", 85)? else { return 0; };
     assert(ok2, "image.jpg.save failed");
 
-    var ok3 = image.bmp.save(img, "tests/ffi/facade_out.bmp")? else { return 0; };
+    val ok3 = image.bmp.save(img, "tests/ffi/facade_out.bmp")? else { return 0; };
     assert(ok3, "image.bmp.save failed");
 
-    var ok4 = image.tga.save(img, "tests/ffi/facade_out.tga")? else { return 0; };
+    val ok4 = image.tga.save(img, "tests/ffi/facade_out.tga")? else { return 0; };
     assert(ok4, "image.tga.save failed");
 
-    var ok5 = image.tga.save_rle(img, "tests/ffi/facade_out_rle.tga")? else { return 0; };
+    val ok5 = image.tga.save_rle(img, "tests/ffi/facade_out_rle.tga")? else { return 0; };
     assert(ok5, "image.tga.save_rle failed");
 
     // Using directly imported format submodules
-    var ok6 = png.save(img, "tests/ffi/direct_out.png")? else { return 0; };
+    val ok6 = png.save(img, "tests/ffi/direct_out.png")? else { return 0; };
     assert(ok6, "png.save failed");
 
-    var ok7 = jpg.save(img, "tests/ffi/direct_out.jpg", 90)? else { return 0; };
+    val ok7 = jpg.save(img, "tests/ffi/direct_out.jpg", 90)? else { return 0; };
     assert(ok7, "jpg.save failed");
 
-    var ok8 = bmp.save(img, "tests/ffi/direct_out.bmp")? else { return 0; };
+    val ok8 = bmp.save(img, "tests/ffi/direct_out.bmp")? else { return 0; };
     assert(ok8, "bmp.save failed");
 
-    var ok9 = tga.save(img, "tests/ffi/direct_out.tga")? else { return 0; };
+    val ok9 = tga.save(img, "tests/ffi/direct_out.tga")? else { return 0; };
     assert(ok9, "tga.save failed");
 
     img.free();

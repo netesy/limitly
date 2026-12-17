@@ -10,7 +10,7 @@ frame Foo {
 }
 
 fn main(): int {
-    var f = Foo();
+    val f = Foo();
 
     assert(f.a == 5, "Constructor should set a to 5");
 

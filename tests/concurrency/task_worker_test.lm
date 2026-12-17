@@ -6,7 +6,7 @@ print("=== Task and Worker Tests ===");
 // ==========================================
 print("\nTesting simple task statement in concurrent block...");
 
-var task_results = channel();
+val task_results = channel();
 
 concurrent(ch=task_results, cores=2) {
     task(i in 1..3) {
@@ -26,8 +26,8 @@ iter (msg in task_results) {
 // ==========================================
 print("\nTesting task with custom iterable in concurrent block...");
 
-var items = ["apple", "banana", "cherry"];
-var uppercase_results = channel();
+val items = ["apple", "banana", "cherry"];
+val uppercase_results = channel();
 
 concurrent(ch=uppercase_results, cores=3) {
     task(item in items) {
@@ -46,8 +46,8 @@ iter (result in uppercase_results) {
 // ==========================================
 print("\nTesting worker with channel communication...");
 
-var input_ch = channel();
-var output_ch = channel();
+val input_ch = channel();
+val output_ch = channel();
 
 concurrent(ch=input_ch, cores=2) {
     worker(item) {
@@ -72,7 +72,7 @@ iter (result in output_ch) {
 // ==========================================
 print("\nTesting mixed task and worker in concurrent block...");
 
-var mixed_results = channel();
+val mixed_results = channel();
 
 concurrent(ch=mixed_results, cores=3) {
     // Task for processing numbers
@@ -102,7 +102,7 @@ iter (result in mixed_results) {
 // ==========================================
 print("\nTesting concurrent block with only workers...");
 
-var worker_only_results = channel();
+val worker_only_results = channel();
 
 concurrent(ch=worker_only_results) {
     worker(datas) {

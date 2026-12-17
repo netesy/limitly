@@ -27,14 +27,14 @@ fn hsv_to_rgb(h: float, s: float, v: float): color.Color {
     var hh = h;
     while (hh >= 360.0) { hh = hh - 360.0; }
     while (hh < 0.0) { hh = hh + 360.0; }
-    var c = v * s;
-    var sector = (hh / 60.0) as int;
-    var f = hh / 60.0 - (sector as float);
+    val c = v * s;
+    val sector = (hh / 60.0) as int;
+    val f = hh / 60.0 - (sector as float);
     // x = c * (1 - |2f - 1|)
     var af = 2.0 * f - 1.0;
     if (af < 0.0) { af = 0.0 - af; }
-    var xx = c * (1.0 - af);
-    var m = v - c;
+    val xx = c * (1.0 - af);
+    val m = v - c;
     var r = 0.0;
     var g = 0.0;
     var b = 0.0;
@@ -48,16 +48,16 @@ fn hsv_to_rgb(h: float, s: float, v: float): color.Color {
 }
 
 fn rgb_to_hsv(col: color.Color): (float, float, float) {
-    var r = col.r;
-    var g = col.g;
-    var b = col.b;
+    val r = col.r;
+    val g = col.g;
+    val b = col.b;
     var mx: float = r;
     if (g > mx) { mx = g; }
     if (b > mx) { mx = b; }
     var mn: float = r;
     if (g < mn) { mn = g; }
     if (b < mn) { mn = b; }
-    var d = mx - mn;
+    val d = mx - mn;
     var h = 0.0;
     if (d > 0.0001) {
         if (mx == r) {
@@ -78,8 +78,8 @@ fn hex2(v: int): str {
     var n = v;
     if (n < 0) { n = 0; }
     if (n > 255) { n = 255; }
-    var hi = n / 16;
-    var lo = n % 16;
+    val hi = n / 16;
+    val lo = n % 16;
     return strbasic.substring(HEX_DIGITS, hi, hi + 1) + strbasic.substring(HEX_DIGITS, lo, lo + 1);
 }
 
@@ -199,7 +199,7 @@ frame ColorPicker {
         // forwards menu-region events to us (same trick as Select).
         if (self.is_open != 0) {
             self.layout_panel();
-            var need = self._py + self._panel_h - y;
+            val need = self._py + self._panel_h - y;
             if (need > self.rect.h) { self.rect.h = need; }
         }
     }
@@ -257,16 +257,16 @@ frame ColorPicker {
     }
 
     fn hex_text(): str {
-        var ri = (self.picked.r * 255.0) as int;
-        var gi = (self.picked.g * 255.0) as int;
-        var bi = (self.picked.b * 255.0) as int;
+        val ri = (self.picked.r * 255.0) as int;
+        val gi = (self.picked.g * 255.0) as int;
+        val bi = (self.picked.b * 255.0) as int;
         return "#" + hex2(ri) + hex2(gi) + hex2(bi);
     }
 
     pub fn paint(): nil {
         // Closed-state swatch.
-        var hov: float = motion.value(self.id, 0, self.hovered as float);
-        var bc = color.lerp(self.border, color.white, hov * 0.4);
+        val hov: float = motion.value(self.id, 0, self.hovered as float);
+        val bc = color.lerp(self.border, color.white, hov * 0.4);
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y + 2.0, 24.0, 24.0,
             4.0, self.picked.r, self.picked.g, self.picked.b, 1.0);
         dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y + 2.0, 24.0, 24.0,
@@ -314,25 +314,25 @@ frame ColorPicker {
             base.r, base.g, base.b, 1.0);
         var i = 0;
         while (i < 8) {
-            var sx = r.0 + r.2 * ((i as float) / 8.0);
-            var sw = r.2 / 8.0;
-            var sa = (1.0 - ((i as float) + 0.5) / 8.0) * 0.9;
+            val sx = r.0 + r.2 * ((i as float) / 8.0);
+            val sw = r.2 / 8.0;
+            val sa = (1.0 - ((i as float) + 0.5) / 8.0) * 0.9;
             dl.dl_emit_rect(dl.paint_ctx.dl, sx, r.1, sw, r.3, 1.0, 1.0, 1.0, sa);
             i = i + 1;
         }
         var j = 0;
         while (j < 6) {
-            var sy = r.1 + r.3 * ((j as float) / 6.0);
-            var sh = r.3 / 6.0;
-            var va = ((j as float) + 0.5) / 6.0 * 0.85;
+            val sy = r.1 + r.3 * ((j as float) / 6.0);
+            val sh = r.3 / 6.0;
+            val va = ((j as float) + 0.5) / 6.0 * 0.85;
             dl.dl_emit_rect(dl.paint_ctx.dl, r.0, sy, r.2, sh, 0.0, 0.0, 0.0, va);
             j = j + 1;
         }
         dl.dl_emit_rect_border(dl.paint_ctx.dl, r.0, r.1, r.2, r.3,
             2.0, 1.0, self.border.r, self.border.g, self.border.b, 1.0);
         // SV cursor.
-        var cx = r.0 + self.s * r.2;
-        var cy = r.1 + (1.0 - self.v) * r.3;
+        val cx = r.0 + self.s * r.2;
+        val cy = r.1 + (1.0 - self.v) * r.3;
         dl.dl_emit_rect_border(dl.paint_ctx.dl, cx - 4.0, cy - 4.0, 8.0, 8.0,
             2.0, 1.5, 1.0, 1.0, 1.0, 1.0);
 
@@ -340,15 +340,15 @@ frame ColorPicker {
         val bar_x = self._px + 8.0;
         var k = 0;
         while (k < 6) {
-            var seg_w = (self._pw - 16.0) / 6.0;
-            var hc = hsv_to_rgb((k as float) * 60.0 + 30.0, 1.0, 1.0);
+            val seg_w = (self._pw - 16.0) / 6.0;
+            val hc = hsv_to_rgb((k as float) * 60.0 + 30.0, 1.0, 1.0);
             dl.dl_emit_rect(dl.paint_ctx.dl, bar_x + (k as float) * seg_w, self._bar_y, seg_w, self._bar_h,
                 hc.r, hc.g, hc.b, 1.0);
             k = k + 1;
         }
         dl.dl_emit_rect_border(dl.paint_ctx.dl, bar_x, self._bar_y, self._pw - 16.0, self._bar_h,
             3.0, 1.0, self.border.r, self.border.g, self.border.b, 1.0);
-        var hx = bar_x + (self.h / 360.0) * (self._pw - 16.0);
+        val hx = bar_x + (self.h / 360.0) * (self._pw - 16.0);
         dl.dl_emit_rect(dl.paint_ctx.dl, hx - 1.5, self._bar_y - 2.0, 3.0, self._bar_h + 4.0,
             1.0, 1.0, 1.0, 1.0);
 
@@ -359,16 +359,16 @@ frame ColorPicker {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var fx = x as float;
-        var fy = y as float;
-        var in_box: bool = self.rect.contains(fx, fy)
+        val fx = x as float;
+        val fy = y as float;
+        val in_box: bool = self.rect.contains(fx, fy)
             and fy < self.rect.y + 30.0;
 
         if (t == events.EventType.MouseMove) {
             var want: int = 0;
             if (self.rect.contains(fx, fy)) { want = 1; }
             if (want != self.hovered) {
-                var cur = motion.value(self.id, 0, self.hovered as float);
+                val cur = motion.value(self.id, 0, self.hovered as float);
                 self.hovered = want;
                 motion.animate_to(self.id, 0, want as float, 0.12, cur);
                 tree.request_repaint();
@@ -387,10 +387,10 @@ frame ColorPicker {
         if (self.is_open != 0) {
             self.layout_panel();
             val r = self.sv_rect();
-            var in_sv: bool = (fx >= r.0 and fx < r.0 + r.2 and fy >= r.1 and fy < r.1 + r.3);
-            var in_hue: bool = (fy >= self._bar_y and fy < self._bar_y + self._bar_h
+            val in_sv: bool = (fx >= r.0 and fx < r.0 + r.2 and fy >= r.1 and fy < r.1 + r.3);
+            val in_hue: bool = (fy >= self._bar_y and fy < self._bar_y + self._bar_h
                 and fx >= self._px + 8.0 and fx < self._px + 8.0 + self._pw - 16.0);
-            var in_panel: bool = (fy >= self._py and fy < self._py + self._panel_h
+            val in_panel: bool = (fy >= self._py and fy < self._py + self._panel_h
                 and fx >= self._px and fx < self._px + self._pw);
             if (t == events.EventType.MouseDown and key == 0) {
                 if (in_sv) {

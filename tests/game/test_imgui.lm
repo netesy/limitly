@@ -9,40 +9,40 @@ import std.color as color;
 
 fn test_primitives() {
     print("=== Testing std.game Types & Primitives ===");
-    var v = Vector2(10.0, 20.0);
+    val v = Vector2(10.0, 20.0);
     assert(v.x == 10.0 and v.y == 20.0, "Vec2 init mismatch");
 
-    var r = Rect(100.0, 100.0, 200.0, 50.0);
+    val r = Rect(100.0, 100.0, 200.0, 50.0);
     assert(r.contains(150.0, 120.0), "Rect should contain point inside");
     assert(not r.contains(50.0, 50.0), "Rect should not contain point outside");
 
-    var c = color.hex(0xff0000, 1.0);
+    val c = color.hex(0xff0000, 1.0);
     assert(c.r > 0.99, "Hex red extraction failed");
     print("[OK] Primitives passed");
 }
 
 fn test_button_interaction() {
     print("=== Testing IMGUI Button Click Cycle ===");
-    var imgui = GUI();
+    val imgui = GUI();
 
     // Frame 1: Mouse not hovering button
     imgui.begin(0.0, 0.0, false);
     imgui.set_cursor(50.0, 50.0);
-    var clicked1 = imgui.button("Click Me", 100.0, 30.0);
+    val clicked1 = imgui.button("Click Me", 100.0, 30.0);
     imgui.end();
     assert(not clicked1, "Button should not click when unhovered");
 
     // Frame 2: Mouse presses down on button (x=60, y=60)
     imgui.begin(60.0, 60.0, true);
     imgui.set_cursor(50.0, 50.0);
-    var clicked2 = imgui.button("Click Me", 100.0, 30.0);
+    val clicked2 = imgui.button("Click Me", 100.0, 30.0);
     imgui.end();
     assert(not clicked2, "Button should not register click until release");
 
     // Frame 3: Mouse released over button
     imgui.begin(60.0, 60.0, false);
     imgui.set_cursor(50.0, 50.0);
-    var clicked3 = imgui.button("Click Me", 100.0, 30.0);
+    val clicked3 = imgui.button("Click Me", 100.0, 30.0);
     imgui.end();
     assert(clicked3, "Button should register click upon release while hovered");
     print("[OK] Button interaction passed");
@@ -50,7 +50,7 @@ fn test_button_interaction() {
 
 fn test_checkbox_toggle() {
     print("=== Testing IMGUI Checkbox & Toggle ===");
-    var imgui = GUI();
+    val imgui = GUI();
     var is_sound_on = false;
 
     // Frame 1: Press checkbox
@@ -70,7 +70,7 @@ fn test_checkbox_toggle() {
 
 fn test_slider_drag() {
     print("=== Testing IMGUI Slider Value Drag ===");
-    var imgui = GUI();
+    val imgui = GUI();
     var volume = 0.0;
 
     // Press down at 50% along the 200px track (track starts at x=10, width=200 -> middle is x=110)
@@ -85,19 +85,19 @@ fn test_slider_drag() {
 
 fn test_collapsible_header() {
     print("=== Testing IMGUI Collapsible Header ===");
-    var imgui = GUI();
+    val imgui = GUI();
 
     // Initially open
     imgui.begin(0.0, 0.0, false);
     imgui.set_cursor(10.0, 10.0);
-    var open1 = imgui.header("Inventory", true);
+    val open1 = imgui.header("Inventory", true);
     imgui.end();
     assert(open1, "Header should be open initially");
 
     // Click header bar
     imgui.begin(50.0, 15.0, true);
     imgui.set_cursor(10.0, 10.0);
-    var open2 = imgui.header("Inventory", true);
+    val open2 = imgui.header("Inventory", true);
     imgui.end();
     assert(not open2, "Header should collapse upon click");
     print("[OK] Collapsible header passed");
@@ -109,7 +109,7 @@ fn test_window_and_rasterization() {
 
     gg.begin_pass(800, 600, 0.1, 0.1, 0.1, 1.0);
 
-    var imgui = GUI();
+    val imgui = GUI();
     imgui.begin(0.0, 0.0, false);
 
     if (imgui.begin_window("Character Sheet", 50.0, 50.0, 300.0, 250.0)) {
@@ -127,7 +127,7 @@ fn test_window_and_rasterization() {
     gg.commit();
 
     // Verify pixel inside the window titlebar is rendered (e.g. at 60, 60)
-    var pixel = gg.readback_pixel(60, 60);
+    val pixel = gg.readback_pixel(60, 60);
     assert(pixel != nil, "Rendered window titlebar pixel should be non-nil");
 
     gg.shutdown();

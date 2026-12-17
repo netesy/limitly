@@ -4,18 +4,18 @@ import "c:tests/native/cimport_fixture.h" from "tests/native/libcimport_fixture.
 import std.ffi as ffi;
 
 fn time_it(tag: str, start: float): nil {
-    var ms = (clock() - start) * 1000.0;
+    val ms = (clock() - start) * 1000.0;
     print(tag, " ", ms, " ms");
 }
 
 fn main() {
-    var N: int = 2000000;
+    val N: int = 2000000;
     var i = 0;
 
     // Direct c-import leaf: AOT emits a native `call fixture_add` with no
     // libffi/foreign_call trampoline, no wrapper scaffolding, no boxing.
     var a: int = 1;
-    var t0 = clock();
+    val t0 = clock();
     while (i < N) {
         a = fx.fixture_add(a, 1);
         i = i + 1;
@@ -25,7 +25,7 @@ fn main() {
     // Same C function via dynamic ffi.load + typed helper for comparison.
     // ffi.load resolves at runtime, so this always pays the trampoline cost.
     i = 0;
-    var b: int = 1;
+    val b: int = 1;
     unsafe {
         var h = ffi.library_load("./tests/native/libcimport_fixture.dll");
         if (h == 0) { print("ffi load failed"); return 1; }

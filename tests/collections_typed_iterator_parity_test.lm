@@ -8,7 +8,7 @@ fn sum_acc(acc: int, x: int): int { return acc + x; }
 
 fn main(): int {
     // Vector(T).iterator() is Iterator(T): chain typed combinators end-to-end.
-    var v: collections.Vector(int) = collections.Vector();
+    val v: collections.Vector(int) = collections.Vector();
     v.push(1);
     v.push(2);
     v.push(3);
@@ -24,7 +24,7 @@ fn main(): int {
     assert(out[1] == 40);
 
     // LinkedList(T).iterator() is Iterator(T) over Node(T)? links.
-    var l: linked_list.LinkedList(int) = linked_list.LinkedList();
+    val l: linked_list.LinkedList(int) = linked_list.LinkedList();
     l.push_back(5);
     l.push_back(6);
     l.push_front(4);
@@ -37,7 +37,7 @@ fn main(): int {
     assert(partial[1] == 5);
 
     // ArrayList delegates to Vector's typed iterator.
-    var al: collections.ArrayList(int) = collections.ArrayList();
+    val al: collections.ArrayList(int) = collections.ArrayList();
     al.push(7);
     al.push(8);
     val ait = al.iterator();
@@ -45,7 +45,7 @@ fn main(): int {
     assert(asum == 15);
 
     // Typed protocol over non-numeric element types end-to-end.
-    var v2: collections.Vector(str) = collections.Vector();
+    val v2: collections.Vector(str) = collections.Vector();
     v2.push("x");
     v2.push("y");
     val s_it = v2.iterator();

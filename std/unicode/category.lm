@@ -13,8 +13,8 @@
 /// ```
 pub fn is_upper(ch: str): bool {
     if (len(ch) == 0) return false;
-    var c = _builtin_substring(ch, 0, 1);
-    var upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    val c = _builtin_substring(ch, 0, 1);
+    val upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     for (var i = 0; i < len(upper); i = i + 1) {
         if (_builtin_substring(upper, i, i + 1) == c) {
             return true;
@@ -34,8 +34,8 @@ pub fn is_upper(ch: str): bool {
 /// ```
 pub fn is_lower(ch: str): bool {
     if (len(ch) == 0) return false;
-    var c = _builtin_substring(ch, 0, 1);
-    var lower = "abcdefghijklmnopqrstuvwxyz";
+    val c = _builtin_substring(ch, 0, 1);
+    val lower = "abcdefghijklmnopqrstuvwxyz";
     for (var i = 0; i < len(lower); i = i + 1) {
         if (_builtin_substring(lower, i, i + 1) == c) {
             return true;
@@ -55,8 +55,8 @@ pub fn is_lower(ch: str): bool {
 /// ```
 pub fn is_digit(ch: str): bool {
     if (len(ch) == 0) return false;
-    var c = _builtin_substring(ch, 0, 1);
-    var digits = "0123456789";
+    val c = _builtin_substring(ch, 0, 1);
+    val digits = "0123456789";
     for (var i = 0; i < len(digits); i = i + 1) {
         if (_builtin_substring(digits, i, i + 1) == c) {
             return true;
@@ -87,6 +87,6 @@ pub fn is_alphanumeric(ch: str): bool {
 /// @return `true` if whitespace, `false` otherwise.
 pub fn is_whitespace(ch: str): bool {
     if (len(ch) == 0) return false;
-    var c = _builtin_substring(ch, 0, 1);
+    val c = _builtin_substring(ch, 0, 1);
     return c == " " or c == "\t" or c == "\n" or c == "\r";
 }

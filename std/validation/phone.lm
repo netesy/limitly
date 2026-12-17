@@ -17,15 +17,15 @@ pub fn is_phone(value: str): bool {
     if (value == "") return false;
 
     var i: int = 0;
-    var length = len(value);
-    var first_ch = _builtin_substring(value, 0, 1);
+    val length = len(value);
+    val first_ch = _builtin_substring(value, 0, 1);
     if (first_ch == "+") {
         i = 1;
     }
 
     var has_digit = false;
     while (i < length) {
-        var ch = _builtin_substring(value, i, i + 1);
+        val ch = _builtin_substring(value, i, i + 1);
         if (is_digit_char(ch)) {
             has_digit = true;
         } elif (ch != " " and ch != "-" and ch != "(" and ch != ")") {

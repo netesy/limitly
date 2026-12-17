@@ -5,8 +5,8 @@ print("=== Print Statement Tests ===");
 print("Hello, World!");
 
 // Print variables
-var name = "Lymar";
-var version = 1.0;
+val name = "Lymar";
+val version = 1.0;
 
 assert(name == "Lymar", "Variable name should be 'Lymar'");
 assert(version == 1.0, "Variable version should be 1.0");
@@ -15,9 +15,9 @@ print(name);
 print(version);
 
 // Print expressions
-var sum_result = 2 + 3;
-var bool_result = 10 > 5;
-var concat_result = "Result: " + "Success";
+val sum_result = 2 + 3;
+val bool_result = 10 > 5;
+val concat_result = "Result: " + "Success";
 
 assert(sum_result == 5, "2 + 3 should equal 5");
 assert(bool_result, "10 > 5 should be true");
@@ -28,16 +28,16 @@ print(bool_result);
 print(concat_result);
 
 // Print with interpolation
-var x = 42;
+val x = 42;
 assert(x == 42, "Variable x should be 42");
 print("The answer is {x}");
 
 // Print multiple types
-var bool_true = true;
-var bool_false = false;
-var nil_value = nil;
-var zero = 0;
-var empty_str = "";
+val bool_true = true;
+val bool_false = false;
+val nil_value = nil;
+val zero = 0;
+val empty_str = "";
 
 assert(bool_true, "Boolean true should be true");
 assert(not bool_false, "Boolean false should be false");
@@ -52,10 +52,10 @@ print(zero);
 print(empty_str);
 
 // Print complex expressions
-var a = 5;
-var b = 3;
-var math_result = a + b;
-var logic_result = a > b;
+val a = 5;
+val b = 3;
+val math_result = a + b;
+val logic_result = a > b;
 
 assert(a == 5, "Variable a should be 5");
 assert(b == 3, "Variable b should be 3");
@@ -76,9 +76,9 @@ for (var i = 1; i <= 3; i += 1) {
 assert(loop_count == 3, "Loop should execute 3 times");
 
 // Print with special characters
-var line_str = "Line 1\nLine 2";
-var tab_str = "Tab\tSeparated";
-var quote_str = "Quote: \"Hello\"";
+val line_str = "Line 1\nLine 2";
+val tab_str = "Tab\tSeparated";
+val quote_str = "Quote: \"Hello\"";
 
 assert(line_str == "Line 1\nLine 2", "Line string should contain newline");
 assert(tab_str == "Tab\tSeparated", "Tab string should contain tab");

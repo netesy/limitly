@@ -1,5 +1,5 @@
-var seed = 0;
-var output = channel();
+val seed = 0;
+val output = channel();
 
 concurrent(ch=output, cores=4, on_error=Stop) {
     task(i in 1..2) {

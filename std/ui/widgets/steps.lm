@@ -82,13 +82,13 @@ frame Steps {
     }
 
     pub fn paint(): nil {
-        var cur = self.current_step();
+        val cur = self.current_step();
         var sx = self.rect.x + 0.0;
-        var lh: float = tm.line_height(self.font_scale);
-        var ty: float = self.rect.y + (22.0 - lh) * 0.5;
+        val lh: float = tm.line_height(self.font_scale);
+        val ty: float = self.rect.y + (22.0 - lh) * 0.5;
         var i = 0;
         while (i < len(self.step_titles)) {
-            var active: bool = (i <= cur);
+            val active: bool = (i <= cur);
             var cr = self.surface.r + 0.0;
             var cg = self.surface.g + 0.0;
             var cb = self.surface.b + 0.0;
@@ -100,7 +100,7 @@ frame Steps {
             dl.dl_emit_rect_rounded(dl.paint_ctx.dl, sx, self.rect.y, 22.0, 22.0,
                 11.0, cr, cg, cb, 1.0);
             val num_str = "{i + 1}";
-            var nw: float = tm.text_width(num_str, self.font_scale);
+            val nw: float = tm.text_width(num_str, self.font_scale);
             dl.dl_emit_text(dl.paint_ctx.dl, num_str,
                 sx + (22.0 - nw) * 0.5, ty, 1.0, 1.0, 1.0, 1.0, self.font_scale);
             val title_disp = textshape.prepare_display(self.step_titles[i]);
@@ -108,9 +108,9 @@ frame Steps {
                 sx + 28.0, ty,
                 self.text.r, self.text.g, self.text.b, 1.0, self.font_scale);
             if (i + 1 < len(self.step_titles)) {
-                var tw: float = tm.text_width(title_disp, self.font_scale);
-                var lx0: float = sx + 28.0 + tw + 8.0;
-                var lx1: float = sx + self.step_w - 6.0;
+                val tw: float = tm.text_width(title_disp, self.font_scale);
+                val lx0: float = sx + 28.0 + tw + 8.0;
+                val lx1: float = sx + self.step_w - 6.0;
                 if (lx1 > lx0 + 2.0) {
                     var lr: float = self.border.r;
                     var lg: float = self.border.g;

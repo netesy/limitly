@@ -62,7 +62,7 @@ frame DrawCmd {
 }
 
 pub fn dcmd_rect(x: float, y: float, w: float, h: float, r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Rect;
     c.x = x; c.y = y; c.w = w; c.h = h;
     c.r = r; c.g = g; c.b = b; c.a = a;
@@ -70,7 +70,7 @@ pub fn dcmd_rect(x: float, y: float, w: float, h: float, r: float, g: float, b: 
 }
 
 pub fn dcmd_rect_rounded(x: float, y: float, w: float, h: float, radius: float, r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.RectRounded;
     c.x = x; c.y = y; c.w = w; c.h = h;
     c.radius = radius;
@@ -80,7 +80,7 @@ pub fn dcmd_rect_rounded(x: float, y: float, w: float, h: float, radius: float, 
 }
 
 pub fn dcmd_border_rounded(x: float, y: float, w: float, h: float, radius: float, border_width: float, r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.RectRounded;
     c.x = x; c.y = y; c.w = w; c.h = h;
     c.radius = radius;
@@ -90,7 +90,7 @@ pub fn dcmd_border_rounded(x: float, y: float, w: float, h: float, radius: float
 }
 
 pub fn dcmd_text(text: str, x: float, y: float, r: float, g: float, b: float, a: float, font_scale: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Text;
     c.text = text;
     c.x = x; c.y = y;
@@ -100,7 +100,7 @@ pub fn dcmd_text(text: str, x: float, y: float, r: float, g: float, b: float, a:
 }
 
 pub fn dcmd_line(x1: float, y1: float, x2: float, y2: float, r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Line;
     c.x = x1; c.y = y1; c.x2 = x2; c.y2 = y2;
     c.r = r; c.g = g; c.b = b; c.a = a;
@@ -108,7 +108,7 @@ pub fn dcmd_line(x1: float, y1: float, x2: float, y2: float, r: float, g: float,
 }
 
 pub fn dcmd_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Triangle;
     c.x = x1; c.y = y1;
     c.x2 = x2; c.y2 = y2;
@@ -118,7 +118,7 @@ pub fn dcmd_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: 
 }
 
 pub fn dcmd_clip_push(x: float, y: float, w: float, h: float, shape: int = 0, radius: float = 0.0): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.ClipPush;
     c.x = x; c.y = y; c.w = w; c.h = h;
     c.clip_shape = shape;
@@ -130,7 +130,7 @@ pub fn dcmd_clip_push(x: float, y: float, w: float, h: float, shape: int = 0, ra
 // line/triangle coordinate fields — Shadow never draws geometry).
 pub fn dcmd_shadow(x: float, y: float, w: float, h: float, r: float, g: float, b: float, a: float,
                    off_x: float, off_y: float, blur: float, spread: float, radius: float = 6.0): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Shadow;
     c.x = x; c.y = y; c.w = w; c.h = h;
     c.r = r; c.g = g; c.b = b; c.a = a;
@@ -142,7 +142,7 @@ pub fn dcmd_shadow(x: float, y: float, w: float, h: float, r: float, g: float, b
 // Pie slice wedge: x=cx, y=cy, w=radius, x2=a0 (rad), y2=a1 (rad).
 pub fn dcmd_wedge(cx: float, cy: float, radius: float, a0: float, a1: float,
                   r: float, g: float, b: float, a: float): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.Wedge;
     c.x = cx; c.y = cy; c.w = radius;
     c.x2 = a0; c.y2 = a1;
@@ -151,7 +151,7 @@ pub fn dcmd_wedge(cx: float, cy: float, radius: float, a0: float, a1: float,
 }
 
 pub fn dcmd_clip_pop(): DrawCmd {
-    var c = DrawCmd();
+    val c = DrawCmd();
     c.kind = DrawCmdKind.ClipPop;
     return c;
 }
@@ -280,8 +280,8 @@ pub fn dl_emit_image(dl: DrawList, tex_id: int, x: float, y: float, w: float, h:
 // Crisp vector chevron centered at (cx, cy).
 // dir: 0 = down (v), 1 = up (^), 2 = right (>), 3 = left (<).
 pub fn dl_emit_chevron(dl: DrawList, cx: float, cy: float, size: float, dir: int, r: float, g: float, b: float, a: float = 1.0): nil {
-    var hs: float = size * 0.5;
-    var qs: float = size * 0.25;
+    val hs: float = size * 0.5;
+    val qs: float = size * 0.25;
     if (dir == 0) {
         dl_emit_line(dl, cx - hs, cy - qs, cx, cy + qs, r, g, b, a);
         dl_emit_line(dl, cx, cy + qs, cx + hs, cy - qs, r, g, b, a);

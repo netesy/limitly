@@ -157,8 +157,8 @@ frame Image {
             var dw: float = self.rect.w;
             var dh: float = self.rect.h;
             if (self.img_w > 0 and self.img_h > 0 and dw > 0.0 and dh > 0.0) {
-                var sx: float = dw / (self.img_w as float);
-                var sy: float = dh / (self.img_h as float);
+                val sx: float = dw / (self.img_w as float);
+                val sy: float = dh / (self.img_h as float);
                 var s: float = sx;
                 if (sy < s) { s = sy; }
                 dw = (self.img_w as float) * s;
@@ -173,7 +173,7 @@ frame Image {
             4.0, self.surface.r, self.surface.g, self.surface.b, self.surface.a);
         var label = self.source;
         if (len(label) == 0) { label = "image"; }
-        var tw: float = tm.text_width(textshape.prepare_display(label), self.font_scale);
+        val tw: float = tm.text_width(textshape.prepare_display(label), self.font_scale);
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(label),
             self.rect.x + (self.rect.w - tw) / 2.0,
             self.rect.y + self.rect.h / 2.0 - tm.line_height(self.font_scale) / 2.0,

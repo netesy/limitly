@@ -10,10 +10,10 @@ frame Parser {
 
     /// Advances the parser position past any whitespace characters.
     pub fn skip_whitespace() {
-        var length = len(self.text);
+        val length = len(self.text);
         var skip = true;
         while (self.idx < length and skip) {
-            var ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+            val ch = _builtin_substring(self.text, self.idx, self.idx + 1);
             if (ch == " " or ch == "\t" or ch == "\n" or ch == "\r") {
                 self.idx = self.idx + 1;
             } else {
@@ -35,71 +35,71 @@ frame Parser {
     ///
     /// @return Parsed `Node`.
     pub fn parse_node(): doc.Node {
-        var empty_keys: [str] = [];
-        var empty_vals: [str] = [];
-        var empty_kids: [any] = [];
+        val empty_keys: [str] = [];
+        val empty_vals: [str] = [];
+        val empty_kids: [any] = [];
 
         self.skip_whitespace();
-        var length = len(self.text);
+        val length = len(self.text);
         if (self.idx >= length) return doc.make_node("", "", empty_keys, empty_vals, empty_kids);
 
-        var open_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+        val open_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
         if (open_ch != "<") return doc.make_node("", "", empty_keys, empty_vals, empty_kids);
         self.idx = self.idx + 1; // skip '<'
 
-        var tag_start = self.idx;
+        val tag_start = self.idx;
         var find_tag_end = true;
         while (self.idx < length and find_tag_end) {
-            var ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+            val ch = _builtin_substring(self.text, self.idx, self.idx + 1);
             if (ch == ">" or ch == " " or ch == "/" or ch == "\t") {
                 find_tag_end = false;
             } else {
                 self.idx = self.idx + 1;
             }
         }
-        var tag_name = _builtin_substring(self.text, tag_start, self.idx);
+        val tag_name = _builtin_substring(self.text, tag_start, self.idx);
 
-        var keys: [str] = [];
-        var vals: [str] = [];
+        val keys: [str] = [];
+        val vals: [str] = [];
         var parse_attrs = true;
         while (self.idx < length and parse_attrs) {
-            var ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+            val ch = _builtin_substring(self.text, self.idx, self.idx + 1);
             if (ch == ">") {
                 self.idx = self.idx + 1; // skip '>'
                 parse_attrs = false;
             } elif (ch == "/") {
                 self.idx = self.idx + 2; // skip '/>'
-                var kids: [any] = [];
+                val kids: [any] = [];
                 return doc.make_node(tag_name, "", keys, vals, kids);
             } elif (ch == " " or ch == "\t" or ch == "\n" or ch == "\r") {
                 self.idx = self.idx + 1;
             } else {
-                var attr_key_start = self.idx;
+                val attr_key_start = self.idx;
                 var find_eq = true;
                 while (self.idx < length and find_eq) {
-                    var cur_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+                    val cur_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
                     if (cur_ch == "=") {
                         find_eq = false;
                     } else {
                         self.idx = self.idx + 1;
                     }
                 }
-                var attr_key = _builtin_substring(self.text, attr_key_start, self.idx);
+                val attr_key = _builtin_substring(self.text, attr_key_start, self.idx);
                 self.idx = self.idx + 1; // skip '='
 
-                var quote_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+                val quote_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
                 self.idx = self.idx + 1; // skip quote
-                var attr_val_start = self.idx;
+                val attr_val_start = self.idx;
                 var find_quote = true;
                 while (self.idx < length and find_quote) {
-                    var cur_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+                    val cur_ch = _builtin_substring(self.text, self.idx, self.idx + 1);
                     if (cur_ch == quote_ch) {
                         find_quote = false;
                     } else {
                         self.idx = self.idx + 1;
                     }
                 }
-                var attr_val = _builtin_substring(self.text, attr_val_start, self.idx);
+                val attr_val = _builtin_substring(self.text, attr_val_start, self.idx);
                 self.idx = self.idx + 1; // skip quote
 
                 keys.append(attr_key);
@@ -107,37 +107,37 @@ frame Parser {
             }
         }
 
-        var text_start = self.idx;
+        val text_start = self.idx;
         var find_tag_open = true;
         while (self.idx < length and find_tag_open) {
-            var ch = _builtin_substring(self.text, self.idx, self.idx + 1);
+            val ch = _builtin_substring(self.text, self.idx, self.idx + 1);
             if (ch == "<") {
                 find_tag_open = false;
             } else {
                 self.idx = self.idx + 1;
             }
         }
-        var inner_text = _builtin_substring(self.text, text_start, self.idx);
+        val inner_text = _builtin_substring(self.text, text_start, self.idx);
 
-        var next_ch = _builtin_substring(self.text, self.idx + 1, self.idx + 2);
+        val next_ch = _builtin_substring(self.text, self.idx + 1, self.idx + 2);
         if (next_ch == "/") {
             while (self.idx < length and _builtin_substring(self.text, self.idx, self.idx + 1) != ">") {
                 self.idx = self.idx + 1;
             }
             self.idx = self.idx + 1; // skip '>'
-            var kids: [any] = [];
+            val kids: [any] = [];
             return doc.make_node(tag_name, inner_text, keys, vals, kids);
         }
 
-        var children: [any] = [];
+        val children: [any] = [];
         var parse_children = true;
         while (self.idx < length and parse_children) {
-            var child = self.parse_node();
+            val child = self.parse_node();
             if (len(child.name) > 0) {
                 children.append(child as any);
             }
             self.skip_whitespace();
-            var close_slash = _builtin_substring(self.text, self.idx + 1, self.idx + 2);
+            val close_slash = _builtin_substring(self.text, self.idx + 1, self.idx + 2);
             if (close_slash == "/") {
                 parse_children = false;
             }
@@ -162,7 +162,7 @@ frame Parser {
 /// ```
 pub fn parse(text: str): doc.Document {
     contract(len(text) >= 0, "text must be a valid string");
-    var p = Parser(idx=0, text=text);
-    var root = p.parse_node();
+    val p = Parser(idx=0, text=text);
+    val root = p.parse_node();
     return doc.make_document(root);
 }

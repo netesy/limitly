@@ -103,8 +103,8 @@ frame FileInput {
     // Filename for display; full path stays in selected_path.
     fn display_name(): str {
         if (len(self.selected_path) == 0) { return self.label; }
-        var parts = split.split(self.selected_path, "/");
-        var segs = split.split(parts[len(parts) - 1], "\\");
+        val parts = split.split(self.selected_path, "/");
+        val segs = split.split(parts[len(parts) - 1], "\\");
         return segs[len(segs) - 1];
     }
 
@@ -125,18 +125,18 @@ frame FileInput {
     pub fn paint(): nil {
         self._bw = self.chip_w();
         self._bx = self.rect.x + self.rect.w - self._bw - 4.0;
-        var hov: float = motion.value(self.id, 0, self.hovered as float);
-        var prs: float = motion.value(self.id, 1, self.pressed as float);
+        val hov: float = motion.value(self.id, 0, self.hovered as float);
+        val prs: float = motion.value(self.id, 1, self.pressed as float);
         var fill = color.lerp(self.surface, self.surface_hover, hov);
         fill = color.lerp(fill, self.accent, prs * 0.15);
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, fill.r, fill.g, fill.b, fill.a);
-        var bc = color.lerp(self.border, self.accent, hov * 0.6);
+        val bc = color.lerp(self.border, self.accent, hov * 0.6);
         dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, 1.0, bc.r, bc.g, bc.b, 1.0);
 
         // Path text — muted when showing the placeholder.
-        var disp = self.display_name();
+        val disp = self.display_name();
         var fg = self.text;
         if (len(self.selected_path) == 0) { fg = self.text_muted; }
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(disp),
@@ -146,26 +146,26 @@ frame FileInput {
         // Browse chip.
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self._bx, self.rect.y + 4.0, self._bw, self.rect.h - 8.0,
             3.0, self.accent.r, self.accent.g, self.accent.b, 0.9);
-        var bw = tm.text_width("Browse", self.font_scale);
+        val bw = tm.text_width("Browse", self.font_scale);
         dl.dl_emit_text(dl.paint_ctx.dl, "Browse",
             self._bx + (self._bw - bw) / 2.0, self.rect.y + (self.rect.h - tm.line_height(self.font_scale)) / 2.0,
             self.on_accent.r, self.on_accent.g, self.on_accent.b, 1.0, self.font_scale);
     }
 
     fn in_chip(x: int, y: int): bool {
-        var fx = x as float;
-        var fy = y as float;
+        val fx = x as float;
+        val fy = y as float;
         return (fx >= self._bx and fx < self._bx + self._bw
             and fy >= self.rect.y + 4.0 and fy < self.rect.y + self.rect.h - 4.0);
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseMove) {
             var want: int = 0;
             if (inside) { want = 1; }
             if (want != self.hovered) {
-                var cur = motion.value(self.id, 0, self.hovered as float);
+                val cur = motion.value(self.id, 0, self.hovered as float);
                 self.hovered = want;
                 motion.animate_to(self.id, 0, want as float, 0.12, cur);
                 tree.request_repaint();
@@ -173,14 +173,14 @@ frame FileInput {
         } elif (t == events.EventType.MouseDown) {
             if (inside and key == 0) {
                 self.pressed = 1;
-                var cur = motion.value(self.id, 1, self.pressed as float);
+                val cur = motion.value(self.id, 1, self.pressed as float);
                 motion.animate_to(self.id, 1, 1.0, 0.08, cur);
                 return uievent.EventResult.Handled;
             }
         } elif (t == events.EventType.MouseUp) {
             if (self.pressed != 0) {
                 self.pressed = 0;
-                var cur = motion.value(self.id, 1, 1.0);
+                val cur = motion.value(self.id, 1, 1.0);
                 motion.animate_to(self.id, 1, 0.0, 0.12, cur);
                 var handled = 0;
                 if (inside) {

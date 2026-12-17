@@ -5,12 +5,12 @@ import std.compress as compress;
 
 fn test_round_trip() {
     print("=== Testing Compression Round Trip ===");
-    var text = "Lymar is a modern, fast, and concurrent systems programming language. " +
+    val text = "Lymar is a modern, fast, and concurrent systems programming language. " +
     "Repeating sentences compress exceptionally well under deflate. " +
     "Lymar is a modern, fast, and concurrent systems programming language.";
 
-    var comp_opt = compress.compress(text, 6);
-    var comp = comp_opt? else {
+    val comp_opt = compress.compress(text, 6);
+    val comp = comp_opt? else {
         assert(false, "Compression failed");
         return;
     };
@@ -18,8 +18,8 @@ fn test_round_trip() {
     print("Uncompressed len: {len(text)}, Compressed hex len: {len(comp)}");
     assert(len(comp) > 0, "Compressed output should not be empty");
 
-    var decomp_opt = compress.decompress(comp);
-    var decomp = decomp_opt? else {
+    val decomp_opt = compress.decompress(comp);
+    val decomp = decomp_opt? else {
         assert(false, "Decompression failed");
         return;
     };
@@ -30,17 +30,17 @@ fn test_round_trip() {
 
 fn test_decompression_limits() {
     print("=== Testing Decompression Lymars (Zip-bomb / Exhaustion protection) ===");
-    var text = "Data payload that expands significantly when unpacked! " +
+    val text = "Data payload that expands significantly when unpacked! " +
     "Repeat block 1234567890. Repeat block 1234567890. Repeat block 1234567890.";
 
-    var comp_opt = compress.compress(text, 9);
-    var comp = comp_opt? else {
+    val comp_opt = compress.compress(text, 9);
+    val comp = comp_opt? else {
         assert(false, "Compression failed");
         return;
     };
 
     // Attempt decompression with a limit smaller than the actual uncompressed payload (e.g. 15 bytes)
-    var limited_opt = compress.decompress(comp, 15);
+    val limited_opt = compress.decompress(comp, 15);
     var limit_triggered = false;
     var _bad = limited_opt? else {
         limit_triggered = true;
@@ -53,14 +53,14 @@ fn test_decompression_limits() {
 
 fn test_empty_string() {
     print("=== Testing Empty String Round Trip ===");
-    var comp_opt = compress.compress("");
-    var comp = comp_opt? else {
+    val comp_opt = compress.compress("");
+    val comp = comp_opt? else {
         assert(false, "Empty string compression failed");
         return;
     };
 
-    var decomp_opt = compress.decompress(comp);
-    var decomp = decomp_opt? else {
+    val decomp_opt = compress.decompress(comp);
+    val decomp = decomp_opt? else {
         assert(false, "Empty string decompression failed");
         return;
     };
@@ -79,11 +79,11 @@ fn test_large_round_trip() {
     }
     assert(len(text) > 262144, "Large fixture should exceed 256KB");
 
-    var comp = compress.compress(text, 6)? else {
+    val comp = compress.compress(text, 6)? else {
         assert(false, "Large compression failed");
         return;
     };
-    var decomp = compress.decompress(comp)? else {
+    val decomp = compress.decompress(comp)? else {
         assert(false, "Large decompression failed");
         return;
     };
@@ -105,11 +105,11 @@ fn test_incompressible_round_trip() {
     }
     assert(len(text) > 4096, "Incompressible fixture should exceed 4KB");
 
-    var comp = compress.compress(text, 9)? else {
+    val comp = compress.compress(text, 9)? else {
         assert(false, "Incompressible compression failed");
         return;
     };
-    var decomp = compress.decompress(comp)? else {
+    val decomp = compress.decompress(comp)? else {
         assert(false, "Incompressible decompression failed");
         return;
     };
@@ -120,22 +120,22 @@ fn test_incompressible_round_trip() {
 fn test_corrupt_and_truncated() {
     print("=== Testing Corrupt and Truncated Input ===");
     // Non-hex garbage must fail cleanly (nil), never crash or hang.
-    var bad = compress.decompress("0123456789abcdefzz_not_hex!");
+    val bad = compress.decompress("0123456789abcdefzz_not_hex!");
     assert(bad == nil, "Corrupt hex input must return nil");
 
-    var bad2 = compress.decompress("deadbeef");
+    val bad2 = compress.decompress("deadbeef");
     assert(bad2 == nil, "Invalid deflate payload must return nil");
 
     // A truncated stream (valid prefix, missing tail) must also fail
     // cleanly — the native side detects the missing Z_STREAM_END.
-    var text = "truncation probe payload 0123456789";
-    var comp = compress.compress(text, 6)? else {
+    val text = "truncation probe payload 0123456789";
+    val comp = compress.compress(text, 6)? else {
         assert(false, "Compression for truncation test failed");
         return;
     };
     val keep = len(comp) - 4;
-    var trunc = _builtin_substring(comp, 0, keep);
-    var partial = compress.decompress(trunc);
+    val trunc = _builtin_substring(comp, 0, keep);
+    val partial = compress.decompress(trunc);
     assert(partial == nil, "Truncated stream must return nil");
     print("[OK] Corrupt/truncated inputs rejected cleanly");
 }

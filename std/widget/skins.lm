@@ -93,7 +93,7 @@ pub fn checkbox(dl: wdl.DrawList, x: float, y: float, h: float, box: float, gap:
                 border_a: float,
                 st: skin.WidgetVisualState, on: bool, label: str,
                 font_em: float, th: float): nil {
-    var by: float = y + (h - box) / 2.0;
+    val by: float = y + (h - box) / 2.0;
     var face = fill;
     if (on) { face = fill_on; }
     if (rad_fill > 0.0) {
@@ -112,7 +112,7 @@ pub fn checkbox(dl: wdl.DrawList, x: float, y: float, h: float, box: float, gap:
     wdl.dl_emit_rect_border(dl, x, by, box, box, rad_border, ew,
         edge.r, edge.g, edge.b, ea);
     if (on) {
-        var pad: float = box * 0.28;
+        val pad: float = box * 0.28;
         wdl.dl_emit_rect(dl, x + pad, by + pad, box - pad * 2.0, box - pad * 2.0,
             mark.r, mark.g, mark.b, mark.a);
     }
@@ -129,8 +129,8 @@ pub fn radio(dl: wdl.DrawList, x: float, y: float, h: float, size: float,
              bg: color.Color, border: color.Color, dot: color.Color, tc: color.Color,
              st: skin.WidgetVisualState, active: bool, label: str,
              font_em: float, th: float): nil {
-    var ry: float = y + (h - size) / 2.0;
-    var rad: float = size * 0.5;
+    val ry: float = y + (h - size) / 2.0;
+    val rad: float = size * 0.5;
     wdl.dl_emit_rect_rounded(dl, x, ry, size, size, rad, bg.r, bg.g, bg.b, bg.a);
     wdl.dl_emit_rect_border(dl, x, ry, size, size, rad, 1.5,
         border.r, border.g, border.b, border.a);
@@ -153,10 +153,10 @@ pub fn toggle(dl: wdl.DrawList, x: float, y: float, h: float,
               track_w: float, track_h: float, track: color.Color,
               knob_x: float, label: str, gap: float,
               tc: color.Color, font_em: float, th: float): nil {
-    var ty: float = y + (h - track_h) / 2.0;
+    val ty: float = y + (h - track_h) / 2.0;
     wdl.dl_emit_rect_rounded(dl, x, ty, track_w, track_h, track_h * 0.5,
         track.r, track.g, track.b, track.a);
-    var knob: float = track_h - 4.0;
+    val knob: float = track_h - 4.0;
     wdl.dl_emit_rect_rounded(dl, knob_x, ty + 2.0, knob, knob, knob / 3.0,
         1.0, 1.0, 1.0, 1.0);
     if (label != "") {
@@ -175,10 +175,10 @@ pub fn slider(dl: wdl.DrawList, tx: float, ty: float, tw: float, th: float,
               knob_x: float, knob_y: float, knob_size: float, knob_rad: float,
               knob_border_w: float, label: str, label_x: float, label_gap: float,
               font_em: float, label_th: float): nil {
-    var track_rad: float = th * 0.5;
+    val track_rad: float = th * 0.5;
     wdl.dl_emit_rect_rounded(dl, tx, ty, tw, th, track_rad,
         track.r, track.g, track.b, track.a);
-    var fw: float = tw * frac;
+    val fw: float = tw * frac;
     if (fw > 0.0) {
         wdl.dl_emit_rect_rounded(dl, tx, ty, fw, th, track_rad,
             fill.r, fill.g, fill.b, fill.a);
@@ -309,22 +309,22 @@ pub fn scrollbar(dl: wdl.DrawList, x: float, y: float, h: float,
                  scroll_y: float, content_h: float,
                  track_c: color.Color, thumb_c: color.Color): nil {
     if (content_h <= h or h <= 4.0) { return; }
-    var sb_w: float = 6.0;
-    var sb_rad: float = sb_w * 0.5;
-    var track_y: float = y + 2.0;
-    var track_h: float = h - 4.0;
+    val sb_w: float = 6.0;
+    val sb_rad: float = sb_w * 0.5;
+    val track_y: float = y + 2.0;
+    val track_h: float = h - 4.0;
     wdl.dl_emit_rect_rounded(dl, x, track_y, sb_w, track_h, sb_rad,
         track_c.r, track_c.g, track_c.b, track_c.a);
 
     var thumb_h: float = (h / content_h) * track_h;
     if (thumb_h < 16.0) { thumb_h = 16.0; }
     if (thumb_h > track_h) { thumb_h = track_h; }
-    var max_scroll: float = content_h - h;
+    val max_scroll: float = content_h - h;
     var norm: float = 0.0;
     if (max_scroll > 0.0) { norm = scroll_y / max_scroll; }
     if (norm < 0.0) { norm = 0.0; }
     if (norm > 1.0) { norm = 1.0; }
-    var thumb_y: float = track_y + norm * (track_h - thumb_h);
+    val thumb_y: float = track_y + norm * (track_h - thumb_h);
     wdl.dl_emit_rect_rounded(dl, x, thumb_y, sb_w, thumb_h, sb_rad,
         thumb_c.r, thumb_c.g, thumb_c.b, thumb_c.a);
 }

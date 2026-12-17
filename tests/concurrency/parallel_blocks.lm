@@ -4,7 +4,7 @@ print("=== Parallel Block Tests ===");
 // ==========================================
 //  Simple parallel block with iter
 // ==========================================
-var results = channel();
+val results = channel();
 
 parallel(cores=4) {
     iter(i in 0..99) {
@@ -32,7 +32,7 @@ assert(result_sum == 9702, "Sum should be 2 * sum(0..98) = 9702");
 // ==========================================
 //  Parallel block with multiple cores
 // ==========================================
-var results2 = channel();
+val results2 = channel();
 
 parallel(cores=8) {
     iter(i in 0..199) {
@@ -59,7 +59,7 @@ assert(sum == 59103, "Sum should be sum of i*3 for i=0..198 = 59103");
 // ==========================================
 //  Parallel block with smaller range
 // ==========================================
-var results3 = channel();
+val results3 = channel();
 
 parallel(cores=2) {
     iter(i in 0..9) {

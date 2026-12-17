@@ -35,9 +35,9 @@ print("String: {name}");
 print("Boolean: {is_active}");
 
 // Multiple declarations
-var a = 1;
-var b = 2;
-var c = 3;
+val a = 1;
+val b = 2;
+val c = 3;
 
 assert(a == 1, "Variable a should be 1");
 assert(b == 2, "Variable b should be 2");

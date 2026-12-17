@@ -17,24 +17,24 @@ frame Viewport {
     }
 
     pub fn max_scroll_x(): float {
-        var max_s = self.content_w - self.width;
+        val max_s = self.content_w - self.width;
         if (max_s < 0.0) { return 0.0; }
         return max_s;
     }
 
     pub fn max_scroll_y(): float {
-        var max_s = self.content_h - self.height;
+        val max_s = self.content_h - self.height;
         if (max_s < 0.0) { return 0.0; }
         return max_s;
     }
 
     pub fn clamp_scroll() {
         if (self.scroll_x < 0.0) { self.scroll_x = 0.0; }
-        var max_x = self.max_scroll_x();
+        val max_x = self.max_scroll_x();
         if (self.scroll_x > max_x) { self.scroll_x = max_x; }
 
         if (self.scroll_y < 0.0) { self.scroll_y = 0.0; }
-        var max_y = self.max_scroll_y();
+        val max_y = self.max_scroll_y();
         if (self.scroll_y > max_y) { self.scroll_y = max_y; }
     }
 
@@ -57,10 +57,10 @@ frame Viewport {
     }
 }
 
-pub var global_viewport: Viewport = Viewport(w=800.0, h=600.0);
+pub const global_viewport: Viewport = Viewport(w=800.0, h=600.0);
 frame MediaQuery {
     pub fn is_mobile(): bool { return global_viewport.width <= 480.0; }
     pub fn is_tablet(): bool { return global_viewport.width > 480.0 and global_viewport.width <= 768.0; }
     pub fn is_desktop(): bool { return global_viewport.width > 768.0; }
 }
-pub var media: MediaQuery = MediaQuery();
+pub const media: MediaQuery = MediaQuery();

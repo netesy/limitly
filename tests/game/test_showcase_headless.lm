@@ -4,14 +4,14 @@ import std.game as game;
 import std.theme as theme;
 
 fn test_game_showcase_run() {
-    var cfg = game.Config(
+    val cfg = game.Config(
         title="Game Showcase Smoke Test",
         width=800,
         height=600,
         resizable=true
     );
-    var g = game.Game(cfg);
-    var a = app.App(cfg.title, cfg.width, cfg.height);
+    val g = game.Game(cfg);
+    val a = app.App(cfg.title, cfg.width, cfg.height);
     a.open();
 
     g.gui.set_theme(theme.cyberpunk_theme());
@@ -22,8 +22,8 @@ fn test_game_showcase_run() {
         a.pump();
         g.poll();
 
-        var sw = g.width as float;
-        var sh = g.height as float;
+        val sw = g.width as float;
+        val sh = g.height as float;
         if (frame_idx == 0) {
             assert(sw == 800.0, "sw is 800 initially");
             assert(sh == 600.0, "sh is 600 initially");

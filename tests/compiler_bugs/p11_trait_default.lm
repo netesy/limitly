@@ -7,8 +7,8 @@ frame Box: Widget {
 }
 fn describe_it(w: Widget): str { return w.describe(); }
 fn main() {
-    var b = Box();
-    var w: Widget = b;
+    val b = Box();
+    val w: Widget = b;
     print(describe_it(w));
     return 0;
 }

@@ -12,7 +12,7 @@ frame Foo {
 }
 
 fn main(): int {
-    var f = Foo();
+    val f = Foo();
 
     assert(f != nil, "Frame object should not be nil");
     assert(f.a == 123, "Field a should be initialized to 123");

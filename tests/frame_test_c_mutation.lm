@@ -14,7 +14,7 @@ frame Foo {
 }
 
 fn main(): int {
-    var f = Foo();
+    val f = Foo();
 
     f.inc() ;
     print(f.value);

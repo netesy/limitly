@@ -1,7 +1,7 @@
 print("=== Task Iteration Test ===");
 
 // Test the fix for concurrent task iteration deadlock issue
-var counters: atomic = 0;
+val counters: atomic = 0;
 concurrent(mode=batch, cores=Auto, on_error=Stop) {
     // Task statement for parallel execution
     task(i in 1..3) {

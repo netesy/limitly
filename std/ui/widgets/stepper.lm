@@ -97,9 +97,9 @@ frame Stepper {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseUp and inside and key == 0) {
-            var fx = x as float;
+            val fx = x as float;
             if (fx < self.rect.x + self.btn_w) {
                 self.value_sig.set(self.clamp(self.value_sig.get() - self.step_size));
                 return uievent.EventResult.Handled;

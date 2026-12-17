@@ -69,7 +69,7 @@ frame Link {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseMove) {
             if (inside) {
                 self.hovered = 1;

@@ -2,8 +2,8 @@
 print(" === Control Flow Tests === ");
 
 // If statements
-var x = 10;
-var y = 5;
+val x = 10;
+val y = 5;
 
 assert(x == 10, "Variable x should be 10");
 assert(y == 5, "Variable y should be 5");
@@ -23,7 +23,7 @@ if (x < y) {
 }
 
 // If-elif-else chain
-var score = 75;
+val score = 75;
 assert(score == 75, "Score should be 75");
 
 print("Grade calculation: ");
@@ -47,7 +47,7 @@ print("Grade: {grade}");
 
 // Nested if statements
 print("Nested if test: ");
-var a = 15;
+val a = 15;
 assert(a == 15, "Variable a should be 15");
 
 if (a > 10) {
@@ -64,8 +64,8 @@ if (a > 10) {
 }
 
 // Boolean conditions
-var is_active = true;
-var is_valid = false;
+val is_active = true;
+val is_valid = false;
 
 assert(is_active, "isActive should be true");
 assert(not is_valid, "isValid should be false");

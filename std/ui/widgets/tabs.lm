@@ -141,11 +141,11 @@ frame Tabs {
     }
 
     pub fn paint(): nil {
-        var cur = self.active_now();
+        val cur = self.active_now();
         var i = 0;
         while (i < len(self.tab_titles)) {
             self.tab_rect(i);
-            var is_sel: bool = (i == cur);
+            val is_sel: bool = (i == cur);
             var bgr = self.surface.r + 0.0;
             var bgg = self.surface.g + 0.0;
             var bgb = self.surface.b + 0.0;
@@ -168,7 +168,7 @@ frame Tabs {
                 tg = self.text.g;
                 tb = self.text.b;
             }
-            var tw: float = tm.text_width(textshape.prepare_display(self.tab_titles[i]), self.font_scale);
+            val tw: float = tm.text_width(textshape.prepare_display(self.tab_titles[i]), self.font_scale);
             dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.tab_titles[i]),
                 self._tx + (self._tw - tw) / 2.0,
                 self.rect.y + (self.header_h - 8.0 - tm.line_height(self.font_scale)) / 2.0,
@@ -186,7 +186,7 @@ frame Tabs {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var cur = self.active_now();
+        val cur = self.active_now();
         // Header strip hit-test first.
         if (t == events.EventType.MouseUp and key == 0
             and (y as float) >= self.rect.y and (y as float) < self.rect.y + self.header_h) {

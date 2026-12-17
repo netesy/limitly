@@ -60,7 +60,7 @@ frame ProgressBar {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var c = wskin.clamp_to(80.0, 10.0, min_w, max_w, min_h, max_h);
+        val c = wskin.clamp_to(80.0, 10.0, min_w, max_w, min_h, max_h);
         return comp.Size(w=c.w, h=c.h);
     }
 
@@ -75,11 +75,11 @@ frame ProgressBar {
     }
 
     pub fn paint(): nil {
-        var f: float = self.resolved_frac();
-        var by: float = self.rect.y + (self.rect.h - 10.0) / 2.0;
+        val f: float = self.resolved_frac();
+        val by: float = self.rect.y + (self.rect.h - 10.0) / 2.0;
         var label_txt = "";
         if (self.show_pct != 0) {
-            var pct = ((f * 100.0) as int) as str;
+            val pct = ((f * 100.0) as int) as str;
             label_txt = pct + "%";
         }
         wskins.progress_bar(dl.paint_ctx.dl, self.rect.x, by, self.rect.w, 10.0, 5.0,

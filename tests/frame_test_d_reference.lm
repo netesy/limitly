@@ -18,10 +18,10 @@ frame Foo {
 }
 
 fn main(): int {
-    var f = Foo();
+    val f = Foo();
 
     f.set(42);
-    var result = f.get();
+    val result = f.get();
 
     assert(result == 42, "Value should persist across method calls");
     //  assert(f.value == 42, "Field should retain value after method call");

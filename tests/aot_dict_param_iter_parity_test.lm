@@ -35,8 +35,8 @@ fn passthrough(d: {str: int}): {str: int} {
     return d;
 }
 
-var d = {"a": 1, "b": 2, "c": 3};
-var fd = {"x": Item { n: 10 }, "y": Item { n: 20 }};
+val d = {"a": 1, "b": 2, "c": 3};
+val fd = {"x": Item { n: 10 }, "y": Item { n: 20 }};
 
 assert(sum_values(d) == 6, "two-var iter over dict param sums values");
 assert(count_keys(d) == 3, "one-var iter over dict param counts keys");
@@ -44,8 +44,8 @@ assert(sum_frames(fd) == 30, "two-var iter over frame-valued dict param");
 assert(sum_values(passthrough(d)) == 6, "iter over returned dict param");
 
 // Single-entry dicts and empty dicts must not crash either.
-var one = {"only": 5};
-var empty: {str: int} = {};
+val one = {"only": 5};
+val empty: {str: int} = {};
 assert(sum_values(one) == 5, "single-entry dict param");
 assert(sum_values(empty) == 0, "empty dict param");
 assert(count_keys(empty) == 0, "empty dict param key count");

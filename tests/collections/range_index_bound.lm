@@ -79,7 +79,7 @@ fn fill_fixed(xs: [int]): int {
 
 fn main(): int {
     // [int] indexed range loop == iterator loop
-    var xi: [int] = [];
+    val xi: [int] = [];
     var i = 0;
     while (i < 1000) {
         xi.append(i * 3);
@@ -89,7 +89,7 @@ fn main(): int {
     assert(sum_idx_int(xi) == 1498500, "[int] range index sum wrong");
 
     // [float] indexed range loop == iterator loop
-    var xf: [float] = [];
+    val xf: [float] = [];
     i = 0;
     while (i < 100) {
         xf.append((i as float) * 0.5);
@@ -99,11 +99,11 @@ fn main(): int {
     assert(sum_idx_float(xf) == 2475.0, "[float] range index sum wrong");
 
     // [any] indexed range loop reads every element
-    var xa: [any] = [1, "x", 2.5, true];
+    val xa: [any] = [1, "x", 2.5, true];
     var cnt = 0;
     var acc = 0;
     iter (k in 0..xa.len()) {
-        var e = xa[k];
+        val e = xa[k];
         if (e != nil) {
             cnt = cnt + 1;
         }
@@ -115,14 +115,14 @@ fn main(): int {
     assert(acc == 10, "[any] range index value wrong");
 
     // Out-of-bounds access outside a proven loop must yield nil in both backends
-    var n: [int] = [7, 8];
+    val n: [int] = [7, 8];
     assert(n[10] == nil, "[int] OOB should be nil");
     assert(n[-1] == nil, "[int] negative OOB should be nil");
-    var nf: [float] = [1.5];
+    val nf: [float] = [1.5];
     assert(nf[5] == nil, "[float] OOB should be nil");
-    var na: [any] = [1];
+    val na: [any] = [1];
     assert(na[9] == nil, "[any] OOB should be nil");
-    var ns: [str] = ["a"];
+    val ns: [str] = ["a"];
     assert(ns[3] == nil, "[str] OOB should be nil");
 
     // In-bounds edge: last valid index works
@@ -142,7 +142,7 @@ fn main(): int {
     assert(total == 3, "rebind during range loop wrong");
 
     // Appending during the loop grows the bound; every fetched index stays valid
-    var zs: [int] = [1];
+    val zs: [int] = [1];
     var zsum = 0;
     var guard = 0;
     iter (g in 0..zs.len()) {
@@ -155,7 +155,7 @@ fn main(): int {
     assert(zsum == 1 + 2 + 3 + 4, "append during range loop wrong");
 
     // Non-canonical range (computed bound, step) still correct
-    var w: [int] = [5, 6, 7, 8];
+    val w: [int] = [5, 6, 7, 8];
     var wsum = 0;
     iter (q in 0..(w.len() - 1)) {
         wsum = wsum + w[q];
@@ -163,22 +163,22 @@ fn main(): int {
     assert(wsum == 18, "computed-bound range index wrong");
 
     // Bound-proven ListSet on [int]: element-wise scale then checksum
-    var si: [int] = [1, 2, 3, 4, 5];
+    val si: [int] = [1, 2, 3, 4, 5];
     assert(fill_scale_int(si, 3) == 45, "[int] proven ListSet scale wrong");
     assert(si[0] == 3 and si[4] == 15, "[int] proven ListSet values wrong");
 
     // Bound-proven ListSet writing the index itself
-    var ii: [int] = [0, 0, 0, 0];
+    val ii: [int] = [0, 0, 0, 0];
     assert(fill_index_int(ii) == 60, "[int] proven ListSet index wrong");
     assert(ii[3] == 30, "[int] proven ListSet last wrong");
 
     // Bound-proven ListSet on [float]
-    var sf: [float] = [1.0, 2.0, 3.0];
+    val sf: [float] = [1.0, 2.0, 3.0];
     assert(fill_add_float(sf) == 7.5, "[float] proven ListSet wrong");
     assert(sf[1] == 2.5, "[float] proven ListSet value wrong");
 
     // Unproven write (literal bound) still stores correctly
-    var uf: [int] = [0, 0, 0, 9];
+    val uf: [int] = [0, 0, 0, 9];
     assert(fill_fixed(uf) == 303, "unproven ListSet wrong");
     assert(uf[3] == 9, "unproven ListSet clobbered");
 
@@ -198,7 +198,7 @@ fn main(): int {
     // lm_list_set extends capacity/len rather than trapping. (Gap-fill
     // semantics differ between backends today, so only the written slot
     // and length are asserted.)
-    var oob: [int] = [1, 2];
+    val oob: [int] = [1, 2];
     oob[4] = 42;
     assert(oob.len() == 5, "OOB ListSet did not grow");
     assert(oob[4] == 42, "OOB ListSet contents wrong");

@@ -74,7 +74,7 @@ frame UUID {
         if (not self.is_valid or len(self.bytes) != 16) {
             return 0;
         }
-        var b8 = self.bytes[8];
+        val b8 = self.bytes[8];
         if ((b8 & 0x80) == 0x00) {
             return 0;
         }
@@ -135,17 +135,17 @@ frame UUID {
             return UUID([] as [int], false);
         }
 
-        var b = [] as [int];
-        var hex_chars = "0123456789abcdef";
+        val b = [] as [int];
+        val hex_chars = "0123456789abcdef";
         var i = 0;
         while (i < 36) {
             if (i == 8 or i == 13 or i == 18 or i == 23) {
                 i = i + 1;
             } else {
-                var h1 = _builtin_substring(s, i, i + 1);
-                var h2 = _builtin_substring(s, i + 1, i + 2);
-                var idx1 = index_of(hex_chars, h1);
-                var idx2 = index_of(hex_chars, h2);
+                val h1 = _builtin_substring(s, i, i + 1);
+                val h2 = _builtin_substring(s, i + 1, i + 2);
+                val idx1 = index_of(hex_chars, h1);
+                val idx2 = index_of(hex_chars, h2);
                 if (idx1 == -1 or idx2 == -1) {
                     return UUID([] as [int], false);
                 }
@@ -160,9 +160,9 @@ frame UUID {
     // ---- Internal helpers ----
 
     fn byte_to_hex(b: int): str {
-        var hex_chars = "0123456789abcdef";
-        var high = (b >> 4) & 0xF;
-        var low = b & 0xF;
+        val hex_chars = "0123456789abcdef";
+        val high = (b >> 4) & 0xF;
+        val low = b & 0xF;
         return _builtin_substring(hex_chars, high, high + 1) + _builtin_substring(hex_chars, low, low + 1);
     }
 
@@ -184,11 +184,11 @@ frame UUID {
     fn to_lower(s: str): str {
         var result: str = "";
         var i: int = 0;
-        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        var lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        val lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
         while (i < len(s)) {
-            var ch: str = _builtin_substring(s, i, i + 1);
-            var idx = index_of(alphabet, ch);
+            val ch: str = _builtin_substring(s, i, i + 1);
+            val idx = index_of(alphabet, ch);
             if (idx != -1) {
                 result = result + _builtin_substring(lower_alphabet, idx, idx + 1);
             } else {

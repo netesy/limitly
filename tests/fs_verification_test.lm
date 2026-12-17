@@ -5,10 +5,10 @@ import std.path as path;
 fn main(): int {
     print("=== Filesystem System Real Verification Test ===\n");
 
-    var dir_path = path.Path("tests/fs_verify_dir") as path.Path;
-    var renamed_dir = path.Path("tests/fs_verify_dir_renamed") as path.Path;
+    val dir_path = path.Path("tests/fs_verify_dir") as path.Path;
+    val renamed_dir = path.Path("tests/fs_verify_dir_renamed") as path.Path;
 
-    var fs_sys = fs.FS() as fs.FS;
+    val fs_sys = fs.FS() as fs.FS;
 
     // 1. Initial cleanup
     if (fs_sys.exists(dir_path)) {
@@ -51,7 +51,7 @@ fn main(): int {
 
     // 5. Permissions
     print("Verifying Permissions frame...\n");
-    var readonly_perm = fs.Permissions(true) as fs.Permissions;
+    val readonly_perm = fs.Permissions(true) as fs.Permissions;
     if (!readonly_perm.is_readonly()) {
         print("ERROR: Permissions.is_readonly failed!\n");
         return 1;

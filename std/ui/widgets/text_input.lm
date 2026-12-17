@@ -100,12 +100,12 @@ frame TextInput {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var c = wskin.clamp_to(120.0 * self.font_scale, tm.line_height(self.font_scale) + self.pad_y * 2.0, min_w, max_w, min_h, max_h);
+        val c = wskin.clamp_to(120.0 * self.font_scale, tm.line_height(self.font_scale) + self.pad_y * 2.0, min_w, max_w, min_h, max_h);
         return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseDown) {
             if (inside) {
                 self.focused = 1;
@@ -132,13 +132,13 @@ frame TextInput {
                 return uievent.EventResult.Handled;
             }
             if (key == 35) {
-                var lc = self.ctrl.get_line_count() - 1;
+                val lc = self.ctrl.get_line_count() - 1;
                 self.ctrl.set_cursor(lc, len(self.ctrl.get_line(lc)));
                 return uievent.EventResult.Handled;
             }
         } elif (t == events.EventType.Char) {
             if (self.focused == 0) { return uievent.EventResult.Ignored; }
-            var ch = uictx.codepoint_to_utf8(key);
+            val ch = uictx.codepoint_to_utf8(key);
             if (len(ch) > 0) {
                 self.ctrl.insert_text(ch);
                 self.sync_sig();
@@ -150,14 +150,14 @@ frame TextInput {
 
     pub fn paint(): nil {
         self.reconcile();
-        var txt = self.ctrl.get_text();
+        val txt = self.ctrl.get_text();
         var content = txt;
         var ccol = self.fg;
         if (len(txt) == 0 and len(self._display_hint) > 0) {
             content = self._display_hint;
             ccol = self.text2;
         }
-        var vst = wskin.visual_state(true, false, false, self.focused != 0);
+        val vst = wskin.visual_state(true, false, false, self.focused != 0);
         wskins.input_frame(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, self.bg, self.border, ccol, self.accent, 1.0, 0.8, content, vst,
             self.font_scale, self.pad_x, self.pad_y);
@@ -165,15 +165,15 @@ frame TextInput {
             // Caret indicator (focus ring is emitted by the skin).
             var caret_x: float = self.rect.x + self.pad_x;
             if (len(txt) > 0) {
-                var col = self.ctrl.cursor.col;
+                val col = self.ctrl.cursor.col;
                 if (col >= len(txt)) {
                     caret_x = caret_x + tm.text_width(textshape.prepare_display(txt), self.font_scale);
                 } elif (col > 0) {
-                    var prefix = _builtin_substring(txt, 0, col);
+                    val prefix = _builtin_substring(txt, 0, col);
                     caret_x = caret_x + tm.text_width(textshape.prepare_display(prefix), self.font_scale);
                 }
             }
-            var lh: float = tm.line_height(self.font_scale);
+            val lh: float = tm.line_height(self.font_scale);
             dl.dl_emit_rect(dl.paint_ctx.dl, caret_x, self.rect.y + self.pad_y, 1.5, lh,
                 self.fg.r, self.fg.g, self.fg.b, self.fg.a);
         }

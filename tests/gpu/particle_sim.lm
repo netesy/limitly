@@ -26,14 +26,14 @@ gpu task step_particles(particles: [Particle], dt: float, count: int) threads(64
     val tid = gpu.thread_id();
     val i = tid.x;
     if (i < count) {
-        var p = particles[i];
+        val p = particles[i];
         p.pos = p.pos.add(p.vel.scale(dt));
         particles[i] = p;
     }
 }
 
 fn main() {
-    var parts: [Particle] = [];
+    val parts: [Particle] = [];
     iter (i in 0..PARTICLE_COUNT) {
         parts.append(Particle(i as float, 0.0, 0.0, 1.0, 2.0, 0.0));
     }

@@ -45,8 +45,8 @@ fn add_bias(i: int): int {
 
 fn main() {
     setup();
-    var acc = 0;
-    var i = 0;
+    val acc = 0;
+    val i = 0;
     unsafe {
         // foreign_call directly in the loop body, globals in arg list
         while (i < 4) {

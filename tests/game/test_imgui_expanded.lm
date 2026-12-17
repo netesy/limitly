@@ -9,21 +9,21 @@ import std.color as color;
 
 fn test_style_stack(): int {
     print("=== Test 1: Style Stack & Moddability ===");
-    var ui = gui.GUI();
+    val ui = gui.GUI();
 
     // Default button color
-    var def_btn_c = ui.get_style_color(types.COLOR_BUTTON);
+    val def_btn_c = ui.get_style_color(types.COLOR_BUTTON);
     assert(def_btn_c.r == ui.theme.btn_normal.r, "Default button color should match theme");
 
     // Push custom button color
-    var custom_pink = color.hex(0xff007f, 1.0);
+    val custom_pink = color.hex(0xff007f, 1.0);
     ui.push_style_color(types.COLOR_BUTTON, custom_pink);
-    var pushed_c = ui.get_style_color(types.COLOR_BUTTON);
+    val pushed_c = ui.get_style_color(types.COLOR_BUTTON);
     assert(pushed_c.r == custom_pink.r and pushed_c.g == custom_pink.g, "Pushed color should be returned");
 
     // Pop style color
     ui.pop_style_color(1);
-    var popped_c = ui.get_style_color(types.COLOR_BUTTON);
+    val popped_c = ui.get_style_color(types.COLOR_BUTTON);
     assert(popped_c.r == def_btn_c.r, "Popped color should restore default theme color");
 
     // Push/pop style vars
@@ -38,17 +38,17 @@ fn test_style_stack(): int {
 
 fn test_preset_themes(): int {
     print("=== Test 2: Preset Themes ===");
-    var dark = types.dark_theme();
-    var light = types.light_theme();
-    var cyber = types.cyberpunk_theme();
-    var retro = types.retro_theme();
+    val dark = types.dark_theme();
+    val light = types.light_theme();
+    val cyber = types.cyberpunk_theme();
+    val retro = types.retro_theme();
 
     assert(dark.bg_window.r < 0.2, "Dark theme window should be dark");
     assert(light.bg_window.r > 0.8, "Light theme window should be bright");
     assert(cyber.accent.r > 0.8, "Cyberpunk theme should have high-saturation accent");
     assert(retro.rounding == 0.0, "Retro theme should have 0.0 rounding");
 
-    var ui = gui.GUI(cyber);
+    val ui = gui.GUI(cyber);
     assert(ui.get_style_color(types.COLOR_WINDOW_BG).r == cyber.bg_window.r, "GUI initialized with cyberpunk theme");
 
     print("[OK] Preset themes passed");
@@ -57,56 +57,56 @@ fn test_preset_themes(): int {
 
 fn test_extended_controls(): int {
     print("=== Test 3: Extended Controls & Widgets ===");
-    var setup_ok = gg.setup();
+    val setup_ok = gg.setup();
     assert(setup_ok, "gg.setup failed");
 
 
-    var ui = gui.GUI();
+    val ui = gui.GUI();
 
     // 1. Text input
     ui.begin(15.0, 15.0, false);
-    var entered = ui.input_text("Player Name", "Knight");
+    val entered = ui.input_text("Player Name", "Knight");
     assert(entered == "Knight", "Input text should retain entered text");
     ui.end();
 
     // 2. Combo box
-    var weapons = ["Sword", "Bow", "Magic Staff"];
+    val weapons = ["Sword", "Bow", "Magic Staff"];
     ui.begin(0.0, 0.0, false);
-    var selected = ui.combo_box("Weapon", weapons, 0);
+    val selected = ui.combo_box("Weapon", weapons, 0);
     assert(selected == 0, "Initial combo selection should be 0");
     ui.end();
 
     // 3. Radio button
     ui.begin(15.0, 15.0, true);
-    var clicked_radio = ui.radio_button("Difficulty: Normal", false);
+    val clicked_radio = ui.radio_button("Difficulty: Normal", false);
     assert(clicked_radio, "Radio button should be clicked on hit");
     ui.end();
 
     // 4. Steppers
     ui.begin(0.0, 0.0, false);
-    var stepped_int = ui.stepper_int("Level", 5, 1, 1, 100);
+    val stepped_int = ui.stepper_int("Level", 5, 1, 1, 100);
     assert(stepped_int == 5, "Stepper int should start at initial value");
-    var stepped_flt = ui.stepper_float("Speed", 1.5, 0.1, 0.0, 10.0);
+    val stepped_flt = ui.stepper_float("Speed", 1.5, 0.1, 0.0, 10.0);
     assert(stepped_flt == 1.5, "Stepper float should start at initial value");
     ui.end();
 
     // 5. Slider int
     ui.begin(0.0, 0.0, false);
-    var s_int = ui.slider_int("Volume", 75, 0, 100);
+    val s_int = ui.slider_int("Volume", 75, 0, 100);
     assert(s_int == 75, "Slider int should retain value when no interaction");
     ui.end();
 
 
     // 6. Color Picker & Swatch
     ui.begin(0.0, 0.0, false);
-    var base_col = color.hex(0x336699, 1.0);
-    var picked_col = ui.color_picker("Player Color", base_col);
+    val base_col = color.hex(0x336699, 1.0);
+    val picked_col = ui.color_picker("Player Color", base_col);
     assert(picked_col.r == base_col.r, "Color picker should return current color");
     ui.end();
 
     // 7. Data Plots
     ui.begin(0.0, 0.0, false);
-    var fps_samples = [60.0, 58.0, 59.0, 61.0, 60.5];
+    val fps_samples = [60.0, 58.0, 59.0, 61.0, 60.5];
     ui.plot_lines("FPS", fps_samples, 0.0, 100.0);
     ui.plot_histogram("Frame Times", fps_samples, 0.0, 100.0);
     ui.end();
@@ -121,7 +121,7 @@ fn test_extended_controls(): int {
 
     // 9. Tree node
     ui.begin(0.0, 0.0, false);
-    var is_node_open = ui.tree_node("Advanced Settings");
+    val is_node_open = ui.tree_node("Advanced Settings");
     if (is_node_open) {
         ui.label("Sub-setting 1");
         ui.tree_pop();

@@ -45,8 +45,8 @@ fn power(base: int, exponent: int = 2): int {
     return result;
 }
 
-var power1 = power(3);
-var power2 = power(3, 4);
+val power1 = power(3);
+val power2 = power(3, 4);
 print("power(3) = {power1}");
 print("power(3, 4) = {power2}");
 
@@ -58,7 +58,7 @@ fn process_data(datas: str, transform: bool = false, multiplier: int = 1): str {
         result = "TRANSFORMED: " + result;
     }
     if (multiplier > 1) {
-        var temp = result;
+        val temp = result;
         iter (i in 2..multiplier) {
             result = result + " " + temp;
         }
@@ -66,9 +66,9 @@ fn process_data(datas: str, transform: bool = false, multiplier: int = 1): str {
     return result;
 }
 
-var proc1 = process_data("test");
-var proc2 = process_data("test", true);
-var proc3 = process_data("test", false, 2);
+val proc1 = process_data("test");
+val proc2 = process_data("test", true);
+val proc3 = process_data("test", false, 2);
 print("processData('test') = {proc1}");
 print("processData('test', true) = {proc2}");
 print("processData('test', false, 2) = {proc3}");
@@ -87,9 +87,9 @@ fn format_bool(b: bool): str {
     return "Boolean: {b}";
 }
 
-var fmt1 = format_number(42);
-var fmt2 = format_float(3.14);
-var fmt3 = format_bool(true);
+val fmt1 = format_number(42);
+val fmt2 = format_float(3.14);
+val fmt3 = format_bool(true);
 print(fmt1);
 print(fmt2);
 print(fmt3);
@@ -104,8 +104,8 @@ fn add_one(x: int): int {
     return x + 1;
 }
 
-var nested1 = double(add_one(5));
-var nested2 = add_one(double(5));
+val nested1 = double(add_one(5));
+val nested2 = add_one(double(5));
 print("double(addOne(5)) = {nested1}");
 print("addOne(double(5)) = {nested2}");
 

@@ -83,7 +83,7 @@ frame Filter {
             4.0, self.surface.r, self.surface.g, self.surface.b, self.surface.a);
         dl.dl_emit_rect_border(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, 1.0, self.border.r, self.border.g, self.border.b, 1.0);
-        var txt = self.ctrl.get_text();
+        val txt = self.ctrl.get_text();
         if (self.focused == 0 and len(txt) == 0 and len(self.placeholder) > 0) {
             dl.dl_emit_text(dl.paint_ctx.dl, self.placeholder,
                 self.rect.x + self.pad_x, self.rect.y + self.pad_y,
@@ -100,7 +100,7 @@ frame Filter {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseDown) {
             if (inside) {
                 self.focused = 1;
@@ -127,13 +127,13 @@ frame Filter {
                 return uievent.EventResult.Handled;
             }
             if (key == 35) {
-                var lc = self.ctrl.get_line_count() - 1;
+                val lc = self.ctrl.get_line_count() - 1;
                 self.ctrl.set_cursor(lc, len(self.ctrl.get_line(lc)));
                 return uievent.EventResult.Handled;
             }
         } elif (t == events.EventType.Char) {
             if (self.focused == 0) { return uievent.EventResult.Ignored; }
-            var ch = uictx.codepoint_to_utf8(key);
+            val ch = uictx.codepoint_to_utf8(key);
             if (len(ch) > 0) {
                 self.ctrl.insert_text(ch);
                 self.sync_sig();

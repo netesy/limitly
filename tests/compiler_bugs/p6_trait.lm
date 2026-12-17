@@ -4,9 +4,9 @@ frame Person: Greeter { pub name: str;
 }
 fn make(): Greeter | nil { return Person(name="bob"); }
 fn main() {
-    var g = make();
+    val g = make();
     if (g != nil) {
-        var gg = g as Greeter;
+        val gg = g as Greeter;
         print(gg.greet());
     }
     return 0;

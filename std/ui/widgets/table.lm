@@ -41,11 +41,11 @@ frame Table {
         self.rows = [];
         var ri = 0;
         while (ri < len(row_data)) {
-            var cells: [comp.Component] = [];
-            var row = row_data[ri];
+            val cells: [comp.Component] = [];
+            val row = row_data[ri];
             var ci = 0;
             while (ci < len(row)) {
-                var cell = row[ci];
+                val cell = row[ci];
                 if (cell != nil) {
                     cells.append(cell as comp.Component);
                 } else {
@@ -78,10 +78,10 @@ frame Table {
     pub fn on_overlay_dismiss(): nil { }
 
     pub fn add_row(cells: [any]): nil {
-        var converted: [comp.Component] = [];
+        val converted: [comp.Component] = [];
         var i = 0;
         while (i < len(cells)) {
-            var cell = cells[i];
+            val cell = cells[i];
             if (cell != nil) {
                 converted.append(cell as comp.Component);
             } else {
@@ -127,7 +127,7 @@ frame Table {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var nc = self.col_count();
+        val nc = self.col_count();
         var w: float = (nc as float) * 100.0;
         var h: float = self.header_h + (len(self.rows) as float) * self.row_h;
         if (len(self.rows) == 0 and nc > 0) { h = self.header_h; }
@@ -143,7 +143,7 @@ frame Table {
         self.rect.y = y;
         self.rect.w = w;
         self.rect.h = h;
-        var nc = self.col_count();
+        val nc = self.col_count();
         if (nc <= 0) { return; }
         self._cw = w / (nc as float);
         // Header cells are not Components — only data rows arrange.
@@ -165,14 +165,14 @@ frame Table {
     }
 
     pub fn paint(): nil {
-        var nc = self.col_count();
+        val nc = self.col_count();
         if (nc <= 0) { return; }
         // Header band.
         dl.dl_emit_rect(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.header_h,
             self.header_bg.r, self.header_bg.g, self.header_bg.b, 1.0);
         var i = 0;
         while (i < nc) {
-            var hx = self.rect.x + (i as float) * self._cw;
+            val hx = self.rect.x + (i as float) * self._cw;
             if (i < len(self.headers)) {
                 dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.headers[i]),
                     hx + 8.0, self.rect.y + (self.header_h - tm.line_height(self.font_scale)) / 2.0,
@@ -236,10 +236,10 @@ pub fn table(hdrs: [str], row_data: [[any]]): Table {
 // String-grid convenience: wraps each cell in a Label. Use table() when
 // cells need to be interactive Components.
 pub fn table_text(hdrs: [str], row_data: [[str]]): Table {
-    var rows: [[any]] = [];
+    val rows: [[any]] = [];
     var r = 0;
     while (r < len(row_data)) {
-        var cells: [any] = [];
+        val cells: [any] = [];
         var c = 0;
         while (c < len(row_data[r])) {
             cells.append(comp.label(row_data[r][c]));

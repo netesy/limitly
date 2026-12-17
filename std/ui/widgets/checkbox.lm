@@ -72,22 +72,22 @@ frame Checkbox {
     pub fn wants_pointer_capture(): int { return 0; }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var disp = textshape.prepare_display(self.string_val());
-        var lh: float = tm.line_height(self.font_scale);
-        var s = wskin.labeled_control_size(self.box, self.gap, tm.text_width(disp, self.font_scale), lh);
-        var c = wskin.clamp_to(s.w, s.h, min_w, max_w, min_h, max_h);
+        val disp = textshape.prepare_display(self.string_val());
+        val lh: float = tm.line_height(self.font_scale);
+        val s = wskin.labeled_control_size(self.box, self.gap, tm.text_width(disp, self.font_scale), lh);
+        val c = wskin.clamp_to(s.w, s.h, min_w, max_w, min_h, max_h);
         return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn paint(): nil {
-        var on: bool = self.checked_sig.get();
-        var hov: float = motion.value(self.id, 0, self.hovered as float);
+        val on: bool = self.checked_sig.get();
+        val hov: float = motion.value(self.id, 0, self.hovered as float);
         // Unchecked: filled box + strong border. Checked: accent fill with a
         // contrasting on_accent mark — clearly distinct at a glance.
-        var ba: float = 0.85 + hov * 0.15;
-        var mark = color.lerp(self.accent, self.fg, 0.85);
-        var vst = wskin.visual_state(true, self.hovered != 0, false, false);
-        var disp = textshape.prepare_display(self.string_val());
+        val ba: float = 0.85 + hov * 0.15;
+        val mark = color.lerp(self.accent, self.fg, 0.85);
+        val vst = wskin.visual_state(true, self.hovered != 0, false, false);
+        val disp = textshape.prepare_display(self.string_val());
         wskins.checkbox(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.h,
             self.box, self.gap, 0.0, 2.0, 1.0, 1.2,
             self.box_fill, self.accent, self.box_border, self.accent, mark, self.fg,
@@ -96,12 +96,12 @@ frame Checkbox {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseMove) {
             var want: int = 0;
             if (inside) { want = 1; }
             if (want != self.hovered) {
-                var cur = motion.value(self.id, 0, self.hovered as float);
+                val cur = motion.value(self.id, 0, self.hovered as float);
                 self.hovered = want;
                 motion.animate_to(self.id, 0, want as float, 0.12, cur);
                 tree.request_repaint();

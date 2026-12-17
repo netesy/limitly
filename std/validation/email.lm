@@ -35,11 +35,11 @@ pub fn is_email(value: str): bool {
     if (value == "") return false;
 
     // Find '@'
-    var length = len(value);
+    val length = len(value);
     var at_pos = -1;
     var i = 0;
     while (i < length) {
-        var ch = _builtin_substring(value, i, i + 1);
+        val ch = _builtin_substring(value, i, i + 1);
         if (ch == "@") {
             at_pos = i;
         }
@@ -50,14 +50,14 @@ pub fn is_email(value: str): bool {
         return false;
     }
 
-    var local = _builtin_substring(value, 0, at_pos);
-    var domain = _builtin_substring(value, at_pos + 1, length);
+    val local = _builtin_substring(value, 0, at_pos);
+    val domain = _builtin_substring(value, at_pos + 1, length);
 
     // Check if local is alphanumeric + allowed symbols (dots, underscores, hyphens)
-    var local_len = len(local);
+    val local_len = len(local);
     i = 0;
     while (i < local_len) {
-        var ch = _builtin_substring(local, i, i + 1);
+        val ch = _builtin_substring(local, i, i + 1);
         if (not (is_alpha_char(ch) or is_digit_char(ch) or ch == "." or ch == "_" or ch == "-")) {
             return false;
         }
@@ -65,11 +65,11 @@ pub fn is_email(value: str): bool {
     }
 
     // Find last '.' in domain
-    var domain_len = len(domain);
+    val domain_len = len(domain);
     var dot_pos = -1;
     i = 0;
     while (i < domain_len) {
-        var ch = _builtin_substring(domain, i, i + 1);
+        val ch = _builtin_substring(domain, i, i + 1);
         if (ch == ".") {
             dot_pos = i;
         }
@@ -80,14 +80,14 @@ pub fn is_email(value: str): bool {
         return false;
     }
 
-    var domain_name = _builtin_substring(domain, 0, dot_pos);
-    var tld = _builtin_substring(domain, dot_pos + 1, domain_len);
+    val domain_name = _builtin_substring(domain, 0, dot_pos);
+    val tld = _builtin_substring(domain, dot_pos + 1, domain_len);
 
     // Domain name alphanumeric or hyphen
-    var dom_len = len(domain_name);
+    val dom_len = len(domain_name);
     i = 0;
     while (i < dom_len) {
-        var ch = _builtin_substring(domain_name, i, i + 1);
+        val ch = _builtin_substring(domain_name, i, i + 1);
         if (not (is_alpha_char(ch) or is_digit_char(ch) or ch == "-")) {
             return false;
         }
@@ -95,11 +95,11 @@ pub fn is_email(value: str): bool {
     }
 
     // TLD alpha only and >= 2 chars
-    var tld_len = len(tld);
+    val tld_len = len(tld);
     if (tld_len < 2) return false;
     i = 0;
     while (i < tld_len) {
-        var ch = _builtin_substring(tld, i, i + 1);
+        val ch = _builtin_substring(tld, i, i + 1);
         if (not is_alpha_char(ch)) {
             return false;
         }

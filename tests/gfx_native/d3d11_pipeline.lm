@@ -11,11 +11,11 @@ import std.string.replace as replace;
 
 // HLSL literal braces are written as @ / # and substituted here.
 fn brace_src(tmpl: str): str {
-    var lb = _builtin_string_from_bytes([123]);
-    var rb = _builtin_string_from_bytes([125]);
-    var q = _builtin_string_from_bytes([34]);
-    var r1 = replace(tmpl, "@", lb);
-    var r2 = replace(r1, "#", rb);
+    val lb = _builtin_string_from_bytes([123]);
+    val rb = _builtin_string_from_bytes([125]);
+    val q = _builtin_string_from_bytes([34]);
+    val r1 = replace(tmpl, "@", lb);
+    val r2 = replace(r1, "#", rb);
     return replace(r2, "~", q);
 }
 
@@ -28,33 +28,33 @@ fn put_f32(p: pubptr, off: int, v: float): nil {
 // unwraps the foreign-pointer box to the raw address on use).
 
 fn main() {
-    var win = native.create_window("d3d11 pipeline probe", 640, 480) ? else {
+    val win = native.create_window("d3d11 pipeline probe", 640, 480) ? else {
         print("create_window failed");
         return 1;
     };
-    var a = d3d11.gfx_attach(win.handle, 640, 480);
+    val a = d3d11.gfx_attach(win.handle, 640, 480);
     print("attach=" + (a as str));
     if (a == 0) { native.destroy(win); return 2; }
 
     // ── Shaders ──────────────────────────────────────────────────────
     // VS input semantics POSITION (float3) + COLOR (float4 carrying uv
     // in xy, 1,1 in zw). Stride 32: pos @0, color @16.
-    var vs_src = brace_src("cbuffer VSC : register(b0) @ float4 vp; #; struct VO @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; VO main(float3 p : POSITION, float4 c : COLOR) @ VO o; o.pos = float4(p.xy + vp.xy, p.z, 1.0); o.col = c; return o; #");
+    val vs_src = brace_src("cbuffer VSC : register(b0) @ float4 vp; #; struct VO @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; VO main(float3 p : POSITION, float4 c : COLOR) @ VO o; o.pos = float4(p.xy + vp.xy, p.z, 1.0); o.col = c; return o; #");
     // PS: textured quad tinted by a per-frame constant buffer.
-    var ps_src = brace_src("Texture2D tex : register(t0); SamplerState smp : register(s0); cbuffer Tint : register(b0) @ float4 tint; #; float4 main(float4 pos : SV_Position, float4 c : TEXCOORD0) : SV_Target @ float4 t = tex.Sample(smp, c.xy); return float4(t.r * tint.r, t.g * tint.g, t.b * tint.b, 1.0); #");
+    val ps_src = brace_src("Texture2D tex : register(t0); SamplerState smp : register(s0); cbuffer Tint : register(b0) @ float4 tint; #; float4 main(float4 pos : SV_Position, float4 c : TEXCOORD0) : SV_Target @ float4 t = tex.Sample(smp, c.xy); return float4(t.r * tint.r, t.g * tint.g, t.b * tint.b, 1.0); #");
 
-    var vs_blob = d3d11.gfx_compile(vs_src, "main", "vs_5_0");
-    var ps_blob = d3d11.gfx_compile(ps_src, "main", "ps_5_0");
+    val vs_blob = d3d11.gfx_compile(vs_src, "main", "vs_5_0");
+    val ps_blob = d3d11.gfx_compile(ps_src, "main", "ps_5_0");
     print("blobs=" + (vs_blob as str) + "," + (ps_blob as str));
     if (vs_blob == 0 or ps_blob == 0) { d3d11.gfx_detach(); native.destroy(win); return 3; }
 
-    var vs = d3d11.gfx_vs_create(d3d11.gfx_blob_ptr(vs_blob), d3d11.gfx_blob_size(vs_blob));
-    var ps = d3d11.gfx_ps_create(d3d11.gfx_blob_ptr(ps_blob), d3d11.gfx_blob_size(ps_blob));
+    val vs = d3d11.gfx_vs_create(d3d11.gfx_blob_ptr(vs_blob), d3d11.gfx_blob_size(vs_blob));
+    val ps = d3d11.gfx_ps_create(d3d11.gfx_blob_ptr(ps_blob), d3d11.gfx_blob_size(ps_blob));
     print("shaders=" + (vs as str) + "," + (ps as str));
     if (vs == 0 or ps == 0) { d3d11.gfx_detach(); native.destroy(win); return 4; }
 
     // Input layout: POSITION=R32G32B32_FLOAT(6), COLOR=R32G32B32A32_FLOAT(2)
-    var il = d3d11.gfx_input_layout_create(["POSITION", "COLOR"], [6, 2],
+    val il = d3d11.gfx_input_layout_create(["POSITION", "COLOR"], [6, 2],
                                          d3d11.gfx_blob_ptr(vs_blob),
                                          d3d11.gfx_blob_size(vs_blob));
     print("il=" + (il as str));
@@ -62,17 +62,17 @@ fn main() {
 
     // Optional pipeline stages: compile + create GS/HS/DS (create/release
     // coverage; only the GS is bound, HS/DS would need tessellation).
-    var gs_src = brace_src("struct GsIn @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; [maxvertexcount(3)] void main(triangle GsIn input[3], inout TriangleStream<GsIn> stream) @ for (int i = 0; i < 3; i = i + 1) @ stream.Append(input[i]); # stream.RestartStrip(); #");
+    val gs_src = brace_src("struct GsIn @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; [maxvertexcount(3)] void main(triangle GsIn input[3], inout TriangleStream<GsIn> stream) @ for (int i = 0; i < 3; i = i + 1) @ stream.Append(input[i]); # stream.RestartStrip(); #");
     // hs_5_0 requires [patchconstantfunc] plus domain/partitioning/
     // outputtopology/outputcontrolpoints attributes; SV_TessFactor lives
     // only in the patch-constant struct, never on control-point outputs.
-    var hs_src = brace_src("struct CP @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; struct PC @ float edge[3] : SV_TessFactor; float inside[1] : SV_InsideTessFactor; #; struct HsOut @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; PC hs_pc(InputPatch<CP,3> ip) @ PC pc; pc.edge[0]=1; pc.edge[1]=1; pc.edge[2]=1; pc.inside[0]=1; return pc; #; [domain(~tri~)] [partitioning(~integer~)] [outputtopology(~triangle_cw~)] [outputcontrolpoints(3)] [patchconstantfunc(~hs_pc~)] HsOut main(InputPatch<CP,3> ip, uint id : SV_OutputControlPointID) @ HsOut o; o.pos = ip[id].pos; o.col = ip[id].col; return o; #");
+    val hs_src = brace_src("struct CP @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; struct PC @ float edge[3] : SV_TessFactor; float inside[1] : SV_InsideTessFactor; #; struct HsOut @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; PC hs_pc(InputPatch<CP,3> ip) @ PC pc; pc.edge[0]=1; pc.edge[1]=1; pc.edge[2]=1; pc.inside[0]=1; return pc; #; [domain(~tri~)] [partitioning(~integer~)] [outputtopology(~triangle_cw~)] [outputcontrolpoints(3)] [patchconstantfunc(~hs_pc~)] HsOut main(InputPatch<CP,3> ip, uint id : SV_OutputControlPointID) @ HsOut o; o.pos = ip[id].pos; o.col = ip[id].col; return o; #");
     // ds_5_0: (PatchConstant, OutputPatch<ControlPoint,M>, SV_DomainLocation)
     // — the patch constant is passed directly, NOT via InputPatch.
-    var ds_src = brace_src("struct PC @ float edge[3] : SV_TessFactor; float inside[1] : SV_InsideTessFactor; #; struct CP @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; struct DsOut @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; [domain(~tri~)] DsOut main(PC pc, OutputPatch<CP,3> patch, float3 bary : SV_DomainLocation) @ DsOut o; o.pos = patch[0].pos * bary.x + patch[1].pos * bary.y + patch[2].pos * bary.z; o.col = patch[0].col; return o; #");
-    var gs_blob = d3d11.gfx_compile(gs_src, "main", "gs_5_0");
-    var hs_blob = d3d11.gfx_compile(hs_src, "main", "hs_5_0");
-    var ds_blob = d3d11.gfx_compile(ds_src, "main", "ds_5_0");
+    val ds_src = brace_src("struct PC @ float edge[3] : SV_TessFactor; float inside[1] : SV_InsideTessFactor; #; struct CP @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; struct DsOut @ float4 pos : SV_Position; float4 col : TEXCOORD0; #; [domain(~tri~)] DsOut main(PC pc, OutputPatch<CP,3> patch, float3 bary : SV_DomainLocation) @ DsOut o; o.pos = patch[0].pos * bary.x + patch[1].pos * bary.y + patch[2].pos * bary.z; o.col = patch[0].col; return o; #");
+    val gs_blob = d3d11.gfx_compile(gs_src, "main", "gs_5_0");
+    val hs_blob = d3d11.gfx_compile(hs_src, "main", "hs_5_0");
+    val ds_blob = d3d11.gfx_compile(ds_src, "main", "ds_5_0");
     var gs = 0; var hs = 0; var dsh = 0;
     if (gs_blob != 0) { gs = d3d11.gfx_gs_create(d3d11.gfx_blob_ptr(gs_blob), d3d11.gfx_blob_size(gs_blob)); }
     if (hs_blob != 0) { hs = d3d11.gfx_hs_create(d3d11.gfx_blob_ptr(hs_blob), d3d11.gfx_blob_size(hs_blob)); }

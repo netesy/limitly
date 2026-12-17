@@ -13,7 +13,7 @@ fn say_hello(): bool {
     return true;
 }
 
-var hello_called = say_hello();
+val hello_called = say_hello();
 assert(hello_called, "sayHello() did not execute correctly");
 
 
@@ -26,7 +26,7 @@ fn add(a: int, b: int): int {
     return a + b;
 }
 
-var sum = add(5, 3);
+val sum = add(5, 3);
 assert(sum == 8, "add(5, 3) should return 8");
 
 print("add(5, 3) = {sum}");
@@ -41,8 +41,8 @@ fn greet(name: str): str {
     return "Hello, {name}!";
 }
 
-var greet_alice = greet("Alice");
-var greet_bob   = greet("Bob");
+val greet_alice = greet("Alice");
+val greet_bob   = greet("Bob");
 
 assert(greet_alice == "Hello, Alice!", "Greeting Alice failed");
 assert(greet_bob   == "Hello, Bob!",   "Greeting Bob failed");
@@ -60,8 +60,8 @@ fn square(x: int): int {
     return x * x;
 }
 
-var result1 = square(4);
-var result2 = square(7);
+val result1 = square(4);
+val result2 = square(7);
 
 assert(result1 == 16, "square(4) should be 16");
 assert(result2 == 49, "square(7) should be 49");
@@ -76,12 +76,12 @@ print("square(7) = {result2}");
 print("\n--- Test 5: Local Variables ---");
 
 fn calculate(x: int, y: int): int {
-    var sum = x + y;
-    var product = x * y;
+    val sum = x + y;
+    val product = x * y;
     return sum * product;
 }
 
-var calc_result = calculate(3, 4);
+val calc_result = calculate(3, 4);
 assert(calc_result == (3 + 4) * (3 * 4), "calculate(3, 4) returned wrong value");
 
 print("calculate(3, 4) = {calc_result}");
@@ -99,7 +99,7 @@ fn factorial(n: int): int {
     return n * factorial(n - 1);
 }
 
-var fact5 = factorial(5);
+val fact5 = factorial(5);
 assert(fact5 == 120, "factorial(5) should be 120");
 
 print("factorial(5) = {fact5}");

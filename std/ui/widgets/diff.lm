@@ -105,18 +105,18 @@ frame Diff {
         self._lines = [];
         val a = split.split(self.old_text, "\n");
         val b = split.split(self.new_text, "\n");
-        var n = len(a);
-        var m = len(b);
+        val n = len(a);
+        val m = len(b);
         if (n * m > 65536) {
             iter (t in a) { self._lines.append(DiffLine(DiffKind.Removed, t)); }
             iter (t in b) { self._lines.append(DiffLine(DiffKind.Added, t)); }
             return;
         }
         // dp[i][j] = LCS length of a[i..] vs b[j..]
-        var dp: [[int]] = [];
+        val dp: [[int]] = [];
         var ii = 0;
         while (ii <= n) {
-            var row: [int] = [];
+            val row: [int] = [];
             var jj = 0;
             while (jj <= m) {
                 row.append(0);
@@ -132,8 +132,8 @@ frame Diff {
                 if (a[ii] == b[jj]) {
                     dp[ii][jj] = dp[ii + 1][jj + 1] + 1;
                 } else {
-                    var x = dp[ii + 1][jj];
-                    var y = dp[ii][jj + 1];
+                    val x = dp[ii + 1][jj];
+                    val y = dp[ii][jj + 1];
                     if (x > y) { dp[ii][jj] = x; } else { dp[ii][jj] = y; }
                 }
                 jj = jj - 1;
@@ -169,11 +169,11 @@ frame Diff {
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
         self.rebuild();
         var w: float = 220.0;
-        var texts: [str] = [];
+        val texts: [str] = [];
         iter (ln in self._lines) {
             texts.append(textshape.prepare_display(ln.text));
         }
-        var widths = tm.text_widths(texts, self.font_scale);
+        val widths = tm.text_widths(texts, self.font_scale);
         var max_tw: float = 0.0;
         iter (tw in widths) {
             if (tw > max_tw) { max_tw = tw; }
@@ -193,7 +193,7 @@ frame Diff {
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             4.0, self.surface.r, self.surface.g, self.surface.b, self.surface.a);
         dl.dl_push_clip(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h);
-        var rh = self.row_h();
+        val rh = self.row_h();
         var y = self.rect.y + 8.0;
         iter (ln in self._lines) {
             var fg = self.context_color;

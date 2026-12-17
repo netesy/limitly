@@ -7,13 +7,13 @@ pub fn bench_cb_fn(x: int): int {
 }
 
 fn time_it(tag: str, start: float): nil {
-    var ms = (clock() - start) * 1000.0;
+    val ms = (clock() - start) * 1000.0;
     print(tag, " ", ms, " ms");
 }
 
 fn main() {
     // ---------- pure Lymar equivalents ----------
-    var N_SCALAR: int = 2000000;
+    val N_SCALAR: int = 2000000;
     var x: int = 1;
     var t0 = clock();
     var i = 0;
@@ -23,9 +23,9 @@ fn main() {
     }
     time_it("lymar_leaf", t0);
 
-    var N_BUF: int = 100000;
-    var reps: int = 20;
-    var buf_list: [int] = [];
+    val N_BUF: int = 100000;
+    val reps: int = 20;
+    val buf_list: [int] = [];
     var k = 0;
     while (k < N_BUF) { buf_list.append(k); k = k + 1; }
     var acc: int = 0;
@@ -39,7 +39,7 @@ fn main() {
     }
     time_it("lymar_sum", t0);
 
-    var N_CB: int = 200000;
+    val N_CB: int = 200000;
     t0 = clock();
     var cacc = 0;
     var j = 0;

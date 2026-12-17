@@ -2,9 +2,9 @@
 print("=== Large Literal Tests ===");
 
 // Test maximum values for different types
-var max_i64: i64 = 9223372036854775807;
-var max_u64: u64 = 18446744073709551615;
-var large_float: float = 1.7976931348623157e+308;
+val max_i64: i64 = 9223372036854775807;
+val max_u64: u64 = 18446744073709551615;
+val large_float: float = 1.7976931348623157e+308;
 
 print("---------Large literal test:------------");
 print("Max I64:", max_i64);
@@ -16,8 +16,8 @@ assert(max_u64 == 18446744073709551615, "Max u64 should be 18446744073709551615"
 assert(large_float == 1.7976931348623157e+308, "Large float should be 1.7976931348623157e+308");
 
 // Test very small values
-var small_float: f64 = 2.2250738585072014e-308;
-var tiny_float: f64 = 1e-100;
+val small_float: f64 = 2.2250738585072014e-308;
+val tiny_float: f64 = 1e-100;
 
 print("-------Small literal test:-----------");
 print("Small Float:", small_float);
@@ -27,9 +27,9 @@ assert(small_float == 2.2250738585072014e-308, "Small float should be 2.22507385
 assert(tiny_float == 1e-100, "Tiny float should be 1e-100");
 
 // Test negative large values
-var pos_large: i64 = 123456789;   // Positive integer
-var neg_large: i64 = -123456789;  // Simple negative integer
-var neg_float: f64 = -1.7976931348623157e+308;
+val pos_large: i64 = 123456789;   // Positive integer
+val neg_large: i64 = -123456789;  // Simple negative integer
+val neg_float: f64 = -1.7976931348623157e+308;
 
 print("------Negative large literal test: -------");
 print("Negative Large I64:", neg_large);
@@ -40,9 +40,9 @@ assert(neg_large == -123456789, "Negative large integer should be -123456789");
 assert(neg_float == -1.7976931348623157e+308, "Negative large float should be -1.7976931348623157e+308");
 
 // Test arithmetic with large literals
-var sum_large = pos_large + 876543211;
-var diff_large = max_u64 - pos_large;
-var product_large = pos_large * 1000;
+val sum_large = pos_large + 876543211;
+val diff_large = max_u64 - pos_large;
+val product_large = pos_large * 1000;
 
 print("------Arithmetic with large literals:------");
 print("Sum large:", sum_large);
@@ -53,9 +53,9 @@ assert(sum_large == 1000000000, "Sum of large integers should work");
 assert(product_large == 123456789000, "Product of large integers should work");
 
 // Test comparison with large literals
-var comp1 = max_i64 > pos_large;
-var comp2 = neg_large < pos_large;
-var comp3 = large_float > 0.0;
+val comp1 = max_i64 > pos_large;
+val comp2 = neg_large < pos_large;
+val comp3 = large_float > 0.0;
 
 print("------Comparisons with large literals:----");
 print("maxI64 > posLarge:", comp1);

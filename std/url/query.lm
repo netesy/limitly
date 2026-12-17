@@ -33,7 +33,7 @@ frame QueryParams {
     pub fn get(key: str): str {
         contract(len(key) > 0, "Query key must not be empty");
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] == key) {
                 return self.values[i];
@@ -50,9 +50,9 @@ frame QueryParams {
     /// @return List of matching string values.
     pub fn get_all(key: str): [str] {
         contract(len(key) > 0, "Query key must not be empty");
-        var result: [str] = [] as [str];
+        val result: [str] = [] as [str];
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] == key) {
                 result.append(self.values[i]);
@@ -73,7 +73,7 @@ frame QueryParams {
     pub fn set(key: str, value: str) {
         contract(len(key) > 0, "Query key must not be empty");
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         var found: bool = false;
         while (i < length) {
             if (self.keys[i] == key) {
@@ -105,10 +105,10 @@ frame QueryParams {
     /// @param key Parameter name to remove.
     pub fn remove(key: str) {
         contract(len(key) > 0, "Query key must not be empty");
-        var new_keys: [str] = [] as [str];
-        var new_values: [str] = [] as [str];
+        val new_keys: [str] = [] as [str];
+        val new_values: [str] = [] as [str];
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] != key) {
                 new_keys.append(self.keys[i]);
@@ -128,7 +128,7 @@ frame QueryParams {
     pub fn has(key: str): bool {
         contract(len(key) > 0, "Query key must not be empty");
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] == key) {
                 return true;
@@ -144,7 +144,7 @@ frame QueryParams {
     pub fn to_string(): str {
         var result: str = "";
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (i > 0) {
                 result = result + "&";
@@ -163,7 +163,7 @@ frame QueryParams {
 /// @param qs Raw query string (without or with leading '?').
 /// @return Populated `QueryParams` instance.
 pub fn parse(qs: str): QueryParams {
-    var qp = QueryParams();
+    val qp = QueryParams();
     if (qs == "") {
         return qp;
     }
@@ -173,15 +173,15 @@ pub fn parse(qs: str): QueryParams {
         clean_qs = _builtin_substring(clean_qs, 1, len(clean_qs));
     }
 
-    var pairs: [str] = split_str(clean_qs, "&");
+    val pairs: [str] = split_str(clean_qs, "&");
     var i: int = 0;
     while (i < len(pairs)) {
-        var pair: str = pairs[i];
+        val pair: str = pairs[i];
         if (pair != "") {
-            var eq_idx: int = index_of(pair, "=");
+            val eq_idx: int = index_of(pair, "=");
             if (eq_idx != -1) {
-                var key: str = percent.decode(_builtin_substring(pair, 0, eq_idx));
-                var value: str = percent.decode(_builtin_substring(pair, eq_idx + 1, len(pair)));
+                val key: str = percent.decode(_builtin_substring(pair, 0, eq_idx));
+                val value: str = percent.decode(_builtin_substring(pair, eq_idx + 1, len(pair)));
                 qp.add(key, value);
             } else {
                 qp.add(percent.decode(pair), "");
@@ -212,7 +212,7 @@ fn index_of(s: str, pattern: str): int {
 }
 
 fn split_str(s: str, delimiter: str): [str] {
-    var parts: [str] = [] as [str];
+    val parts: [str] = [] as [str];
     var current: str = "";
     var i: int = 0;
     while (i < len(s)) {

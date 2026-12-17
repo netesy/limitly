@@ -11,13 +11,13 @@ fn main() {
         print("gg.setup failed");
         return 1;
     }
-    var win = native.create_window("gg native smoke", 640, 480) ? else {
+    val win = native.create_window("gg native smoke", 640, 480) ? else {
         print("create_window failed");
         return 2;
     };
-    var hwnd = win.handle;
+    val hwnd = win.handle;
 
-    var attached_ok = gg.attach_window(hwnd, 640, 480);
+    val attached_ok = gg.attach_window(hwnd, 640, 480);
     print("attach=" + (attached_ok as str));
     print("backend=" + gg.global_graphics_context.backend);
     if (attached_ok == false) {
@@ -26,9 +26,9 @@ fn main() {
     }
 
     var frames = 0;
-    var running = true;
+    val running = true;
     while (running and frames < 120) {
-        var ev = native.poll_event(win);
+        val ev = native.poll_event(win);
         match (ev.kind) {
             nt.EventKind.Close => { running = false; },
             nt.EventKind.Quit => { running = false; },

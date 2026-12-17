@@ -91,7 +91,7 @@ frame Slider {
     // (track_x, track_y, track_w, track_h) cached in fields — tuple returns
     // are unreliable under AOT.
     fn layout_track(): nil {
-        var lw: float = self.label_w();
+        val lw: float = self.label_w();
         self._tx = self.rect.x + lw;
         self._tw = self.rect.x + self.rect.w - self._tx;
         self._ty = self.rect.y + (self.rect.h - self.track_h) / 2.0;
@@ -109,7 +109,7 @@ frame Slider {
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
         var w: float = self.label_w() + 120.0 * self.font_scale;
         var h: float = self.track_h + 8.0;
-        var lh: float = tm.line_height(self.font_scale);
+        val lh: float = tm.line_height(self.font_scale);
         if (lh > h) { h = lh; }
         if (w < min_w) { w = min_w; }
         if (w > max_w) { w = max_w; }
@@ -120,17 +120,17 @@ frame Slider {
 
     pub fn paint(): nil {
         self.layout_track();
-        var cur: float = self.clamp_val(self.value_sig.get());
+        val cur: float = self.clamp_val(self.value_sig.get());
         var frac: float = 0.0;
         if (self.max_val > self.min_val) {
             frac = (cur - self.min_val) / (self.max_val - self.min_val);
         }
-        var fw: float = self._tw * frac;
+        val fw: float = self._tw * frac;
         // Thumb grows while hovered or dragged (motion prop 0 eases 0→1).
         var act: float = 0.0;
         if (self.hovered != 0 or self.dragging != 0) { act = 1.0; }
         act = motion.value(self.id, 0, act);
-        var thumb: float = self._th + 6.0 + act * 4.0;
+        val thumb: float = self._th + 6.0 + act * 4.0;
         var kx: float = self._tx + fw - thumb / 2.0;
         if (kx < self._tx - thumb / 2.0) { kx = self._tx - thumb / 2.0; }
         if (kx + thumb > self._tx + self._tw + thumb / 2.0) { kx = self._tx + self._tw - thumb / 2.0; }
@@ -147,7 +147,7 @@ frame Slider {
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
         self.layout_track();
-        var in_track: bool = (x as float) >= self._tx and (x as float) <= self._tx + self._tw
+        val in_track: bool = (x as float) >= self._tx and (x as float) <= self._tx + self._tw
             and (y as float) >= self._ty - 4.0 and (y as float) <= self._ty + self._th + 4.0;
         // Activity target: hovered or dragging keeps the thumb grown.
         var act_target: float = 0.0;

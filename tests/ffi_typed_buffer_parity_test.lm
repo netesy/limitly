@@ -4,7 +4,7 @@
 import std.native.buffer as nbuf;
 
 fn main(): int {
-    var b = nbuf.alloc_zeroed(1024);
+    val b = nbuf.alloc_zeroed(1024);
     if (b == 0) { print("alloc fail"); return 1; }
 
     // 8/16/32/64-bit integer access, element-indexed.

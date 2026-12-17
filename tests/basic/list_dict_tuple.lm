@@ -1,7 +1,7 @@
 // List-based loop with explicit string list type
 print("=== List, Dict, Tuple Tests ===");
 
-var fruits = ["Apple", "Banana", "Cherrys"];
+val fruits = ["Apple", "Banana", "Cherrys"];
 assert(fruits[0] == "Apple", "First fruit should be Apple");
 assert(fruits[1] == "Banana", "Second fruit should be Banana");
 assert(fruits[2] == "Cherrys", "Third fruit should be Cherrys");
@@ -14,7 +14,7 @@ iter (fruit in fruits) {
 assert(fruit_count == 3, "Loop should iterate 3 times");
 
 // Tuple access by index (tuples are not iterable; use index access instead)
-var fruites = ("Apples", "Bananas", "Cherries");
+val fruites = ("Apples", "Bananas", "Cherries");
 assert(fruites[0] == "Apples", "First tuple element should be Apples");
 assert(fruites[1] == "Bananas", "Second tuple element should be Bananas");
 assert(fruites[2] == "Cherries", "Third tuple element should be Cherries");
@@ -25,7 +25,7 @@ print(fruites[1]);
 print(fruites[2]);
 
 // Dictionary-based loop with defined key/value type
-var my_dict = { "at": 1, "bi": 12, "ce": 78, "de": 28 };
+val my_dict = { "at": 1, "bi": 12, "ce": 78, "de": 28 };
 assert(my_dict["at"] == 1, "Key 'at' should map to 1");
 assert(my_dict["bi"] == 12, "Key 'bi' should map to 12");
 assert(my_dict["ce"] == 78, "Key 'ce' should map to 78");

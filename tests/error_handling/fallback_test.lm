@@ -25,14 +25,14 @@ fn optional_divide(a: int, b: int): int? {
 // --- `? else { return ...; }` ---------------------------------------------
 
 fn with_default_declared(a: int, b: int): int {
-    var v = checked_divide(a, b)? else {
+    val v = checked_divide(a, b)? else {
         return -1;
     };
     return v;
 }
 
 fn with_default_generic(a: int, b: int): int {
-    var v = optional_divide(a, b)? else {
+    val v = optional_divide(a, b)? else {
         return -2;
     };
     return v;
@@ -47,8 +47,8 @@ assert(with_default_generic(6, 0) == -2, "generic failure yields the fallback");
 // entry-scope global is not asserted here: a function body cannot write an
 // entry global at all, on any path, so it would test that limitation instead.)
 fn with_local_computation(a: int, b: int): int {
-    var v = checked_divide(a, b)? else {
-        var computed = a + b;
+    val v = checked_divide(a, b)? else {
+        val computed = a + b;
         return computed;
     };
     return v;
@@ -92,10 +92,10 @@ fn classify_fallible_nil_first(value: int?): str {
     return "unreachable";
 }
 
-var present: int | nil = 5;
-var absent: int | nil = nil;
-var fallible_ok: int? = optional_divide(6, 2);
-var failed: int? = optional_divide(6, 0);
+val present: int | nil = 5;
+val absent: int | nil = nil;
+val fallible_ok: int? = optional_divide(6, 2);
+val failed: int? = optional_divide(6, 0);
 assert(classify_optional(present) == "value:5", "optional binds the value through val");
 assert(classify_optional(absent) == "nil", "nil arm catches the absent value");
 assert(classify_fallible(fallible_ok) == "value:3", "fallible binds the value through val");

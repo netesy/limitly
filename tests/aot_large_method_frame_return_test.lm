@@ -82,7 +82,7 @@ assert(s2.r == 0.5);
 assert(s2.a == 0.5);
 
 // Frame-returning call inside a large-frame method.
-var dash = Dashboard();
+val dash = Dashboard();
 dash.f0 = 4;
 val total = dash.render(2);
 // flat = s2 -> r .5 g .5 b .75 a .5 ; mid.r = s2.r + (s2.r - s2.r)*.5 = .5
@@ -108,7 +108,7 @@ assert(hov.r == 0.5 + (1.5 - 0.5) * 1.0);
 // Tagged-bool call result passed to a raw-domain bool param inside a
 // method: consume_disabled returns a tagged false word; pick_code must
 // see raw false (code 3), not the nonzero tagged word (code 1).
-var dash2 = Dashboard();
+val dash2 = Dashboard();
 assert(dash2.consume_disabled() == false);
 assert(pick_code(dash2.consume_disabled(), false) == 3);
 assert(pick_code(true, false) == 1);

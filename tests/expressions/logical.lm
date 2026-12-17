@@ -1,15 +1,15 @@
 // Test logical expressions
 print("=== Logical Expression Tests ===");
 
-var t = true;
-var f = false;
+val t = true;
+val f = false;
 
 // Basic logical operations
 print("AND operations:");
-var and1 = t and t;
-var and2 = t and f;
-var and3 = f and t;
-var and4 = f and f;
+val and1 = t and t;
+val and2 = t and f;
+val and3 = f and t;
+val and4 = f and f;
 
 print("{t} and {t}: {and1}");
 print("{t} and {f}: {and2}");
@@ -22,10 +22,10 @@ assert(not and3, "false and true should be false");
 assert(not and4, "false and false should be false");
 
 print("OR operations:");
-var or1 = t or t;
-var or2 = t or f;
-var or3 = f or t;
-var or4 = f or f;
+val or1 = t or t;
+val or2 = t or f;
+val or3 = f or t;
+val or4 = f or f;
 
 print("{t} or {t}: {or1}");
 print("{t} or {f}: {or2}");
@@ -38,8 +38,8 @@ assert(or3, "false or true should be true");
 assert(not or4, "false or false should be false");
 
 print("NOT operations:");
-var not1 = !t;
-var not2 = !f;
+val not1 = !t;
+val not2 = !f;
 
 print("!{t}: {not1}");
 print("!{f}: {not2}");
@@ -48,10 +48,10 @@ assert(not not1, "!true should be false");
 assert(not2, "!false should be true");
 
 // Complex logical expressions
-var a = 5;
-var b = 10;
-var result1 = (a < b) and (b > 0);
-var result2 = (a > b) or (a == 5);
+val a = 5;
+val b = 10;
+val result1 = (a < b) and (b > 0);
+val result2 = (a > b) or (a == 5);
 print("Complex: ({a} < {b}) and ({b} > 0) = {result1}");
 print("Complex: ({a} > {b}) or ({a} == 5) = {result2}");
 
@@ -60,8 +60,8 @@ assert(result2, "(5 > 10) or (5 == 5) should be true");
 
 // Short-circuit evaluation
 print("Short-circuit tests:");
-var x = 0;
-var result3 = (x != 0) and (10 / x > 1);
+val x = 0;
+val result3 = (x != 0) and (10 / x > 1);
 print("Safe division with and: {result3}");
 
 assert(not result3, "Short-circuit should prevent division by zero");

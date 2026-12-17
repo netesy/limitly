@@ -18,8 +18,8 @@ assert("b" >= "a", "\"b\" >= \"a\"");
 assert("a" <= "a", "\"a\" <= \"a\"");
 
 // Same values via variables and mixed literal/variable operands.
-var x = "banana";
-var y = "cherry";
+val x = "banana";
+val y = "cherry";
 assert(y > x, "variables: \"cherry\" > \"banana\"");
 assert("cherry" > x, "mixed: literal > variable");
 assert(y > "banana", "mixed: variable > literal");

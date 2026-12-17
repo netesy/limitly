@@ -48,11 +48,11 @@ frame URL {
     /// @param url_str The URL string to parse.
     pub fn parse(url_str: str) {
         var remaining: str = url_str;
-        var i: int = 0;
+        val i: int = 0;
         var len_val: int = len(url_str);
 
         // ---- Extract fragment ----
-        var frag_idx: int = find_last(remaining, "#");
+        val frag_idx: int = find_last(remaining, "#");
         if (frag_idx != -1) {
             self.fragment = percent.decode(substring(remaining, frag_idx + 1, len_val));
             remaining = substring(remaining, 0, frag_idx);
@@ -60,7 +60,7 @@ frame URL {
         }
 
         // ---- Extract scheme ----
-        var colon_idx: int = index_of(remaining, ":");
+        val colon_idx: int = index_of(remaining, ":");
         if (colon_idx != -1) {
             var after_scheme: str = "";
             if (colon_idx + 2 < len_val) {
@@ -74,7 +74,7 @@ frame URL {
         }
 
         // ---- Extract query ----
-        var query_idx: int = index_of(remaining, "?");
+        val query_idx: int = index_of(remaining, "?");
         if (query_idx != -1) {
             self.query = substring(remaining, query_idx + 1, len_val);
             remaining = substring(remaining, 0, query_idx);
@@ -82,7 +82,7 @@ frame URL {
         }
 
         // ---- Extract userinfo and host ----
-        var slash_idx: int = index_of(remaining, "/");
+        val slash_idx: int = index_of(remaining, "/");
         var authority: str = "";
         if (slash_idx != -1) {
             authority = substring(remaining, 0, slash_idx);
@@ -93,12 +93,12 @@ frame URL {
         }
 
         // Parse authority: [userinfo@]host[:port]
-        var at_idx: int = find_last(authority, "@");
+        val at_idx: int = find_last(authority, "@");
         if (at_idx != -1) {
-            var userinfo: str = substring(authority, 0, at_idx);
+            val userinfo: str = substring(authority, 0, at_idx);
             authority = substring(authority, at_idx + 1, len(authority));
             // Split userinfo into username:password
-            var colon_in_user: int = index_of(userinfo, ":");
+            val colon_in_user: int = index_of(userinfo, ":");
             if (colon_in_user != -1) {
                 self.username = percent.decode(substring(userinfo, 0, colon_in_user));
                 self.password = percent.decode(substring(userinfo, colon_in_user + 1, len(userinfo)));
@@ -111,18 +111,18 @@ frame URL {
         // Handle IPv6 addresses in brackets
         if (len(authority) > 0 and _builtin_substring(authority, 0, 1) == "[") {
             // IPv6: [::1]:port
-            var close_bracket: int = index_of(authority, "]");
+            val close_bracket: int = index_of(authority, "]");
             if (close_bracket != -1) {
                 self.host = substring(authority, 0, close_bracket + 1);
                 if (close_bracket + 1 < len(authority) and _builtin_substring(authority, close_bracket + 1, close_bracket + 2) == ":") {
-                    var port_str: str = substring(authority, close_bracket + 2, len(authority));
+                    val port_str: str = substring(authority, close_bracket + 2, len(authority));
                     self.port = port_str as int;
                 }
             } else {
                 self.host = authority;
             }
         } else {
-            var host_colon: int = find_last(authority, ":");
+            val host_colon: int = find_last(authority, ":");
             if (host_colon != -1) {
                 self.host = percent.decode(substring(authority, 0, host_colon));
                 self.port = substring(authority, host_colon + 1, len(authority)) as int;
@@ -226,13 +226,13 @@ frame URL {
         if (index_of(relative, "://") != -1) {
             return URL(relative);
         }
-        var base_path: str = self.path;
+        val base_path: str = self.path;
         var new_path: str = "";
 
         // Strip query and fragment from relative path first
         var rel_path_only: str = relative;
-        var rel_q_idx: int = index_of(relative, "?");
-        var rel_f_idx: int = index_of(relative, "#");
+        val rel_q_idx: int = index_of(relative, "?");
+        val rel_f_idx: int = index_of(relative, "#");
         var cut_idx: int = -1;
         if (rel_q_idx != -1 and rel_f_idx != -1) {
             if (rel_q_idx < rel_f_idx) {
@@ -253,14 +253,14 @@ frame URL {
             new_path = normalize_path(rel_path_only);
         } else {
             // Relative path
-            var last_slash: int = find_last(base_path, "/");
+            val last_slash: int = find_last(base_path, "/");
             var dir: str = "/";
             if (last_slash != -1) {
                 dir = substring(base_path, 0, last_slash + 1);
             }
             new_path = normalize_path(dir + rel_path_only);
         }
-        var u = URL("") as URL;
+        val u = URL("") as URL;
         u.scheme = self.scheme;
         u.host = self.host;
         u.port = self.port;
@@ -269,16 +269,16 @@ frame URL {
         u.path = new_path;
 
         // Extract query and fragment from relative
-        var q_idx: int = index_of(relative, "?");
+        val q_idx: int = index_of(relative, "?");
         if (q_idx != -1) {
-            var q_end: int = index_of(relative, "#");
+            val q_end: int = index_of(relative, "#");
             if (q_end != -1) {
                 u.query = substring(relative, q_idx + 1, q_end);
             } else {
                 u.query = substring(relative, q_idx + 1, len(relative));
             }
         }
-        var f_idx: int = index_of(relative, "#");
+        val f_idx: int = index_of(relative, "#");
         if (f_idx != -1) {
             u.fragment = substring(relative, f_idx + 1, len(relative));
         }
@@ -298,7 +298,7 @@ frame URL {
 /// @param fragment Fragment without leading '#'.
 /// @return Configured URL instance.
 pub fn build(scheme: str, host: str, port: int, path: str, query: str, fragment: str): URL {
-    var u = URL("") as URL;
+    val u = URL("") as URL;
     u.scheme = scheme;
     u.host = host;
     u.port = port;
@@ -314,11 +314,11 @@ pub fn build(scheme: str, host: str, port: int, path: str, query: str, fragment:
 fn to_lower(s: str): str {
     var result: str = "";
     var i: int = 0;
-    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    var lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    val lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
     while (i < len(s)) {
-        var ch: str = _builtin_substring(s, i, i + 1);
-        var idx = index_of(alphabet, ch);
+        val ch: str = _builtin_substring(s, i, i + 1);
+        val idx = index_of(alphabet, ch);
         if (idx != -1) {
             result = result + _builtin_substring(lower_alphabet, idx, idx + 1);
         } else {
@@ -332,14 +332,14 @@ fn to_lower(s: str): str {
 fn normalize_path(path_val: str): str {
     // Remove dot segments (simplified)
     var parts: [str] = [] as [str];
-    var segments: [str] = split_str(path_val, "/");
+    val segments: [str] = split_str(path_val, "/");
     var i: int = 0;
     while (i < len(segments)) {
-        var seg: str = segments[i];
+        val seg: str = segments[i];
         if (seg == "..") {
             if (len(parts) > 0) {
                 // Remove last segment (but not the root)
-                var new_parts: [str] = [] as [str];
+                val new_parts: [str] = [] as [str];
                 var j: int = 0;
                 while (j < len(parts) - 1) {
                     new_parts.append(parts[j]);
@@ -390,7 +390,7 @@ fn index_of(s: str, pattern: str): int {
 }
 
 fn split_str(s: str, delimiter: str): [str] {
-    var parts: [str] = [] as [str];
+    val parts: [str] = [] as [str];
     var current: str = "";
     var i: int = 0;
     while (i < len(s)) {
@@ -407,7 +407,7 @@ fn split_str(s: str, delimiter: str): [str] {
 }
 
 fn substring(s: str, start: int, end_idx: int): str {
-    var l: int = len(s);
+    val l: int = len(s);
     var real_end: int = end_idx;
     if (real_end > l) {
         real_end = l;

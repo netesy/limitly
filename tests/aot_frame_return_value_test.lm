@@ -84,12 +84,12 @@ assert(s2.a == 99);
 assert(s2.b == 9.5);
 
 // field mutation on returned frame must stick
-var bm = make_big();
+val bm = make_big();
 bm.x3 = 777;
 assert(bm.x3 == 777);
 
 // ---- aliased frame returns: identity must be preserved ----
-var shared = Small();
+val shared = Small();
 shared.a = 5;
 
 fn get_shared(): Small {
@@ -136,7 +136,7 @@ frame Box {
         return self.inner;
     }
 }
-var boxv = Box();
+val boxv = Box();
 boxv.inner.a = 33;
 val bi = boxv.get_inner();
 bi.a = 44;

@@ -112,16 +112,16 @@ frame Timeline {
 
     pub fn paint(): nil {
         var i = 0;
-        var n = len(self.children);
+        val n = len(self.children);
         while (i < n) {
             val c = self.children[i];
             val r = c.bounds();
-            var dy: float = self.dot_y(r);
+            val dy: float = self.dot_y(r);
             if (i + 1 < n) {
                 val nr = self.children[i + 1].bounds();
-                var ndy: float = self.dot_y(nr);
-                var ly0: float = dy + 10.0;
-                var ly1: float = ndy;
+                val ndy: float = self.dot_y(nr);
+                val ly0: float = dy + 10.0;
+                val ly1: float = ndy;
                 if (ly1 > ly0) {
                     dl.dl_emit_rect(dl.paint_ctx.dl, r.x - 14.0, ly0, 2.0, ly1 - ly0,
                         self.border.r, self.border.g, self.border.b, 1.0);

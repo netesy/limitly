@@ -10,11 +10,11 @@ fn main() {
 
     // 1. Test Geometry Clone & Merge
     print("[Test 1] Geometry Clone & Merge...");
-    var g1 = d3.box(1.0, 1.0, 1.0);
+    val g1 = d3.box(1.0, 1.0, 1.0);
     assert(g1.get_vertex_count() == 24, "Box 1 vertex count");
     assert(g1.get_face_count() == 12, "Box 1 face count");
 
-    var g2 = d3.box(2.0, 2.0, 2.0);
+    val g2 = d3.box(2.0, 2.0, 2.0);
     g1.merge(g2, 5.0, 0.0, 0.0);
     assert(g1.get_vertex_count() == 48, "Merged vertex count (24 + 24)");
     assert(g1.get_face_count() == 24, "Merged face count (12 + 12)");
@@ -23,20 +23,20 @@ fn main() {
 
     // 2. Test Geometry Mirror
     print("[Test 2] Geometry Symmetry Mirroring...");
-    var half = d3.Geometry();
+    val half = d3.Geometry();
     half.add_vertex(-1.0, 0.0, 0.0);
     half.add_vertex(-2.0, 1.0, 0.0);
     half.add_vertex(-1.0, 1.0, 0.0);
     half.add_face(0, 1, 2);
 
-    var mirrored = half.mirror(0); // mirror across X
+    val mirrored = half.mirror(0); // mirror across X
     assert(mirrored.get_vertex_count() == 3, "Mirrored vertex count");
     assert(mirrored.get_face_count() == 1, "Mirrored face count");
     // Mirrored X should be positive
     assert(mirrored.get_vertex_x(0) == 1.0, "Mirrored X coordinate");
     assert(mirrored.get_vertex_x(1) == 2.0, "Mirrored X coordinate 2");
 
-    var compound = d3.mirror_compound(half, 0);
+    val compound = d3.mirror_compound(half, 0);
     assert(compound.get_vertex_count() == 6, "Compound symmetric mesh vertex count");
     assert(compound.get_face_count() == 2, "Compound symmetric mesh face count");
 

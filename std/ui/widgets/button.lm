@@ -77,19 +77,19 @@ frame Button {
     pub fn on_overlay_dismiss(): nil { }
 
     pub fn measure(min_w: float, max_w: float, min_h: float, max_h: float): comp.Size {
-        var disp = textshape.prepare_display(self.string_val());
-        var s = wskin.padded_size(tm.text_width(disp, self.font_scale), tm.line_height(self.font_scale), self.pad_x, self.pad_y);
-        var c = wskin.clamp_to(s.w, s.h, min_w, max_w, min_h, max_h);
+        val disp = textshape.prepare_display(self.string_val());
+        val s = wskin.padded_size(tm.text_width(disp, self.font_scale), tm.line_height(self.font_scale), self.pad_x, self.pad_y);
+        val c = wskin.clamp_to(s.w, s.h, min_w, max_w, min_h, max_h);
         return comp.Size(w=c.w, h=c.h);
     }
 
     pub fn paint(): nil {
-        var hov: float = motion.value(self.id, 0, self.hovered as float);
-        var prs: float = motion.value(self.id, 1, self.pressed as float);
+        val hov: float = motion.value(self.id, 0, self.hovered as float);
+        val prs: float = motion.value(self.id, 1, self.pressed as float);
         var bgc = color.lerp(self.bg, self.bg_hover, hov);
         bgc = color.lerp(bgc, self.bg_pressed, prs);
-        var label_txt = textshape.prepare_display(self.string_val());
-        var vst = wskin.visual_state(true, self.hovered != 0, self.pressed != 0, false);
+        val label_txt = textshape.prepare_display(self.string_val());
+        val vst = wskin.visual_state(true, self.hovered != 0, self.pressed != 0, false);
         wskins.button(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             0.0, bgc, self.bg_hover, self.fg, vst, label_txt, self.font_scale,
             tm.text_width(label_txt, self.font_scale), tm.line_height(self.font_scale),
@@ -97,19 +97,19 @@ frame Button {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var inside: bool = self.rect.contains(x as float, y as float);
+        val inside: bool = self.rect.contains(x as float, y as float);
         if (t == events.EventType.MouseMove) {
             var want: int = 0;
             if (inside) { want = 1; }
             if (want != self.hovered) {
-                var cur = motion.value(self.id, 0, self.hovered as float);
+                val cur = motion.value(self.id, 0, self.hovered as float);
                 self.hovered = want;
                 motion.animate_to(self.id, 0, want as float, 0.12, cur);
                 tree.request_repaint();
             }
         } elif (t == events.EventType.MouseDown) {
             if (inside and key == 0) {
-                var cur = motion.value(self.id, 1, self.pressed as float);
+                val cur = motion.value(self.id, 1, self.pressed as float);
                 self.pressed = 1;
                 motion.animate_to(self.id, 1, 1.0, 0.08, cur);
                 tree.request_repaint();

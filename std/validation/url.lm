@@ -2,15 +2,15 @@
 // URL and domain name format validation.
 
 fn starts_with(s: str, prefix: str): bool {
-    var plen = len(prefix);
-    var slen = len(s);
+    val plen = len(prefix);
+    val slen = len(s);
     if (plen > slen) return false;
     return _builtin_substring(s, 0, plen) == prefix;
 }
 
 fn index_of(s: str, pattern: str): int {
-    var plen = len(pattern);
-    var slen = len(s);
+    val plen = len(pattern);
+    val slen = len(s);
     if (plen > slen) return -1;
     var i = 0;
     while (i <= slen - plen) {
@@ -21,8 +21,8 @@ fn index_of(s: str, pattern: str): int {
 }
 
 fn last_index_of(s: str, pattern: str): int {
-    var plen = len(pattern);
-    var slen = len(s);
+    val plen = len(pattern);
+    val slen = len(s);
     if (plen > slen) return -1;
     var i = slen - plen;
     while (i >= 0) {
@@ -65,13 +65,13 @@ pub fn is_url(value: str): bool {
 
     if (starts_with(value, "http://") or starts_with(value, "https://")) {
         var after_proto = "";
-        var length = len(value);
+        val length = len(value);
         if (starts_with(value, "http://")) {
             after_proto = _builtin_substring(value, 7, length);
         } else {
             after_proto = _builtin_substring(value, 8, length);
         }
-        var slash_pos = index_of(after_proto, "/");
+        val slash_pos = index_of(after_proto, "/");
         var domain = after_proto;
         if (slash_pos != -1) {
             domain = _builtin_substring(after_proto, 0, slash_pos);
@@ -90,19 +90,19 @@ pub fn is_url(value: str): bool {
 pub fn is_domain(value: str): bool {
     if (value == "") return false;
 
-    var dot_pos = last_index_of(value, ".");
+    val dot_pos = last_index_of(value, ".");
     if (dot_pos == -1 or dot_pos == 0 or dot_pos == len(value) - 1) {
         return false;
     }
 
-    var domain_name = _builtin_substring(value, 0, dot_pos);
-    var tld = _builtin_substring(value, dot_pos + 1, len(value));
+    val domain_name = _builtin_substring(value, 0, dot_pos);
+    val tld = _builtin_substring(value, dot_pos + 1, len(value));
 
     // domain name check
     var i: int = 0;
-    var dom_len = len(domain_name);
+    val dom_len = len(domain_name);
     while (i < dom_len) {
-        var ch = _builtin_substring(domain_name, i, i + 1);
+        val ch = _builtin_substring(domain_name, i, i + 1);
         if (not (is_alpha_char(ch) or is_digit_char(ch) or ch == "-")) {
             return false;
         }
@@ -111,9 +111,9 @@ pub fn is_domain(value: str): bool {
 
     // tld check
     i = 0;
-    var tld_len = len(tld);
+    val tld_len = len(tld);
     while (i < tld_len) {
-        var ch = _builtin_substring(tld, i, i + 1);
+        val ch = _builtin_substring(tld, i, i + 1);
         if (not is_alpha_char(ch)) {
             return false;
         }

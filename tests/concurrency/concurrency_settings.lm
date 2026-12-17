@@ -1,4 +1,4 @@
-var values = [1, 2, 3, 4];
+val values = [1, 2, 3, 4];
 
 parallel(cores=Auto, timeout=2s, grace=10ms, on_error=Partial) {
     iter(i in 0..4) {
@@ -6,7 +6,7 @@ parallel(cores=Auto, timeout=2s, grace=10ms, on_error=Partial) {
     }
 }
 
-var output = channel();
+val output = channel();
 concurrent(ch=output, mode=batch, cores=2, timeout=500ms,
 grace=20ms, on_error=Continue, on_timeout=Partial) {
     task(i in 1..2) {

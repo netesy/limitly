@@ -45,7 +45,7 @@ fn main(): int {
     assert(test_branches(-5) == 3, "test_branches(-5) failed");
     assert(test_branches(5) == 4, "test_branches(5) failed");
 
-    var loop_res = test_loops();
+    val loop_res = test_loops();
     assert(loop_res > 0, "test_loops failed");
 
     assert(test_match(1) == 100, "test_match(1) failed");

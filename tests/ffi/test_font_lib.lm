@@ -6,39 +6,39 @@ import std.image.font as font;
 
 fn main(): int {
     print("=== Test 1: System Font Detection ===");
-    var sys_font_path = image.detect_system_font();
+    val sys_font_path = image.detect_system_font();
     print("Detected system font: " + sys_font_path);
     assert(sys_font_path != "", "Expected system font to be detected");
 
     print("=== Test 2: System Font Loading ===");
-    var fnt = font.load_system_font()? else {
+    val fnt = font.load_system_font()? else {
         print("Failed to load system font");
         return 1;
     };
     assert(fnt.is_valid, "Expected font to be valid");
 
     print("=== Test 3: Text Measurement ===");
-    var w = fnt.text_width("Hello Lymar!", 24.0);
-    var h = fnt.text_height("Hello Lymar!", 24.0);
+    val w = fnt.text_width("Hello Lymar!", 24.0);
+    val h = fnt.text_height("Hello Lymar!", 24.0);
     print("Measured 'Hello Lymar!' size: width={w}, height={h}");
     assert(w > 20.0, "Expected text width > 20");
     assert(h > 10.0, "Expected text height > 10");
 
     print("=== Test 4: Text Rasterization ===");
-    var text_img_opt = fnt.render("Lymar GUI Engine", 28.0, image.white);
+    val text_img_opt = fnt.render("Lymar GUI Engine", 28.0, image.white);
     assert(text_img_opt != nil, "Expected font.render to succeed");
-    var text_img = text_img_opt?;
+    val text_img = text_img_opt?;
     assert(text_img.is_valid(), "Expected text image to be valid");
     print("Rendered text image dimensions: {text_img.width}x{text_img.height}");
     assert(text_img.width > 0 and text_img.height > 0, "Dimensions must be > 0");
 
 
     print("=== Test 5: Alpha Blend Blitting onto Canvas ===");
-    var canvas = image.create(300, 150)?;
+    val canvas = image.create(300, 150)?;
     canvas.fill(image.rgb(30, 32, 40)); // Dark background
     image.blend_blit(canvas, text_img, 20, 50);
 
-    var save_res = canvas.save("test_font_render.png");
+    val save_res = canvas.save("test_font_render.png");
     assert(save_res != nil, "Failed to save font test image");
 
     text_img.free();

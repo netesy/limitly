@@ -27,8 +27,8 @@ fn fc_user(i: int): int {
 
 fn main() {
     setup();
-    var i = 0;
-    var acc = 0;
+    val i = 0;
+    val acc = 0;
     unsafe {
         while (i < 8) {
             acc = acc + fc_user(i);

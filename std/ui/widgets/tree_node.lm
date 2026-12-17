@@ -142,7 +142,7 @@ frame TreeNode {
 
     pub fn paint(): nil {
         // Disclosure chevron (or subtle leaf dot) + label on the header row.
-        var cy: float = self.rect.y + self.row_h * 0.5;
+        val cy: float = self.rect.y + self.row_h * 0.5;
         if (len(self.children) > 0) {
             var dir: int = 2;
             if (self.open_now() != 0) { dir = 0; }
@@ -170,7 +170,7 @@ frame TreeNode {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var row: comp.Rect = comp.Rect(x=self.rect.x, y=self.rect.y, w=self.rect.w, h=self.row_h);
+        val row: comp.Rect = comp.Rect(x=self.rect.x, y=self.rect.y, w=self.rect.w, h=self.row_h);
         if (t == events.EventType.MouseUp and key == 0 and row.contains(x as float, y as float)) {
             if (len(self.children) > 0) {
                 if (self.open_sig != nil) {

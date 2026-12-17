@@ -147,7 +147,7 @@ frame Accordion {
     }
 
     pub fn on_event(t: events.EventType, x: int, y: int, key: int): uievent.EventResult {
-        var header: comp.Rect = comp.Rect(x=self.rect.x, y=self.rect.y, w=self.rect.w, h=self.header_h);
+        val header: comp.Rect = comp.Rect(x=self.rect.x, y=self.rect.y, w=self.rect.w, h=self.header_h);
         if (t == events.EventType.MouseUp and key == 0 and header.contains(x as float, y as float)) {
             if (self.open_sig != nil) {
                 (self.open_sig as state.BoolSignal).set(self.open_now() == 0);

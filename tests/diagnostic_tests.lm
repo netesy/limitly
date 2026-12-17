@@ -14,10 +14,10 @@
 // fn bool() {}  // Should report: `bool` cannot be used as a function name
 
 // Test 5: Valid identifiers containing restricted names (should be valid)
-var int_value = 42;
-var bool_result = true;
-var d4_value = 3.14;
-var return_code = 0;
+val int_value = 42;
+val bool_result = true;
+val d4_value = 3.14;
+val return_code = 0;
 
 // Test 6: Missing delimiter - closing brace
 // frame Test {
@@ -61,6 +61,6 @@ var return_code = 0;
                     }
 
                     // Test that valid identifiers work correctly
-                    var my_int = 100;
-                    var my_bool = false;
-                    var my_str = "hello";
+                    val my_int = 100;
+                    val my_bool = false;
+                    val my_str = "hello";

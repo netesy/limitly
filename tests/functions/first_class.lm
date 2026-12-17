@@ -14,11 +14,11 @@ fn multiply(a: int, b: int): int {
 }
 
 // Store functions in variables
-var add_func = add;
-var mult_func = multiply;
+val add_func = add;
+val mult_func = multiply;
 
-var result1 = add_func(3, 4);
-var result2 = mult_func(3, 4);
+val result1 = add_func(3, 4);
+val result2 = mult_func(3, 4);
 print("addFunc(3, 4) = {result1}");
 print("multFunc(3, 4) = {result2}");
 
@@ -31,8 +31,8 @@ fn apply_operation(x: int, y: int, operation: fn(int, int): int): int {
     return operation(x, y);
 }
 
-var op_result1 = apply_operation(6, 7, add);
-var op_result2 = apply_operation(6, 7, multiply);
+val op_result1 = apply_operation(6, 7, add);
+val op_result2 = apply_operation(6, 7, multiply);
 print("applyOperation(6, 7, add) = {op_result1}");
 print("applyOperation(6, 7, multiply) = {op_result2}");
 
@@ -47,11 +47,11 @@ fn create_adder(increment: int): fn(int): int {
     };
 }
 
-var add_five = create_adder(5);
-var add_ten = create_adder(10);
+val add_five = create_adder(5);
+val add_ten = create_adder(10);
 
-var add5_result = add_five(3);
-var add10_result = add_ten(7);
+val add5_result = add_five(3);
+val add10_result = add_ten(7);
 print("addFive(3) = {add5_result}");
 print("addTen(7) = {add10_result}");
 
@@ -60,16 +60,16 @@ assert(add10_result == 17, "Function returning function should work correctly");
 
 // Test 4: Lambda expressions
 print("\n --- Test 4: Lambda Expressions --- ");
-var doubler = fn(x: int): int {
+val doubler = fn(x: int): int {
     return x * 2;
 };
 
-var tripler = fn(x: int): int {
+val tripler = fn(x: int): int {
     return x * 3;
 };
 
-var double_result = doubler(5);
-var triple_result = tripler(5);
+val double_result = doubler(5);
+val triple_result = tripler(5);
 print("doubler(5) = {double_result}");
 print("tripler(5) = {triple_result}");
 
@@ -92,11 +92,11 @@ fn square(x: int): int {
     return x * x;
 }
 
-var square_then_increment = compose(increment, square);
-var increment_then_square = compose(square, increment);
+val square_then_increment = compose(increment, square);
+val increment_then_square = compose(square, increment);
 
-var comp1 = square_then_increment(4);
-var comp2 = increment_then_square(4);
+val comp1 = square_then_increment(4);
+val comp2 = increment_then_square(4);
 print("squareThenIncrement(4) = {comp1}");
 print("incrementThenSquare(4) = {comp2}");
 
@@ -106,16 +106,16 @@ assert(comp2 == 25, "Function composition should work: (4+1)^2 = 25");
 // Test 6: Function arrays simulation
 print("\n --- Test 6: Function Collections --- ");
 fn create_function_set(): (fn(int): int, fn(int): int, fn(int): int) {
-    var f1 = fn(x: int): int { return x + 1;};
-    var f2 = fn(x: int): int { return x * 2;};
-    var f3 = fn(x: int): int { return x * x;};
+    val f1 = fn(x: int): int { return x + 1;};
+    val f2 = fn(x: int): int { return x * 2;};
+    val f3 = fn(x: int): int { return x * x;};
     return (f1, f2, f3);
 }
 
 var (func1, func2, func3) = create_function_set();
-var f1_result = func1(5);
-var f2_result = func2(5);
-var f3_result = func3(5);
+val f1_result = func1(5);
+val f2_result = func2(5);
+val f3_result = func3(5);
 print("func1(5) = {f1_result}");
 print("func2(5) = {f2_result}");
 print("func3(5) = {f3_result}");
@@ -138,11 +138,11 @@ fn select_operation(use_add: bool): fn(int, int): int {
     }
 }
 
-var add_op = select_operation(true);
-var mult_op = select_operation(false);
+val add_op = select_operation(true);
+val mult_op = select_operation(false);
 
-var sel1 = add_op(3, 4);
-var sel2 = mult_op(3, 4);
+val sel1 = add_op(3, 4);
+val sel2 = mult_op(3, 4);
 print("addOp(3, 4) = {sel1}");
 print("multOp(3, 4) = {sel2}");
 
@@ -158,11 +158,11 @@ fn create_processor(prefix: str, multiplier: int): fn(int): str {
     };
 }
 
-var processor1 = create_processor("Result", 2);
-var processor2 = create_processor("Value", 5);
+val processor1 = create_processor("Result", 2);
+val processor2 = create_processor("Value", 5);
 
-var proc1_result = processor1(10);
-var proc2_result = processor2(3);
+val proc1_result = processor1(10);
+val proc2_result = processor2(3);
 print(proc1_result);
 print(proc2_result);
 

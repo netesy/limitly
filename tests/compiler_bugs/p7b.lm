@@ -1,1 +1,1 @@
-pub var config_name: str = "original";
+pub const config_name: str = "original";

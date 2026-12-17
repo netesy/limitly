@@ -20,22 +20,22 @@ pub import std.validation.phone show is_phone;
 pub import std.validation.url show is_url, is_domain;
 
 fn starts_with(s: str, prefix: str): bool {
-    var plen = len(prefix);
-    var slen = len(s);
+    val plen = len(prefix);
+    val slen = len(s);
     if (plen > slen) return false;
     return _builtin_substring(s, 0, plen) == prefix;
 }
 
 fn ends_with(s: str, suffix: str): bool {
-    var suflen = len(suffix);
-    var slen = len(s);
+    val suflen = len(suffix);
+    val slen = len(s);
     if (suflen > slen) return false;
     return _builtin_substring(s, slen - suflen, slen) == suffix;
 }
 
 fn contains(s: str, sub: str): bool {
-    var sublen = len(sub);
-    var slen = len(s);
+    val sublen = len(sub);
+    val slen = len(s);
     if (sublen > slen) return false;
     var i = 0;
     while (i <= slen - sublen) {
@@ -46,8 +46,8 @@ fn contains(s: str, sub: str): bool {
 }
 
 fn count(s: str, pattern: str): int {
-    var plen = len(pattern);
-    var slen = len(s);
+    val plen = len(pattern);
+    val slen = len(s);
     if (plen > slen or plen == 0) return 0;
     var occurrences = 0;
     var i = 0;
@@ -103,9 +103,9 @@ frame Validate {
     /// Checks if a string consists exclusively of whitespace characters.
     pub fn is_blank(value: str): bool {
         var i: int = 0;
-        var length = len(value);
+        val length = len(value);
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
             if (ch != " " and ch != "\t" and ch != "\n" and ch != "\r") {
                 return false;
             }
@@ -121,17 +121,17 @@ frame Validate {
         var i: int = 0;
         var has_digit = false;
         var has_decimal = false;
-        var length = len(value);
+        val length = len(value);
 
         if (i < length) {
-            var first_ch = _builtin_substring(value, i, i + 1);
+            val first_ch = _builtin_substring(value, i, i + 1);
             if (first_ch == "-" or first_ch == "+") {
                 i = i + 1;
             }
         }
 
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
             if (is_digit_char(ch)) {
                 has_digit = true;
             } elif (ch == "." and not has_decimal) {
@@ -151,17 +151,17 @@ frame Validate {
 
         var i: int = 0;
         var has_digit = false;
-        var length = len(value);
+        val length = len(value);
 
         if (i < length) {
-            var first_ch = _builtin_substring(value, i, i + 1);
+            val first_ch = _builtin_substring(value, i, i + 1);
             if (first_ch == "-" or first_ch == "+") {
                 i = i + 1;
             }
         }
 
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
             if (is_digit_char(ch)) {
                 has_digit = true;
             } else {
@@ -178,9 +178,9 @@ frame Validate {
         if (value == "") return false;
 
         var i: int = 0;
-        var length = len(value);
+        val length = len(value);
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
             if (not is_alpha_char(ch)) {
                 return false;
             }
@@ -194,9 +194,9 @@ frame Validate {
         if (value == "") return false;
 
         var i: int = 0;
-        var length = len(value);
+        val length = len(value);
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
             if (not (is_alpha_char(ch) or is_digit_char(ch))) {
                 return false;
             }
@@ -228,21 +228,21 @@ frame Validate {
     /// Checks if a string is a valid RFC 4122 UUID.
     pub fn is_uuid(value: str): bool {
         if (value == "") return false;
-        var length = len(value);
+        val length = len(value);
         if (length != 36) return false;
 
-        var expected_dashes = [8, 13, 18, 23];
+        val expected_dashes = [8, 13, 18, 23];
         var i: int = 0;
         var dash_index: int = 0;
 
         while (i < length) {
-            var ch = _builtin_substring(value, i, i + 1);
+            val ch = _builtin_substring(value, i, i + 1);
 
             if (dash_index < len(expected_dashes) and i == expected_dashes[dash_index]) {
                 if (ch != "-") return false;
                 dash_index = dash_index + 1;
             } else {
-                var is_hex = is_digit_char(ch) or ch == "a" or ch == "b" or ch == "c" or ch == "d" or ch == "e" or ch == "f" or ch == "A" or ch == "B" or ch == "C" or ch == "D" or ch == "E" or ch == "F";
+                val is_hex = is_digit_char(ch) or ch == "a" or ch == "b" or ch == "c" or ch == "d" or ch == "e" or ch == "f" or ch == "A" or ch == "B" or ch == "C" or ch == "D" or ch == "E" or ch == "F";
                 if (not is_hex) {
                     return false;
                 }
@@ -262,15 +262,15 @@ frame Validate {
     pub fn is_ipv4(value: str): bool {
         if (value == "") return false;
 
-        var parts = split.split(value, ".");
+        val parts = split.split(value, ".");
         if (len(parts) != 4) return false;
 
         var i: int = 0;
         while (i < len(parts)) {
-            var part = parts[i];
+            val part = parts[i];
             if (not self.is_integer(part)) return false;
 
-            var num = part as int;
+            val num = part as int;
             if (num < 0 or num > 255) return false;
 
             i = i + 1;
@@ -291,7 +291,7 @@ frame Validate {
     /// @pre min_val <= max_val
     pub fn length_range(value: str, min_val: int, max_val: int): bool {
         contract(min_val <= max_val, "Minimum length must not exceed maximum length");
-        var length = len(value);
+        val length = len(value);
         return length >= min_val and length <= max_val;
     }
 
@@ -332,7 +332,7 @@ frame Validate {
 
     /// Validates string using a custom predicate function.
     pub fn custom_validator(value: str, validator: fn(str): bool): bool {
-        var v_func = validator;
+        val v_func = validator;
         return v_func(value);
     }
 
@@ -340,7 +340,7 @@ frame Validate {
     pub fn all_valid(value: str, validators: [fn(str): bool]): bool {
         var i: int = 0;
         while (i < len(validators)) {
-            var val_func = validators[i];
+            val val_func = validators[i];
             if (not val_func(value)) return false;
             i = i + 1;
         }
@@ -351,7 +351,7 @@ frame Validate {
     pub fn any_valid(value: str, validators: [fn(str): bool]): bool {
         var i: int = 0;
         while (i < len(validators)) {
-            var val_func = validators[i];
+            val val_func = validators[i];
             if (val_func(value)) return true;
             i = i + 1;
         }

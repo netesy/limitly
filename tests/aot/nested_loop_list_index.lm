@@ -4,10 +4,10 @@
 // outer loop treat the inner-preheader value as invariant and move uses
 // above their definitions, producing a wild pointer in the list fast path.
 fn main(): int {
-    var dp: [[int]] = [];
+    val dp: [[int]] = [];
     var ii = 2;
     while (ii >= 0) {
-        var row: [int] = [];
+        val row: [int] = [];
         var jj = 2;
         while (jj >= 0) { row.append(0); jj = jj - 1; }
         dp.append(row);
@@ -17,8 +17,8 @@ fn main(): int {
     while (ii >= 0) {
         var jj = 1;
         while (jj >= 0) {
-            var x = dp[ii + 1][jj];
-            var y = dp[ii][jj + 1];
+            val x = dp[ii + 1][jj];
+            val y = dp[ii][jj + 1];
             if (x > y) { dp[ii][jj] = x; } else { dp[ii][jj] = y; }
             jj = jj - 1;
         }

@@ -11,11 +11,11 @@ fn create_greeter(greeting: str): fn(str): str {
     };
 }
 
-var say_hello = create_greeter("Hello");
-var say_goodbye = create_greeter("Goodbye");
+val say_hello = create_greeter("Hello");
+val say_goodbye = create_greeter("Goodbye");
 
-var greeting1 = say_hello("World");
-var greeting2 = say_goodbye("Friend");
+val greeting1 = say_hello("World");
+val greeting2 = say_goodbye("Friend");
 print("sayHello('World') = {greeting1}");
 print("sayGoodbye('Friend') = {greeting2}");
 
@@ -32,14 +32,14 @@ fn create_counter(): fn(): int {
     };
 }
 
-var counter1 = create_counter();
-var counter2 = create_counter();
+val counter1 = create_counter();
+val counter2 = create_counter();
 
-var c1_1 = counter1();
-var c1_2 = counter1();
-var c1_3 = counter1();
-var c2_1 = counter2();
-var c2_2 = counter2();
+val c1_1 = counter1();
+val c1_2 = counter1();
+val c1_3 = counter1();
+val c2_1 = counter2();
+val c2_2 = counter2();
 
 print("counter1: {c1_1}, {c1_2}, {c1_3}");
 print("counter2: {c2_1}, {c2_2}");
@@ -60,10 +60,10 @@ fn create_calculator(initial: int): fn(int): int {
     };
 }
 
-var calc = create_calculator(10);
-var calc1 = calc(5);
-var calc2 = calc(3);
-var calc3 = calc(7);
+val calc = create_calculator(10);
+val calc1 = calc(5);
+val calc2 = calc(3);
+val calc3 = calc(7);
 print("Calculator starting at 10: +5={calc1}, +3={calc2}, +7={calc3}");
 
 assert(calc1 == 15, "Calculator should add 5 to initial 10");
@@ -84,14 +84,14 @@ fn create_nested_counter(step: int): fn(): fn(): int {
     };
 }
 
-var nested_factory = create_nested_counter(10);
-var inner1 = nested_factory();
-var inner2 = nested_factory();
+val nested_factory = create_nested_counter(10);
+val inner1 = nested_factory();
+val inner2 = nested_factory();
 
-var i1_1 = inner1();
-var i1_2 = inner1();
-var i2_1 = inner2();
-var i2_2 = inner2();
+val i1_1 = inner1();
+val i1_2 = inner1();
+val i2_1 = inner2();
+val i2_2 = inner2();
 
 print("inner1: {i1_1}, {i1_2}");
 print("inner2: {i2_1}, {i2_2}");
@@ -115,11 +115,11 @@ fn create_multiplier(factor: int): fn(int): int {
     };
 }
 
-var add5 = create_adder(5);
-var mult3 = create_multiplier(3);
+val add5 = create_adder(5);
+val mult3 = create_multiplier(3);
 
-var add_result = add5(7);
-var mult_result = mult3(4);
+val add_result = add5(7);
+val mult_result = mult3(4);
 print("add5(7) = {add_result}");
 print("mult3(4) = {mult_result}");
 
@@ -129,15 +129,15 @@ assert(mult_result == 12, "Multiplier closure should multiply 4 by 3");
 // Test 6: Closure memory management
 print("\n--- Test 6: Closure Memory Management ---");
 fn create_temporary_closure(value: int): fn(): int {
-    var captured: int = value;
+    val captured: int = value;
     return fn(): int {
         return captured * 2;
     };
 }
 
 for (var i = 1; i < 5; i += 1) {
-    var temp_closure = create_temporary_closure(i);
-    var result = temp_closure();
+    val temp_closure = create_temporary_closure(i);
+    val result = temp_closure();
     print("Temporary closure {i} result: {result}");
     assert(result == i * 2, "Temporary closure should double captured value");
 }
@@ -154,9 +154,9 @@ fn create_conditional_closure(threshold: int): fn(int): str {
     };
 }
 
-var checker = create_conditional_closure(10);
-var check1 = checker(15);
-var check2 = checker(5);
+val checker = create_conditional_closure(10);
+val check1 = checker(15);
+val check2 = checker(5);
 print(check1);
 print(check2);
 

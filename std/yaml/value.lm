@@ -38,8 +38,8 @@ frame Value {
 /// @param v String content.
 /// @return Populated `Value` node.
 pub fn make_string(v: str): Value {
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.String, str_val=v, num_val=0, bool_val=false, obj_keys=keys, obj_vals=vals);
 }
 
@@ -48,8 +48,8 @@ pub fn make_string(v: str): Value {
 /// @param v Integer value.
 /// @return Populated `Value` node.
 pub fn make_number(v: int): Value {
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Number, str_val="", num_val=v, bool_val=false, obj_keys=keys, obj_vals=vals);
 }
 
@@ -58,8 +58,8 @@ pub fn make_number(v: int): Value {
 /// @param v Boolean value.
 /// @return Populated `Value` node.
 pub fn make_bool(v: bool): Value {
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Bool, str_val="", num_val=0, bool_val=v, obj_keys=keys, obj_vals=vals);
 }
 

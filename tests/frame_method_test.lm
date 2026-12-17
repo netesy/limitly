@@ -17,10 +17,10 @@ frame Counter {
 }
 
 fn main(): int {
-    var c = Counter();
+    val c = Counter();
     c.inc();
     c.inc();
-    var result = c.get();
+    val result = c.get();
     assert(result == 2, "Counter should be 2");
     print("Frame method test passed!");
     return 0;

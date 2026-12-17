@@ -8,22 +8,22 @@
 import "c:tests/native/cimport_fixture.h" from "tests/native/libcimport_fixture.dll" as fx;
 
 fn main() {
-    var fails = 0;
+    val fails = 0;
 
     // float -> float round trip through sqrt (f32 rounding: sqrt(2) = 1.4142135)
-    var r: float = fx.fixture_sqrt(4.0);
+    val r: float = fx.fixture_sqrt(4.0);
     assert(r == 2.0, "sqrt(4) != 2");
-    var r2: float = fx.fixture_sqrt(2.0);
+    val r2: float = fx.fixture_sqrt(2.0);
     assert(r2 > 1.4142134 and r2 < 1.4142136, "sqrt(2) lost f32 precision");
-    var r3: float = fx.fixture_sqrt(0.25);
+    val r3: float = fx.fixture_sqrt(0.25);
     assert(r3 == 0.5, "sqrt(0.25) != 0.5");
 
     // two f32 args (xmm0 + xmm1 on Windows)
-    var s: float = fx.fixture_f32_add(1.5, 2.25);
+    val s: float = fx.fixture_f32_add(1.5, 2.25);
     assert(s == 3.75, "f32_add(1.5, 2.25) != 3.75");
 
     // mixed int + float positions (param 1 travels in xmm1)
-    var m: float = fx.fixture_mix_i_f(3, 1.5);
+    val m: float = fx.fixture_mix_i_f(3, 1.5);
     assert(m == 4.5, "mix_i_f(3, 1.5) != 4.5");
 
     // float arg under an integer-return helper (c_call_i64_* + f32 arg)

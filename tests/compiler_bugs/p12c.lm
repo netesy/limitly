@@ -1,8 +1,8 @@
 fn main() {
-    var a: int | nil = 10;
-    var b: int | nil = nil;
-    var v = a ? else { 0 };
-    var w = b ? else { -1 };
+    val a: int | nil = 10;
+    val b: int | nil = nil;
+    val v = a ? else { 0 };
+    val w = b ? else { -1 };
     print(v);
     print(w);
     if (b != nil) { print("has b"); } else { print("b is nil"); }

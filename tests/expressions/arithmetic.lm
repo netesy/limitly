@@ -1,15 +1,15 @@
 // Test arithmetic expressions
 print("=== Arithmetic Expression Tests ===");
 
-var a = 10;
-var b = 3;
+val a = 10;
+val b = 3;
 
 // Basic arithmetic
-var sum = a + b;
-var diff = a - b;
-var product = a * b;
-var quotient = a / b;
-var remainder = a % b;
+val sum = a + b;
+val diff = a - b;
+val product = a * b;
+val quotient = a / b;
+val remainder = a % b;
 
 print("Addition: {a} + {b} = {sum}");
 print("Subtraction: {a} - {b} = {diff}");
@@ -24,8 +24,8 @@ assert(quotient == 3, "10 / 3 should equal 3");
 assert(remainder == 1, "10 % 3 should equal 1");
 
 // Unary operations
-var neg = -a;
-var pos = +a;
+val neg = -a;
+val pos = +a;
 
 print("Negation: -{a} = {neg}");
 print("Positive: +{a} = {pos}");
@@ -34,22 +34,22 @@ assert(neg == -10, "-10 should equal -10");
 assert(pos == 10, "+10 should equal 10");
 
 // Complex expressions
-var result = (a + b) * 2 - a / b;
+val result = (a + b) * 2 - a / b;
 print("Complex: ({a} + {b}) * 2 - {a} / {b} = {result}");
 
 assert(result == 23, "(10 + 3) * 2 - 10 / 3 should equal 23");
 
 // Operator precedence
-var precedence = a + b * 2;
+val precedence = a + b * 2;
 print("Precedence: {a} + {b} * 2 = {precedence}");
 
 assert(precedence == 16, "10 + 3 * 2 should equal 16 (multiplication first)");
 
 // Float arithmetic
-var x = 3.14;
-var y = 2.0;
-var float_sum = x + y;
-var float_div = x / y;
+val x = 3.14;
+val y = 2.0;
+val float_sum = x + y;
+val float_div = x / y;
 
 print("Float arithmetic: {x} + {y} = {float_sum}");
 print("Float division: {x} / {y} = {float_div}");

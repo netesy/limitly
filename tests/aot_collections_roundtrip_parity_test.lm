@@ -9,7 +9,7 @@ import std.iterator as iter;
 
 fn main(): int {
     // --- Vector(int): insert, lookup, mutate, remove, iterate ---
-    var v: collections.Vector(int) = collections.Vector();
+    val v: collections.Vector(int) = collections.Vector();
     v.push(10);
     v.append(20);
     v.push(30);
@@ -33,7 +33,7 @@ fn main(): int {
     assert(len(out) == 3, "vector iterator count");
     assert(out[0] == 15 and out[1] == 25 and out[2] == 30, "vector iterator order");
 
-    var popped = v.pop();
+    val popped = v.pop();
     assert(popped == 30, "vector pop");
     assert(v.len() == 2, "vector len after pop");
 
@@ -46,7 +46,7 @@ fn main(): int {
     assert(hm.contains_key("beta"), "hashmap contains_key");
     assert(not hm.contains_key("delta"), "hashmap missing key");
 
-    var got = hm.get("gamma")? else {
+    val got = hm.get("gamma")? else {
         assert(false, "hashmap get gamma");
         return 1;
     };
@@ -54,7 +54,7 @@ fn main(): int {
 
     // Mutation through put on existing key.
     hm = hm.put("beta", 22);
-    var got2 = hm.get("beta")? else {
+    val got2 = hm.get("beta")? else {
         assert(false, "hashmap get beta");
         return 1;
     };
@@ -66,7 +66,7 @@ fn main(): int {
     assert(not hm.contains_key("alpha"), "hashmap removed key gone");
 
     // --- BTreeMapWrapper(str, str): sorted map put/get/contains ---
-    var bt: btreemap_col.BTreeMapWrapper(str, str) = btreemap_col.BTreeMap(str, str);
+    val bt: btreemap_col.BTreeMapWrapper(str, str) = btreemap_col.BTreeMap(str, str);
     bt.put("one", "1");
     bt.put("two", "2");
     bt.put("three", "3");

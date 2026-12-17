@@ -60,7 +60,7 @@ frame Projectile {
 fn main(): int {
     print(" === Launching Lymar Game IMGUI & Interactive Space Game === ");
 
-    var cfg = game.Config(
+    val cfg = game.Config(
         title = "Lymar Game Engine - IMGUI & Interactive Space Game",
         width = 800,
         height = 600,
@@ -68,7 +68,7 @@ fn main(): int {
     );
 
     // Asteroid field (declared early: it sizes the mesh pool below).
-    var asteroids: [Asteroid] = [
+    val asteroids: [Asteroid] = [
         Asteroid(360.0, 100.0, 0.7, 0.4, 22.0, 2),
         Asteroid(450.0, 160.0, -0.6, 0.5, 26.0, 3),
         Asteroid(380.0, 420.0, 0.5, -0.6, 18.0, 1),
@@ -84,7 +84,7 @@ fn main(): int {
     val cfgw = cfg.width as float;
     val cfgh = cfg.height as float;
 
-    var scene = d3.Scene3D();
+    val scene = d3.Scene3D();
     // Initial clear; the per-frame sync below repaints it from the live
     // GUI theme so Theme Studio switches visibly change the backdrop.
     scene.background_r = 0.05;
@@ -94,9 +94,9 @@ fn main(): int {
     scene.add_light(d3.ambient_light(1.0, 1.0, 1.0, 0.55));
     scene.add_light(d3.directional_light(0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.9));
 
-    var cam = d3.orthographic_camera(0.0, cfgw, 0.0, cfgh, 0.1, 100.0);
+    val cam = d3.orthographic_camera(0.0, cfgw, 0.0, cfgh, 0.1, 100.0);
     cam.set_position(0.0, 0.0, 10.0);
-    var renderer3d = d3.Renderer3D(cfg.width, cfg.height);
+    val renderer3d = d3.Renderer3D(cfg.width, cfg.height);
     renderer3d.clear_color = true;
     var cam_w = cfg.width;
     var cam_h = cfg.height;
@@ -119,41 +119,41 @@ fn main(): int {
     val thruster_geo = d3.box(7.0, 8.0, 3.0);
     val bubble_geo = d3.sphere(1.0, 12, 8);
 
-    var ship_root = d3.Mesh(ship_root_geo, d3.basic_material(0.0, 0.0, 0.0, 0.0), "ship_root");
+    val ship_root = d3.Mesh(ship_root_geo, d3.basic_material(0.0, 0.0, 0.0, 0.0), "ship_root");
     ship_root.visible = false;
     scene.add(ship_root);
 
     // Material colors are re-synced from ship_color every frame; the
     // literals below are just the pre-loop defaults.
-    var hull_mat = d3.basic_material(0.0, 0.94, 1.0, 1.0);
-    var nose_mat = d3.basic_material(0.0, 0.75, 0.8, 1.0);
-    var wing_mat = d3.basic_material(0.0, 0.61, 0.65, 0.95);
-    var cockpit_mat = d3.basic_material(0.0, 0.95, 1.0, 0.95);
-    var thruster_mat = d3.basic_material(1.0, 0.45, 0.1, 0.9);
-    var bubble_mat = d3.basic_material(0.0, 0.95, 1.0, 0.22);
+    val hull_mat = d3.basic_material(0.0, 0.94, 1.0, 1.0);
+    val nose_mat = d3.basic_material(0.0, 0.75, 0.8, 1.0);
+    val wing_mat = d3.basic_material(0.0, 0.61, 0.65, 0.95);
+    val cockpit_mat = d3.basic_material(0.0, 0.95, 1.0, 0.95);
+    val thruster_mat = d3.basic_material(1.0, 0.45, 0.1, 0.9);
+    val bubble_mat = d3.basic_material(0.0, 0.95, 1.0, 0.22);
     bubble_mat.cull_mode = d3.CullMode.None;
 
-    var hull = d3.Mesh(hull_geo, hull_mat, "hull");
+    val hull = d3.Mesh(hull_geo, hull_mat, "hull");
     hull.attach_to(ship_root);
     scene.add(hull);
-    var nose = d3.Mesh(nose_geo, nose_mat, "nose");
+    val nose = d3.Mesh(nose_geo, nose_mat, "nose");
     nose.set_position(0.0, -17.0, 0.0);
     nose.attach_to(ship_root);
     scene.add(nose);
-    var wings = d3.Mesh(wing_geo, wing_mat, "wings");
+    val wings = d3.Mesh(wing_geo, wing_mat, "wings");
     wings.set_position(0.0, 9.0, 0.0);
     wings.attach_to(ship_root);
     scene.add(wings);
-    var cockpit = d3.Mesh(cockpit_geo, cockpit_mat, "cockpit");
+    val cockpit = d3.Mesh(cockpit_geo, cockpit_mat, "cockpit");
     cockpit.set_position(0.0, -4.0, 2.2);
     cockpit.attach_to(ship_root);
     scene.add(cockpit);
-    var thruster = d3.Mesh(thruster_geo, thruster_mat, "thruster");
+    val thruster = d3.Mesh(thruster_geo, thruster_mat, "thruster");
     thruster.set_position(0.0, 16.0, 0.0);
     thruster.visible = false;
     thruster.attach_to(ship_root);
     scene.add(thruster);
-    var bubble = d3.Mesh(bubble_geo, bubble_mat, "bubble");
+    val bubble = d3.Mesh(bubble_geo, bubble_mat, "bubble");
     bubble.set_position(0.0, 0.0, -1.0);
     bubble.set_scale(32.0, 32.0, 3.0);
     bubble.visible = false;
@@ -161,25 +161,25 @@ fn main(): int {
     scene.add(bubble);
 
     // One reusable sphere mesh per asteroid slot.
-    var ast_meshes: [d3.Mesh] = [];
+    val ast_meshes: [d3.Mesh] = [];
     iter (a in asteroids) {
-        var am = d3.Mesh(ast_geo, d3.lambert_material(0.42, 0.45, 0.55), "asteroid");
+        val am = d3.Mesh(ast_geo, d3.lambert_material(0.42, 0.45, 0.55), "asteroid");
         scene.add(am);
         ast_meshes.append(am);
     }
 
     // Fixed pool of projectile bolts; slots toggle visible instead of
     // allocating meshes per shot.
-    var proj_pool: [d3.Mesh] = [];
+    val proj_pool: [d3.Mesh] = [];
     iter (i in 0..48) {
-        var bolt = d3.Mesh(bolt_geo, d3.basic_material(0.0, 0.0, 0.0, 1.0), "bolt");
+        val bolt = d3.Mesh(bolt_geo, d3.basic_material(0.0, 0.0, 0.0, 1.0), "bolt");
         bolt.visible = false;
         scene.add(bolt);
         proj_pool.append(bolt);
     }
 
-    var g = game.Game(cfg);
-    var a = app.App(cfg.title, cfg.width, cfg.height);
+    val g = game.Game(cfg);
+    val a = app.App(cfg.title, cfg.width, cfg.height);
     a.open();
 
     g.gui.set_theme(theme.cyberpunk_theme());
@@ -196,26 +196,26 @@ fn main(): int {
 
     var health = 85.0;
     var shield = 65.0;
-    var energy = 92.0;
+    val energy = 92.0;
     var _score = 1420;
     var level = 4;
 
     var god_mode = false;
     var warp_drive = true;
 
-    var weapons = ["Plasma Cannon", "Gauss Railgun", "Photon Torpedo", "Disruptor Beam"];
+    val weapons = ["Plasma Cannon", "Gauss Railgun", "Photon Torpedo", "Disruptor Beam"];
     var selected_weapon = 0;
 
     var projectiles: [Projectile] = [];
 
-    var fps_data = [60.0, 59.5, 60.2, 58.8, 61.1, 60.0, 59.9, 60.5, 60.1, 60.0];
-    var frame_times = [16.6, 16.8, 16.4, 17.0, 16.3, 16.6, 16.7, 16.5, 16.6, 16.6];
+    val fps_data = [60.0, 59.5, 60.2, 58.8, 61.1, 60.0, 59.9, 60.5, 60.1, 60.0];
+    val frame_times = [16.6, 16.8, 16.4, 17.0, 16.3, 16.6, 16.7, 16.5, 16.6, 16.6];
 
     var active_theme_idx = 0; // 0 = Cyberpunk, 1 = Dark, 2 = Light, 3 = Retro, 4 = Nord
     var hud_tab_idx = 0;      // 0 = Systems, 1 = Display & Themes
     var ops_tab_idx = 0;      // 0 = Telemetry, 1 = Diagnostics Log
 
-    var log_messages = [
+    val log_messages = [
         "[00:00.01] Engine core initialized (Sokol GLES / Metal / D3D11)",
         "[00:00.04] TrueType font rasterizer loaded via std.font",
         "[00:00.07] Audio mixer initialized (44.1kHz, 32 channels)",
@@ -234,15 +234,15 @@ fn main(): int {
         g.poll();
         sim_tick = sim_tick + 1;
 
-        var sw = g.width as float;
-        var sh = g.height as float;
+        val sw = g.width as float;
+        val sh = g.height as float;
 
         // ── Responsive Docked Panel Coordinates ─────────────────────────────
-        var hud_w = 260.0;
+        val hud_w = 260.0;
         var hud_h = sh - 32.0;
         if (hud_h < 480.0) { hud_h = 480.0; }
 
-        var ops_w = 270.0;
+        val ops_w = 270.0;
         var ops_h = sh - 32.0;
         if (ops_h < 480.0) { ops_h = 480.0; }
         var ops_x = sw - ops_w - 16.0;
@@ -289,10 +289,10 @@ fn main(): int {
         // Fire projectile via Space or clicking space outside windows
         var want_fire = g.input.is_key_pressed(game.KEY_SPACE);
         if (g.input.is_mouse_pressed(0)) {
-            var mx = g.input.mouse_x;
-            var my = g.input.mouse_y;
-            var over_hud = (mx >= 16.0 and mx <= 16.0 + hud_w and my >= 16.0 and my <= 16.0 + hud_h);
-            var over_ops = (mx >= ops_x and mx <= ops_x + ops_w and my >= 16.0 and my <= 16.0 + ops_h);
+            val mx = g.input.mouse_x;
+            val my = g.input.mouse_y;
+            val over_hud = (mx >= 16.0 and mx <= 16.0 + hud_w and my >= 16.0 and my <= 16.0 + hud_h);
+            val over_ops = (mx >= ops_x and mx <= ops_x + ops_w and my >= 16.0 and my <= 16.0 + ops_h);
             if (not over_hud and not over_ops) {
                 want_fire = true;
             }
@@ -305,18 +305,18 @@ fn main(): int {
             elif (selected_weapon == 2) { p_speed = 7.5; }
             elif (selected_weapon == 3) { p_speed = 22.0; }
 
-            var spawn_x = ship_x + math.sin(ship_angle) * 26.0;
-            var spawn_y = ship_y - math.cos(ship_angle) * 26.0;
-            var p_vx = math.sin(ship_angle) * p_speed + ship_vx * 0.4;
-            var p_vy = -math.cos(ship_angle) * p_speed + ship_vy * 0.4;
+            val spawn_x = ship_x + math.sin(ship_angle) * 26.0;
+            val spawn_y = ship_y - math.cos(ship_angle) * 26.0;
+            val p_vx = math.sin(ship_angle) * p_speed + ship_vx * 0.4;
+            val p_vy = -math.cos(ship_angle) * p_speed + ship_vy * 0.4;
             projectiles.append(Projectile(spawn_x, spawn_y, p_vx, p_vy, selected_weapon, 45));
         }
 
         // ── Asteroids Simulation & Collision (In-Place, Zero-Allocation) ──────
         var ai = 0;
-        var ast_count = len(asteroids);
+        val ast_count = len(asteroids);
         while (ai < ast_count) {
-            var ast = asteroids[ai];
+            val ast = asteroids[ai];
             ast.x = ast.x + ast.vx;
             ast.y = ast.y + ast.vy;
 
@@ -326,15 +326,15 @@ fn main(): int {
             if (ast.y > sh) { ast.y = 0.0; }
 
             // Projectile collision check using squared distances (no sqrt)
-            var hit_r = ast.size * 0.5 + 6.0;
-            var hit_r_sq = hit_r * hit_r;
+            val hit_r = ast.size * 0.5 + 6.0;
+            val hit_r_sq = hit_r * hit_r;
             var pi = 0;
-            var proj_count = len(projectiles);
+            val proj_count = len(projectiles);
             while (pi < proj_count) {
-                var proj = projectiles[pi];
+                val proj = projectiles[pi];
                 if (proj.life > 0) {
-                    var pdx = proj.x - ast.x;
-                    var pdy = proj.y - ast.y;
+                    val pdx = proj.x - ast.x;
+                    val pdy = proj.y - ast.y;
                     if (pdx * pdx + pdy * pdy < hit_r_sq) {
                         ast.hp = ast.hp - 1;
                         proj.life = 0;
@@ -346,16 +346,16 @@ fn main(): int {
             }
 
             // Ship collision check using squared distances
-            var s_hit_r = ast.size * 0.5 + 18.0;
-            var s_hit_r_sq = s_hit_r * s_hit_r;
-            var sdx = ship_x - ast.x;
-            var sdy = ship_y - ast.y;
+            val s_hit_r = ast.size * 0.5 + 18.0;
+            val s_hit_r_sq = s_hit_r * s_hit_r;
+            val sdx = ship_x - ast.x;
+            val sdy = ship_y - ast.y;
             if (sdx * sdx + sdy * sdy < s_hit_r_sq) {
                 if (god_mode) {
                     var sdist = math.sqrt(sdx * sdx + sdy * sdy);
                     if (sdist < 0.001) { sdist = 1.0; }
-                    var nx = -sdx / sdist;
-                    var ny = -sdy / sdist;
+                    val nx = -sdx / sdist;
+                    val ny = -sdy / sdist;
                     ast.vx = nx * 3.5;
                     ast.vy = ny * 3.5;
                     ast.x = ship_x + nx * (s_hit_r + 2.0);
@@ -386,9 +386,9 @@ fn main(): int {
             var rock_r = 0.42; var rock_g = 0.45; var rock_b = 0.55;
             if (ast.hp == 1) { rock_r = 0.70; rock_g = 0.30; rock_b = 0.35; }
             if (ai < len(ast_meshes)) {
-                var amesh = ast_meshes[ai];
+                val amesh = ast_meshes[ai];
                 amesh.set_position(ast.x, ast.y, 0.0);
-                var ascale = ast.size * 0.5;
+                val ascale = ast.size * 0.5;
                 amesh.set_scale(ascale, ascale, ascale);
                 amesh.material.set_color(rock_r, rock_g, rock_b, 0.95);
             }
@@ -396,12 +396,12 @@ fn main(): int {
         }
 
         // ── Projectiles Update & Render ───────────────────────────────────────
-        var active_projectiles: [Projectile] = [];
+        val active_projectiles: [Projectile] = [];
         var p_idx = 0;
-        var total_projs = len(projectiles);
+        val total_projs = len(projectiles);
         var pvis = 0;
         while (p_idx < total_projs) {
-            var p = projectiles[p_idx];
+            val p = projectiles[p_idx];
             p.life = p.life - 1;
             if (p.life > 0) {
                 p.x = p.x + p.vx;
@@ -410,7 +410,7 @@ fn main(): int {
 
                 // Drive the next pooled bolt mesh for this projectile.
                 if (pvis < len(proj_pool)) {
-                    var bolt = proj_pool[pvis];
+                    val bolt = proj_pool[pvis];
                     bolt.visible = true;
                     bolt.set_position(p.x, p.y, 0.0);
                     var br = 0.0; var bg = 0.95; var bb = 1.0; var bs = 6.0;
@@ -443,7 +443,7 @@ fn main(): int {
         // Thruster flame flicker
         thruster.visible = is_thrusting or warp_drive;
         if (thruster.visible) {
-            var fl = 24.0 + ((sim_tick * 4) % 9) as float;
+            val fl = 24.0 + ((sim_tick * 4) % 9) as float;
             thruster.set_scale(1.0, fl / 10.0, 1.0);
         }
 
@@ -499,7 +499,7 @@ fn main(): int {
             }
             g.gui.end_tab_bar();
 
-            var bar_w = hud_w - 24.0;
+            val bar_w = hud_w - 24.0;
 
             if (hud_tab_idx == 0) {
                 g.gui.label("VESSEL STATUS");
@@ -555,7 +555,7 @@ fn main(): int {
 
                 g.gui.separator();
                 g.gui.label("DISPLAY RESOLUTION");
-                var rbtn_w = (bar_w - 8.0) * 0.5;
+                val rbtn_w = (bar_w - 8.0) * 0.5;
                 if (g.gui.button("800 x 600", rbtn_w, 24.0)) {
                     g.set_resolution(800, 600);
                 }
@@ -586,7 +586,7 @@ fn main(): int {
             }
             g.gui.end_tab_bar();
 
-            var plot_w = ops_w - 24.0;
+            val plot_w = ops_w - 24.0;
 
             if (ops_tab_idx == 0) {
                 g.gui.label("REAL-TIME METRICS");
@@ -616,8 +616,8 @@ fn main(): int {
                 }
             } else {
                 g.gui.label("SYSTEM EVENT LOG");
-                var log_count = len(log_messages);
-                var content_h = (log_count as float) * 18.0;
+                val log_count = len(log_messages);
+                val content_h = (log_count as float) * 18.0;
                 var scroll_h = ops_h - 100.0;
                 if (scroll_h < 120.0) { scroll_h = 120.0; }
                 g.gui.begin_scroll_area(plot_w, scroll_h, content_h);
@@ -633,10 +633,10 @@ fn main(): int {
         }
 
         // ── Modal Popup: Emergency Alert ───────────────────────────────────────
-        var popup_w = 280.0;
-        var popup_h = 150.0;
-        var popup_x = (sw - popup_w) * 0.5;
-        var popup_y = (sh - popup_h) * 0.5;
+        val popup_w = 280.0;
+        val popup_h = 150.0;
+        val popup_x = (sw - popup_w) * 0.5;
+        val popup_y = (sh - popup_h) * 0.5;
         if (g.gui.begin_popup("AlertModal", popup_x, popup_y, popup_w, popup_h)) {
             g.gui.label("[WARN] SYSTEM ANOMALY DETECTED");
             g.gui.label("Core temperature rising rapidly.");

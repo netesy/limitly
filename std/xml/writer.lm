@@ -14,13 +14,13 @@ pub fn stringify_node(val_node: doc.Node): str {
 
     var res = "<" + val_node.name;
     var i = 0;
-    var keys_len = len(val_node.attrs_keys);
+    val keys_len = len(val_node.attrs_keys);
     while (i < keys_len) {
         res = res + " " + val_node.attrs_keys[i] + "=\"" + val_node.attrs_vals[i] + "\"";
         i = i + 1;
     }
 
-    var children_len = len(val_node.children);
+    val children_len = len(val_node.children);
     if (children_len == 0 and val_node.text == "") {
         res = res + "/>";
         return res;
@@ -31,7 +31,7 @@ pub fn stringify_node(val_node: doc.Node): str {
 
     i = 0;
     while (i < children_len) {
-        var child_node = val_node.children[i] as doc.Node;
+        val child_node = val_node.children[i] as doc.Node;
         res = res + stringify_node(child_node);
         i = i + 1;
     }

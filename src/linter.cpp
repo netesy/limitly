@@ -506,9 +506,9 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
                 for (const auto& p : m->parameters) collect_referenced_type(p.second, used);
                 for (const auto& p : m->optionalParams) {
                     collect_referenced_type(p.second.first, used);
-                    collect_referenced_vars(p.second.second, used);
+                    collect_referenced_vars(p.second.second, used, assigned);
                 }
-                collect_referenced_vars(m->body, used);
+                collect_referenced_vars(m->body, used, assigned);
             }
         }
         return;
@@ -527,62 +527,62 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
     }
 
     if (auto mod_decl = std::dynamic_pointer_cast<Frontend::AST::ModuleDeclaration>(node)) {
-        for (const auto& s : mod_decl->publicMembers) collect_referenced_vars(s, used);
-        for (const auto& s : mod_decl->protectedMembers) collect_referenced_vars(s, used);
-        for (const auto& s : mod_decl->privateMembers) collect_referenced_vars(s, used);
+        for (const auto& s : mod_decl->publicMembers) collect_referenced_vars(s, used, assigned);
+        for (const auto& s : mod_decl->protectedMembers) collect_referenced_vars(s, used, assigned);
+        for (const auto& s : mod_decl->privateMembers) collect_referenced_vars(s, used, assigned);
         return;
     }
 
     if (auto par = std::dynamic_pointer_cast<Frontend::AST::ParallelStatement>(node)) {
-        collect_referenced_vars(par->body, used);
+        collect_referenced_vars(par->body, used, assigned);
         return;
     }
 
     if (auto conc = std::dynamic_pointer_cast<Frontend::AST::ConcurrentStatement>(node)) {
-        collect_referenced_vars(conc->body, used);
+        collect_referenced_vars(conc->body, used, assigned);
         return;
     }
 
     if (auto task = std::dynamic_pointer_cast<Frontend::AST::TaskStatement>(node)) {
-        collect_referenced_vars(task->iterable, used);
-        collect_referenced_vars(task->body, used);
+        collect_referenced_vars(task->iterable, used, assigned);
+        collect_referenced_vars(task->body, used, assigned);
         return;
     }
 
     if (auto worker = std::dynamic_pointer_cast<Frontend::AST::WorkerStatement>(node)) {
-        collect_referenced_vars(worker->iterable, used);
-        collect_referenced_vars(worker->body, used);
+        collect_referenced_vars(worker->iterable, used, assigned);
+        collect_referenced_vars(worker->body, used, assigned);
         return;
     }
 
     if (auto unsafe = std::dynamic_pointer_cast<Frontend::AST::UnsafeStatement>(node)) {
-        collect_referenced_vars(unsafe->body, used);
+        collect_referenced_vars(unsafe->body, used, assigned);
         return;
     }
 
     if (auto staged = std::dynamic_pointer_cast<Frontend::AST::StagedBlockStatement>(node)) {
-        collect_referenced_vars(staged->body, used);
+        collect_referenced_vars(staged->body, used, assigned);
         return;
     }
 
     if (auto staged_expr = std::dynamic_pointer_cast<Frontend::AST::StagedExpr>(node)) {
-        collect_referenced_vars(staged_expr->expression, used);
-        collect_referenced_vars(staged_expr->block, used);
+        collect_referenced_vars(staged_expr->expression, used, assigned);
+        collect_referenced_vars(staged_expr->block, used, assigned);
         return;
     }
 
     if (auto contract_stmt = std::dynamic_pointer_cast<Frontend::AST::ContractStatement>(node)) {
-        collect_referenced_vars(contract_stmt->condition, used);
-        collect_referenced_vars(contract_stmt->message, used);
+        collect_referenced_vars(contract_stmt->condition, used, assigned);
+        collect_referenced_vars(contract_stmt->message, used, assigned);
         return;
     }
 
     if (auto match_stmt = std::dynamic_pointer_cast<Frontend::AST::MatchStatement>(node)) {
-        collect_referenced_vars(match_stmt->value, used);
+        collect_referenced_vars(match_stmt->value, used, assigned);
         for (const auto& c : match_stmt->cases) {
-            collect_referenced_vars(c.pattern, used);
-            collect_referenced_vars(c.guard, used);
-            collect_referenced_vars(c.body, used);
+            collect_referenced_vars(c.pattern, used, assigned);
+            collect_referenced_vars(c.guard, used, assigned);
+            collect_referenced_vars(c.body, used, assigned);
         }
         return;
     }
@@ -1412,7 +1412,7 @@ public:
             }
 
             // prefer-val: warn when a 'var' binding is never reassigned
-            if (!var_decl->isConst && !var_decl->name.empty() && var_decl->name[0] != '_') {
+            if (!var_decl->isConst && !var_decl->gpuShared && !var_decl->name.empty() && var_decl->name[0] != '_') {
                 const std::unordered_set<std::string>& assigned_set =
                     assigned_stack.empty() ? module_assigned : assigned_stack.back();
                 if (assigned_set.find(var_decl->name) == assigned_set.end()) {
@@ -2747,6 +2747,92 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         if (edits_out) edits_out->push_back(e);
         count++;
     }
+
+    // this-forbidden: this -> self
+    for (auto& d : diags) {
+        if (d.rule != "this-forbidden") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        std::string& line = lines[d.line - 1];
+        std::string orig = line;
+        bool changed = false;
+        size_t pos = 0;
+        while ((pos = line.find("this.", pos)) != std::string::npos) {
+            line.replace(pos, 5, "self.");
+            pos += 5;
+            changed = true;
+        }
+        // standalone 'this'
+        pos = 0;
+        while (pos < line.size()) {
+            auto f = line.find("this", pos);
+            if (f == std::string::npos) break;
+            bool lb = (f == 0 || (!isalnum(static_cast<unsigned char>(line[f-1])) && line[f-1] != '_'));
+            bool rb = (f + 4 >= line.size() || (!isalnum(static_cast<unsigned char>(line[f+4])) && line[f+4] != '_'));
+            if (lb && rb && line.compare(f, 4, "this") == 0 && (f == 0 || line[f-1] != '.')) {
+                // avoid replacing inside 'this.' already handled? handle standalone
+                if (f + 4 < line.size() && line[f+4] == '.') {
+                    pos = f + 4; continue;
+                }
+                line.replace(f, 4, "self");
+                pos = f + 4;
+                changed = true;
+            } else {
+                pos = f + 4;
+            }
+        }
+        if (!changed) continue;
+        Edit e;
+        e.file = d.file;
+        e.startLine = d.line; e.endLine = d.line;
+        e.startColumn = 1;
+        e.endColumn = static_cast<int>(orig.size()) + 1;
+        e.replacement = line;
+        // revert line to orig for dry-run? apply mutation already done above (line is new). For dry_run we mutated; need to revert if dry_run.
+        if (dry_run) {
+            lines[d.line - 1] = orig;
+        }
+        d.edits.push_back(e);
+        if (edits_out) edits_out->push_back(e);
+        count++;
+    }
+
+    // unused-var: prefix with '_'
+    for (auto& d : diags) {
+        if (d.rule != "unused-var") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        std::string& line = lines[d.line - 1];
+        std::string orig = line;
+        std::string var_name;
+        auto q1 = d.message.find('\'');
+        if (q1 != std::string::npos) {
+            auto q2 = d.message.find('\'', q1 + 1);
+            if (q2 != std::string::npos) var_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+        }
+        if (var_name.empty()) continue;
+        bool changed = false;
+        std::string target = "var " + var_name;
+        auto pos = line.find(target);
+        if (pos != std::string::npos) { line.replace(pos, target.length(), "var _" + var_name); changed = true; }
+        else {
+            std::string target2 = "val " + var_name;
+            pos = line.find(target2);
+            if (pos != std::string::npos) { line.replace(pos, target2.length(), "val _" + var_name); changed = true; }
+        }
+        if (!changed) continue;
+        Edit e;
+        e.file = d.file;
+        e.startLine = d.line; e.endLine = d.line;
+        e.startColumn = 1;
+        e.endColumn = static_cast<int>(orig.size()) + 1;
+        e.replacement = line;
+        if (dry_run) lines[d.line - 1] = orig;
+        d.edits.push_back(e);
+        if (edits_out) edits_out->push_back(e);
+        count++;
+    }
+
+    // list-concat: not auto-fixable precisely; skip edits (lymar fix handles via removal not yet). 
+
     return count;
 }
 

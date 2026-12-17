@@ -75,7 +75,7 @@ frame Badge {
             fgg = self.fg.g;
             fgb = self.fg.b;
         }
-        var rad: float = self.rect.h / 2.0;
+        val rad: float = self.rect.h / 2.0;
         dl.dl_emit_rect_rounded(dl.paint_ctx.dl, self.rect.x, self.rect.y, self.rect.w, self.rect.h,
             rad, bgr, bgg, bgb, 1.0);
         dl.dl_emit_text(dl.paint_ctx.dl, textshape.prepare_display(self.string_val()),
