@@ -38,15 +38,15 @@ fn is_mark(cp: int): bool {
 // Returns (codepoint, sequence_length); on invalid input returns
 // (0xFFFD, 1) so callers always advance.
 fn decode_at(s: str, pos: int): (int, int) {
-    var n: int = len(s);
-    var b0: int = _builtin_string_byte_at(s, pos);
-    var sl: int = seq_len(b0);
+    val n: int = len(s);
+    val b0: int = _builtin_string_byte_at(s, pos);
+    val sl: int = seq_len(b0);
     if (pos + sl > n) { return (0xFFFD, 1); }
     if (sl == 1) { return (b0, 1); }
     var cp: int = b0 & (0x7F >> sl);
     var k: int = 1;
     while (k < sl) {
-        var bx: int = _builtin_string_byte_at(s, pos + k);
+        val bx: int = _builtin_string_byte_at(s, pos + k);
         if ((bx & 0xC0) != 0x80) { return (0xFFFD, 1); }
         cp = cp * 64 + (bx & 0x3F);
         k = k + 1;
@@ -56,14 +56,14 @@ fn decode_at(s: str, pos: int): (int, int) {
 
 // Previous cluster boundary at or before byte col. col<=0 -> 0.
 pub fn prev_boundary(s: str, col: int): int {
-    var n: int = len(s);
+    val n: int = len(s);
     if (col <= 0) { return 0; }
     if (col > n) { col = n; }
     // Find the start of the codepoint sequence ending at col: walk back
     // over continuation bytes.
     var p: int = col - 1;
     while (p > 0) {
-        var bx: int = _builtin_string_byte_at(s, p);
+        val bx: int = _builtin_string_byte_at(s, p);
         if ((bx & 0xC0) == 0x80) {
             p = p - 1;
         } else {
@@ -73,13 +73,13 @@ pub fn prev_boundary(s: str, col: int): int {
     // p is now the lead byte of the last codepoint before col. While that
     // codepoint is a combining mark, the cluster extends further left.
     while (p > 0) {
-        var dec = decode_at(s, p);
-        var cp: int = dec.0;
+        val dec = decode_at(s, p);
+        val cp: int = dec.0;
         if (not is_mark(cp)) { break; }
         // Step to the previous codepoint.
         var q: int = p - 1;
         while (q > 0) {
-            var bq: int = _builtin_string_byte_at(s, q);
+            val bq: int = _builtin_string_byte_at(s, q);
             if ((bq & 0xC0) == 0x80) { q = q - 1; } else { break; }
         }
         p = q;
@@ -89,14 +89,14 @@ pub fn prev_boundary(s: str, col: int): int {
 
 // Next cluster boundary at or after byte col. col>=len -> len.
 pub fn next_boundary(s: str, col: int): int {
-    var n: int = len(s);
+    val n: int = len(s);
     if (col < 0) { col = 0; }
     if (col >= n) { return n; }
-    var dec = decode_at(s, col);
+    val dec = decode_at(s, col);
     var end: int = col + dec.1;
     // Swallow trailing combining marks into the same cluster.
     while (end < n) {
-        var m = decode_at(s, end);
+        val m = decode_at(s, end);
         if (is_mark(m.0)) {
             end = end + m.1;
         } else {

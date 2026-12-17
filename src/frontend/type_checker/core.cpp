@@ -10,6 +10,8 @@
 #include <string>
 #include <set>
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <limits>
 #include <algorithm>
 #include <unordered_set>
@@ -648,6 +650,8 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
     // Imported symbols were already verified in their own module's type-check pass.
     // Index-based: answering a staged frame request (item 1b) appends the synthesized frame
     // to `statements` mid-pass; those carry isGenerated and were fully checked on adoption.
+    // Infer purity before body type-checking so pure functions can be used in staged/const contexts.
+    compute_purity(program);
     for (size_t si = 0; si < program->statements.size(); ++si) {
         auto stmt = program->statements[si];
         if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(stmt)) {
@@ -663,8 +667,331 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
         auto facts = Memory::analyze_ownership(program, intrinsics);
         for (const auto& error : facts->errors) add_error(error);
     }
+    // Effect (purity) tracking: classify and propagate purity through the call graph.
+    compute_purity(program);
+
     program->inferred_type = type_system.NIL_TYPE;
     return !Debugger::hasError();
+}
+
+static bool is_builtin_pure(const std::string& name) {
+    // Classification of builtins as pure (no observable side effects).
+    static const std::unordered_set<std::string> pure_exact = {
+        "len", "abs", "min", "max", "sqrt", "pow", "floor", "ceil", "round",
+        "str", "int", "float", "bool", "concat", "substring", "trim", "upper", "lower",
+        "append", "pop", "push", "sort", "reverse", "copy", "clone",
+        "hash", "crc32", "md5", "sha1", "sha256",
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10", "exp",
+        "typeof", "is_nil", "is_error", "is_success"
+    };
+    if (pure_exact.count(name)) return true;
+    static const char* pure_prefixes[] = { "math_", "str_", "list_", "dict_", "array_", "vec_" };
+    for (const char* pfx : pure_prefixes) {
+        if (name.rfind(pfx, 0) == 0) return true;
+    }
+    // Known impure builtins (I/O, mutation of global state, concurrency, etc.)
+    static const std::unordered_set<std::string> impure_exact = {
+        "print", "println", "input", "assert", "panic", "exit",
+        "sleep", "yield", "spawn", "send", "recv", "channel",
+        "read_file", "write_file", "open", "close", "flush",
+        "random", "rand", "time", "now", "clock"
+    };
+    if (impure_exact.count(name)) return false;
+    // Unknown builtin: conservatively impure.
+    return false;
+}
+
+void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> program) {
+    if (!program) return;
+
+    // Collect functions in this program.
+    std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>> funcs;
+    for (const auto& st : program->statements) {
+        if (auto fd = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(st)) {
+            funcs[fd->name] = fd;
+        }
+    }
+
+    // Helper: collect local variable names declared in a function body.
+    auto collect_locals = [](const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& f) {
+        std::unordered_set<std::string> locals;
+        if (!f || !f->body) return locals;
+        for (const auto& p : f->params) locals.insert(p.first);
+        for (const auto& op : f->optionalParams) locals.insert(op.first);
+        // Walk body for var declarations.
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> walk =
+            [&](const std::shared_ptr<LM::Frontend::AST::Statement>& s) {
+                if (!s) return;
+                if (auto v = std::dynamic_pointer_cast<LM::Frontend::AST::VarDeclaration>(s)) {
+                    locals.insert(v->name);
+                } else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(s)) {
+                    for (auto& x : b->statements) walk(x);
+                } else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(s)) {
+                    walk(i->thenBranch); if (i->elseBranch) walk(i->elseBranch);
+                } else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) {
+                    walk(w->body);
+                } else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) {
+                    if (f2->initializer) walk(f2->initializer);
+                    walk(f2->body);
+                }
+            };
+        for (auto& s : f->body->statements) walk(s);
+        return locals;
+    };
+
+    // Need a way to know if a name is a builtin. Use function_signatures with null declaration.
+    auto is_builtin = [&](const std::string& name) {
+        auto it = function_signatures.find(name);
+        return it != function_signatures.end() && !it->second.declaration;
+    };
+
+    // Direct impurity check for a function body (ignoring callee purity).
+    auto body_impure = [&](const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& f,
+                          const std::unordered_set<std::string>& locals) -> bool {
+        if (!f || !f->body) return false;
+        bool impure = false;
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> scan_expr =
+            [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+                if (!e || impure) return;
+                if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+                    // Callee purity handled in propagation; here check builtins + member calls.
+                    if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
+                        if (is_builtin(var->name) && !is_builtin_pure(var->name)) {
+                            // known builtin but impure
+                            impure = true; return;
+                        }
+                        // If it's a known builtin and pure, OK; if unknown function, defer to propagation.
+                    } else if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) {
+                        // Method call: conservatively impure (may mutate).
+                        impure = true; return;
+                    }
+                    for (auto& a : call->arguments) scan_expr(a);
+                } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
+                    scan_expr(bin->left); scan_expr(bin->right);
+                } else if (auto un = std::dynamic_pointer_cast<LM::Frontend::AST::UnaryExpr>(e)) {
+                    scan_expr(un->right);
+                } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
+                    if (!asg->name.empty()) {
+                        if (locals.count(asg->name) == 0) { impure = true; return; } // non-local mutation
+                    } else {
+                        // field/index assignment -> mutation
+                        impure = true; return;
+                    }
+                    scan_expr(asg->value);
+                }
+            };
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> scan_stmt =
+            [&](const std::shared_ptr<LM::Frontend::AST::Statement>& s) {
+                if (!s || impure) return;
+                if (auto es = std::dynamic_pointer_cast<LM::Frontend::AST::ExprStatement>(s)) {
+                    scan_expr(es->expression);
+                } else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(s)) {
+                    for (auto& x : b->statements) scan_stmt(x);
+                } else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(s)) {
+                    scan_expr(i->condition); scan_stmt(i->thenBranch); if (i->elseBranch) scan_stmt(i->elseBranch);
+                } else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) {
+                    scan_expr(w->condition); scan_stmt(w->body);
+                } else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) {
+                    if (f2->condition) scan_expr(f2->condition);
+                    if (f2->increment) scan_expr(f2->increment);
+                    scan_stmt(f2->body);
+                } else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) {
+                    if (r->value) scan_expr(r->value);
+                }
+            };
+        for (auto& s : f->body->statements) scan_stmt(s);
+        return impure;
+    };
+
+    // Compute direct impurity for each function.
+    std::unordered_map<std::string, bool> direct_impure;
+    for (auto& [name, f] : funcs) {
+        auto locals = collect_locals(f);
+        direct_impure[name] = body_impure(f, locals);
+    }
+
+    // Propagate: function pure iff not directly impure and all callees (functions in program) are pure.
+    // Iterate to fixed point.
+    std::unordered_map<std::string, bool> pure;
+    for (auto& [name, f] : funcs) {
+        pure[name] = !direct_impure[name];
+    }
+
+    // Fixed-point: a function becomes impure if any callee is impure.
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (auto& [name, f] : funcs) {
+            if (!pure[name]) continue;
+            // collect callees
+            // collect direct callees
+            std::set<std::string> deps;
+            std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> vstmt =
+                [&](const std::shared_ptr<LM::Frontend::AST::Statement>& st) {
+                    if (!st) return;
+                    if (auto es = std::dynamic_pointer_cast<LM::Frontend::AST::ExprStatement>(st)) {
+                        std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> vexpr =
+                            [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+                                if (!e) return;
+                                if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+                                    if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
+                                        if (funcs.count(var->name)) deps.insert(var->name);
+                                    }
+                                    for (auto& a : call->arguments) vexpr(a);
+                                } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
+                                    vexpr(bin->left); vexpr(bin->right);
+                                } else if (auto un = std::dynamic_pointer_cast<LM::Frontend::AST::UnaryExpr>(e)) {
+                                    vexpr(un->right);
+                                } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
+                                    if (asg->value) vexpr(asg->value);
+                                }
+                            };
+                        vexpr(es->expression);
+                    } else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(st)) {
+                        for (auto& x : b->statements) vstmt(x);
+                    } else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(st)) {
+                        vstmt(i->thenBranch); if (i->elseBranch) vstmt(i->elseBranch);
+                    } else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(st)) {
+                        vstmt(w->body);
+                    } else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(st)) {
+                        if (f2->body) vstmt(f2->body);
+                    } else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(st)) {
+                        if (r->value) {
+                            std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> vexpr =
+                                [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+                                    if (!e) return;
+                                    if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+                                        if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
+                                            if (funcs.count(var->name)) deps.insert(var->name);
+                                        }
+                                        for (auto& a : call->arguments) vexpr(a);
+                                    } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
+                                        vexpr(bin->left); vexpr(bin->right);
+                                    } else if (auto un = std::dynamic_pointer_cast<LM::Frontend::AST::UnaryExpr>(e)) {
+                                        vexpr(un->right);
+                                    }
+                                };
+                            vexpr(r->value);
+                        }
+                    }
+                };
+            for (auto& s : f->body->statements) vstmt(s);
+            for (const auto& dep : deps) {
+                auto it = funcs.find(dep);
+                if (it != funcs.end()) {
+                    if (!pure[dep]) { pure[name] = false; changed = true; break; }
+                } else {
+                    // external function: check builtin purity
+                    if (is_builtin(dep)) {
+                        if (!is_builtin_pure(dep)) { pure[name] = false; changed = true; break; }
+                    } else {
+                        // unknown external -> conservatively impure
+                        pure[name] = false; changed = true; break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply to AST.
+    for (auto& [name, f] : funcs) {
+        f->isPure = pure[name];
+    }
+
+    // Infer purity for FrameDeclaration and MixinDeclaration methods.
+    auto method_impure = [&](const std::shared_ptr<LM::Frontend::AST::FrameMethod>& m) -> bool {
+        if (!m || !m->body) return false;
+        std::unordered_set<std::string> locals;
+        for (const auto& p : m->parameters) locals.insert(p.first);
+        for (const auto& op : m->optionalParams) locals.insert(op.first);
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> walk_locals =
+            [&](const std::shared_ptr<LM::Frontend::AST::Statement>& s) {
+                if (!s) return;
+                if (auto v = std::dynamic_pointer_cast<LM::Frontend::AST::VarDeclaration>(s)) locals.insert(v->name);
+                else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(s)) for (auto& x : b->statements) walk_locals(x);
+                else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(s)) { walk_locals(i->thenBranch); if (i->elseBranch) walk_locals(i->elseBranch); }
+                else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) walk_locals(w->body);
+                else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) { if (f2->initializer) walk_locals(f2->initializer); walk_locals(f2->body); }
+            };
+        for (auto& s : m->body->statements) walk_locals(s);
+
+        bool impure = false;
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> scan_expr =
+            [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+                if (!e || impure) return;
+                if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+                    if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) { impure = true; return; }
+                    if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
+                        if (is_builtin(var->name) && !is_builtin_pure(var->name)) { impure = true; return; }
+                    }
+                    for (auto& a : call->arguments) scan_expr(a);
+                } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
+                    scan_expr(bin->left); scan_expr(bin->right);
+                } else if (auto un = std::dynamic_pointer_cast<LM::Frontend::AST::UnaryExpr>(e)) {
+                    scan_expr(un->right);
+                } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
+                    if (!asg->name.empty()) {
+                        if (locals.count(asg->name) == 0) { impure = true; return; }
+                    } else { impure = true; return; }
+                    if (asg->value) scan_expr(asg->value);
+                }
+            };
+        std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> scan_stmt =
+            [&](const std::shared_ptr<LM::Frontend::AST::Statement>& s) {
+                if (!s || impure) return;
+                if (auto es = std::dynamic_pointer_cast<LM::Frontend::AST::ExprStatement>(s)) scan_expr(es->expression);
+                else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(s)) for (auto& x : b->statements) scan_stmt(x);
+                else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(s)) { if (i->condition) scan_expr(i->condition); scan_stmt(i->thenBranch); if (i->elseBranch) scan_stmt(i->elseBranch); }
+                else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) { if (w->condition) scan_expr(w->condition); scan_stmt(w->body); }
+                else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) { if (f2->condition) scan_expr(f2->condition); if (f2->increment) scan_expr(f2->increment); scan_stmt(f2->body); }
+                else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) { if (r->value) scan_expr(r->value); }
+            };
+        for (auto& s : m->body->statements) scan_stmt(s);
+        return impure;
+    };
+
+    for (const auto& st : program->statements) {
+        if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
+            for (auto& m : fr->methods) if (m) m->isPure = !method_impure(m);
+        } else if (auto mx = std::dynamic_pointer_cast<LM::Frontend::AST::MixinDeclaration>(st)) {
+            for (auto& m : mx->methods) if (m) m->isPure = !method_impure(m);
+        }
+    }
+
+    if (std::getenv("LYMAR_DEBUG_PURITY")) {
+        for (auto& [name, f] : funcs) fprintf(stderr, "PURITY: %s = %s\n", name.c_str(), f->isPure ? "pure" : "impure");
+        for (const auto& st : program->statements) {
+            if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
+                for (auto& m : fr->methods) if (m) fprintf(stderr, "PURITY: %s.%s = %s\n", fr->name.c_str(), m->name.c_str(), m->isPure ? "pure" : "impure");
+            }
+        }
+    }
+}
+
+bool TypeChecker::is_function_pure(const std::string& name) {
+    if (name.empty()) return true;
+    auto it = function_signatures.find(name);
+    if (it != function_signatures.end() && !it->second.declaration) {
+        return is_builtin_pure(name);
+    }
+    // search current program
+    if (current_program_) {
+        for (const auto& st : current_program_->statements) {
+            if (auto fd = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(st)) {
+                if (fd->name == name) return fd->isPure;
+            }
+        }
+    }
+    // search modules
+    for (const auto& [mpath, mod] : ModuleManager::getInstance().get_all_modules()) {
+        if (!mod || !mod->ast) continue;
+        for (const auto& st : mod->ast->statements) {
+            if (auto fd = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(st)) {
+                if (fd->name == name) return fd->isPure;
+            }
+        }
+    }
+    return true; // unknown -> allow
 }
 
 void TypeChecker::add_error(const std::string& message, int line) {

@@ -13,9 +13,9 @@
 /// var parts = split.split("apple,banana,orange", ",");
 /// ```
 pub fn split(value: str, delimiter: str): [str] {
-    var dlen = len(delimiter);
-    var vlen = len(value);
-    var parts: [str] = [];
+    val dlen = len(delimiter);
+    val vlen = len(value);
+    val parts: [str] = [];
     if (dlen == 0) {
         var i = 0;
         while (i < vlen) {

@@ -33,22 +33,22 @@ frame Document {
 
     pub fn insert_string(line: int, col: int, s: str): (int, int) {
         if (line < 0 or line >= len(self.lines)) { return (line, col); }
-        var current_line = self.lines[line];
+        val current_line = self.lines[line];
         if (col < 0) { col = 0; }
         if (col > len(current_line)) { col = len(current_line); }
 
-        var s_lines = string.split(s, "\n");
+        val s_lines = string.split(s, "\n");
         if (len(s_lines) == 1) {
-            var prefix = string.substring(current_line, 0, col);
-            var suffix = string.substring(current_line, col, len(current_line));
+            val prefix = string.substring(current_line, 0, col);
+            val suffix = string.substring(current_line, col, len(current_line));
             self.lines[line] = prefix + s + suffix;
             return (line, col + len(s));
         } else {
-            var prefix = string.substring(current_line, 0, col);
-            var suffix = string.substring(current_line, col, len(current_line));
+            val prefix = string.substring(current_line, 0, col);
+            val suffix = string.substring(current_line, col, len(current_line));
             self.lines[line] = prefix + s_lines[0];
 
-            var new_lines: [str] = [];
+            val new_lines: [str] = [];
             var i = 0;
             while (i <= line) {
                 new_lines.append(self.lines[i]);
@@ -61,7 +61,7 @@ frame Document {
                 j = j + 1;
             }
 
-            var last_line = s_lines[len(s_lines) - 1];
+            val last_line = s_lines[len(s_lines) - 1];
             new_lines.append(last_line + suffix);
 
             while (i < len(self.lines)) {
@@ -76,20 +76,20 @@ frame Document {
     pub fn delete_range(start_line: int, start_col: int, end_line: int, end_col: int): nil {
         if (start_line == end_line) {
             if (start_line >= 0 and start_line < len(self.lines)) {
-                var l = self.lines[start_line];
-                var prefix = string.substring(l, 0, start_col);
-                var suffix = string.substring(l, end_col, len(l));
+                val l = self.lines[start_line];
+                val prefix = string.substring(l, 0, start_col);
+                val suffix = string.substring(l, end_col, len(l));
                 self.lines[start_line] = prefix + suffix;
             }
         } else {
             if (start_line >= 0 and end_line < len(self.lines)) {
-                var first = self.lines[start_line];
-                var last = self.lines[end_line];
-                var prefix = string.substring(first, 0, start_col);
-                var suffix = string.substring(last, end_col, len(last));
+                val first = self.lines[start_line];
+                val last = self.lines[end_line];
+                val prefix = string.substring(first, 0, start_col);
+                val suffix = string.substring(last, end_col, len(last));
                 self.lines[start_line] = prefix + suffix;
 
-                var new_lines: [str] = [];
+                val new_lines: [str] = [];
                 var i = 0;
                 while (i < len(self.lines)) {
                     if (i <= start_line or i > end_line) {
@@ -104,15 +104,15 @@ frame Document {
 
     pub fn insert_newline(line: int, col: int): (int, int) {
         if (line < 0 or line >= len(self.lines)) { return (line, col); }
-        var current_line = self.lines[line];
+        val current_line = self.lines[line];
         if (col < 0) { col = 0; }
         if (col > len(current_line)) { col = len(current_line); }
 
-        var prefix = string.substring(current_line, 0, col);
-        var suffix = string.substring(current_line, col, len(current_line));
+        val prefix = string.substring(current_line, 0, col);
+        val suffix = string.substring(current_line, col, len(current_line));
         self.lines[line] = prefix;
 
-        var new_lines: [str] = [];
+        val new_lines: [str] = [];
         var i = 0;
         while (i <= line) {
             new_lines.append(self.lines[i]);

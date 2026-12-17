@@ -23,7 +23,7 @@ staged frame Function1(T: type) {
     }
 
     pub fn memoize(): Function1(T) {
-        var cache: {T: T} = {};
+        val cache: {T: T} = {};
 
         return Function1(fn_ref=fn(x: T): T {
             if (cache[x] != nil) {
@@ -253,7 +253,7 @@ fn xor(pred1: fn(int): bool, pred2: fn(int): bool): fn(int): bool {
 
 // Memoization utilities
 fn memoize_int(fn_ref: fn(int): int): fn(int): int {
-    var cache: {int: int} = {};
+    val cache: {int: int} = {};
 
     return fn(x: int): int {
         if (cache[x] != nil) {
@@ -267,7 +267,7 @@ fn memoize_int(fn_ref: fn(int): int): fn(int): int {
 }
 
 fn memoize_str(fn_ref: fn(str): str): fn(str): str {
-    var cache: {str: str} = {};
+    val cache: {str: str} = {};
 
     return fn(x: str): str {
         if (cache[x] != nil) {
@@ -281,7 +281,7 @@ fn memoize_str(fn_ref: fn(str): str): fn(str): str {
 }
 
 fn memoize_bool(fn_ref: fn(int): bool): fn(int): bool {
-    var cache: {int: bool} = {};
+    val cache: {int: bool} = {};
 
     return fn(x: int): bool {
         if (cache[x] != nil) {

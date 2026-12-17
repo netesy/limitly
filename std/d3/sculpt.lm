@@ -11,7 +11,7 @@ import std.math.trigonometry as trig;
 /// @param taper Scale multiplier applied to the back cap (default 1.0).
 /// @param twist Rotation angle in radians applied to the back cap (default 0.0).
 pub fn extrude(profile: [float], depth: float = 1.0, taper: float = 1.0, twist: float = 0.0): geom.Geometry {
-    var g = geom.Geometry();
+    val g = geom.Geometry();
     val num_points = len(profile) / 2;
     if (num_points < 3) {
         return g;
@@ -94,7 +94,7 @@ pub fn extrude(profile: [float], depth: float = 1.0, taper: float = 1.0, twist: 
 /// @param segments Number of radial slices around 360 degrees (default 16).
 /// @param sweep_angle Total revolution angle in radians (default 2*PI).
 pub fn revolve(profile: [float], segments: int = 16, sweep_angle: float = 6.2831853): geom.Geometry {
-    var g = geom.Geometry();
+    val g = geom.Geometry();
     val num_points = len(profile) / 2;
     if (num_points < 2 or segments < 3) {
         return g;
@@ -151,7 +151,7 @@ pub fn revolve(profile: [float], segments: int = 16, sweep_angle: float = 6.2831
 /// @param cap_start Whether to generate a cap on the first cross-section.
 /// @param cap_end Whether to generate a cap on the last cross-section.
 pub fn loft(sections: [[float]], z_positions: [float], cap_start: bool = true, cap_end: bool = true): geom.Geometry {
-    var g = geom.Geometry();
+    val g = geom.Geometry();
     val num_sections = len(sections);
     if (num_sections < 2 or len(z_positions) != num_sections) {
         return g;
@@ -257,8 +257,8 @@ pub fn loft(sections: [[float]], z_positions: [float], cap_start: bool = true, c
 /// @param half_geom The source half-model (e.g. left side of a spaceship or character).
 /// @param axis 0 = X axis (bilateral symmetry), 1 = Y axis, 2 = Z axis.
 pub fn mirror_compound(half_geom: geom.Geometry, axis: int = 0): geom.Geometry {
-    var result = half_geom.clone();
-    var mirrored = half_geom.mirror(axis);
+    val result = half_geom.clone();
+    val mirrored = half_geom.mirror(axis);
     result.merge(mirrored);
     return result;
 }

@@ -34,7 +34,7 @@ frame EcdsaKeyPair {
 /// @param algo Algorithm identifier (`HashAlgorithm` enum variant or string like `"sha256"`).
 /// @return Lowercase algorithm string.
 pub fn algo_name(algo): str {
-    var s = algo as str;
+    val s = algo as str;
     return _builtin_string_to_lower(s);
 }
 
@@ -218,7 +218,7 @@ frame Hasher : Disposable {
 
     pub fn hex(): str {
         if (not self.is_open or self.ctx == nil or self.ctx == 0) { return ""; }
-        var result_str: str = "";
+        val result_str: str = "";
         unsafe {
             var lib = _open_lib();
             if (lib != nil and lib != 0) {
@@ -261,8 +261,8 @@ frame Hasher : Disposable {
 /// ```
 pub fn hash(algo, data: str): str {
     contract(len(data) >= 0, "data must be a valid string");
-    var algo_str = algo_name(algo);
-    var out_str: str = "";
+    val algo_str = algo_name(algo);
+    val out_str: str = "";
     unsafe {
         var lib = _open_lib();
         if (lib != nil and lib != 0) {

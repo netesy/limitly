@@ -44,28 +44,28 @@ fn flat_tol(info: tables.Info): float {
 fn quad_flat(x0: float, y0: float, cx: float, cy: float,
              x1: float, y1: float, depth: int, tol2: float,
              xs: [float], ys: [float]): nil {
-    var dx = x1 - x0;
-    var dy = y1 - y0;
-    var len2 = dx * dx + dy * dy;
+    val dx = x1 - x0;
+    val dy = y1 - y0;
+    val len2 = dx * dx + dy * dy;
     if (len2 < 0.0001 or depth <= 0) {
         xs.append(x1);
         ys.append(y1);
         return;
     }
     // dist(control, chord)^2 = cross^2 / |chord|^2
-    var cross = dx * (y0 - cy) - (x0 - cx) * dy;
-    var dist2 = (cross * cross) / len2;
+    val cross = dx * (y0 - cy) - (x0 - cx) * dy;
+    val dist2 = (cross * cross) / len2;
     if (dist2 <= tol2) {
         xs.append(x1);
         ys.append(y1);
         return;
     }
-    var abx = (x0 + cx) * 0.5;
-    var aby = (y0 + cy) * 0.5;
-    var bcx = (cx + x1) * 0.5;
-    var bcy = (cy + y1) * 0.5;
-    var mxx = (abx + bcx) * 0.5;
-    var myy = (aby + bcy) * 0.5;
+    val abx = (x0 + cx) * 0.5;
+    val aby = (y0 + cy) * 0.5;
+    val bcx = (cx + x1) * 0.5;
+    val bcy = (cy + y1) * 0.5;
+    val mxx = (abx + bcx) * 0.5;
+    val myy = (aby + bcy) * 0.5;
     quad_flat(x0, y0, abx, aby, mxx, myy, depth - 1, tol2, xs, ys);
     quad_flat(mxx, myy, bcx, bcy, x1, y1, depth - 1, tol2, xs, ys);
 }
@@ -73,14 +73,14 @@ fn quad_flat(x0: float, y0: float, cx: float, cy: float,
 // Flatten one glyph contour into a Poly of polygon vertices (font units).
 // Port of GlyphOutline's implied on-curve expansion, emitting points.
 fn flatten_contour(pts: [glyph.Point], tol2: float): Poly {
-    var out = Poly();
-    var count = len(pts);
+    val out = Poly();
+    val count = len(pts);
     if (count < 2) { return out; }
 
     // Extract to primitive arrays (avoid holding linear frames).
-    var rx: [float] = [];
-    var ry: [float] = [];
-    var ron: [bool] = [];
+    val rx: [float] = [];
+    val ry: [float] = [];
+    val ron: [bool] = [];
     var k = 0;
     while (k < count) {
         rx.append(pts[k].x);
@@ -124,11 +124,11 @@ fn flatten_contour(pts: [glyph.Point], tol2: float): Poly {
         fon = ron;
     }
 
-    var n = len(fx);
-    var seed_x = fx[0];
-    var seed_y = fy[0];
-    var lxs: [float] = [];
-    var lys: [float] = [];
+    val n = len(fx);
+    val seed_x = fx[0];
+    val seed_y = fy[0];
+    val lxs: [float] = [];
+    val lys: [float] = [];
     lxs.append(seed_x);
     lys.append(seed_y);
 
@@ -136,9 +136,9 @@ fn flatten_contour(pts: [glyph.Point], tol2: float): Poly {
     var cur_x = seed_x;
     var cur_y = seed_y;
     while (i < n) {
-        var ni = (i + 1) % n;
-        var p1x = fx[ni];
-        var p1y = fy[ni];
+        val ni = (i + 1) % n;
+        val p1x = fx[ni];
+        val p1y = fy[ni];
         if (fon[ni]) {
             if (p1x != seed_x or p1y != seed_y or len(lxs) == 1) {
                 lxs.append(p1x);
@@ -150,7 +150,7 @@ fn flatten_contour(pts: [glyph.Point], tol2: float): Poly {
         } else {
             // Quadratic: control = p1; end = next on-curve point, or the
             // implied midpoint of two consecutive off-curve points.
-            var n2 = (i + 2) % n;
+            val n2 = (i + 2) % n;
             var ex = fx[n2];
             var ey = fy[n2];
             if (!fon[n2]) {
@@ -183,10 +183,10 @@ fn flatten_contour(pts: [glyph.Point], tol2: float): Poly {
 // Signed area * 2 of a polygon (positive = CCW in Y-up space).
 fn poly_area2(xs: [float], ys: [float]): float {
     var a = 0.0;
-    var n = len(xs);
+    val n = len(xs);
     var i = 0;
     while (i < n) {
-        var j = (i + 1) % n;
+        val j = (i + 1) % n;
         a = a + xs[i] * ys[j] - xs[j] * ys[i];
         i = i + 1;
     }
@@ -196,12 +196,12 @@ fn poly_area2(xs: [float], ys: [float]): float {
 // Ray-cast point-in-polygon.
 fn point_in_poly(px: float, py: float, xs: [float], ys: [float]): bool {
     var inside = false;
-    var n = len(xs);
+    val n = len(xs);
     var i = 0;
     var j = n - 1;
     while (i < n) {
         if ((ys[i] > py) != (ys[j] > py)) {
-            var xint = xs[i] + (py - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
+            val xint = xs[i] + (py - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
             if (px < xint) { inside = !inside; }
         }
         j = i;
@@ -214,18 +214,18 @@ fn point_in_poly(px: float, py: float, xs: [float], ys: [float]): bool {
 fn point_in_tri(px: float, py: float,
                 ax: float, ay: float, bx: float, by: float,
                 cx: float, cy: float): bool {
-    var e1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-    var e2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
-    var e3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
-    var has_neg = (e1 < 0.0) or (e2 < 0.0) or (e3 < 0.0);
-    var has_pos = (e1 > 0.0) or (e2 > 0.0) or (e3 > 0.0);
+    val e1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    val e2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+    val e3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+    val has_neg = (e1 < 0.0) or (e2 < 0.0) or (e3 < 0.0);
+    val has_pos = (e1 > 0.0) or (e2 > 0.0) or (e3 > 0.0);
     return not (has_neg and has_pos);
 }
 
 // Ear-clipping triangulation of a simple polygon, emitted CW in font
 // space (becomes CCW on screen after the Y flip). Appends triangle soup.
 fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
-    var n = len(xs);
+    val n = len(xs);
     if (n < 3) { return; }
 
     // Enforce CW winding (negative signed area in Y-up space).
@@ -233,8 +233,8 @@ fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
         var i = 0;
         var j = n - 1;
         while (i < j) {
-            var tx = xs[i]; xs[i] = xs[j]; xs[j] = tx;
-            var ty = ys[i]; ys[i] = ys[j]; ys[j] = ty;
+            val tx = xs[i]; xs[i] = xs[j]; xs[j] = tx;
+            val ty = ys[i]; ys[i] = ys[j]; ys[j] = ty;
             i = i + 1;
             j = j - 1;
         }
@@ -248,24 +248,24 @@ fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
     var guard = n * n + 8;
     while (remaining > 3 and guard > 0) {
         guard = guard - 1;
-        var m = len(idx);
+        val m = len(idx);
         var clipped = false;
         var ear_pos = -1;
         var k = 0;
         while (k < m and not clipped) {
-            var i0 = idx[(k + m - 1) % m];
-            var i1 = idx[k];
-            var i2 = idx[(k + 1) % m];
-            var ax = xs[i0]; var ay = ys[i0];
-            var bx = xs[i1]; var by = ys[i1];
-            var cx = xs[i2]; var cy = ys[i2];
+            val i0 = idx[(k + m - 1) % m];
+            val i1 = idx[k];
+            val i2 = idx[(k + 1) % m];
+            val ax = xs[i0]; val ay = ys[i0];
+            val bx = xs[i1]; val by = ys[i1];
+            val cx = xs[i2]; val cy = ys[i2];
             // CW polygon: convex vertices have negative cross.
-            var cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            val cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
             if (cross < -0.0001) {
                 var blocked = false;
                 var j = 0;
                 while (j < m and not blocked) {
-                    var vi = idx[j];
+                    val vi = idx[j];
                     if (vi != i0 and vi != i1 and vi != i2) {
                         if (point_in_tri(xs[vi], ys[vi], ax, ay, bx, by, cx, cy)) {
                             blocked = true;
@@ -281,14 +281,14 @@ fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
             k = k + 1;
         }
         if (!clipped) { break; }
-        var p0 = idx[(ear_pos + m - 1) % m];
-        var p1 = idx[ear_pos];
-        var p2 = idx[(ear_pos + 1) % m];
+        val p0 = idx[(ear_pos + m - 1) % m];
+        val p1 = idx[ear_pos];
+        val p2 = idx[(ear_pos + 1) % m];
         out.append(xs[p0]); out.append(ys[p0]);
         out.append(xs[p1]); out.append(ys[p1]);
         out.append(xs[p2]); out.append(ys[p2]);
         // Rebuild idx without the clipped vertex.
-        var nidx: [int] = [];
+        val nidx: [int] = [];
         var w = 0;
         while (w < len(idx)) {
             if (w != ear_pos) { nidx.append(idx[w]); }
@@ -298,7 +298,7 @@ fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
         remaining = remaining - 1;
     }
     if (remaining == 3) {
-        var a0 = idx[0]; var a1 = idx[1]; var a2 = idx[2];
+        val a0 = idx[0]; val a1 = idx[1]; val a2 = idx[2];
         out.append(xs[a0]); out.append(ys[a0]);
         out.append(xs[a1]); out.append(ys[a1]);
         out.append(xs[a2]); out.append(ys[a2]);
@@ -309,10 +309,10 @@ fn ear_clip_into(xs: [float], ys: [float], out: [float]): nil {
 // bridge from the hole's rightmost vertex to the nearest outer edge.
 // Returns the merged polygon.
 fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
-    var res = Poly();
-    var nh = len(hx);
+    val res = Poly();
+    val nh = len(hx);
     if (nh < 3) { return res; }
-    var no = len(ox);
+    val no = len(ox);
     if (no < 3) { return res; }
 
     // Rightmost hole vertex (tie: highest y).
@@ -324,8 +324,8 @@ fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
         }
         k = k + 1;
     }
-    var mx = hx[mi];
-    var my = hy[mi];
+    val mx = hx[mi];
+    val my = hy[mi];
 
     // Cast +x ray; find nearest edge intersection on the outer polygon.
     var best_x = -1.0;
@@ -333,12 +333,12 @@ fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
     var ex = 0.0;
     k = 0;
     while (k < no) {
-        var j = (k + 1) % no;
-        var ax = ox[k]; var ay = oy[k];
-        var bx = ox[j]; var by = oy[j];
+        val j = (k + 1) % no;
+        val ax = ox[k]; val ay = oy[k];
+        val bx = ox[j]; val by = oy[j];
         if ((ay > my) != (by > my)) {
-            var t = (my - ay) / (by - ay);
-            var ix = ax + t * (bx - ax);
+            val t = (my - ay) / (by - ay);
+            val ix = ax + t * (bx - ax);
             if (ix > mx + 0.0001 and (best_edge < 0 or ix < best_x)) {
                 best_x = ix;
                 best_edge = k;
@@ -348,7 +348,7 @@ fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
         k = k + 1;
     }
     if (best_edge < 0) { return res; } // degenerate — skip bridge
-    var ey = my;
+    val ey = my;
 
     // Merged: outer[0..ei] + P + hole[m..wrap..m] + P + outer[ei+1..]
     k = 0;
@@ -360,7 +360,7 @@ fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
     res.xs.append(ex); res.ys.append(ey);            // bridge point P
     k = 0;
     while (k < nh) {
-        var hi = (mi + k) % nh;
+        val hi = (mi + k) % nh;
         res.xs.append(hx[hi]);
         res.ys.append(hy[hi]);
         k = k + 1;
@@ -378,18 +378,18 @@ fn bridge_hole(ox: [float], oy: [float], hx: [float], hy: [float]): Poly {
 // Triangulate a glyph outline into a triangle soup (font units, Y-up, CW).
 fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
                        tris: [float]): nil {
-    var ncont = len(outline.contours);
+    val ncont = len(outline.contours);
     if (ncont == 0) { return; }
 
-    var tol = flat_tol(info);
-    var tol2 = tol * tol;
+    val tol = flat_tol(info);
+    val tol2 = tol * tol;
 
     // Flatten each contour.
-    var cxs: [Poly] = [];
-    var carea: [float] = [];
+    val cxs: [Poly] = [];
+    val carea: [float] = [];
     var c = 0;
     while (c < ncont) {
-        var p = flatten_contour(outline.contours[c], tol2);
+        val p = flatten_contour(outline.contours[c], tol2);
         cxs.append(p);
         if (len(p.xs) >= 3) {
             carea.append(poly_area2(p.xs, p.ys));
@@ -404,7 +404,7 @@ fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
     var outer_sign = 1.0;
     c = 0;
     while (c < ncont) {
-        var a = carea[c];
+        val a = carea[c];
         var aa = a;
         if (aa < 0.0) { aa = -aa; }
         if (aa > max_a) {
@@ -415,11 +415,11 @@ fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
     }
 
     // Classify contours; assign each hole to the outer containing it.
-    var outers: [int] = [];
-    var holes_of: {int: [int]} = {};
+    val outers: [int] = [];
+    val holes_of: {int: [int]} = {};
     c = 0;
     while (c < ncont) {
-        var a = carea[c];
+        val a = carea[c];
         if (a == 0.0 or len(cxs[c].xs) < 3) {
             c = c + 1;
         } else {
@@ -431,7 +431,7 @@ fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
                 var host = -1;
                 var oi = 0;
                 while (oi < len(outers)) {
-                    var oc = outers[oi];
+                    val oc = outers[oi];
                     if (point_in_poly(cxs[c].xs[0], cxs[c].ys[0], cxs[oc].xs, cxs[oc].ys)) {
                         host = oc;
                         break;
@@ -454,24 +454,24 @@ fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
     }
 
     // Working polygons per outer (holes merged in sequentially).
-    var workx: {int: [float]} = {};
-    var worky: {int: [float]} = {};
+    val workx: {int: [float]} = {};
+    val worky: {int: [float]} = {};
     var oi = 0;
     while (oi < len(outers)) {
-        var oc = outers[oi];
+        val oc = outers[oi];
         workx[oc] = cxs[oc].xs;
         worky[oc] = cxs[oc].ys;
         oi = oi + 1;
     }
     oi = 0;
     while (oi < len(outers)) {
-        var oc2 = outers[oi];
-        var hl = holes_of[oc2];
+        val oc2 = outers[oi];
+        val hl = holes_of[oc2];
         if (hl != nil) {
             var hi = 0;
             while (hi < len(hl)) {
-                var hc = hl[hi];
-                var mp = bridge_hole(workx[oc2], worky[oc2], cxs[hc].xs, cxs[hc].ys);
+                val hc = hl[hi];
+                val mp = bridge_hole(workx[oc2], worky[oc2], cxs[hc].xs, cxs[hc].ys);
                 if (len(mp.xs) > 0) {
                     workx[oc2] = mp.xs;
                     worky[oc2] = mp.ys;
@@ -488,8 +488,8 @@ fn triangulate_outline(outline: glyph.GlyphOutline, info: tables.Info,
 pub fn glyph_advance(info: tables.Info, rdr: reader.ByteReader, gid: int): float {
     val hit = _adv_cache[gid];
     if (hit != nil) { return hit; }
-    var hmet = info.get_glyph_hmetrics(rdr, gid);
-    var adv = hmet[0] as float;
+    val hmet = info.get_glyph_hmetrics(rdr, gid);
+    val adv = hmet[0] as float;
     _adv_cache[gid] = adv;
     return adv;
 }
@@ -499,8 +499,8 @@ pub fn glyph_advance(info: tables.Info, rdr: reader.ByteReader, gid: int): float
 pub fn glyph_tris(info: tables.Info, rdr: reader.ByteReader, gid: int): [float] {
     val hit = _tri_cache[gid];
     if (hit != nil) { return hit; }
-    var tris: [float] = [];
-    var outline = glyph.parse_glyph(rdr, info, gid);
+    val tris: [float] = [];
+    val outline = glyph.parse_glyph(rdr, info, gid);
     if (!outline.is_empty and len(outline.contours) > 0) {
         triangulate_outline(outline, info, tris);
     }

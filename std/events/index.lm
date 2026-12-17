@@ -146,7 +146,7 @@ pub fn clear_window(): nil {
 // name collides with native.Event's re-export in LIR), so events are
 // always default-constructed and populated by field assignment.
 fn push_app_event(q: [Event], et: EventType, wid: int, x: int, y: int, key: int): nil {
-    var e = Event();
+    val e = Event();
     e.event_type = et;
     e.window_id = wid;
     e.x = x;
@@ -171,18 +171,18 @@ fn vk_numpad(key: int): int {
 }
 
 fn native_event_to_event(nev: native.Event, q: [Event]): bool {
-    var k: native.EventKind = nev.kind;
+    val k: native.EventKind = nev.kind;
     // Copy frame fields to locals before use: passing native.Event field
     // reads directly as frame-constructor args drops them in LIR lowering.
-    var nx: int = nev.x;
-    var ny: int = nev.y;
-    var nw: int = nev.w;
-    var nh: int = nev.h;
-    var nkey: int = nev.key;
-    var nch: int = nev.ch;
-    var nbtn: int = nev.buttons;
-    var nd: int = nev.delta;
-    var nhnd: int = nev.handle;
+    val nx: int = nev.x;
+    val ny: int = nev.y;
+    val nw: int = nev.w;
+    val nh: int = nev.h;
+    val nkey: int = nev.key;
+    val nch: int = nev.ch;
+    val nbtn: int = nev.buttons;
+    val nd: int = nev.delta;
+    val nhnd: int = nev.handle;
     if (k == native.EventKind.Quit or k == native.EventKind.Close) {
         push_app_event(q, EventType.Quit, nhnd, 0, 0, 0);
     } elif (k == native.EventKind.Resize) {
@@ -219,7 +219,7 @@ fn native_event_to_event(nev: native.Event, q: [Event]): bool {
 // safe to hold across the next pump_events() (which replaces event_queue).
 // Every consumer sees the same stream.
 pub fn pending_events(): [Event] {
-    var out: [Event] = [] as [Event];
+    val out: [Event] = [] as [Event];
     var i: int = 0;
     while (i < len(event_queue)) {
         out.append(event_queue[i]);
@@ -236,7 +236,7 @@ pub fn pending_events(): [Event] {
 pub fn pump_events(): nil {
     // Copy injected events into the new frame queue — never move the module
     // bindings (the ownership checker rejects reassigning a moved binding).
-    var q: [Event] = [] as [Event];
+    val q: [Event] = [] as [Event];
     var inj_i: int = 0;
     while (inj_i < len(injected_events)) {
         q.append(injected_events[inj_i]);
@@ -249,7 +249,7 @@ pub fn pump_events(): nil {
         // gg.poll_events() call below still runs once — it is the GPU
         // frame-publish boundary — but its event records are ignored
         // (external-window mode produces none).
-        var nw = native.Window(handle=native_win_handle, id=0, width=0,
+        val nw = native.Window(handle=native_win_handle, id=0, width=0,
                                height=0, closed=false, backend="");
         // A display/resolution change floods WM_SIZE messages; each Resize
         // event is cheap, but resizing the swapchain per event means dozens
@@ -271,17 +271,17 @@ pub fn pump_events(): nil {
         }
         gg.poll_events();
     } else {
-        var raw_events = gg.poll_events();
+        val raw_events = gg.poll_events();
         if (raw_events != nil) {
-            var raw_list: [int] = raw_events as [int];
+            val raw_list: [int] = raw_events as [int];
             var i: int = 0;
-            var num_events = len(raw_list);
+            val num_events = len(raw_list);
             while (i + 3 < num_events) {
-                var ev_code: int = raw_list[i];
-                var ev_x: int = raw_list[i + 1];
-                var ev_y: int = raw_list[i + 2];
-                var ev_k: int = raw_list[i + 3];
-                var ev_type: EventType = event_type_from_int(ev_code);
+                val ev_code: int = raw_list[i];
+                val ev_x: int = raw_list[i + 1];
+                val ev_y: int = raw_list[i + 2];
+                val ev_k: int = raw_list[i + 3];
+                val ev_type: EventType = event_type_from_int(ev_code);
                 push_app_event(q, ev_type, 1, ev_x, ev_y, ev_k);
                 i = i + 4;
             }
@@ -297,12 +297,12 @@ pub fn push_event(event: Event): nil {
 }
 
 pub fn push_mouse_click(x: int, y: int): nil {
-    var down = Event();
+    val down = Event();
     down.event_type = EventType.MouseDown;
     down.window_id = 1;
     down.x = x;
     down.y = y;
-    var up = Event();
+    val up = Event();
     up.event_type = EventType.MouseUp;
     up.window_id = 1;
     up.x = x;
@@ -312,7 +312,7 @@ pub fn push_mouse_click(x: int, y: int): nil {
 }
 
 pub fn push_quit_event(): nil {
-    var e = Event();
+    val e = Event();
     e.event_type = EventType.Quit;
     e.window_id = 1;
     injected_events.append(e);

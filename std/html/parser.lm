@@ -24,7 +24,7 @@ frame Node {
 /// @param t Inner text content.
 /// @return Configured text `Node`.
 pub fn create_text_node(t: str): Node {
-    var n = Node("");
+    val n = Node("");
     n.text_content = t;
     n.is_text = true;
     return n;
@@ -51,31 +51,31 @@ pub fn is_void_element(tag: str): bool {
 /// ```
 pub fn parse(html_str: str): Node {
     contract(len(html_str) >= 0, "html_str must be a valid string");
-    var root = Node("html");
+    val root = Node("html");
     var stack = [root];
 
     var i = 0;
-    var n = len(html_str);
+    val n = len(html_str);
     var text_buf = "";
 
     while (i < n) {
-        var ch = substring(html_str, i, i + 1);
+        val ch = substring(html_str, i, i + 1);
         if (ch == "<") {
             if (len(text_buf) > 0) {
-                var parent_text = stack[len(stack) - 1];
+                val parent_text = stack[len(stack) - 1];
                 parent_text.children.append(create_text_node(text_buf));
                 text_buf = "";
             }
-            var tag_start = i + 1;
+            val tag_start = i + 1;
             while (i < n and substring(html_str, i, i + 1) != ">") {
                 i = i + 1;
             }
-            var tag_body = substring(html_str, tag_start, i);
+            val tag_body = substring(html_str, tag_start, i);
             if (len(tag_body) > 0) {
                 if (substring(tag_body, 0, 1) == "/") {
                     // Closing tag: pop from stack cleanly without string conversion
                     if (len(stack) > 1) {
-                        var new_stack = [] as [Node];
+                        val new_stack = [] as [Node];
                         var k = 0;
                         while (k < len(stack) - 1) {
                             new_stack.append(stack[k]);
@@ -89,10 +89,10 @@ pub fn parse(html_str: str): Node {
                     while (space_idx < len(tag_body) and substring(tag_body, space_idx, space_idx + 1) != " ") {
                         space_idx = space_idx + 1;
                     }
-                    var name = substring(tag_body, 0, space_idx);
-                    var node = Node(name);
+                    val name = substring(tag_body, 0, space_idx);
+                    val node = Node(name);
 
-                    var current_parent = stack[len(stack) - 1];
+                    val current_parent = stack[len(stack) - 1];
                     current_parent.children.append(node);
 
                     if (not is_void_element(name) and substring(tag_body, len(tag_body) - 1, len(tag_body)) != "/") {
@@ -107,7 +107,7 @@ pub fn parse(html_str: str): Node {
     }
 
     if (len(text_buf) > 0) {
-        var current_parent = stack[len(stack) - 1];
+        val current_parent = stack[len(stack) - 1];
         current_parent.children.append(create_text_node(text_buf));
     }
 

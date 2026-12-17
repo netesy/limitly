@@ -35,17 +35,17 @@ pub fn mean(items: [any]): float {
 /// @return Median value.
 pub fn median(items: [any]): float {
     contract(len(items) > 0, "Collection must not be empty");
-    var n = len(items);
+    val n = len(items);
     if (n == 0) return 0.0;
 
     // Create copy for sorting
-    var copy: [any] = [] as [any];
+    val copy: [any] = [] as [any];
     for (var i = 0; i < n; i = i + 1) {
         copy.append(items[i]);
     }
     var idx = 1;
     while (idx < n) {
-        var key = copy[idx];
+        val key = copy[idx];
         var j = idx - 1;
         while (j >= 0 and copy[j] > key) {
             copy[j + 1] = copy[j];
@@ -58,8 +58,8 @@ pub fn median(items: [any]): float {
     if (n % 2 == 1) {
         return copy[n / 2] as float;
     } else {
-        var a = copy[n / 2 - 1] as float;
-        var b = copy[n / 2] as float;
+        val a = copy[n / 2 - 1] as float;
+        val b = copy[n / 2] as float;
         return (a + b) / 2.0;
     }
 }
@@ -71,12 +71,12 @@ pub fn median(items: [any]): float {
 /// @return Population variance.
 pub fn variance(items: [any]): float {
     contract(len(items) >= 2, "Variance requires at least two data points");
-    var n = len(items);
+    val n = len(items);
     if (n < 2) return 0.0;
-    var m = mean(items);
+    val m = mean(items);
     var s = 0.0;
     for (var i = 0; i < n; i = i + 1) {
-        var diff = (items[i] as float) - m;
+        val diff = (items[i] as float) - m;
         s = s + diff * diff;
     }
     return s / (n as float);

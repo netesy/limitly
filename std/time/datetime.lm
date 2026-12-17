@@ -16,7 +16,7 @@ pub fn is_leap_year(year: int): bool {
 }
 
 pub fn get_days_in_month(year: int, month: int): int {
-    var days: [int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    val days: [int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     if (month == 2 and is_leap_year(year)) return 29;
     return days[month - 1];
 }
@@ -73,15 +73,15 @@ pub fn timestamp_to_year(timestamp: int): int {
 }
 
 pub fn timestamp_to_month(timestamp: int): int {
-    var year: int = timestamp_to_year(timestamp);
-    var year_start: int = datetime_to_timestamp(year, 1, 1, 0, 0, 0);
+    val year: int = timestamp_to_year(timestamp);
+    val year_start: int = datetime_to_timestamp(year, 1, 1, 0, 0, 0);
     var days_in_year: int = timestamp - year_start;
     if (days_in_year < 0) days_in_year = 0;
     var day_of_year: int = days_in_year / 86400;
 
     var m: int = 1;
     while (m <= 12) {
-        var dim: int = get_days_in_month(year, m);
+        val dim: int = get_days_in_month(year, m);
         if (day_of_year < dim) return m;
         day_of_year = day_of_year - dim;
         m = m + 1;
@@ -90,9 +90,9 @@ pub fn timestamp_to_month(timestamp: int): int {
 }
 
 pub fn timestamp_to_day(timestamp: int): int {
-    var year: int = timestamp_to_year(timestamp);
-    var month: int = timestamp_to_month(timestamp);
-    var month_start: int = datetime_to_timestamp(year, month, 1, 0, 0, 0);
+    val year: int = timestamp_to_year(timestamp);
+    val month: int = timestamp_to_month(timestamp);
+    val month_start: int = datetime_to_timestamp(year, month, 1, 0, 0, 0);
     var days_since_month_start: int = timestamp - month_start;
     if (days_since_month_start < 0) days_since_month_start = 0;
     return (days_since_month_start / 86400) + 1;
@@ -120,26 +120,26 @@ frame DateTime {
     pub fn from_string(datetime: str): DateTime | nil {
         if (len(datetime) < 19) return nil;
 
-        var year_str: str = _builtin_substring(datetime, 0, 4);
-        var month_str: str = _builtin_substring(datetime, 5, 7);
-        var day_str: str = _builtin_substring(datetime, 8, 10);
-        var hour_str: str = _builtin_substring(datetime, 11, 13);
-        var min_str: str = _builtin_substring(datetime, 14, 16);
-        var sec_str: str = _builtin_substring(datetime, 17, 19);
+        val year_str: str = _builtin_substring(datetime, 0, 4);
+        val month_str: str = _builtin_substring(datetime, 5, 7);
+        val day_str: str = _builtin_substring(datetime, 8, 10);
+        val hour_str: str = _builtin_substring(datetime, 11, 13);
+        val min_str: str = _builtin_substring(datetime, 14, 16);
+        val sec_str: str = _builtin_substring(datetime, 17, 19);
 
-        var year: int = to_i(year_str);
-        var month: int = to_i(month_str);
-        var day: int = to_i(day_str);
-        var hour: int = to_i(hour_str);
-        var minute: int = to_i(min_str);
-        var second: int = to_i(sec_str);
+        val year: int = to_i(year_str);
+        val month: int = to_i(month_str);
+        val day: int = to_i(day_str);
+        val hour: int = to_i(hour_str);
+        val minute: int = to_i(min_str);
+        val second: int = to_i(sec_str);
 
-        var ts: int = datetime_to_timestamp(year, month, day, hour, minute, second);
+        val ts: int = datetime_to_timestamp(year, month, day, hour, minute, second);
         return DateTime(ts, 0, tz.TimeZone.utc());
     }
 
     pub fn from_components(year: int, month: int, day: int, hour: int, minute: int, second: int): DateTime {
-        var ts: int = datetime_to_timestamp(year, month, day, hour, minute, second);
+        val ts: int = datetime_to_timestamp(year, month, day, hour, minute, second);
         return DateTime(ts, 0, tz.TimeZone.utc());
     }
 
@@ -166,8 +166,8 @@ frame DateTime {
     }
 
     pub fn difference(other: DateTime): dur.Duration {
-        var sec_diff: int = self.timestamp - other.timestamp;
-        var us_diff: int = self.microseconds - other.microseconds;
+        val sec_diff: int = self.timestamp - other.timestamp;
+        val us_diff: int = self.microseconds - other.microseconds;
         return dur.Duration(sec_diff, us_diff);
     }
 
@@ -204,18 +204,18 @@ frame DateTime {
     }
 
     pub fn day_of_year(): int {
-        var y: int = self.year();
-        var m: int = self.month();
-        var d: int = self.day();
-        var days_before: [int] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        val y: int = self.year();
+        val m: int = self.month();
+        val d: int = self.day();
+        val days_before: [int] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
         var doy: int = days_before[m - 1] + d;
         if (m > 2 and is_leap_year(y)) doy = doy + 1;
         return doy;
     }
 
     pub fn week_of_year(): int {
-        var doy: int = self.day_of_year();
-        var dow: int = self.day_of_week();
+        val doy: int = self.day_of_year();
+        val dow: int = self.day_of_week();
         var wday_monday: int = dow;
         if (wday_monday == 0) wday_monday = 7;
         var week: int = (doy - wday_monday + 10) / 7;
@@ -228,7 +228,7 @@ frame DateTime {
     pub fn days_in_month(): int { return get_days_in_month(self.year(), self.month()); }
 
     pub fn quarter(): int {
-        var m: int = self.month();
+        val m: int = self.month();
         if (m <= 3) return 1;
         if (m <= 6) return 2;
         if (m <= 9) return 3;
@@ -260,7 +260,7 @@ frame DateTime {
     }
 
     pub fn with_timezone(tz_val: tz.TimeZone): DateTime {
-        var offset_diff: int = tz_val.to_seconds_offset() - self.timezone.to_seconds_offset();
+        val offset_diff: int = tz_val.to_seconds_offset() - self.timezone.to_seconds_offset();
         return DateTime(
             self.timestamp + offset_diff,
             self.microseconds,
@@ -273,7 +273,7 @@ frame DateTime {
     }
 
     pub fn equals(other: DateTime): bool {
-        var diff: dur.Duration = self.difference(other);
+        val diff: dur.Duration = self.difference(other);
         return diff.seconds == 0 and diff.microseconds == 0;
     }
 
@@ -294,17 +294,17 @@ frame DateTime {
     }
 
     pub fn format(fmt: str): str {
-        var year: int = self.year();
-        var month: int = self.month();
-        var day: int = self.day();
-        var hour: int = self.hour();
-        var minute: int = self.minute();
-        var second: int = self.second();
+        val year: int = self.year();
+        val month: int = self.month();
+        val day: int = self.day();
+        val hour: int = self.hour();
+        val minute: int = self.minute();
+        val second: int = self.second();
 
         var result: str = "";
         var i: int = 0;
         while (i < len(fmt)) {
-            var ch = _builtin_substring(fmt, i, i + 1);
+            val ch = _builtin_substring(fmt, i, i + 1);
             if (ch == "Y") {
                 result = result + dur.pad_int(year, 4);
                 i = i + 1;
@@ -337,13 +337,13 @@ frame DateTime {
     pub fn to_time_string(): str { return self.format("H:i:s"); }
 
     pub fn to_rfc2822(): str {
-        var days: [str] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        var months: [str] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        var dow: int = self.day_of_week();
-        var m: int = self.month();
-        var d_str = dur.pad_int(self.day(), 2);
-        var y_str = "{self.year()}";
-        var t_str = self.format("H:i:s");
+        val days: [str] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        val months: [str] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        val dow: int = self.day_of_week();
+        val m: int = self.month();
+        val d_str = dur.pad_int(self.day(), 2);
+        val y_str = "{self.year()}";
+        val t_str = self.format("H:i:s");
         return days[dow] + ", " + d_str + " " + months[m - 1] + " " + y_str + " " + t_str + " +0000";
     }
 
@@ -352,25 +352,25 @@ frame DateTime {
     }
 
     pub fn is_weekend(): bool {
-        var dow: int = self.day_of_week();
+        val dow: int = self.day_of_week();
         return dow == 0 or dow == 6;
     }
 
     pub fn is_weekday(): bool { return not self.is_weekend(); }
 
     pub fn start_of_day(): DateTime {
-        var day_start: int = self.timestamp - (self.timestamp % 86400);
+        val day_start: int = self.timestamp - (self.timestamp % 86400);
         return DateTime(day_start, 0, self.timezone);
     }
 
     pub fn end_of_day(): DateTime {
-        var day_start: int = self.timestamp - (self.timestamp % 86400);
+        val day_start: int = self.timestamp - (self.timestamp % 86400);
         return DateTime(day_start + 86399, 999999, self.timezone);
     }
 
     pub fn start_of_week(): DateTime {
-        var dow: int = self.day_of_week();
-        var days_back: int = dow;
+        val dow: int = self.day_of_week();
+        val days_back: int = dow;
         return self.subtract(dur.Duration.from_days(days_back)).start_of_day();
     }
 
@@ -379,7 +379,7 @@ frame DateTime {
     }
 
     pub fn end_of_month(): DateTime {
-        var days: int = get_days_in_month(self.year(), self.month());
+        val days: int = get_days_in_month(self.year(), self.month());
         return DateTime.from_components(self.year(), self.month(), days, 23, 59, 59);
     }
 
@@ -387,8 +387,8 @@ frame DateTime {
     pub fn end_of_year(): DateTime { return DateTime.from_components(self.year(), 12, 31, 23, 59, 59); }
 
     pub fn start_of_quarter(): DateTime {
-        var q: int = self.quarter();
-        var m: int = (q - 1) * 3 + 1;
+        val q: int = self.quarter();
+        val m: int = (q - 1) * 3 + 1;
         return DateTime.from_components(self.year(), m, 1, 0, 0, 0);
     }
 

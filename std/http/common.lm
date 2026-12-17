@@ -21,7 +21,7 @@ enum Method {
 /// @param m Method enum variant or method name string.
 /// @return Uppercase method string (e.g. `"GET"`).
 pub fn method_name(m): str {
-    var s = m as str;
+    val s = m as str;
     return _builtin_string_to_upper(s);
 }
 
@@ -200,7 +200,7 @@ pub fn is_server_error(code: int): bool { return code >= 500 and code < 600; }
 pub fn is_error(code: int): bool { return code >= 400 and code < 600; }
 
 pub fn is_valid_method(m: str): bool {
-    var up = _builtin_string_to_upper(m);
+    val up = _builtin_string_to_upper(m);
     return up == "GET" or up == "POST" or up == "PUT" or up == "DELETE" or up == "PATCH" or up == "HEAD" or up == "OPTIONS" or up == "TRACE" or up == "CONNECT";
 }
 
@@ -239,24 +239,24 @@ pub fn status_text(code: int): str {
 
 // Parse status line: returns [version, code_str, reason]
 pub fn parse_status_line(line: str): [str] {
-    var parts: [str] = [];
-    var p1 = _builtin_string_index_of(line, " ");
+    val parts: [str] = [];
+    val p1 = _builtin_string_index_of(line, " ");
     if (p1 == -1) {
         parts.append(line);
         return parts;
     }
-    var version = _builtin_substring(line, 0, p1);
+    val version = _builtin_substring(line, 0, p1);
     parts.append(version);
 
-    var rest = _builtin_substring(line, p1 + 1, len(line));
-    var p2 = _builtin_string_index_of(rest, " ");
+    val rest = _builtin_substring(line, p1 + 1, len(line));
+    val p2 = _builtin_string_index_of(rest, " ");
     if (p2 == -1) {
         parts.append(rest);
         parts.append("");
         return parts;
     }
-    var code_str = _builtin_substring(rest, 0, p2);
-    var reason = _builtin_substring(rest, p2 + 1, len(rest));
+    val code_str = _builtin_substring(rest, 0, p2);
+    val reason = _builtin_substring(rest, p2 + 1, len(rest));
     parts.append(code_str);
     parts.append(reason);
     return parts;
@@ -264,7 +264,7 @@ pub fn parse_status_line(line: str): [str] {
 
 // Parse headers block into a dictionary mapping lowercase names to values
 pub fn parse_headers(block: str): {str: str} {
-    var headers: {str: str} = {};
+    val headers: {str: str} = {};
     var start: int = 0;
     var i: int = 0;
     while (i < len(block)) {
@@ -274,10 +274,10 @@ pub fn parse_headers(block: str): {str: str} {
                 line = _builtin_substring(line, 0, len(line) - 1);
             }
             if (len(line) > 0) {
-                var colon = _builtin_string_index_of(line, ":");
+                val colon = _builtin_string_index_of(line, ":");
                 if (colon > 0) {
-                    var hname = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(line, 0, colon)));
-                    var hval = _builtin_string_trim(_builtin_substring(line, colon + 1, len(line)));
+                    val hname = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(line, 0, colon)));
+                    val hval = _builtin_string_trim(_builtin_substring(line, colon + 1, len(line)));
                     headers[hname] = hval;
                 }
             }
@@ -307,7 +307,7 @@ fn _pct_decode(s: str): str {
             out = out + " ";
             i = i + 1;
         } elif (ch == "%" and i + 2 < len(s)) {
-            var bs: [int] = [] as [int];
+            val bs: [int] = [] as [int];
             while (i + 2 < len(s) and _builtin_substring(s, i, i + 1) == "%") {
                 val hi = _hex_nibble(_builtin_substring(s, i + 1, i + 2));
                 val lo = _hex_nibble(_builtin_substring(s, i + 2, i + 3));
@@ -331,13 +331,13 @@ fn _pct_decode(s: str): str {
 
 // Parse URL-encoded query string or form body into a dictionary
 pub fn parse_query_string(qs: str): {str: str} {
-    var result: {str: str} = {};
+    val result: {str: str} = {};
     if (len(qs) == 0) return result;
     var raw = qs;
     if (_builtin_substring(raw, 0, 1) == "?") {
         raw = _builtin_substring(raw, 1, len(raw));
     }
-    var pairs: [str] = [];
+    val pairs: [str] = [];
     var start = 0;
     var i = 0;
     while (i < len(raw)) {
@@ -355,11 +355,11 @@ pub fn parse_query_string(qs: str): {str: str} {
 
     var p = 0;
     while (p < len(pairs)) {
-        var pair = pairs[p];
-        var eq = _builtin_string_index_of(pair, "=");
+        val pair = pairs[p];
+        val eq = _builtin_string_index_of(pair, "=");
         if (eq > 0) {
-            var k = _pct_decode(_builtin_substring(pair, 0, eq));
-            var v = _pct_decode(_builtin_substring(pair, eq + 1, len(pair)));
+            val k = _pct_decode(_builtin_substring(pair, 0, eq));
+            val v = _pct_decode(_builtin_substring(pair, eq + 1, len(pair)));
             result[k] = v;
         } elif (len(pair) > 0) {
             result[_pct_decode(pair)] = "";
@@ -386,18 +386,18 @@ pub fn build_query_string(params: {str: str}): str {
 
 // Parse Cookie header into dictionary of cookie name-value pairs
 pub fn parse_cookies(cookie_header: str): {str: str} {
-    var cookies: {str: str} = {};
+    val cookies: {str: str} = {};
     if (len(cookie_header) == 0) return cookies;
     var start = 0;
     var i = 0;
     while (i <= len(cookie_header)) {
         if (i == len(cookie_header) or _builtin_substring(cookie_header, i, i + 1) == ";") {
-            var part = _builtin_string_trim(_builtin_substring(cookie_header, start, i));
+            val part = _builtin_string_trim(_builtin_substring(cookie_header, start, i));
             if (len(part) > 0) {
-                var eq = _builtin_string_index_of(part, "=");
+                val eq = _builtin_string_index_of(part, "=");
                 if (eq > 0) {
-                    var k = _builtin_string_trim(_builtin_substring(part, 0, eq));
-                    var v = _builtin_string_trim(_builtin_substring(part, eq + 1, len(part)));
+                    val k = _builtin_string_trim(_builtin_substring(part, 0, eq));
+                    val v = _builtin_string_trim(_builtin_substring(part, eq + 1, len(part)));
                     cookies[k] = v;
                 }
             }
@@ -487,7 +487,7 @@ pub fn parse_int_safe(s: str, default_val: int = 0): int {
 }
 
 pub fn str_to_bytes(s: str): [int] {
-    var out: [int] = [] as [int];
+    val out: [int] = [] as [int];
     val n = len(s);
     if (n == 0) return out;
     unsafe {
@@ -506,7 +506,7 @@ pub fn str_to_bytes(s: str): [int] {
 pub fn bytes_to_str(bs: [int]): str {
     val n = len(bs);
     if (n == 0) return "";
-    var out = "";
+    val out = "";
     unsafe {
         val buf = ffi.alloc(n + 1);
         val view = nbuf.view(buf, n + 1);
@@ -546,7 +546,7 @@ pub fn bytes_to_hex(bs: [int]): str {
 pub fn hex_to_bytes(hex: str): [int] | nil {
     val n = len(hex);
     if ((n % 2) != 0) return nil;
-    var out: [int] = [] as [int];
+    val out: [int] = [] as [int];
     var i = 0;
     while (i < n) {
         val hi = _hex_nibble(_builtin_substring(hex, i, i + 1));

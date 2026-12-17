@@ -1,7 +1,6 @@
 // Standard Library Vector, ArrayList, and RingBuffer Collections
 
 import std.iterator as iterator;
-import std.iterator.iterator show Iterator;
 
 staged frame VectorIterator(T: type): Iterator(T) {
     var data: [T];
@@ -22,7 +21,7 @@ staged frame VectorIterator(T: type): Iterator(T) {
         if (self.index >= len(self.data)) {
             return nil;
         }
-        var item = self.data[self.index];
+        val item = self.data[self.index];
         self.index = self.index + 1;
         return item;
     }
@@ -43,7 +42,7 @@ staged frame Vector(T: type) {
     }
 
     fn _copy_without(index_to_skip: int): [T] {
-        var out: [T] = [];
+        val out: [T] = [];
         var i = 0;
         var j = 0;
         while (i < self.size) {
@@ -96,7 +95,7 @@ staged frame Vector(T: type) {
         if (index < 0 or index >= self.size) {
             return nil;
         }
-        var item = self.data[index];
+        val item = self.data[index];
         self.data = self._copy_without(index);
         self.size = self.size - 1;
         return item;
@@ -167,7 +166,7 @@ staged frame Vector(T: type) {
     }
 
     pub fn iterator(): VectorIterator(T) {
-        var it: VectorIterator(T) = VectorIterator(self.data);
+        val it: VectorIterator(T) = VectorIterator(self.data);
         return it;
     }
 }
@@ -177,7 +176,7 @@ staged frame ArrayList(T: type) {
     var data: Vector(T);
 
     pub init() {
-        var v: Vector(T) = Vector();
+        val v: Vector(T) = Vector();
         self.data = v;
     }
 
@@ -252,7 +251,7 @@ staged frame RingBuffer(T: type) {
         if (self.count == 0) {
             return nil;
         }
-        var item = self.data[self.start];
+        val item = self.data[self.start];
         self.start = (self.start + 1) % self.capacity;
         self.count = self.count - 1;
         return item;

@@ -29,7 +29,7 @@ staged frame TreeMap(K: type, V: type) {
 
     pub fn put(key: K, value: V) {
         if (self.root == nil) {
-            var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+            val node: AVLNode(K, V) = AVLNode(K, V)(key, value);
             self.root = node;
             self.size = 1;
             return;
@@ -37,13 +37,13 @@ staged frame TreeMap(K: type, V: type) {
 
         var curr: AVLNode(K, V) | nil = self.root;
         while (curr != nil) {
-            var n: AVLNode(K, V) = curr as AVLNode(K, V);
+            val n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) {
                 n.value = value;
                 return;
             } elif (key < n.key) {
                 if (n.left == nil) {
-                    var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+                    val node: AVLNode(K, V) = AVLNode(K, V)(key, value);
                     n.left = node;
                     self.size = self.size + 1;
                     return;
@@ -51,7 +51,7 @@ staged frame TreeMap(K: type, V: type) {
                 curr = n.left;
             } else {
                 if (n.right == nil) {
-                    var node: AVLNode(K, V) = AVLNode(K, V)(key, value);
+                    val node: AVLNode(K, V) = AVLNode(K, V)(key, value);
                     n.right = node;
                     self.size = self.size + 1;
                     return;
@@ -64,7 +64,7 @@ staged frame TreeMap(K: type, V: type) {
     pub fn get(key: K): V | nil {
         var curr: AVLNode(K, V) | nil = self.root;
         while (curr != nil) {
-            var n: AVLNode(K, V) = curr as AVLNode(K, V);
+            val n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) return n.value;
             if (key < n.key) curr = n.left;
             else curr = n.right;
@@ -85,7 +85,7 @@ staged frame TreeMap(K: type, V: type) {
         var found = false;
 
         while (curr != nil and not found) {
-            var n: AVLNode(K, V) = curr as AVLNode(K, V);
+            val n: AVLNode(K, V) = curr as AVLNode(K, V);
             if (key == n.key) {
                 found = true;
             } else {
@@ -102,12 +102,12 @@ staged frame TreeMap(K: type, V: type) {
 
         if (curr == nil or not found) return false;
 
-        var target: AVLNode(K, V) = curr as AVLNode(K, V);
+        val target: AVLNode(K, V) = curr as AVLNode(K, V);
         // Case 1: Leaf node
         if (target.left == nil and target.right == nil) {
             if (parent == nil) self.root = nil;
             else {
-                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                val p: AVLNode(K, V) = parent as AVLNode(K, V);
                 if (is_left_child) p.left = nil;
                 else p.right = nil;
             }
@@ -116,7 +116,7 @@ staged frame TreeMap(K: type, V: type) {
         elif (target.left == nil) {
             if (parent == nil) self.root = target.right;
             else {
-                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                val p: AVLNode(K, V) = parent as AVLNode(K, V);
                 if (is_left_child) p.left = target.right;
                 else p.right = target.right;
             }
@@ -125,7 +125,7 @@ staged frame TreeMap(K: type, V: type) {
         elif (target.right == nil) {
             if (parent == nil) self.root = target.left;
             else {
-                var p: AVLNode(K, V) = parent as AVLNode(K, V);
+                val p: AVLNode(K, V) = parent as AVLNode(K, V);
                 if (is_left_child) p.left = target.left;
                 else p.right = target.left;
             }
@@ -138,14 +138,14 @@ staged frame TreeMap(K: type, V: type) {
                 succ_parent = succ;
                 succ = (succ as AVLNode(K, V)).left;
             }
-            var succ_node: AVLNode(K, V) = succ as AVLNode(K, V);
+            val succ_node: AVLNode(K, V) = succ as AVLNode(K, V);
             target.key = succ_node.key;
             target.value = succ_node.value;
             if (succ_parent == curr) {
-                var sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
+                val sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
                 sp.right = succ_node.right;
             } else {
-                var sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
+                val sp: AVLNode(K, V) = succ_parent as AVLNode(K, V);
                 sp.left = succ_node.right;
             }
         }
@@ -162,7 +162,7 @@ staged frame TreeSet(K: type) {
     pub map: TreeMap(K, bool);
 
     pub init() {
-        var m: TreeMap(K, bool) = TreeMap();
+        val m: TreeMap(K, bool) = TreeMap();
         self.map = m;
     }
 
@@ -187,7 +187,7 @@ staged frame BTree(K: type, V: type) {
     pub order: int;
 
     pub init(order: int = 3) {
-        var m: TreeMap(K, V) = TreeMap();
+        val m: TreeMap(K, V) = TreeMap();
         self.map = m;
         self.order = order;
     }

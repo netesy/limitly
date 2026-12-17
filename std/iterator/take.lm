@@ -2,11 +2,11 @@
 
 import std.iterator.iterator show Iterator;
 
-staged frame TakeIter(T: type): Iterator(T) {
+staged frame TakeIter(t: type): Iterator(t) {
     pub remaining: int;
-    pub source: Iterator(T);
+    pub source: Iterator(t);
 
-    pub init(source: Iterator(T), count: int) {
+    pub init(source: Iterator(t), count: int) {
         self.source = source;
         self.remaining = count;
     }
@@ -15,7 +15,7 @@ staged frame TakeIter(T: type): Iterator(T) {
         return self.remaining > 0 and self.source.has_next();
     }
 
-    pub fn next(): T | nil {
+    pub fn next(): t | nil {
         if (self.remaining <= 0) {
             return nil;
         }
@@ -24,7 +24,7 @@ staged frame TakeIter(T: type): Iterator(T) {
     }
 }
 
-pub fn take(T: type, source: Iterator(T), count: int): Iterator(T) {
-    val t: TakeIter(T) = TakeIter(T)(source, count);
+pub fn take(t: type, source: Iterator(t), count: int): Iterator(t) {
+    val t: TakeIter(t) = TakeIter(t)(source, count);
     return t;
 }

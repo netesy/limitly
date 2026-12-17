@@ -58,11 +58,11 @@ frame Path {
 
         // Handle path separators: emit the platform separator, but never
         // duplicate one that is already present on either side.
-        var separator = os.path_separator();
+        val separator = os.path_separator();
         if (ends_with_separator(self.value) or starts_with_separator(other)) {
             return Path(self.value + other);
         }
-        var joined = self.value + separator;
+        val joined = self.value + separator;
         return Path(joined + other);
     }
 
@@ -85,14 +85,14 @@ frame Path {
     /// @return Optional parent Path, or nil.
     pub fn parent(): Path | nil {
         if (len(self.value) == 0 or is_root_text(self.value)) {
-            var fallback: Path | nil = nil;
+            val fallback: Path | nil = nil;
             return fallback;
         }
 
-        var last_sep = last_separator_index(self.value);
+        val last_sep = last_separator_index(self.value);
         if (last_sep == -1) return Path("");
 
-        var parent_path = substring(self.value, 0, last_sep);
+        val parent_path = substring(self.value, 0, last_sep);
         if (parent_path != "") {
             return Path(parent_path);
         } else {
@@ -106,7 +106,7 @@ frame Path {
     pub fn basename(): str {
         if (len(self.value) == 0 or is_root_text(self.value)) return self.value;
 
-        var last_sep = last_separator_index(self.value);
+        val last_sep = last_separator_index(self.value);
         if (last_sep == -1) return self.value;
 
         if (last_sep + 1 < len(self.value)) {
@@ -120,8 +120,8 @@ frame Path {
     ///
     /// @return File stem string.
     pub fn stem(): str {
-        var base = self.basename();
-        var last_dot = last_index_of(base, ".");
+        val base = self.basename();
+        val last_dot = last_index_of(base, ".");
         if (last_dot == -1 or last_dot == 0) return base;
 
         return substring(base, 0, last_dot);
@@ -131,8 +131,8 @@ frame Path {
     ///
     /// @return File extension string (e.g. "lm", "txt", "tar").
     pub fn extension(): str {
-        var base = self.basename();
-        var last_dot = last_index_of(base, ".");
+        val base = self.basename();
+        val last_dot = last_index_of(base, ".");
         if (last_dot == -1 or last_dot == 0 or last_dot == len(base) - 1) return "";
 
         return substring(base, last_dot + 1, len(base));
@@ -147,8 +147,8 @@ frame Path {
         var text = self.value;
         if (len(text) == 0) return Path("");
 
-        var separator = os.path_separator();
-        var absolute = is_absolute_text(text);
+        val separator = os.path_separator();
+        val absolute = is_absolute_text(text);
 
         var result = "";
         if (absolute and has_drive_prefix(text)) {
@@ -158,16 +158,16 @@ frame Path {
             result = separator;
         }
 
-        var parts = [] as [str];
+        val parts = [] as [str];
         var depth: int = 0;
         var i: int = 0;
-        var n: int = len(text);
+        val n: int = len(text);
         while (i < n) {
-            var start: int = i;
+            val start: int = i;
             while (i < n and not is_separator(substring(text, i, i + 1))) {
                 i = i + 1;
             }
-            var part = substring(text, start, i);
+            val part = substring(text, start, i);
             if (part != "" and part != ".") {
                 if (part == "..") {
                     if (depth > 0 and parts[depth - 1] != "..") {
@@ -191,7 +191,7 @@ frame Path {
             if (result == "" or ends_with_separator(result)) {
                 result = result + parts[k];
             } else {
-                var with_sep = result + separator;
+                val with_sep = result + separator;
                 result = with_sep + parts[k];
             }
             k = k + 1;
@@ -237,8 +237,8 @@ frame Path {
     /// @param extension New file extension string (without leading dot).
     /// @return Updated Path.
     pub fn with_extension(extension: str): Path {
-        var base = self.stem();
-        var parent_val = self.parent();
+        val base = self.stem();
+        val parent_val = self.parent();
         match (parent_val) {
             nil => return Path(base + "." + extension),
             val parent_path => return parent_path.join(base + "." + extension)
@@ -250,7 +250,7 @@ frame Path {
     /// @param basename New basename string.
     /// @return Updated Path.
     pub fn with_basename(basename: str): Path {
-        var parent_val = self.parent();
+        val parent_val = self.parent();
         match (parent_val) {
             nil => return Path(basename),
             val parent_path => return parent_path.join(basename)
@@ -345,22 +345,22 @@ pub fn is_relative(path_str: str): bool {
 
 // Helper functions for string operations since primitive strings don't have methods
 fn starts_with(s: str, prefix: str): bool {
-    var plen: int = len(prefix);
-    var slen: int = len(s);
+    val plen: int = len(prefix);
+    val slen: int = len(s);
     if (plen > slen) return false;
     return substring(s, 0, plen) == prefix;
 }
 
 fn ends_with(s: str, suffix: str): bool {
-    var suflen: int = len(suffix);
-    var slen: int = len(s);
+    val suflen: int = len(suffix);
+    val slen: int = len(s);
     if (suflen > slen) return false;
     return substring(s, slen - suflen, slen) == suffix;
 }
 
 fn last_index_of(s: str, pattern: str): int {
-    var plen: int = len(pattern);
-    var slen: int = len(s);
+    val plen: int = len(pattern);
+    val slen: int = len(s);
     if (plen > slen) return -1;
     var i: int = slen - plen;
     while (i >= 0) {
@@ -378,7 +378,7 @@ fn is_separator(c: str): bool {
 }
 
 fn ends_with_separator(s: str): bool {
-    var n: int = len(s);
+    val n: int = len(s);
     if (n == 0) return false;
     return is_separator(substring(s, n - 1, n));
 }
@@ -400,7 +400,7 @@ fn last_separator_index(s: str): int {
 
 // A path that is nothing but separators is a root ("/", "\\", "//").
 fn is_root_text(s: str): bool {
-    var n: int = len(s);
+    val n: int = len(s);
     if (n == 0) return false;
     var i: int = 0;
     while (i < n) {
@@ -442,6 +442,6 @@ pub fn list_separator(): str {
 /// @param parts Subpath components to join with the current directory.
 /// @return Absolute Path instance.
 pub fn absolute(parts: [str]): Path {
-    var base = Path(os.cwd());
+    val base = Path(os.cwd());
     return base.join_multiple(parts);
 }

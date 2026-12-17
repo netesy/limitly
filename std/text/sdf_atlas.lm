@@ -90,8 +90,8 @@ fn _gstore(cp: int, f: int, v: float): nil {
 }
 
 fn _candidates(): [str] {
-    var c: [str] = [];
-    var env_path = osenv.getenv_or("LYMAR_FONT", "");
+    val c: [str] = [];
+    val env_path = osenv.getenv_or("LYMAR_FONT", "");
     if (env_path != "") { c.append(env_path); }
     // Bundled example fonts first (repo), then common system fonts.
     c.append("examples/BeVietnamPro-Regular.ttf");
@@ -104,7 +104,7 @@ fn _candidates(): [str] {
 }
 
 fn _try_one(path: str): int {
-    var f = fnt.load_font(path)? else { return 0; };
+    val f = fnt.load_font(path)? else { return 0; };
     if (!f.is_valid) { return 0; }
     _info = f.info;
     _rdr = f.reader;
@@ -158,7 +158,7 @@ pub fn atlas_ptr(): int { return _atlas; }
 // take_dirty() returns 1 once after the CPU atlas changed — caller should
 // re-upload the texture; the flag clears on read.
 pub fn take_dirty(): int {
-    var d = _dirty;
+    val d = _dirty;
     _dirty = 0;
     return d;
 }
@@ -203,8 +203,8 @@ pub fn advance_px(cp: int, px: float): float {
 // i64-key/f64-val cache in raw memory; misses compute once and stay cached.
 pub fn kern_px(prev_cp: int, cp: int, px: float): float {
     if (_ready == 0 or prev_cp < 0 or _has_kern_v == 0) { return 0.0; }
-    var key = prev_cp * 1114112 + cp;
-    var slot = (key & (KERN_N - 1)) * 16;
+    val key = prev_cp * 1114112 + cp;
+    val slot = (key & (KERN_N - 1)) * 16;
     unsafe {
         var kptr = ffi.ptr_add(_kern_mem, slot);
         if (ffi.load_i64(kptr) == key) {
@@ -225,7 +225,7 @@ pub fn kern_px(prev_cp: int, cp: int, px: float): float {
 // kern_px(prev,cp,px) + advance_px(cp,px) in that order.
 fn _char_step(prev_cp: int, cp: int, px: float): float {
     if (_ready == 0) { return px * 0.5; }
-    var w = 0.0;
+    val w = 0.0;
     unsafe {
         if (prev_cp >= 0 and _has_kern_v != 0) {
             var key = prev_cp * 1114112 + cp;
@@ -289,15 +289,15 @@ fn _pack_bitmap(w: int, h: int): (float, float, float, float) {
     }
     if (_pack_y + h > ATLAS_H) { return (-1.0, -1.0, -1.0, -1.0); }
     if (h > _pack_row_h) { _pack_row_h = h; }
-    var x0 = _pack_x;
-    var y0 = _pack_y;
+    val x0 = _pack_x;
+    val y0 = _pack_y;
     _last_bx = x0;
     _last_by = y0;
     _pack_x = _pack_x + w;
-    var u0 = (x0 as float) / (ATLAS_W as float);
-    var v0 = (y0 as float) / (ATLAS_H as float);
-    var u1 = ((x0 + w) as float) / (ATLAS_W as float);
-    var v1 = ((y0 + h) as float) / (ATLAS_H as float);
+    val u0 = (x0 as float) / (ATLAS_W as float);
+    val v0 = (y0 as float) / (ATLAS_H as float);
+    val u1 = ((x0 + w) as float) / (ATLAS_W as float);
+    val v1 = ((y0 + h) as float) / (ATLAS_H as float);
     return (u0, v0, u1, v1);
 }
 // _bake(cp) rasterizes one glyph's SDF into the atlas and stores its nine
@@ -569,34 +569,34 @@ pub fn emit_text(text: str, x: float, y: float, px: float,
                  emit: fn(qx0: float, qy0: float, qx1: float, qy1: float,
                           u0: float, v0: float, u1: float, v1: float): nil): int {
     if (_ready == 0 or len(text) == 0) { return 0; }
-    var sx = px / BAKE_PX;
+    val sx = px / BAKE_PX;
     var cur_x = x;
     var cur_y = y + ascent_px(px);
-    var lh = line_height_px(px);
+    val lh = line_height_px(px);
     var prev = -1;
     var i = 0;
-    var n = len(text);
+    val n = len(text);
     while (i < n) {
         // Inline UTF-8 decode — same as measure_text_px: locals only,
         // no _utf8_next call and no ffi cell roundtrip.
         var cp = 0;
         var ni = i + 1;
-        var b0 = _builtin_string_byte_at(text, i);
+        val b0 = _builtin_string_byte_at(text, i);
         if (b0 < 128) {
             cp = b0;
         } elif (b0 < 224) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
+            val b1 = _builtin_string_byte_at(text, i + 1);
             cp = ((b0 & 31) << 6) | (b1 & 63);
             ni = i + 2;
         } elif (b0 < 240) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
             cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
             ni = i + 3;
         } else {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
-            var b3 = _builtin_string_byte_at(text, i + 3);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
+            val b3 = _builtin_string_byte_at(text, i + 3);
             cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
             ni = i + 4;
         }
@@ -718,36 +718,36 @@ pub fn emit_text_verts(text: str, x: float, y: float, px: float,
                        r: float, g: float, b: float, a: float,
                        srange: float): int {
     if (_ready == 0 or len(text) == 0) { return 0; }
-    var fw = w;
-    var fh = h;
-    var vp = dst;
-    var written = 0;
-    var sx = px / BAKE_PX;
+    val fw = w;
+    val fh = h;
+    val vp = dst;
+    val written = 0;
+    val sx = px / BAKE_PX;
     var cur_x = x;
     var cur_y = y + ascent_px(px);
-    var lh = line_height_px(px);
+    val lh = line_height_px(px);
     var prev = -1;
     var i = 0;
-    var n = len(text);
+    val n = len(text);
     while (i < n) {
         var cp = 0;
         var ni = i + 1;
-        var b0 = _builtin_string_byte_at(text, i);
+        val b0 = _builtin_string_byte_at(text, i);
         if (b0 < 128) {
             cp = b0;
         } elif (b0 < 224) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
+            val b1 = _builtin_string_byte_at(text, i + 1);
             cp = ((b0 & 31) << 6) | (b1 & 63);
             ni = i + 2;
         } elif (b0 < 240) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
             cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
             ni = i + 3;
         } else {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
-            var b3 = _builtin_string_byte_at(text, i + 3);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
+            val b3 = _builtin_string_byte_at(text, i + 3);
             cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
             ni = i + 4;
         }
@@ -838,28 +838,28 @@ pub fn measure_text_px(text: str, px: float): float {
     var cur_w = 0.0;
     var prev = -1;
     var i = 0;
-    var n = len(text);
+    val n = len(text);
     while (i < n) {
         // Inline UTF-8 decode — locals only, no _utf8_next call and no
         // ffi cell roundtrip (was ~6 runtime ops per character).
         var cp = 0;
         var ni = i + 1;
-        var b0 = _builtin_string_byte_at(text, i);
+        val b0 = _builtin_string_byte_at(text, i);
         if (b0 < 128) {
             cp = b0;
         } elif (b0 < 224) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
+            val b1 = _builtin_string_byte_at(text, i + 1);
             cp = ((b0 & 31) << 6) | (b1 & 63);
             ni = i + 2;
         } elif (b0 < 240) {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
             cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
             ni = i + 3;
         } else {
-            var b1 = _builtin_string_byte_at(text, i + 1);
-            var b2 = _builtin_string_byte_at(text, i + 2);
-            var b3 = _builtin_string_byte_at(text, i + 3);
+            val b1 = _builtin_string_byte_at(text, i + 1);
+            val b2 = _builtin_string_byte_at(text, i + 2);
+            val b3 = _builtin_string_byte_at(text, i + 3);
             cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
             ni = i + 4;
         }
@@ -880,7 +880,7 @@ pub fn measure_text_px(text: str, px: float): float {
 // measure_texts_px measures a whole batch of strings in one call so VM
 // dispatch overhead is paid once per batch instead of once per string.
 pub fn measure_texts_px(texts: [str], px: float): [float] {
-    var out: [float] = [];
+    val out: [float] = [];
     iter (t in texts) {
         out.append(measure_text_px(t, px));
     }

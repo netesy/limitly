@@ -154,7 +154,7 @@ pub fn assert_ne(actual, expected, message: str = "Assertion failed: values are 
 // Run one callable check and report its result without ending the process.
 pub fn run_test(name: str, test_func: fn(): bool): bool {
     print("Running test: {name}");
-    var outcome = test_func();
+    val outcome = test_func();
     if (outcome) {
         print("  PASS: {name}");
     } else {

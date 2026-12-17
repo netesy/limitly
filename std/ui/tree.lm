@@ -175,7 +175,7 @@ pub fn dispatch(root: comp.Component, ev: events.Event): uievent.EventResult {
     }
     if (is_text_event != 0) {
         if (focused_component != nil) {
-            var fw = focused_component as comp.Component;
+            val fw = focused_component as comp.Component;
             result = fw.on_event(ev.event_type, ev.x, ev.y, ev.key_code);
             if (result == uievent.EventResult.Handled) {
                 dirty = 1;
@@ -244,7 +244,7 @@ pub fn dispatch(root: comp.Component, ev: events.Event): uievent.EventResult {
     // releases focus (clicking another focusable widget re-sets it inside
     // its own on_event before this check runs).
     if (ev.event_type == events.EventType.MouseDown and focused_component != nil) {
-        var fw = focused_component as comp.Component;
+        val fw = focused_component as comp.Component;
         if (not fw.bounds().contains(ev.x as float, ev.y as float)) {
             clear_focus();
         }

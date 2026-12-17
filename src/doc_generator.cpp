@@ -410,6 +410,7 @@ std::vector<DocItem> extract_items(const std::string& source, std::string& modul
                 sig += ": " + format_type(func->returnType.value());
             }
             if (func->canFail) sig += "?";
+            sig += func->isPure ? "  // pure" : "  // impure";
             item.signature = sig;
             items.push_back(item);
             continue;

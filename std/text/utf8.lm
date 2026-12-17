@@ -11,16 +11,16 @@ const REPLACEMENT: int = 0xFFFD;
 
 // Decode a UTF-8 string into a list of Unicode codepoints.
 pub fn decode(s: str): [int] {
-    var cps: [int] = [] as [int];
-    var n: int = len(s);
+    val cps: [int] = [] as [int];
+    val n: int = len(s);
     var i: int = 0;
     while (i < n) {
-        var b0: int = _builtin_string_byte_at(s, i);
+        val b0: int = _builtin_string_byte_at(s, i);
         if (b0 < 0x80) {
             cps.append(b0);
             i = i + 1;
         } elif (b0 >= 0xC2 and b0 < 0xE0 and i + 1 < n) {
-            var b1: int = _builtin_string_byte_at(s, i + 1);
+            val b1: int = _builtin_string_byte_at(s, i + 1);
             if ((b1 & 0xC0) == 0x80) {
                 cps.append(((b0 & 0x1F) * 64) + (b1 & 0x3F));
                 i = i + 2;
@@ -29,8 +29,8 @@ pub fn decode(s: str): [int] {
                 i = i + 1;
             }
         } elif (b0 >= 0xE0 and b0 < 0xF0 and i + 2 < n) {
-            var b1: int = _builtin_string_byte_at(s, i + 1);
-            var b2: int = _builtin_string_byte_at(s, i + 2);
+            val b1: int = _builtin_string_byte_at(s, i + 1);
+            val b2: int = _builtin_string_byte_at(s, i + 2);
             if ((b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80) {
                 cps.append(((b0 & 0x0F) * 4096) + ((b1 & 0x3F) * 64) + (b2 & 0x3F));
                 i = i + 3;
@@ -39,9 +39,9 @@ pub fn decode(s: str): [int] {
                 i = i + 1;
             }
         } elif (b0 >= 0xF0 and b0 < 0xF5 and i + 3 < n) {
-            var b1: int = _builtin_string_byte_at(s, i + 1);
-            var b2: int = _builtin_string_byte_at(s, i + 2);
-            var b3: int = _builtin_string_byte_at(s, i + 3);
+            val b1: int = _builtin_string_byte_at(s, i + 1);
+            val b2: int = _builtin_string_byte_at(s, i + 2);
+            val b3: int = _builtin_string_byte_at(s, i + 3);
             if ((b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80 and (b3 & 0xC0) == 0x80) {
                 cps.append(((b0 & 0x07) * 262144) + ((b1 & 0x3F) * 4096) + ((b2 & 0x3F) * 64) + (b3 & 0x3F));
                 i = i + 4;
@@ -60,7 +60,7 @@ pub fn decode(s: str): [int] {
 // Encode a list of codepoints as a UTF-8 string. Out-of-range values
 // (> U+10FFFF) encode as U+FFFD.
 pub fn encode(cps: [int]): str {
-    var bytes: [int] = [] as [int];
+    val bytes: [int] = [] as [int];
     iter (cp0 in cps) {
         var cp: int = cp0;
         if (cp < 0 or cp > 0x10FFFF) {

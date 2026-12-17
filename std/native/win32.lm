@@ -205,9 +205,9 @@ fn s16(v: int): int {
 
 // Modifier bitmask from GetKeyState high bits (foreign calls only).
 fn modifiers(): int {
-    var m: int = 0;
+    val m: int = 0;
     if (_getkeystate == 0) { _getkeystate = u32sym("GetKeyState"); }
-    var ks: int = _getkeystate;
+    val ks: int = _getkeystate;
     if (ks != 0) {
         // GetKeyState returns SHORT; call_i64_1 reads RAX but only bit 15
         // (the short's sign bit) is consumed below, so upper-bit garbage
@@ -311,7 +311,7 @@ fn mouse_buttons(wp: int): int {
 }
 
 fn wndproc_cb(): ffi.Callback | nil {
-    var types = [ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64];
+    val types = [ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64];
     unsafe {
         var c = ffi.create_callback("std.native.win32.wnd_proc", types, ffi.TYPE_I64) ? else {
             return ffi.create_callback("wnd_proc", types, ffi.TYPE_I64);
@@ -324,14 +324,14 @@ fn wndproc_cb(): ffi.Callback | nil {
 // Top-level pub fn: ffi.create_callback resolves it by LIR name.
 // ONLY raw memory ops + foreign_call inside - see header comment.
 pub fn wnd_proc(hwnd: int, msg: int, wp: int, lp: int): int {
-    var block: int = find_block(hwnd);
+    val block: int = find_block(hwnd);
     if (block == 0) {
         unsafe {
             return call_i64(u32sym("DefWindowProcA"), [hwnd, msg, wp, lp]);
         }
     }
     cb_store(block, OFF_DBG, cb_load(block, OFF_DBG) + 1);
-    var mods: int = modifiers();
+    val mods: int = modifiers();
 
     if (msg == WM_MOUSEMOVE) {
         ring_push(block, EK_MOUSEMOVE, s16(lp), s16(lp >> 16), 0, 0,
@@ -352,11 +352,11 @@ pub fn wnd_proc(hwnd: int, msg: int, wp: int, lp: int): int {
         // Delta in HIWORD(wParam) signed 16; coords are screen-space,
         // converted to client via ScreenToClient on a POINT (8 bytes).
         var delta: int = 0;
-        var d16: int = s16(wp >> 16);
+        val d16: int = s16(wp >> 16);
         if (d16 > 0) { delta = 1; }
         if (d16 < 0) { delta = -1; }
-        var cx: int = s16(lp);
-        var cy: int = s16(lp >> 16);
+        val cx: int = s16(lp);
+        val cy: int = s16(lp >> 16);
         unsafe {
             ffi.store_i32(ffi.ptr_add(_scratch_pt, 0), cx);
             ffi.store_i32(ffi.ptr_add(_scratch_pt, 4), cy);
@@ -371,12 +371,12 @@ pub fn wnd_proc(hwnd: int, msg: int, wp: int, lp: int): int {
         ring_push(block, EK_KEYUP, 0, 0, 0, 0, wp, -1, mods, 0, 0);
     } elif (msg == WM_CHAR) {
         // UTF-16 code unit -> codepoint with surrogate pairing.
-        var unit: int = wp & 0xFFFF;
+        val unit: int = wp & 0xFFFF;
         if (unit >= 0xD800 and unit <= 0xDBFF) {
             cb_store(block, OFF_SURR, unit);
         } else {
             var cp: int = unit;
-            var hi: int = cb_load(block, OFF_SURR);
+            val hi: int = cb_load(block, OFF_SURR);
             if (unit >= 0xDC00 and unit <= 0xDFFF and hi != 0) {
                 cp = 0x10000 + ((hi - 0xD800) << 10) + (unit - 0xDC00);
             }
@@ -386,8 +386,8 @@ pub fn wnd_proc(hwnd: int, msg: int, wp: int, lp: int): int {
             }
         }
     } elif (msg == WM_SIZE) {
-        var w: int = s16(lp);
-        var h: int = s16(lp >> 16);
+        val w: int = s16(lp);
+        val h: int = s16(lp >> 16);
         cb_store(block, OFF_W, w);
         cb_store(block, OFF_H, h);
         ring_push(block, EK_RESIZE, 0, 0, w, h, 0, -1, mods, 0, 0);
@@ -444,7 +444,7 @@ pub fn available(): bool {
 }
 
 pub fn next_window_id(): int {
-    var id: int = _next_id;
+    val id: int = _next_id;
     _next_id = _next_id + 1;
     return id;
 }
@@ -507,7 +507,7 @@ fn add_window_block(hwnd: int, width: int, height: int): int {
 
 fn create_window_impl(title: str, width: int, height: int, visible: bool): nt.Window? {
     if (not available()) { return err(); }
-    var atom: int = ensure_class();
+    val atom: int = ensure_class();
     if (atom == 0) { return err(); }
     unsafe {
         var hinst: int = call_i64(k32sym("GetModuleHandleA"), [0]);
@@ -580,7 +580,7 @@ fn kind_from_int(k: int): nt.EventKind {
 
 // Decode the head event record for `block` into an nt.Event (VM ctx).
 fn block_pop_event(block: int): any {
-    var count: int = cb_load(block, OFF_COUNT);
+    val count: int = cb_load(block, OFF_COUNT);
     if (count == 0) { return nil; }
     unsafe {
         var head: int = cb_load(block, OFF_HEAD);
@@ -611,7 +611,7 @@ fn block_pop_event(block: int): any {
 
 // Drain pending events for `win`. Returns EventKind.None when empty.
 pub fn poll_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) { return nt.event_none(); }
     if (cb_load(block, OFF_COUNT) == 0) {
         // Pump non-blocking messages so wnd_proc can enqueue events.
@@ -625,14 +625,14 @@ pub fn poll_event(win: nt.Window): nt.Event {
             ffi.free(msg);
         }
     }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) { return nt.event_none(); }
     return er as nt.Event;
 }
 
 // Blocking wait for the next event on `win` (process-wide dispatch).
 pub fn wait_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -648,7 +648,7 @@ pub fn wait_event(win: nt.Window): nt.Event {
         }
         ffi.free(msg);
     }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -657,13 +657,13 @@ pub fn wait_event(win: nt.Window): nt.Event {
 }
 
 pub fn wnd_dbg(win: nt.Window): int {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) { return -1; }
     return cb_load(block, OFF_DBG);
 }
 
 pub fn pending_dbg(win: nt.Window): int {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) { return -1; }
     return cb_load(block, OFF_COUNT);
 }
@@ -725,7 +725,7 @@ pub fn destroy(win: nt.Window): nil {
     }
     win.closed = true;
     // Mark the control block closed (WM_DESTROY may already have).
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block != 0) { cb_store(block, OFF_CLOSED, 1); }
 }
 

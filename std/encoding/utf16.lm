@@ -3,7 +3,7 @@
 
 /// Helper function to convert a Unicode code point to UTF-8 bytes.
 fn cp_to_utf8_bytes(cp: int): [int] {
-    var bytes: [int] = [];
+    val bytes: [int] = [];
     if (cp < 128) {
         bytes.append(cp);
     } elif (cp < 2048) {
@@ -35,14 +35,14 @@ fn cp_to_utf8_bytes(cp: int): [int] {
 /// var units = utf16.encode_utf16("Hello");
 /// print("Code units: {len(units)}");
 pub fn encode_utf16(s: str): [int] {
-    var units: [int] = [];
+    val units: [int] = [];
     iter (cp in s) {
         if (cp < 65536) {
             units.append(cp);
         } else {
-            var cp_prime = cp - 65536;
-            var high = 55296 + (cp_prime >> 10);
-            var low = 56320 + (cp_prime & 1023);
+            val cp_prime = cp - 65536;
+            val high = 55296 + (cp_prime >> 10);
+            val low = 56320 + (cp_prime & 1023);
             units.append(high);
             units.append(low);
         }
@@ -55,12 +55,12 @@ pub fn encode_utf16(s: str): [int] {
 /// @param s Source Unicode string.
 /// @return Array of big-endian bytes [int].
 pub fn encode_utf16_be(s: str): [int] {
-    var units: [int] = encode_utf16(s);
-    var bytes: [int] = [];
+    val units: [int] = encode_utf16(s);
+    val bytes: [int] = [];
     var i = 0;
-    var length = len(units);
+    val length = len(units);
     while (i < length) {
-        var u = units[i];
+        val u = units[i];
         bytes.append((u >> 8) & 255);
         bytes.append(u & 255);
         i = i + 1;
@@ -73,12 +73,12 @@ pub fn encode_utf16_be(s: str): [int] {
 /// @param s Source Unicode string.
 /// @return Array of little-endian bytes [int].
 pub fn encode_utf16_le(s: str): [int] {
-    var units: [int] = encode_utf16(s);
-    var bytes: [int] = [];
+    val units: [int] = encode_utf16(s);
+    val bytes: [int] = [];
     var i = 0;
-    var length = len(units);
+    val length = len(units);
     while (i < length) {
-        var u = units[i];
+        val u = units[i];
         bytes.append(u & 255);
         bytes.append((u >> 8) & 255);
         i = i + 1;
@@ -93,16 +93,16 @@ pub fn encode_utf16_le(s: str): [int] {
 /// @param units Array of 16-bit code units.
 /// @return Decoded UTF-8 string.
 pub fn decode_utf16(units: [int]): str {
-    var utf8_bytes: [int] = [];
+    val utf8_bytes: [int] = [];
     var i = 0;
-    var length = len(units);
+    val length = len(units);
     while (i < length) {
-        var unit = units[i];
+        val unit = units[i];
         if (unit >= 55296 and unit <= 56319 and i + 1 < length) {
-            var next_unit = units[i + 1];
+            val next_unit = units[i + 1];
             if (next_unit >= 56320 and next_unit <= 57343) {
-                var cp = 65536 + (((unit - 55296) << 10) | (next_unit - 56320));
-                var b = cp_to_utf8_bytes(cp);
+                val cp = 65536 + (((unit - 55296) << 10) | (next_unit - 56320));
+                val b = cp_to_utf8_bytes(cp);
                 var j = 0;
                 while (j < len(b)) {
                     utf8_bytes.append(b[j]);
@@ -110,7 +110,7 @@ pub fn decode_utf16(units: [int]): str {
                 }
                 i = i + 2;
             } else {
-                var b = cp_to_utf8_bytes(unit);
+                val b = cp_to_utf8_bytes(unit);
                 var j = 0;
                 while (j < len(b)) {
                     utf8_bytes.append(b[j]);
@@ -119,7 +119,7 @@ pub fn decode_utf16(units: [int]): str {
                 i = i + 1;
             }
         } else {
-            var b = cp_to_utf8_bytes(unit);
+            val b = cp_to_utf8_bytes(unit);
             var j = 0;
             while (j < len(b)) {
                 utf8_bytes.append(b[j]);
@@ -138,12 +138,12 @@ pub fn decode_utf16(units: [int]): str {
 /// @return Decoded UTF-8 string.
 pub fn decode_utf16_be(bytes: [int]): str {
     contract(len(bytes) % 2 == 0, "UTF-16 BE byte length must be even");
-    var units: [int] = [];
+    val units: [int] = [];
     var i = 0;
-    var length = len(bytes);
+    val length = len(bytes);
     while (i + 1 < length) {
-        var hi = bytes[i];
-        var lo = bytes[i + 1];
+        val hi = bytes[i];
+        val lo = bytes[i + 1];
         units.append((hi << 8) | lo);
         i = i + 2;
     }
@@ -157,12 +157,12 @@ pub fn decode_utf16_be(bytes: [int]): str {
 /// @return Decoded UTF-8 string.
 pub fn decode_utf16_le(bytes: [int]): str {
     contract(len(bytes) % 2 == 0, "UTF-16 LE byte length must be even");
-    var units: [int] = [];
+    val units: [int] = [];
     var i = 0;
-    var length = len(bytes);
+    val length = len(bytes);
     while (i + 1 < length) {
-        var lo = bytes[i];
-        var hi = bytes[i + 1];
+        val lo = bytes[i];
+        val hi = bytes[i + 1];
         units.append((hi << 8) | lo);
         i = i + 2;
     }

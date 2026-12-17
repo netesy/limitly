@@ -15,10 +15,10 @@ fn _make_indent(spaces: int): str {
 
 fn _escape_str(s: str): str {
     var res = "\"";
-    var length = len(s);
+    val length = len(s);
     var i = 0;
     while (i < length) {
-        var ch = _builtin_substring(s, i, i + 1);
+        val ch = _builtin_substring(s, i, i + 1);
         if (ch == "\"") res = res + "\\\"";
         elif (ch == "\\") res = res + "\\\\";
         elif (ch == "\n") res = res + "\\n";
@@ -42,8 +42,8 @@ pub fn dump(val_obj: value.Value, indent: int = 2, level: int = 0, is_root: bool
     contract(level >= 0, "level must be non-negative");
     if (val_obj == nil) return "null";
 
-    var lbrace = "{";
-    var rbrace = "}";
+    val lbrace = "{";
+    val rbrace = "}";
 
     match (val_obj.kind) {
         value.Type.Null => {

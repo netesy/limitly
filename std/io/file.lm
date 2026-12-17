@@ -67,7 +67,7 @@ pub type IOError = FileNotFound | PermissionDenied | DiskFull | NetworkError | U
         /// @return String content or fallible IOError.
         pub fn read(args: [any] = [] as [any]): any {
             if (len(args) == 0) {
-                var res_data = rt.call(self.resource.handle, res.OP_READ, []);
+                val res_data = rt.call(self.resource.handle, res.OP_READ, []);
                 if (res_data == nil) return err(UnknownError(message="fail"));
                 return ok(res_data as str);
             }
@@ -78,7 +78,7 @@ pub type IOError = FileNotFound | PermissionDenied | DiskFull | NetworkError | U
         ///
         /// @return List of byte integers or fallible IOError.
         pub fn read_bytes(): [int]?IOError {
-            var res_data = rt.call(self.resource.handle, res.OP_READ_BYTES, []);
+            val res_data = rt.call(self.resource.handle, res.OP_READ_BYTES, []);
             if (res_data == nil or len(res_data as [int]) == 0) return err(UnknownError(message="empty"));
             return ok(res_data as [int]);
         }
@@ -96,7 +96,7 @@ pub type IOError = FileNotFound | PermissionDenied | DiskFull | NetworkError | U
             } else {
                 args_list.append(arg);
             }
-            var success = rt.call(self.resource.handle, res.OP_WRITE, args_list);
+            val success = rt.call(self.resource.handle, res.OP_WRITE, args_list);
             if (success == nil) return err(UnknownError(message="fail"));
             return ok(nil);
         }

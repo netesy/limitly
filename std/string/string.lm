@@ -62,7 +62,7 @@ frame String {
     /// Returns a clamped substring slice.
     pub fn substring(start: int, end: int): str {
         if (start < 0) return "";
-        var l = len(self.value);
+        val l = len(self.value);
         var end_idx = end;
         if (end_idx > l) end_idx = l;
         if (start >= l) return "";
@@ -93,14 +93,14 @@ frame String {
 
     /// Left-pads string to target width with filler string.
     pub fn pad_left(width: int, fill: str = " "): str {
-        var n = width - len(self.value);
+        val n = width - len(self.value);
         if (n <= 0) return self.value;
         return String(fill).repeat(n) + self.value;
     }
 
     /// Right-pads string to target width with filler string.
     pub fn pad_right(width: int, fill: str = " "): str {
-        var n = width - len(self.value);
+        val n = width - len(self.value);
         if (n <= 0) return self.value;
         return self.value + String(fill).repeat(n);
     }
@@ -113,8 +113,8 @@ frame String {
     /// Returns last index of substring, or -1 if missing.
     pub fn last_index_of(sub: str): int {
         if (sub == "") return len(self.value);
-        var sub_len = len(sub);
-        var val_len = len(self.value);
+        val sub_len = len(sub);
+        val val_len = len(self.value);
         if (sub_len > val_len) return -1;
 
         var i = val_len - sub_len;

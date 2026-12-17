@@ -30,7 +30,7 @@ import std.os.environment as osenv;
 // `nbuf.debug_bounds = false` to disable). A violation prints the byte
 // offset, access width and capacity, then aborts before touching memory.
 
-pub var debug_bounds: bool = osenv.getenv_or("LYMAR_DEBUG_BUFFER", "1") != "0";
+pub val debug_bounds: bool = osenv.getenv_or("LYMAR_DEBUG_BUFFER", "1") != "0";
 
 // Checked view over a raw buffer: `ptr` is the data pointer, `byte_len` the
 // allocated byte length. Construct with `view(b, byte_len)`.

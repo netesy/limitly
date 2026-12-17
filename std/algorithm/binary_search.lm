@@ -2,11 +2,11 @@
 //
 // Type-safe logarithmic searching on sorted sequences.
 
-pub fn binary_search(T: Comparable, items: [T], value: T): int {
+pub fn binary_search(t: Comparable, items: [t], value: t): int {
     var low = 0;
     var high = len(items) - 1;
     while (low <= high) {
-        var mid = (low + high) / 2;
+        val mid = (low + high) / 2;
         if (items[mid] == value) {
             return mid;
         }
@@ -19,11 +19,11 @@ pub fn binary_search(T: Comparable, items: [T], value: T): int {
     return -1;
 }
 
-pub fn lower_bound(T: Comparable, items: [T], value: T): int {
+pub fn lower_bound(t: Comparable, items: [t], value: t): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
-        var mid = (low + high) / 2;
+        val mid = (low + high) / 2;
         if (items[mid] < value) {
             low = mid + 1;
         } else {
@@ -33,11 +33,11 @@ pub fn lower_bound(T: Comparable, items: [T], value: T): int {
     return low;
 }
 
-pub fn upper_bound(T: Comparable, items: [T], value: T): int {
+pub fn upper_bound(t: Comparable, items: [t], value: t): int {
     var low = 0;
     var high = len(items);
     while (low < high) {
-        var mid = (low + high) / 2;
+        val mid = (low + high) / 2;
         if (items[mid] <= value) {
             low = mid + 1;
         } else {
@@ -47,11 +47,11 @@ pub fn upper_bound(T: Comparable, items: [T], value: T): int {
     return low;
 }
 
-pub fn equal_range(T: Comparable, items: [T], value: T): (int, int) {
+pub fn equal_range(t: Comparable, items: [t], value: t): (int, int) {
     var low = 0;
     var high = len(items);
     while (low < high) {
-        var mid = (low + high) / 2;
+        val mid = (low + high) / 2;
         if (items[mid] < value) { low = mid + 1; } else { high = mid; }
     }
     val lb = low;
@@ -59,7 +59,7 @@ pub fn equal_range(T: Comparable, items: [T], value: T): (int, int) {
     low = lb;
     high = len(items);
     while (low < high) {
-        var mid = (low + high) / 2;
+        val mid = (low + high) / 2;
         if (items[mid] <= value) { low = mid + 1; } else { high = mid; }
     }
     return (lb, low);

@@ -40,7 +40,7 @@ frame Node : NodeTrait {
     // Copies id/children/transform/visible from `b`, or applies Node defaults.
     pub fn apply_base(b: Node | nil = nil): nil {
         if (b != nil) {
-            var bn = b as Node;
+            val bn = b as Node;
             self.id = bn.id;
             self.children = bn.children;
             self.transform_val = bn.transform_val;

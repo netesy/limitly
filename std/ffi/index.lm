@@ -133,14 +133,14 @@ pub fn ptr_diff(ptr1: pubptr, ptr2: pubptr): int { return ptr1 - ptr2; }
 fn _ffi_type_size(t: any): int {
     // Elements arrive as `any` (tagged words in AOT); coerce to raw int so
     // the comparisons below see the type id, not a boxed/tagged value.
-    var ti: int = (t) as int;
+    val ti: int = (t) as int;
     if (ti == TYPE_I8 or ti == TYPE_U8) { return 1; }
     if (ti == TYPE_I16 or ti == TYPE_U16) { return 2; }
     if (ti == TYPE_I32 or ti == TYPE_U32 or ti == TYPE_F32) { return 4; }
     return 8;
 }
 fn _ffi_type_align(t: any): int {
-    var ti: int = (t) as int;
+    val ti: int = (t) as int;
     if (ti == TYPE_I8 or ti == TYPE_U8) { return 1; }
     if (ti == TYPE_I16 or ti == TYPE_U16) { return 2; }
     if (ti == TYPE_I32 or ti == TYPE_U32 or ti == TYPE_F32) { return 4; }
@@ -151,7 +151,7 @@ pub fn struct_size(elem_types: [any]): int {
     var size: int = 0;
     var i: int = 0;
     while (i < len(elem_types)) {
-        var a: int = _ffi_type_align(elem_types[i]);
+        val a: int = _ffi_type_align(elem_types[i]);
         size = ((size + a - 1) / a) * a;
         size = size + _ffi_type_size(elem_types[i]);
         i = i + 1;
@@ -160,7 +160,7 @@ pub fn struct_size(elem_types: [any]): int {
     var max_align: int = 1;
     i = 0;
     while (i < len(elem_types)) {
-        var a2: int = _ffi_type_align(elem_types[i]);
+        val a2: int = _ffi_type_align(elem_types[i]);
         if (a2 > max_align) { max_align = a2; }
         i = i + 1;
     }
@@ -172,12 +172,12 @@ pub fn struct_offset(elem_types: [any], index: int): int {
     var off: int = 0;
     var i: int = 0;
     while (i < index) {
-        var a: int = _ffi_type_align(elem_types[i]);
+        val a: int = _ffi_type_align(elem_types[i]);
         off = ((off + a - 1) / a) * a;
         off = off + _ffi_type_size(elem_types[i]);
         i = i + 1;
     }
-    var a2: int = _ffi_type_align(elem_types[index]);
+    val a2: int = _ffi_type_align(elem_types[index]);
     return ((off + a2 - 1) / a2) * a2;
 }
 // Allocate raw memory sized for the struct.
@@ -186,7 +186,7 @@ pub fn struct_alloc(elem_types: [any]): pubptr {
 }
 // param_types entry describing a struct-by-value argument.
 pub fn struct_param(elem_types: [any]): [any] {
-    var d: [any] = [TYPE_STRUCT];
+    val d: [any] = [TYPE_STRUCT];
     var i: int = 0;
     while (i < len(elem_types)) {
         d.append(elem_types[i]);
@@ -197,7 +197,7 @@ pub fn struct_param(elem_types: [any]): [any] {
 
 pub fn ptr_align(ptr: pubptr, alignment: int): pubptr {
     if (alignment <= 0 or (alignment & (alignment - 1)) != 0) { return 0; }
-    var remainder: int = ptr % alignment;
+    val remainder: int = ptr % alignment;
     if (remainder == 0) { return ptr; }
     return ptr + (alignment - remainder);
 }
@@ -307,8 +307,8 @@ frame CString {
 }
 
 pub fn string_to_cstring(s: str): CString {
-    var len_val: int = len(s);
-    var p: pubptr = 0;
+    val len_val: int = len(s);
+    val p: pubptr = 0;
     unsafe {
         p = _builtin_string_to_cstr(s);
     }
@@ -326,7 +326,7 @@ pub fn cstring_to_string(p: pubptr): str {
 // Returns nil when no terminator occurs within max_length bytes.
 pub fn cstring_to_string_bounded(p: pubptr, max_length: int): str? {
     if (p == 0 or max_length < 0) { return err(); }
-    var bytes: [int] = [];
+    val bytes: [int] = [];
     unsafe {
         var i: int = 0;
         while (i < max_length) {
@@ -355,14 +355,14 @@ pub fn cstring_as_ptr(cs: CString): pubptr {
 // afterwards on every path — the scoped alternative to manual
 // string_to_cstring + cstring_free pairs that cannot leak on early exits.
 pub fn with_cstring(s: str, body: fn(pubptr): any): any {
-    var cs = string_to_cstring(s);
-    var result = body(cstring_as_ptr(cs));
+    val cs = string_to_cstring(s);
+    val result = body(cstring_as_ptr(cs));
     cstring_free(cs);
     return result;
 }
 
 pub fn cstring_from_ptr(p: pubptr, take_ownership: int): CString {
-    var len_val: int = 0;
+    val len_val: int = 0;
     if (p != 0) {
         unsafe {
             var current: pubptr = p;
@@ -383,7 +383,7 @@ frame ForeignFunction {
     pub var return_type: int;
 
     pub fn call(arg1: any = nil, arg2: any = nil, arg3: any = nil, arg4: any = nil, arg5: any = nil, arg6: any = nil): any {
-        var call_args: [any] = [];
+        val call_args: [any] = [];
         if (arg1 != nil) { call_args.append(arg1); }
         if (arg2 != nil) { call_args.append(arg2); }
         if (arg3 != nil) { call_args.append(arg3); }
@@ -425,7 +425,7 @@ frame Library {
     }
 
     pub fn func(name: str, return_type: int, param_types: [any]): ForeignFunction {
-        var sym: fnptr = self.symbol(name);
+        val sym: fnptr = self.symbol(name);
         return declare(name, sym, param_types, return_type);
     }
 
@@ -440,7 +440,7 @@ frame Library {
 }
 
 pub fn load(path: str): Library {
-    var h: pubptr = 0;
+    val h: pubptr = 0;
     unsafe {
         h = library_load(path);
     }
@@ -450,11 +450,11 @@ pub fn load(path: str): Library {
 
     // Try cross-platform shared library extensions across Windows (.dll),
     // Linux / Android (.so), and macOS (.dylib).
-    var exts: [str] = [".dll", ".so", ".dylib"];
+    val exts: [str] = [".dll", ".so", ".dylib"];
     var i: int = 0;
     while (i < len(exts)) {
-        var ext: str = exts[i];
-        var candidate_path: str = path + ext;
+        val ext: str = exts[i];
+        val candidate_path: str = path + ext;
         unsafe {
             h = library_load(candidate_path);
         }
@@ -470,9 +470,9 @@ pub fn load(path: str): Library {
 // Load the first available library from a list of candidate paths.
 pub fn load_first(candidates: [str]): Library {
     var i: int = 0;
-    var count: int = len(candidates);
+    val count: int = len(candidates);
     while (i < count) {
-        var lib: Library = load(candidates[i]);
+        val lib: Library = load(candidates[i]);
         if (lib.is_loaded) {
             return lib;
         }
@@ -517,7 +517,7 @@ pub fn create_callback(func_name: str, arg_types: [any], ret_type: int): Callbac
     }
     var i: int = 0;
     while (i < len(arg_types)) {
-        var type_id: int = arg_types[i] as int;
+        val type_id: int = arg_types[i] as int;
         if (type_id < TYPE_I8 or type_id > TYPE_CSTRING) { return err(); }
         i = i + 1;
     }

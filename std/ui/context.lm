@@ -14,7 +14,7 @@ frame UIContextState {
     pub var viewport_h: float;
 }
 
-pub var global_ui_context: UIContextState = UIContextState(
+pub val global_ui_context: UIContextState = UIContextState(
     is_initialized=0,
     dirty=1,
     viewport_w=800.0,

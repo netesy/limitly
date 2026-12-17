@@ -86,7 +86,7 @@ frame Float {
     ///
     /// @return Floor integer value.
     pub fn floor(): int {
-        var i: int = self.value as int;
+        val i: int = self.value as int;
         if ((i as float) > self.value) return i - 1;
         return i;
     }
@@ -95,7 +95,7 @@ frame Float {
     ///
     /// @return Ceil integer value.
     pub fn ceil(): int {
-        var i: int = self.value as int;
+        val i: int = self.value as int;
         if ((i as float) < self.value) return i + 1;
         return i;
     }
@@ -134,7 +134,7 @@ frame Float {
         var y = 1.0;
         var step = 0;
         while (step < 32) {
-            var next_x = (x + y) / 2.0;
+            val next_x = (x + y) / 2.0;
             if (next_x == x) {
                 return x;
             }
@@ -159,7 +159,7 @@ frame Float {
         var y = 1.0;
         var step = 0;
         while (step < 32) {
-            var next_y = (2.0 * y + x / (y * y)) / 3.0;
+            val next_y = (2.0 * y + x / (y * y)) / 3.0;
             if (next_y == y) {
                 return sign * y;
             }
@@ -173,12 +173,12 @@ frame Float {
     ///
     /// @return Euler's number raised to power of self.value.
     pub fn exp(): float {
-        var x = self.value;
+        val x = self.value;
         var sum = 1.0;
         var term = 1.0;
         var i = 1;
         while (i < 100) {
-            var i_f = i as float;
+            val i_f = i as float;
             term = term * x / i_f;
             sum = sum + term;
             if (Float(term).abs() < 1e-16) return sum;
@@ -209,7 +209,7 @@ frame Float {
         var term = x;
         var i = 1;
         while (i < 100) {
-            var i_f = i as float;
+            val i_f = i as float;
             if (i % 2 == 1) sum = sum + term / i_f;
             else sum = sum - term / i_f;
             term = term * x;
@@ -290,7 +290,7 @@ pub fn gcd(a: int, b: int): int {
     var x = abs_int(a);
     var y = abs_int(b);
     while (y != 0) {
-        var temp = y;
+        val temp = y;
         y = x % y;
         x = temp;
     }

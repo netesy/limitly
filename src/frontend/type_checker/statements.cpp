@@ -1,6 +1,8 @@
 #include "../type_checker.hh"
 #include "../parser.hh"
 #include "../module_manager.hh"
+#include "../value.hh"
+#include <cstdio>
 
 using namespace LM::Frontend;
 
@@ -802,7 +804,7 @@ TypePtr TypeChecker::check_iter_statement(std::shared_ptr<LM::Frontend::AST::Ite
 
 TypePtr TypeChecker::check_parallel_statement(std::shared_ptr<LM::Frontend::AST::ParallelStatement> parallel_stmt) {
     if (!parallel_stmt) return nullptr;
-    
+
     enter_scope();
     // Parallel blocks have direct access to outer values subject to the
     // capability analysis performed by the memory checker.
@@ -811,11 +813,81 @@ TypePtr TypeChecker::check_parallel_statement(std::shared_ptr<LM::Frontend::AST:
         check_statement(parallel_stmt->body);
     }
     exit_scope();
-    
+
+    // Purity: reject calls to impure functions/methods in parallel dispatch.
+    // Scan after type checking so receiver types are available for method resolution.
+    std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> scan_expr =
+        [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+            if (!e) return;
+            if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
+                if (auto ve = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
+                    if (!is_function_pure(ve->name)) {
+                        add_error("parallel dispatch: '" + ve->name + "' is not pure", call->line);
+                    }
+                } else if (auto me = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) {
+                    // Resolve the method by the receiver's frame type.
+                    std::string frame_name;
+                    if (me->object && me->object->inferred_type) {
+                        auto t = me->object->inferred_type;
+                        if (t->tag == TypeTag::Frame) {
+                            if (auto ft = std::get_if<FrameType>(&t->extra)) {
+                                frame_name = ft->name;
+                            }
+                        }
+                    }
+                    if (!frame_name.empty()) {
+                        // find the frame declaration
+                        std::shared_ptr<LM::Frontend::AST::FrameDeclaration> fr_decl = nullptr;
+                        auto find_frame = [&](const std::string& name) {
+                            if (current_program_) for (auto& st : current_program_->statements) {
+                                if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) if (fr->name == name) { fr_decl = fr; return; }
+                            }
+                            for (const auto& [mpath, mod] : ModuleManager::getInstance().get_all_modules()) {
+                                if (!mod || !mod->ast) continue;
+                                for (auto& st : mod->ast->statements) {
+                                    if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) if (fr->name == name) { fr_decl = fr; return; }
+                                }
+                            }
+                        };
+                        find_frame(frame_name);
+                        if (fr_decl) {
+                            for (auto& m : fr_decl->methods) {
+                                if (m && m->name == me->name) {
+                                    if (!m->isPure) {
+                                        add_error("parallel dispatch: '" + me->name + "' is not pure", call->line);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                for (auto& a : call->arguments) scan_expr(a);
+            } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
+                scan_expr(bin->left); scan_expr(bin->right);
+            } else if (auto un = std::dynamic_pointer_cast<LM::Frontend::AST::UnaryExpr>(e)) {
+                scan_expr(un->right);
+            } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
+                if (asg->value) scan_expr(asg->value);
+            }
+        };
+    std::function<void(const std::shared_ptr<LM::Frontend::AST::Statement>&)> scan_stmt =
+        [&](const std::shared_ptr<LM::Frontend::AST::Statement>& s) {
+            if (!s) return;
+            if (auto es = std::dynamic_pointer_cast<LM::Frontend::AST::ExprStatement>(s)) scan_expr(es->expression);
+            else if (auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BlockStatement>(s)) for (auto& x : b->statements) scan_stmt(x);
+            else if (auto i = std::dynamic_pointer_cast<LM::Frontend::AST::IfStatement>(s)) { if (i->condition) scan_expr(i->condition); scan_stmt(i->thenBranch); if (i->elseBranch) scan_stmt(i->elseBranch); }
+            else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) { if (w->condition) scan_expr(w->condition); scan_stmt(w->body); }
+            else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) { if (f2->condition) scan_expr(f2->condition); if (f2->increment) scan_expr(f2->increment); scan_stmt(f2->body); }
+            else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) { if (r->value) scan_expr(r->value); }
+            else if (auto v = std::dynamic_pointer_cast<LM::Frontend::AST::VarDeclaration>(s)) { if (v->initializer) scan_expr(v->initializer); }
+            else if (auto it = std::dynamic_pointer_cast<LM::Frontend::AST::IterStatement>(s)) { if (it->iterable) scan_expr(it->iterable); scan_stmt(it->body); }
+        };
+    if (parallel_stmt->body) scan_stmt(parallel_stmt->body);
+
     parallel_stmt->inferred_type = type_system.NIL_TYPE;
     return type_system.NIL_TYPE;
 }
-
 TypePtr TypeChecker::check_concurrent_statement(std::shared_ptr<LM::Frontend::AST::ConcurrentStatement> concurrent_stmt) {
     if (!concurrent_stmt) return nullptr;
     

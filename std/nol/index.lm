@@ -19,7 +19,7 @@ pub import std.nol.document show Document, Builder;
 /// ```
 pub fn parse(text: str): document.Document? {
     contract(len(text) >= 0, "text must be a valid string");
-    var res = parser.parse(text);
+    val res = parser.parse(text);
     if (res == nil) {
         return err();
     }

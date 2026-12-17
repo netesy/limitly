@@ -415,7 +415,7 @@ frame ScrollView {
         }
         if (self.scroll_target > self.max_scroll) { self.scroll_target = self.max_scroll; }
         if (self.scroll_target < 0.0) { self.scroll_target = 0.0; }
-        var diff: float = self.scroll_target - self.scroll_y;
+        val diff: float = self.scroll_target - self.scroll_y;
         if (diff > 0.0 - 0.01 and diff < 0.01) {
             self.scroll_y = self.scroll_target;
         } else {

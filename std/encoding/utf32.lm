@@ -3,7 +3,7 @@
 
 /// Helper function to convert a 32-bit Unicode code point to UTF-8 bytes.
 fn cp_to_utf8_bytes(cp: int): [int] {
-    var bytes: [int] = [];
+    val bytes: [int] = [];
     if (cp < 128) {
         bytes.append(cp);
     } elif (cp < 2048) {
@@ -34,7 +34,7 @@ fn cp_to_utf8_bytes(cp: int): [int] {
 /// var cps = utf32.encode_utf32("Limitless");
 /// print("Code point count: {len(cps)}");
 pub fn encode_utf32(s: str): [int] {
-    var codepoints: [int] = [];
+    val codepoints: [int] = [];
     iter (cp in s) {
         codepoints.append(cp);
     }
@@ -46,12 +46,12 @@ pub fn encode_utf32(s: str): [int] {
 /// @param s Input Unicode string.
 /// @return Array of big-endian bytes [int].
 pub fn encode_utf32_be(s: str): [int] {
-    var codepoints: [int] = encode_utf32(s);
-    var bytes: [int] = [];
+    val codepoints: [int] = encode_utf32(s);
+    val bytes: [int] = [];
     var i = 0;
-    var length = len(codepoints);
+    val length = len(codepoints);
     while (i < length) {
-        var cp = codepoints[i];
+        val cp = codepoints[i];
         bytes.append((cp >> 24) & 255);
         bytes.append((cp >> 16) & 255);
         bytes.append((cp >> 8) & 255);
@@ -66,12 +66,12 @@ pub fn encode_utf32_be(s: str): [int] {
 /// @param s Input Unicode string.
 /// @return Array of little-endian bytes [int].
 pub fn encode_utf32_le(s: str): [int] {
-    var codepoints: [int] = encode_utf32(s);
-    var bytes: [int] = [];
+    val codepoints: [int] = encode_utf32(s);
+    val bytes: [int] = [];
     var i = 0;
-    var length = len(codepoints);
+    val length = len(codepoints);
     while (i < length) {
-        var cp = codepoints[i];
+        val cp = codepoints[i];
         bytes.append(cp & 255);
         bytes.append((cp >> 8) & 255);
         bytes.append((cp >> 16) & 255);
@@ -86,12 +86,12 @@ pub fn encode_utf32_le(s: str): [int] {
 /// @param codepoints Array of Unicode code points.
 /// @return Decoded UTF-8 string.
 pub fn decode_utf32(codepoints: [int]): str {
-    var utf8_bytes: [int] = [];
+    val utf8_bytes: [int] = [];
     var i = 0;
-    var length = len(codepoints);
+    val length = len(codepoints);
     while (i < length) {
-        var cp = codepoints[i];
-        var b = cp_to_utf8_bytes(cp);
+        val cp = codepoints[i];
+        val b = cp_to_utf8_bytes(cp);
         var j = 0;
         while (j < len(b)) {
             utf8_bytes.append(b[j]);
@@ -109,15 +109,15 @@ pub fn decode_utf32(codepoints: [int]): str {
 /// @return Decoded UTF-8 string.
 pub fn decode_utf32_be(bytes: [int]): str {
     contract(len(bytes) % 4 == 0, "UTF-32 BE byte length must be a multiple of 4");
-    var codepoints: [int] = [];
+    val codepoints: [int] = [];
     var i = 0;
-    var length = len(bytes);
+    val length = len(bytes);
     while (i + 3 < length) {
-        var b0 = bytes[i];
-        var b1 = bytes[i + 1];
-        var b2 = bytes[i + 2];
-        var b3 = bytes[i + 3];
-        var cp = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        val b0 = bytes[i];
+        val b1 = bytes[i + 1];
+        val b2 = bytes[i + 2];
+        val b3 = bytes[i + 3];
+        val cp = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
         codepoints.append(cp);
         i = i + 4;
     }
@@ -131,15 +131,15 @@ pub fn decode_utf32_be(bytes: [int]): str {
 /// @return Decoded UTF-8 string.
 pub fn decode_utf32_le(bytes: [int]): str {
     contract(len(bytes) % 4 == 0, "UTF-32 LE byte length must be a multiple of 4");
-    var codepoints: [int] = [];
+    val codepoints: [int] = [];
     var i = 0;
-    var length = len(bytes);
+    val length = len(bytes);
     while (i + 3 < length) {
-        var b0 = bytes[i];
-        var b1 = bytes[i + 1];
-        var b2 = bytes[i + 2];
-        var b3 = bytes[i + 3];
-        var cp = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        val b0 = bytes[i];
+        val b1 = bytes[i + 1];
+        val b2 = bytes[i + 2];
+        val b3 = bytes[i + 3];
+        val cp = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
         codepoints.append(cp);
         i = i + 4;
     }

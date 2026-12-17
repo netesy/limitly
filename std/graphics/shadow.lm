@@ -50,15 +50,15 @@ pub fn lerp_float(a: float, b: float, t: float): float {
 }
 
 pub fn lerp_shadow(s1: Shadow, s2: Shadow, t: float): Shadow {
-    var r = lerp_float(s1.r, s2.r, t);
-    var g = lerp_float(s1.g, s2.g, t);
-    var b = lerp_float(s1.b, s2.b, t);
-    var a = lerp_float(s1.a, s2.a, t);
+    val r = lerp_float(s1.r, s2.r, t);
+    val g = lerp_float(s1.g, s2.g, t);
+    val b = lerp_float(s1.b, s2.b, t);
+    val a = lerp_float(s1.a, s2.a, t);
 
-    var ox = lerp_float(s1.offset_x, s2.offset_x, t);
-    var oy = lerp_float(s1.offset_y, s2.offset_y, t);
-    var blur = lerp_float(s1.blur_radius, s2.blur_radius, t);
-    var spread = lerp_float(s1.spread_radius, s2.spread_radius, t);
+    val ox = lerp_float(s1.offset_x, s2.offset_x, t);
+    val oy = lerp_float(s1.offset_y, s2.offset_y, t);
+    val blur = lerp_float(s1.blur_radius, s2.blur_radius, t);
+    val spread = lerp_float(s1.spread_radius, s2.spread_radius, t);
 
     return Shadow(
         r=r, g=g, b=b, a=a,

@@ -52,9 +52,9 @@ frame Value {
 /// @param v Text string value.
 /// @return Populated `Value` node.
 pub fn make_string(v: str): Value {
-    var list: [any] = [];
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val list: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.String, str_val=v, num_val=0, bool_val=false, list_val=list, obj_keys=keys, obj_vals=vals);
 }
 
@@ -63,9 +63,9 @@ pub fn make_string(v: str): Value {
 /// @param v Integer numeric value.
 /// @return Populated `Value` node.
 pub fn make_number(v: int): Value {
-    var list: [any] = [];
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val list: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Number, str_val="", num_val=v, bool_val=false, list_val=list, obj_keys=keys, obj_vals=vals);
 }
 
@@ -74,9 +74,9 @@ pub fn make_number(v: int): Value {
 /// @param v Boolean value.
 /// @return Populated `Value` node.
 pub fn make_bool(v: bool): Value {
-    var list: [any] = [];
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val list: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Bool, str_val="", num_val=0, bool_val=v, list_val=list, obj_keys=keys, obj_vals=vals);
 }
 
@@ -84,9 +84,9 @@ pub fn make_bool(v: bool): Value {
 ///
 /// @return Populated `Value` node representing null.
 pub fn make_null(): Value {
-    var list: [any] = [];
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val list: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Null, str_val="", num_val=0, bool_val=false, list_val=list, obj_keys=keys, obj_vals=vals);
 }
 
@@ -95,8 +95,8 @@ pub fn make_null(): Value {
 /// @param v List of child values.
 /// @return Populated `Value` node representing an array.
 pub fn make_array(v: [any]): Value {
-    var keys: [str] = [];
-    var vals: [any] = [];
+    val keys: [str] = [];
+    val vals: [any] = [];
     return Value(kind=Type.Array, str_val="", num_val=0, bool_val=false, list_val=v, obj_keys=keys, obj_vals=vals);
 }
 
@@ -108,6 +108,6 @@ pub fn make_array(v: [any]): Value {
 /// @return Populated `Value` node representing an object.
 pub fn make_object(k: [str], v: [any]): Value {
     contract(len(k) == len(v), "Key and value counts must match");
-    var list: [any] = [];
+    val list: [any] = [];
     return Value(kind=Type.Object, str_val="", num_val=0, bool_val=false, list_val=list, obj_keys=k, obj_vals=v);
 }

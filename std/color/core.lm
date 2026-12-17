@@ -76,8 +76,8 @@ fn hex_digit(v: int): str {
 }
 
 fn hex_byte(v: int): str {
-    var hi = v / 16;
-    var lo = v % 16;
+    val hi = v / 16;
+    val lo = v % 16;
     return hex_digit(hi) + hex_digit(lo);
 }
 
@@ -116,9 +116,9 @@ pub fn rgba(r: int, g: int, b: int, a: float): Color {
 /// @return Color instance.
 pub fn hex(c: int, a: float = 1.0): Color {
     contract(a >= 0.0 and a <= 1.0, "alpha component must be in 0.0..1.0");
-    var r = (c >> 16) & 255;
-    var g = (c >> 8) & 255;
-    var b = c & 255;
+    val r = (c >> 16) & 255;
+    val g = (c >> 8) & 255;
+    val b = c & 255;
     return Color(r=(r as float) / 255.0, g=(g as float) / 255.0, b=(b as float) / 255.0, a=a);
 }
 
@@ -180,12 +180,12 @@ pub fn hsl(h: float, s: float, l: float): Color {
     } else {
         q = ln + sn - ln * sn;
     }
-    var p = 2.0 * ln - q;
-    var hk = hn / 360.0;
+    val p = 2.0 * ln - q;
+    val hk = hn / 360.0;
 
-    var r = hue_to_rgb(p, q, hk + 0.3333);
-    var g = hue_to_rgb(p, q, hk);
-    var b = hue_to_rgb(p, q, hk - 0.3333);
+    val r = hue_to_rgb(p, q, hk + 0.3333);
+    val g = hue_to_rgb(p, q, hk);
+    val b = hue_to_rgb(p, q, hk - 0.3333);
     return Color(r = r, g = g, b = b, a = 1.0);
 }
 

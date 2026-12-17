@@ -4,8 +4,6 @@
 import std.d3.transform as trans;
 import std.d3.types as types;
 import std.math.arithmetic as arith;
-import std.math.matrix as mat;
-import std.math.matrix show Matrix;
 
 frame Light {
     embed trans.Transform3D;
@@ -34,7 +32,7 @@ frame Light {
     }
 
     pub fn set_direction(dx: float, dy: float, dz: float) {
-        var dlen = arith.sqrt(dx * dx + dy * dy + dz * dz);
+        val dlen = arith.sqrt(dx * dx + dy * dy + dz * dz);
         if (dlen > 0.000001) {
             self.direction_x = dx / dlen;
             self.direction_y = dy / dlen;
@@ -44,7 +42,7 @@ frame Light {
 }
 
 pub fn ambient_light(r: float = 1.0, g: float = 1.0, b: float = 1.0, intensity: float = 0.3): Light {
-    var l = Light();
+    val l = Light();
     l.light_type = types.LightType.Ambient;
     l.color_r = r;
     l.color_g = g;
@@ -54,7 +52,7 @@ pub fn ambient_light(r: float = 1.0, g: float = 1.0, b: float = 1.0, intensity: 
 }
 
 pub fn directional_light(dx: float = -0.5, dy: float = 1.0, dz: float = 0.8, r: float = 1.0, g: float = 1.0, b: float = 1.0, intensity: float = 1.0): Light {
-    var l = Light();
+    val l = Light();
     l.light_type = types.LightType.Directional;
     l.color_r = r;
     l.color_g = g;
@@ -65,7 +63,7 @@ pub fn directional_light(dx: float = -0.5, dy: float = 1.0, dz: float = 0.8, r: 
 }
 
 pub fn point_light(px: float = 0.0, py: float = 2.0, pz: float = 0.0, r: float = 1.0, g: float = 1.0, b: float = 1.0, intensity: float = 1.0): Light {
-    var l = Light();
+    val l = Light();
     l.light_type = types.LightType.Point;
     l.color_r = r;
     l.color_g = g;

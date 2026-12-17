@@ -25,7 +25,7 @@ frame StreamReader : Reader {
     /// @param args Optional read arguments.
     /// @return Fallible string result.
     pub fn read(args: [any] = [] as [any]): str? {
-        var res_data = self.r.read(args);
+        val res_data = self.r.read(args);
         if (res_data == nil) return err();
         return res_data as str;
     }

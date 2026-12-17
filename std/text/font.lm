@@ -76,11 +76,11 @@ frame Font {
         }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var asc = (self.info.ascent as float) * scale;
-        var desc = (self.info.descent as float) * scale;
-        var gap = (self.info.line_gap as float) * scale;
+        val asc = (self.info.ascent as float) * scale;
+        val desc = (self.info.descent as float) * scale;
+        val gap = (self.info.line_gap as float) * scale;
         var lh = (asc - desc) + gap;
         if (lh < font_size) lh = font_size;
 
@@ -96,28 +96,28 @@ frame Font {
         if (!self.is_valid) { return GlyphMetrics(); }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var hmet = self.info.get_glyph_hmetrics(self.reader, glyph_idx);
-        var adv = (hmet[0] as float) * scale;
-        var lsb = (hmet[1] as float) * scale;
+        val hmet = self.info.get_glyph_hmetrics(self.reader, glyph_idx);
+        val adv = (hmet[0] as float) * scale;
+        val lsb = (hmet[1] as float) * scale;
 
         return GlyphMetrics(glyph_idx, adv, lsb, adv, font_size);
     }
 
     pub fn get_kern_advance(glyph1: int, glyph2: int, font_size: float = 16.0): float {
         if (!self.is_valid) { return 0.0; }
-        var kern = self.info.get_kern_advance(glyph1, glyph2);
+        val kern = self.info.get_kern_advance(glyph1, glyph2);
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
         return (kern as float) * scale;
     }
 
     pub fn get_kern_advance_codepoint(ch1: int, ch2: int, font_size: float = 16.0): float {
         if (!self.is_valid) { return 0.0; }
-        var g1 = self.get_glyph_index(ch1);
-        var g2 = self.get_glyph_index(ch2);
+        val g1 = self.get_glyph_index(ch1);
+        val g2 = self.get_glyph_index(ch2);
         return self.get_kern_advance(g1, g2, font_size);
     }
 
@@ -127,11 +127,11 @@ frame Font {
         }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var asc = (self.info.typo_ascent as float) * scale;
-        var desc = (self.info.typo_descent as float) * scale;
-        var gap = (self.info.typo_line_gap as float) * scale;
+        val asc = (self.info.typo_ascent as float) * scale;
+        val desc = (self.info.typo_descent as float) * scale;
+        val gap = (self.info.typo_line_gap as float) * scale;
         var lh = (asc - desc) + gap;
         if (lh < font_size) lh = font_size;
 
@@ -143,19 +143,19 @@ frame Font {
 
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
         var total_w = 0.0;
 
         var prev_gid = -1;
         for (var i = 0; i < len(text); i = i + 1) {
-            var ch = text[i];
-            var gid = self.get_glyph_index(ch);
-            var hmet = self.info.get_glyph_hmetrics(self.reader, gid);
+            val ch = text[i];
+            val gid = self.get_glyph_index(ch);
+            val hmet = self.info.get_glyph_hmetrics(self.reader, gid);
             total_w = total_w + ((hmet[0] as float) * scale);
 
             // Add kerning if available
             if (prev_gid >= 0 and self.info.has_kern) {
-                var kern = self.info.get_kern_advance(prev_gid, gid);
+                val kern = self.info.get_kern_advance(prev_gid, gid);
                 total_w = total_w + ((kern as float) * scale);
             }
 
@@ -168,7 +168,7 @@ frame Font {
     pub fn text_height(text: str, font_size: float = 16.0): float {
         if (!self.is_valid or text == "") { return 0.0; }
 
-        var m = self.get_metrics(font_size);
+        val m = self.get_metrics(font_size);
         return m.line_height;
     }
 
@@ -178,9 +178,9 @@ frame Font {
         }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var outline = g.parse_glyph(self.reader, self.info, glyph_idx);
+        val outline = g.parse_glyph(self.reader, self.info, glyph_idx);
         return rast.rasterize_glyph(outline, scale);
     }
 
@@ -190,9 +190,9 @@ frame Font {
         }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var outline = g.parse_glyph(self.reader, self.info, glyph_idx);
+        val outline = g.parse_glyph(self.reader, self.info, glyph_idx);
         return rast.rasterize_glyph_subpixel(outline, scale, oversample_x, oversample_y, shift_x, shift_y);
     }
 
@@ -202,18 +202,18 @@ frame Font {
         }
         var upem = self.info.units_per_em;
         if (upem <= 0) upem = 1000;
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
 
-        var outline = g.parse_glyph(self.reader, self.info, glyph_idx);
+        val outline = g.parse_glyph(self.reader, self.info, glyph_idx);
         return rast.rasterize_glyph_sdf(outline, scale, padding, onedge_value, pixel_dist_scale);
     }
 }
 
 pub fn load_font_from_bytes(bytes: [int], filepath: str = "", font_index: int = 0): Font? {
-    var reader = r.ByteReader(bytes);
+    val reader = r.ByteReader(bytes);
 
     // Get font offset for TTC files
-    var font_offset = t.get_font_offset(reader, font_index);
+    val font_offset = t.get_font_offset(reader, font_index);
     if (font_offset < 0) {
         return err();
     }
@@ -226,7 +226,7 @@ pub fn load_font_from_bytes(bytes: [int], filepath: str = "", font_index: int = 
 }
 
 pub fn get_num_fonts_from_bytes(bytes: [int]): int {
-    var reader = r.ByteReader(bytes);
+    val reader = r.ByteReader(bytes);
     return t.get_num_fonts(reader);
 }
 

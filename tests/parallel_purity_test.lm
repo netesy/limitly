@@ -1,0 +1,12 @@
+fn pure_add(a: int, b: int): int {
+    return a + b;
+}
+
+fn main(): int {
+    parallel(cores=1) {
+        iter (i in 0..2) {
+            val r = pure_add(i, 1);
+        }
+    }
+    return 0;
+}

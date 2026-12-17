@@ -71,7 +71,7 @@ std::string TypeChecker::resolve_module_alias(const std::string& obj_path) const
 }
 
 std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> TypeChecker::find_staged_decl(
-        const std::string& name, const std::string& scope_module) {
+        const std::string& name, const std::string& scope_module, bool include_pure) {
     if (name.empty()) return nullptr;
     if (name.find('.') == std::string::npos) {
         if (!scope_module.empty()) {
@@ -83,7 +83,8 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> TypeChecker::find_staged
             }
         }
         auto it = staged_functions_.find(name);
-        return it != staged_functions_.end() ? it->second : nullptr;
+        if (it != staged_functions_.end()) return it->second;
+        // Fall through to purity-based lookup below.
     }
     // Qualified name: try the spelling as written, then the canonical (re-export
     // resolved) one. The module path is everything before the last dot.
@@ -98,6 +99,38 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> TypeChecker::find_staged
         if (mit == module_staged_functions_.end()) continue;
         auto sit = mit->second.find(cand.substr(dot + 1));
         if (sit != mit->second.end()) return sit->second;
+    }
+
+    if (!include_pure) return nullptr;
+    // Purity-based consumption: pure (non-staged) functions are also eligible for
+    // compile-time folding, so allow them in staged/const contexts. Search the
+    // current program and loaded modules for a pure function with this name.
+    auto find_pure_in_program = [&](const std::shared_ptr<LM::Frontend::AST::Program>& prog,
+                                    const std::string& target) -> std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> {
+        if (!prog) return nullptr;
+        for (const auto& st : prog->statements) {
+            if (auto fd = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(st)) {
+                if (fd->name == target && fd->isPure) return fd;
+            }
+        }
+        return nullptr;
+    };
+    if (auto f = find_pure_in_program(current_program_, name)) return f;
+    // Qualified name: search the owning module.
+    if (name.find('.') != std::string::npos) {
+        const size_t dot = name.rfind('.');
+        const std::string mod_path = name.substr(0, dot);
+        const std::string fn_name = name.substr(dot + 1);
+        auto mod = ModuleManager::getInstance().get_module(mod_path);
+        if (mod && mod->ast) {
+            if (auto f = find_pure_in_program(mod->ast, fn_name)) return f;
+        }
+    } else {
+        // Bare name: search all loaded modules.
+        for (const auto& [mpath, mod] : ModuleManager::getInstance().get_all_modules()) {
+            if (!mod || !mod->ast) continue;
+            if (auto f = find_pure_in_program(mod->ast, name)) return f;
+        }
     }
     return nullptr;
 }

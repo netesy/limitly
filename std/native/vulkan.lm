@@ -2053,7 +2053,7 @@ fn fmt_size_vk(f: int): int {
 }
 
 fn fmt_align_vk(f: int): int {
-    var sz = fmt_size_vk(f);
+    val sz = fmt_size_vk(f);
     if (sz >= 16) { return 16; }
     if (sz == 8) { return 8; }
     if (sz == 2) { return 2; }

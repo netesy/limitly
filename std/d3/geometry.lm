@@ -144,7 +144,7 @@ frame Geometry {
         self.gpu_ibuf = -1;
         val v_count = self.get_vertex_count();
         val total_floats = v_count * 3;
-        var normal_accum: [float] = [];
+        val normal_accum: [float] = [];
         iter (i in 0..total_floats) {
             normal_accum.append(0.0);
         }
@@ -152,7 +152,7 @@ frame Geometry {
         val f_count = self.get_face_count();
         if (f_count >= 512) {
             // Parallel per-face normal computation across 4 workers
-            var chunks: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
+            val chunks: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
             val workers = 4;
             val verts = self.vertices;
             val inds = self.indices;
@@ -424,8 +424,8 @@ frame Geometry {
         rep.issues = [];
 
         // Weld pass: position key -> canonical vertex id
-        var weld: {str: int} = {};
-        var wid_of: [int] = [];
+        val weld: {str: int} = {};
+        val wid_of: [int] = [];
         val v_count = self.get_vertex_count();
         iter (vi in 0..v_count) {
             val qx = (self.vertices[vi * 3] * 10000.0) as int;
@@ -440,8 +440,8 @@ frame Geometry {
             wid_of.append(wid);
         }
 
-        var edge_use: {str: int} = {};
-        var edge_dir: {str: int} = {};
+        val edge_use: {str: int} = {};
+        val edge_dir: {str: int} = {};
 
         val f_count = self.get_face_count();
         iter (fi in 0..f_count) {

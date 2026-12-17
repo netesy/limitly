@@ -13,9 +13,9 @@ pub fn escape(text: str): str {
     contract(len(text) >= 0, "text must be a valid string");
     var res = "";
     var i = 0;
-    var length = len(text);
+    val length = len(text);
     while (i < length) {
-        var ch = _builtin_substring(text, i, i + 1);
+        val ch = _builtin_substring(text, i, i + 1);
         if (ch == "&") {
             res = res + "&amp;";
         } elif (ch == "<") {
@@ -46,9 +46,9 @@ pub fn unescape(text: str): str {
     contract(len(text) >= 0, "text must be a valid string");
     var res = "";
     var i = 0;
-    var length = len(text);
+    val length = len(text);
     while (i < length) {
-        var ch = _builtin_substring(text, i, i + 1);
+        val ch = _builtin_substring(text, i, i + 1);
         if (ch == "&") {
             if (i + 4 <= length and _builtin_substring(text, i, i + 4) == "&lt;") {
                 res = res + "<";

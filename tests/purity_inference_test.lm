@@ -1,0 +1,23 @@
+// Purity inference: pure vs impure, propagation through calls.
+fn pure_add(a: int, b: int): int {
+    return a + b;
+}
+
+fn impure_print(x: int): int {
+    print(x);
+    return x;
+}
+
+fn calls_pure(x: int): int {
+    return pure_add(x, 1);
+}
+
+fn calls_impure(x: int): int {
+    return impure_print(x);
+}
+
+frame Foo {
+    pub x: int;
+    pub fn get(): int { return self.x; }
+    pub fn set(v: int): nil { self.x = v; }
+}

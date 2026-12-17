@@ -3,13 +3,13 @@
 
 import std.types show Ordering;
 
-pub fn compare_ordering(T: Comparable, a: T, b: T): Ordering {
+pub fn compare_ordering(t: Comparable, a: t, b: t): Ordering {
     if (a < b) { return Ordering.Less; }
     if (a > b) { return Ordering.Greater; }
     return Ordering.Equal;
 }
 
-pub fn insertion_sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn insertion_sort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
     val n = len(items);
     var i = 1;
     while (i < n) {
@@ -35,11 +35,11 @@ pub fn insertion_sort(T: Comparable, items: [T], descending: bool = false, cmp: 
     }
 }
 
-pub fn quicksort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn quicksort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
-    var stack_lo: [int] = [0];
-    var stack_hi: [int] = [n - 1];
+    val stack_lo: [int] = [0];
+    val stack_hi: [int] = [n - 1];
     while (len(stack_lo) > 0) {
         val low = stack_lo.pop();
         val high = stack_hi.pop();
@@ -73,11 +73,11 @@ pub fn quicksort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T,
     }
 }
 
-pub fn quicksort_descending(T: Comparable, items: [T]) {
+pub fn quicksort_descending(t: Comparable, items: [t]) {
     val n = len(items);
     if (n <= 1) { return; }
-    var stack_lo: [int] = [0];
-    var stack_hi: [int] = [n - 1];
+    val stack_lo: [int] = [0];
+    val stack_hi: [int] = [n - 1];
     while (len(stack_lo) > 0) {
         val low = stack_lo.pop();
         val high = stack_hi.pop();
@@ -104,18 +104,18 @@ pub fn quicksort_descending(T: Comparable, items: [T]) {
     }
 }
 
-pub fn mergesort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn mergesort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
     var width = 1;
     while (width < n) {
         var left = 0;
         while (left < n) {
-            var mid = left + width - 1;
+            val mid = left + width - 1;
             if (mid >= n - 1) { break; }
             var right = left + 2 * width - 1;
             if (right >= n) { right = n - 1; }
-            var temp: [T] = [];
+            val temp: [t] = [];
             var i = left;
             var j = mid + 1;
             while (i <= mid and j <= right) {
@@ -147,14 +147,14 @@ pub fn mergesort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T,
     }
 }
 
-pub fn heapsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
+pub fn heapsort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
     val n = len(items);
     if (n <= 1) { return; }
     var start = n / 2 - 1;
     while (start >= 0) {
         var root = start;
         while (2 * root + 1 < n) {
-            var child = 2 * root + 1;
+            val child = 2 * root + 1;
             var best = root;
             var c1 = 0;
             if (cmp != nil) { c1 = cmp(items[child], items[best]); }
@@ -179,7 +179,7 @@ pub fn heapsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, 
         val tmp0 = items[0]; items[0] = items[end]; items[end] = tmp0;
         var root = 0;
         while (2 * root + 1 < end) {
-            var child = 2 * root + 1;
+            val child = 2 * root + 1;
             var best = root;
             var c1 = 0;
             if (cmp != nil) { c1 = cmp(items[child], items[best]); }
@@ -202,7 +202,7 @@ pub fn heapsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, 
 }
 
 pub fn counting_sort(items: [int], descending: bool = false) {
-    var n = len(items);
+    val n = len(items);
     if (n <= 1) { return; }
     var min_value = items[0];
     var max_value = items[0];
@@ -212,7 +212,7 @@ pub fn counting_sort(items: [int], descending: bool = false) {
         if (items[i] > max_value) { max_value = items[i]; }
         i = i + 1;
     }
-    var counts: [int] = [];
+    val counts: [int] = [];
     i = 0;
     while (i <= max_value - min_value) {
         counts.append(0);
@@ -239,19 +239,19 @@ pub fn radix_sort(items: [int], descending: bool = false) {
     counting_sort(items, descending);
 }
 
-pub fn timsort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
-    insertion_sort(T, items, descending, cmp);
+pub fn timsort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
+    insertion_sort(t, items, descending, cmp);
 }
 
-pub fn stable_sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
-    insertion_sort(T, items, descending, cmp);
+pub fn stable_sort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
+    insertion_sort(t, items, descending, cmp);
 }
 
-pub fn partial_sort(T: Comparable, items: [T], count: int, descending: bool = false, cmp: fn(T, T): int = nil) {
-    insertion_sort(T, items, descending, cmp);
+pub fn partial_sort(t: Comparable, items: [t], count: int, descending: bool = false, cmp: fn(t, t): int = nil) {
+    insertion_sort(t, items, descending, cmp);
     if (count < 0) { return; }
 }
 
-pub fn sort(T: Comparable, items: [T], descending: bool = false, cmp: fn(T, T): int = nil) {
-    insertion_sort(T, items, descending, cmp);
+pub fn sort(t: Comparable, items: [t], descending: bool = false, cmp: fn(t, t): int = nil) {
+    insertion_sort(t, items, descending, cmp);
 }

@@ -50,7 +50,7 @@ pub const EPSILON: float = 0.00000000000000022204;
 /// @param x Candidate float.
 /// @return True if value is NaN.
 pub fn is_nan(x: float): bool {
-    var copy = x;
+    val copy = x;
     return x != copy;
 }
 

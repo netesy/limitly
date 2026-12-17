@@ -1,7 +1,10 @@
 #include "linter.hh"
-#include <windows.h>
 #include "frontend/scanner.hh"
 #include "frontend/parser.hh"
+#include <windows.h>
+#ifdef DELETE
+#undef DELETE
+#endif
 #include "frontend/ast.hh"
 #include "frontend/type_checker.hh"
 #include <iostream>
@@ -881,11 +884,6 @@ void find_param_uses_in_stmt(const std::string& param,
     }
 }
 
-struct AstDeclarations {
-    std::unordered_map<int, std::vector<std::shared_ptr<Frontend::AST::VarDeclaration>>> vars_by_line;
-    std::unordered_map<int, std::vector<std::shared_ptr<Frontend::AST::FunctionDeclaration>>> funcs_by_line;
-    std::unordered_map<int, std::vector<std::shared_ptr<Frontend::AST::FrameMethod>>> methods_by_line;
-};
 
 void collect_declarations(const std::shared_ptr<Frontend::AST::Statement>& stmt, AstDeclarations& decls) {
     if (!stmt) return;
@@ -1420,7 +1418,8 @@ public:
                 if (assigned_set.find(var_decl->name) == assigned_set.end()) {
                     add_diag(var_decl->line, 1, "prefer-val",
                              "Variable '" + var_decl->name + "' is declared with 'var' but never reassigned",
-                             "use 'val' instead of 'var' for immutable locals (AGENTS.md)");
+                             "use 'val' instead of 'var' for immutable locals (AGENTS.md)",
+                             "error");
                 }
             }
 
@@ -1881,6 +1880,28 @@ int Linter::run(int argc, char** argv) {
         }
 
         auto diags = lintFile(file, opts);
+
+        // Collect declarations for machine-patch generation
+        AstDeclarations decls;
+        std::string initial_content;
+        for (const auto& line_str : lines) initial_content += line_str + "\n";
+        try {
+            Frontend::Scanner scanner(initial_content, file);
+            scanner.scanTokens();
+            Frontend::Parser parser(scanner);
+            auto file_ast = parser.parse();
+            if (file_ast) {
+                for (const auto& s : file_ast->statements) collect_declarations(s, decls);
+            }
+        } catch (...) {}
+
+        // Populate edits (dry-run) when JSON output is requested
+        if (opts.json_output) {
+            std::vector<std::string> lines_copy = lines;
+            Linter::FixOptions fix_opts;
+            Linter::applyFixes(lines_copy, diags, decls, fix_opts, true, nullptr);
+        }
+
         for (const auto& d : diags) {
             if (d.severity == "error") error_count++;
             else warning_count++;
@@ -1889,7 +1910,17 @@ int Linter::run(int argc, char** argv) {
                 std::cout << "{\"file\":\"" << d.file << "\",\"line\":" << d.line
                           << ",\"column\":" << d.column
                           << ",\"rule\":\"" << d.rule << "\",\"severity\":\"" << d.severity
-                          << "\",\"message\":\"" << d.message << "\",\"help\":\"" << d.help << "\"}\n";
+                          << "\",\"message\":\"" << d.message << "\",\"help\":\"" << d.help << "\",\"edits\":[";
+                for (size_t ei = 0; ei < d.edits.size(); ++ei) {
+                    const auto& e = d.edits[ei];
+                    if (ei) std::cout << ",";
+                    std::cout << "{\"file\":\"" << e.file << "\",\"startLine\":" << e.startLine
+                              << ",\"startColumn\":" << e.startColumn
+                              << ",\"endLine\":" << e.endLine
+                              << ",\"endColumn\":" << e.endColumn
+                              << ",\"replacement\":\"" << e.replacement << "\"}";
+                }
+                std::cout << "]}\n";
             } else {
                 print_friendly_diagnostic(d, lines, !opts.no_color);
             }
@@ -2405,6 +2436,26 @@ int Linter::runFix(int argc, char** argv) {
                         }
                     }
                 }
+            } else if (d.rule == "prefer-val") {
+                std::string var_name;
+                auto q1 = d.message.find('\'');
+                if (q1 != std::string::npos) {
+                    auto q2 = d.message.find('\'', q1 + 1);
+                    if (q2 != std::string::npos) {
+                        var_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+                    }
+                }
+                if (!var_name.empty()) {
+                    std::string target = "var " + var_name;
+                    auto pos = line.find(target);
+                    if (pos != std::string::npos) {
+                        line.replace(pos, target.length(), "val " + var_name);
+                        file_fixes++;
+                        if (opts.verbose) {
+                            std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": changed 'var " << var_name << "' to 'val " << var_name << "'\n";
+                        }
+                    }
+                }
             } else if (d.rule == "naming-convention") {
                 std::string sym;
                 auto q1 = d.message.find('\'');
@@ -2660,6 +2711,43 @@ int Linter::runFix(int argc, char** argv) {
     }
 
     return 0;
+}
+
+int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
+                      const struct AstDeclarations& decls, const FixOptions& opts,
+                      bool dry_run, std::vector<Edit>* edits_out) {
+    int count = 0;
+    // Handle prefer-val: var -> val
+    for (auto& d : diags) {
+        if (d.rule != "prefer-val") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        std::string& line = lines[d.line - 1];
+        // extract var name from message
+        std::string var_name;
+        auto q1 = d.message.find('\'');
+        if (q1 != std::string::npos) {
+            auto q2 = d.message.find('\'', q1 + 1);
+            if (q2 != std::string::npos) var_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+        }
+        if (var_name.empty()) continue;
+        std::string target = "var " + var_name;
+        auto pos = line.find(target);
+        if (pos == std::string::npos) continue;
+        Edit e;
+        e.file = d.file;
+        e.startLine = d.line;
+        e.endLine = d.line;
+        e.startColumn = static_cast<int>(pos) + 1;
+        e.endColumn = static_cast<int>(pos + 3) + 1; // 'var' length 3
+        e.replacement = "val";
+        if (!dry_run) {
+            line.replace(pos, 3, "val");
+        }
+        d.edits.push_back(e);
+        if (edits_out) edits_out->push_back(e);
+        count++;
+    }
+    return count;
 }
 
 } // namespace LM

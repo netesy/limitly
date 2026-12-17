@@ -40,13 +40,13 @@ frame ByteReader {
 
     pub fn read_u8(): int {
         if (self.pos >= self.size) { return 0; }
-        var b = self.data[self.pos];
+        val b = self.data[self.pos];
         self.pos = self.pos + 1;
         return b & 0xFF;
     }
 
     pub fn read_i8(): int {
-        var v = self.read_u8();
+        val v = self.read_u8();
         if (v >= 128) {
             return v - 256;
         }
@@ -54,13 +54,13 @@ frame ByteReader {
     }
 
     pub fn read_u16(): int {
-        var b0 = self.read_u8();
-        var b1 = self.read_u8();
+        val b0 = self.read_u8();
+        val b1 = self.read_u8();
         return (b0 << 8) | b1;
     }
 
     pub fn read_i16(): int {
-        var v = self.read_u16();
+        val v = self.read_u16();
         if (v >= 32768) {
             return v - 65536;
         }
@@ -68,22 +68,22 @@ frame ByteReader {
     }
 
     pub fn read_u24(): int {
-        var b0 = self.read_u8();
-        var b1 = self.read_u8();
-        var b2 = self.read_u8();
+        val b0 = self.read_u8();
+        val b1 = self.read_u8();
+        val b2 = self.read_u8();
         return (b0 << 16) | (b1 << 8) | b2;
     }
 
     pub fn read_u32(): int {
-        var b0 = self.read_u8();
-        var b1 = self.read_u8();
-        var b2 = self.read_u8();
-        var b3 = self.read_u8();
+        val b0 = self.read_u8();
+        val b1 = self.read_u8();
+        val b2 = self.read_u8();
+        val b3 = self.read_u8();
         return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
     }
 
     pub fn read_i32(): int {
-        var v = self.read_u32();
+        val v = self.read_u32();
         if (v >= 2147483648) {
             return v - 4294967296;
         }
@@ -91,8 +91,8 @@ frame ByteReader {
     }
 
     pub fn read_fixed_16_16(): float {
-        var whole = self.read_i16();
-        var frac = self.read_u16();
+        val whole = self.read_i16();
+        val frac = self.read_u16();
         return (whole as float) + ((frac as float) / 65536.0);
     }
 
@@ -111,7 +111,7 @@ frame ByteReader {
     }
 
     pub fn peek_i16(offset: int): int {
-        var v = self.peek_u16(offset);
+        val v = self.peek_u16(offset);
         if (v >= 32768) { return v - 65536; }
         return v;
     }

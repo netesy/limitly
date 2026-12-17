@@ -37,7 +37,7 @@ staged frame NativeHashMap(K: type, V: type) {
     }
 
     pub fn keys(): [K] {
-        var res: [K] = [];
+        val res: [K] = [];
         iter (k, _v in self.data) {
             res.append(k);
         }

@@ -157,7 +157,7 @@ frame Database {
 
     /// Run a SELECT and return all rows as SqlRow records.
     pub fn query(sql: str): [SqlRow] {
-        var rows: [SqlRow] = [] as [SqlRow];
+        val rows: [SqlRow] = [] as [SqlRow];
         if (not self._open) { return rows; }
         unsafe {
             val fn_prep = _sym("sqlite3_prepare_v2");

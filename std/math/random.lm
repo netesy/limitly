@@ -100,7 +100,7 @@ frame Random {
     /// @return List of random byte integers.
     pub fn next_bytes(count: int): [int] {
         contract(count >= 0, "Byte count must be non-negative");
-        var res_bytes: [int] = [];
+        val res_bytes: [int] = [];
         for (var i = 0; i < count; i = i + 1) {
             var b = self.next_int();
             if (b < 0) b = -b;
@@ -118,9 +118,9 @@ frame Random {
     pub fn next_string(len_val: int, alphabet: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"): str {
         contract(len_val >= 0, "String length must be non-negative");
         var res_str = "";
-        var a_len = len(alphabet);
+        val a_len = len(alphabet);
         for (var i = 0; i < len_val; i = i + 1) {
-            var idx = self.range_int(min=0, max=a_len);
+            val idx = self.range_int(min=0, max=a_len);
             res_str = res_str + _builtin_substring(alphabet, idx, idx + 1);
         }
         return res_str;
@@ -174,7 +174,7 @@ frame SecureRandom {
     /// @return List of random byte integers.
     pub fn next_bytes(count: int): [int] {
         contract(count >= 0, "Byte count must be non-negative");
-        var res_bytes: [int] = [];
+        val res_bytes: [int] = [];
         for (var i = 0; i < count; i = i + 1) {
             var b = self.next_int();
             if (b < 0) b = -b;

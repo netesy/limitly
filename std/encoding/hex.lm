@@ -34,14 +34,14 @@ fn hex_char_to_val(ch: str): int {
 /// var h = hex.to_hex([255, 0, 127]);
 /// print("Hex: {h}"); // "ff007f"
 pub fn to_hex(bytes: [int]): str {
-    var hex: str = "0123456789abcdef";
+    val hex: str = "0123456789abcdef";
     var res: str = "";
     var i: int = 0;
-    var length = len(bytes);
+    val length = len(bytes);
     while (i < length) {
-        var b: int = bytes[i];
-        var idx1 = (b >> 4) & 15;
-        var idx2 = b & 15;
+        val b: int = bytes[i];
+        val idx1 = (b >> 4) & 15;
+        val idx2 = b & 15;
         res = res + _builtin_substring(hex, idx1, idx1 + 1);
         res = res + _builtin_substring(hex, idx2, idx2 + 1);
         i = i + 1;
@@ -63,13 +63,13 @@ pub fn to_hex(bytes: [int]): str {
 /// print("Decoded byte count: {len(bytes)}");
 pub fn from_hex(s: str): [int] {
     contract(len(s) % 2 == 0, "Hex string length must be even");
-    var res: [int] = [];
+    val res: [int] = [];
     var i: int = 0;
-    var length = len(s);
+    val length = len(s);
     while (i < length) {
         if (i + 1 < length) {
-            var h: int = hex_char_to_val(_builtin_substring(s, i, i + 1));
-            var l: int = hex_char_to_val(_builtin_substring(s, i + 1, i + 2));
+            val h: int = hex_char_to_val(_builtin_substring(s, i, i + 1));
+            val l: int = hex_char_to_val(_builtin_substring(s, i + 1, i + 2));
             res.append((h << 4) | l);
         }
         i = i + 2;
@@ -87,9 +87,9 @@ pub fn from_hex(s: str): [int] {
 /// print("Hex: {hex.byte_to_hex(254)}"); // "fe"
 pub fn byte_to_hex(b: int): str {
     contract(b >= 0 and b <= 255, "Byte value must be within range 0-255");
-    var hex: str = "0123456789abcdef";
-    var hi: int = (b >> 4) & 15;
-    var lo: int = b & 15;
+    val hex: str = "0123456789abcdef";
+    val hi: int = (b >> 4) & 15;
+    val lo: int = b & 15;
     return _builtin_substring(hex, hi, hi + 1) + _builtin_substring(hex, lo, lo + 1);
 }
 
@@ -106,7 +106,7 @@ pub fn hex_to_byte(h: str): int {
     if (len(h) < 2) {
         return 0;
     }
-    var hi: int = hex_char_to_val(_builtin_substring(h, 0, 1));
-    var lo: int = hex_char_to_val(_builtin_substring(h, 1, 2));
+    val hi: int = hex_char_to_val(_builtin_substring(h, 0, 1));
+    val lo: int = hex_char_to_val(_builtin_substring(h, 1, 2));
     return (hi << 4) | lo;
 }

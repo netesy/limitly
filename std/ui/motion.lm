@@ -24,7 +24,7 @@ pub var tweens: [Tween] = [] as [Tween];
 
 fn ease_out(t: float): float {
     // ease-out cubic
-    var u: float = 1.0 - t;
+    val u: float = 1.0 - t;
     return 1.0 - u * u * u;
 }
 
@@ -61,7 +61,7 @@ pub fn animate_to(owner: int, prop: int, target: float, dur: float, cur: float):
         }
         i = i + 1;
     }
-    var tw = Tween();
+    val tw = Tween();
     tw.owner = owner;
     tw.prop = prop;
     tw.start_v = cur;

@@ -56,7 +56,7 @@ frame Scene: gtraits.Updatable {
         self.is_active = true;
         self.is_paused = false;
         if (self.on_enter_cb != nil) {
-            var cb = self.on_enter_cb as fn(): nil;
+            val cb = self.on_enter_cb as fn(): nil;
             cb();
         }
     }
@@ -64,7 +64,7 @@ frame Scene: gtraits.Updatable {
     pub fn on_exit(): nil {
         self.is_active = false;
         if (self.on_exit_cb != nil) {
-            var cb = self.on_exit_cb as fn(): nil;
+            val cb = self.on_exit_cb as fn(): nil;
             cb();
         }
     }
@@ -72,7 +72,7 @@ frame Scene: gtraits.Updatable {
     pub fn on_pause(): nil {
         self.is_paused = true;
         if (self.on_pause_cb != nil) {
-            var cb = self.on_pause_cb as fn(): nil;
+            val cb = self.on_pause_cb as fn(): nil;
             cb();
         }
     }
@@ -80,7 +80,7 @@ frame Scene: gtraits.Updatable {
     pub fn on_resume(): nil {
         self.is_paused = false;
         if (self.on_resume_cb != nil) {
-            var cb = self.on_resume_cb as fn(): nil;
+            val cb = self.on_resume_cb as fn(): nil;
             cb();
         }
     }
@@ -88,7 +88,7 @@ frame Scene: gtraits.Updatable {
     pub fn update(dt: float): nil {
         if (not self.is_active or self.is_paused) return;
         if (self.update_cb != nil) {
-            var cb = self.update_cb as fn(float): nil;
+            val cb = self.update_cb as fn(float): nil;
             cb(dt);
         }
     }
@@ -96,7 +96,7 @@ frame Scene: gtraits.Updatable {
     pub fn fixed_update(dt: float): nil {
         if (not self.is_active or self.is_paused) return;
         if (self.fixed_update_cb != nil) {
-            var cb = self.fixed_update_cb as fn(float): nil;
+            val cb = self.fixed_update_cb as fn(float): nil;
             cb(dt);
         }
     }
@@ -104,7 +104,7 @@ frame Scene: gtraits.Updatable {
     pub fn draw(): nil {
         if (not self.is_visible) return;
         if (self.draw_cb != nil) {
-            var cb = self.draw_cb as fn(): nil;
+            val cb = self.draw_cb as fn(): nil;
             cb();
         }
     }
@@ -112,7 +112,7 @@ frame Scene: gtraits.Updatable {
     pub fn draw_gui(): nil {
         if (not self.is_visible) return;
         if (self.draw_gui_cb != nil) {
-            var cb = self.draw_gui_cb as fn(): nil;
+            val cb = self.draw_gui_cb as fn(): nil;
             cb();
         }
     }
@@ -120,7 +120,7 @@ frame Scene: gtraits.Updatable {
     pub fn on_event(event_type: int, p1: int = 0, p2: int = 0): bool {
         if (not self.is_active or self.is_paused) return false;
         if (self.on_event_cb != nil) {
-            var cb = self.on_event_cb as fn(int, int, int): bool;
+            val cb = self.on_event_cb as fn(int, int, int): bool;
             return cb(event_type, p1, p2);
         }
         return false;
@@ -174,7 +174,7 @@ frame SceneManager: gtraits.Updatable {
     }
 
     pub fn current(): Scene | nil {
-        var n = len(self.stack);
+        val n = len(self.stack);
         if (n == 0) return nil;
         return self.stack[n - 1];
     }
@@ -191,15 +191,15 @@ frame SceneManager: gtraits.Updatable {
     fn _perform_switch(name: str): nil {
         var i = len(self.stack) - 1;
         while (i >= 0) {
-            var old_s = self.stack[i];
+            val old_s = self.stack[i];
             old_s.on_exit();
             i = i - 1;
         }
         self.stack = [] as [Scene];
 
-        var next_s = self.get(name);
+        val next_s = self.get(name);
         if (next_s != nil) {
-            var sc = next_s as Scene;
+            val sc = next_s as Scene;
             self.stack.append(sc);
             self.current_name = name;
             sc.on_enter();
@@ -228,15 +228,15 @@ frame SceneManager: gtraits.Updatable {
 
     // Modal push: pauses active scene and mounts a new scene on top
     pub fn push(name: str): nil {
-        var cur = self.current();
+        val cur = self.current();
         if (cur != nil) {
-            var cur_s = cur as Scene;
+            val cur_s = cur as Scene;
             cur_s.on_pause();
         }
 
-        var next_s = self.get(name);
+        val next_s = self.get(name);
         if (next_s != nil) {
-            var sc = next_s as Scene;
+            val sc = next_s as Scene;
             self.stack.append(sc);
             self.current_name = name;
             sc.on_enter();
@@ -245,14 +245,14 @@ frame SceneManager: gtraits.Updatable {
 
     // Modal pop: exits top scene, removes it, and resumes previously paused scene
     pub fn pop(): Scene | nil {
-        var n = len(self.stack);
+        val n = len(self.stack);
         if (n == 0) return nil;
 
-        var top = self.stack[n - 1];
+        val top = self.stack[n - 1];
         top.on_exit();
 
         // Create new stack without top element
-        var new_stack: [Scene] = [];
+        val new_stack: [Scene] = [];
         var i = 0;
         while (i < n - 1) {
             new_stack.append(self.stack[i]);
@@ -261,9 +261,9 @@ frame SceneManager: gtraits.Updatable {
         self.stack = new_stack;
 
         // Resume now-top scene
-        var new_top = self.current();
+        val new_top = self.current();
         if (new_top != nil) {
-            var resumed_s = new_top as Scene;
+            val resumed_s = new_top as Scene;
             self.current_name = resumed_s.name;
             resumed_s.on_resume();
         } else {
@@ -300,17 +300,17 @@ frame SceneManager: gtraits.Updatable {
 }
 
 // Update active scene
-var cur = self.current();
+val cur = self.current();
 if (cur != nil) {
-    var cur_s = cur as Scene;
+    val cur_s = cur as Scene;
     cur_s.update(dt);
 }
 }
 
 pub fn fixed_update(dt: float): nil {
-    var cur = self.current();
+    val cur = self.current();
     if (cur != nil) {
-        var cur_s = cur as Scene;
+        val cur_s = cur as Scene;
         cur_s.fixed_update(dt);
     }
 }
@@ -319,7 +319,7 @@ pub fn draw(): nil {
     // Draw visible scenes in stack order (bottom to top)
     var i = 0;
     while (i < len(self.stack)) {
-        var sc = self.stack[i];
+        val sc = self.stack[i];
         if (sc.is_visible) {
             sc.draw();
         }
@@ -342,7 +342,7 @@ pub fn draw(): nil {
 pub fn draw_gui(): nil {
     var i = 0;
     while (i < len(self.stack)) {
-        var sc = self.stack[i];
+        val sc = self.stack[i];
         if (sc.is_visible) {
             sc.draw_gui();
         }
@@ -354,7 +354,7 @@ pub fn on_event(event_type: int, p1: int = 0, p2: int = 0): bool {
     // Events route from top of stack down until handled
     var i = len(self.stack) - 1;
     while (i >= 0) {
-        var sc = self.stack[i];
+        val sc = self.stack[i];
         if (sc.is_active and not sc.is_paused) {
             if (sc.on_event(event_type, p1, p2)) {
                 return true;
@@ -370,4 +370,4 @@ pub fn SceneManager(): SceneManager {
     return SceneManager();
 }
 
-pub var default_scene_manager: SceneManager = SceneManager();
+pub val default_scene_manager: SceneManager = SceneManager();

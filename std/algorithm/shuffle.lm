@@ -1,8 +1,8 @@
 // std/algorithm/shuffle.lm
 // Type-safe shuffle submodule for std.algorithm.
 
-pub fn shuffle(T: type, items: [T]) {
-    var n = len(items);
+pub fn shuffle(t: type, items: [t]) {
+    val n = len(items);
     if (n <= 1) {
         return;
     }
@@ -14,8 +14,8 @@ pub fn shuffle(T: type, items: [T]) {
         if (r < 0) {
             r = -r;
         }
-        var j = r % (i + 1);
-        var temp = items[i];
+        val j = r % (i + 1);
+        val temp = items[i];
         items[i] = items[j];
         items[j] = temp;
         i = i - 1;

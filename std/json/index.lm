@@ -23,7 +23,7 @@ pub import std.json.value show Value, Type, make_string, make_number, make_bool,
 /// @return Fallible `Value` root node.
 pub fn parse(text: str): value.Value? {
     if (len(text) == 0) return err();
-    var res = parser.parse(text);
+    val res = parser.parse(text);
     if (res == nil) {
         return err();
     }

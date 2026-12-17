@@ -17,7 +17,7 @@ frame Params {
     /// @return Associated value string, or empty string if not present.
     pub fn get(key: str): str {
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] == key) {
                 return self.values[i];
@@ -34,7 +34,7 @@ frame Params {
     pub fn set(key: str, value: str) {
         contract(len(key) > 0, "key cannot be empty");
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         var found: bool = false;
         while (i < length) {
             if (self.keys[i] == key) {
@@ -55,7 +55,7 @@ frame Params {
     /// @return `true` if key exists, `false` otherwise.
     pub fn has(key: str): bool {
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] == key) {
                 return true;
@@ -80,10 +80,10 @@ frame Params {
     /// @param key Parameter name to remove.
     pub fn remove(key: str) {
         contract(len(key) > 0, "key cannot be empty");
-        var new_keys: [str] = [] as [str];
-        var new_values: [str] = [] as [str];
+        val new_keys: [str] = [] as [str];
+        val new_values: [str] = [] as [str];
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             if (self.keys[i] != key) {
                 new_keys.append(self.keys[i]);
@@ -101,7 +101,7 @@ frame Params {
     pub fn to_string(): str {
         var result: str = "";
         var i: int = 0;
-        var length: int = len(self.keys);
+        val length: int = len(self.keys);
         while (i < length) {
             result = result + "; " + self.keys[i] + "=" + self.values[i];
             i = i + 1;
@@ -176,34 +176,34 @@ frame Type {
 /// @return Parsed `Type` structure.
 pub fn parse(mime_str: str): Type {
     contract(len(mime_str) >= 0, "mime_str must be a valid string");
-    var s = trim(mime_str);
+    val s = trim(mime_str);
     if (s == "") {
         return Type("", "", Params(), false);
     }
 
-    var parts = split_str(s, ";");
-    var type_part = trim(parts[0]);
+    val parts = split_str(s, ";");
+    val type_part = trim(parts[0]);
 
-    var slash_idx = index_of(type_part, "/");
+    val slash_idx = index_of(type_part, "/");
     if (slash_idx == -1) {
         return Type("", "", Params(), false);
     }
 
-    var main_type = to_lower(trim(_builtin_substring(type_part, 0, slash_idx)));
-    var subtype = to_lower(trim(_builtin_substring(type_part, slash_idx + 1, len(type_part))));
+    val main_type = to_lower(trim(_builtin_substring(type_part, 0, slash_idx)));
+    val subtype = to_lower(trim(_builtin_substring(type_part, slash_idx + 1, len(type_part))));
 
     if (main_type == "" or subtype == "") {
         return Type("", "", Params(), false);
     }
 
-    var params = Params();
+    val params = Params();
     var i = 1;
     while (i < len(parts)) {
-        var param_part = trim(parts[i]);
+        val param_part = trim(parts[i]);
         if (param_part != "") {
-            var eq_idx = index_of(param_part, "=");
+            val eq_idx = index_of(param_part, "=");
             if (eq_idx != -1) {
-                var key = to_lower(trim(_builtin_substring(param_part, 0, eq_idx)));
+                val key = to_lower(trim(_builtin_substring(param_part, 0, eq_idx)));
                 var val_str = trim(_builtin_substring(param_part, eq_idx + 1, len(param_part)));
                 if (key != "") {
                     // Remove quotes if present
@@ -231,13 +231,13 @@ pub fn extension_to_mime(ext: str): str {
         clean_ext = _builtin_substring(clean_ext, 1, len(clean_ext));
     }
 
-    var extensions = [
+    val extensions = [
     "html", "htm", "css", "js", "json", "xml", "csv", "txt",
     "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "ico",
     "mp3", "wav", "ogg", "mp4", "webm", "mpeg", "pdf", "zip", "gzip"
     ] as [str];
 
-    var mime_types = [
+    val mime_types = [
     "text/html", "text/html", "text/css", "text/javascript", "application/json", "text/xml", "text/csv", "text/plain",
     "image/png", "image/jpeg", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/tiff", "image/x-icon",
     "audio/mpeg", "audio/wav", "audio/ogg", "video/mp4", "video/webm", "video/mpeg", "application/pdf", "application/zip", "application/gzip"
@@ -260,19 +260,19 @@ pub fn extension_to_mime(ext: str): str {
 /// @return File extension starting with dot, or empty string if unknown.
 pub fn mime_to_extension(mime_str: str): str {
     contract(len(mime_str) > 0, "mime_str cannot be empty");
-    var parsed = parse(mime_str);
+    val parsed = parse(mime_str);
     if (not parsed.is_valid) {
         return "";
     }
-    var clean_mime = parsed.main_type + "/" + parsed.subtype;
+    val clean_mime = parsed.main_type + "/" + parsed.subtype;
 
-    var extensions = [
+    val extensions = [
     "html", "css", "js", "json", "xml", "csv", "txt",
     "png", "jpg", "gif", "webp", "svg", "bmp", "tiff", "ico",
     "mp3", "wav", "ogg", "mp4", "webm", "mpeg", "pdf", "zip", "gzip"
     ] as [str];
 
-    var mime_types = [
+    val mime_types = [
     "text/html", "text/css", "text/javascript", "application/json", "text/xml", "text/csv", "text/plain",
     "image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/tiff", "image/x-icon",
     "audio/mpeg", "audio/wav", "audio/ogg", "video/mp4", "video/webm", "video/mpeg", "application/pdf", "application/zip", "application/gzip"
@@ -309,11 +309,11 @@ fn trim(s: str): str {
 fn to_lower(s: str): str {
     var result: str = "";
     var i: int = 0;
-    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    var lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    val lower_alphabet = "abcdefghijklmnopqrstuvwxyz";
     while (i < len(s)) {
-        var ch: str = _builtin_substring(s, i, i + 1);
-        var idx = index_of(alphabet, ch);
+        val ch: str = _builtin_substring(s, i, i + 1);
+        val idx = index_of(alphabet, ch);
         if (idx != -1) {
             result = result + _builtin_substring(lower_alphabet, idx, idx + 1);
         } else {
@@ -336,7 +336,7 @@ fn index_of(s: str, pattern: str): int {
 }
 
 fn split_str(s: str, delimiter: str): [str] {
-    var parts: [str] = [] as [str];
+    val parts: [str] = [] as [str];
     var current: str = "";
     var i: int = 0;
     while (i < len(s)) {

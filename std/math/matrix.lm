@@ -48,7 +48,7 @@ frame Matrix {
     }
 
     pub fn clone(): Matrix {
-        var m = Matrix();
+        val m = Matrix();
         var i = 0;
         while (i < 16) {
             m.data[i] = self.data[i];
@@ -67,9 +67,9 @@ frame Matrix {
     }
 
     pub fn multiply(other: Matrix): Matrix {
-        var a = self.data;
-        var b = other.data;
-        var res = Matrix();
+        val a = self.data;
+        val b = other.data;
+        val res = Matrix();
         res.data = [
             a[0]*b[0] + a[1]*b[4] + a[2]*b[8] + a[3]*b[12],
             a[0]*b[1] + a[1]*b[5] + a[2]*b[9] + a[3]*b[13],
@@ -97,24 +97,24 @@ frame Matrix {
     /// Sets this matrix directly from translation (tx, ty, tz), Euler angles (rx, ry, rz), and scale (sx, sy, sz)
     /// in a single pass without allocating intermediate rotation or scale matrices.
     pub fn make_trs(tx: float, ty: float, tz: float, rx: float, ry: float, rz: float, sx: float, sy: float, sz: float) {
-        var cx = trig.cos(rx);
-        var sx_r = trig.sin(rx);
-        var cy = trig.cos(ry);
-        var sy_r = trig.sin(ry);
-        var cz = trig.cos(rz);
-        var sz_r = trig.sin(rz);
+        val cx = trig.cos(rx);
+        val sx_r = trig.sin(rx);
+        val cy = trig.cos(ry);
+        val sy_r = trig.sin(ry);
+        val cz = trig.cos(rz);
+        val sz_r = trig.sin(rz);
 
-        var r00 = cy * cz;
-        var r01 = sx_r * sy_r * cz - cx * sz_r;
-        var r02 = cx * sy_r * cz + sx_r * sz_r;
+        val r00 = cy * cz;
+        val r01 = sx_r * sy_r * cz - cx * sz_r;
+        val r02 = cx * sy_r * cz + sx_r * sz_r;
 
-        var r10 = cy * sz_r;
-        var r11 = sx_r * sy_r * sz_r + cx * cz;
-        var r12 = cx * sy_r * sz_r - sx_r * cz;
+        val r10 = cy * sz_r;
+        val r11 = sx_r * sy_r * sz_r + cx * cz;
+        val r12 = cx * sy_r * sz_r - sx_r * cz;
 
-        var r20 = 0.0 - sy_r;
-        var r21 = sx_r * cy;
-        var r22 = cx * cy;
+        val r20 = 0.0 - sy_r;
+        val r21 = sx_r * cy;
+        val r22 = cx * cy;
 
         self.data = [
             r00 * sx, r01 * sy, r02 * sz, tx,
@@ -140,8 +140,8 @@ frame Matrix {
 
     pub fn make_rotation_x(angle: float) {
         self.identity();
-        var c = trig.cos(angle);
-        var s = trig.sin(angle);
+        val c = trig.cos(angle);
+        val s = trig.sin(angle);
         self.data[5] = c;
         self.data[6] = -s;
         self.data[9] = s;
@@ -150,8 +150,8 @@ frame Matrix {
 
     pub fn make_rotation_y(angle: float) {
         self.identity();
-        var c = trig.cos(angle);
-        var s = trig.sin(angle);
+        val c = trig.cos(angle);
+        val s = trig.sin(angle);
         self.data[0] = c;
         self.data[2] = s;
         self.data[8] = -s;
@@ -160,8 +160,8 @@ frame Matrix {
 
     pub fn make_rotation_z(angle: float) {
         self.identity();
-        var c = trig.cos(angle);
-        var s = trig.sin(angle);
+        val c = trig.cos(angle);
+        val s = trig.sin(angle);
         self.data[0] = c;
         self.data[1] = -s;
         self.data[4] = s;
@@ -170,14 +170,14 @@ frame Matrix {
 
     pub fn make_perspective(fov_rad: float, aspect: float, near: float, far: float) {
         self.identity();
-        var tan_half = trig.tan(fov_rad * 0.5);
+        val tan_half = trig.tan(fov_rad * 0.5);
         if (tan_half == 0.0 or aspect == 0.0 or far == near) {
             return;
         }
-        var m00 = 1.0 / (aspect * tan_half);
-        var m11 = 1.0 / tan_half;
-        var m22 = -(far + near) / (far - near);
-        var m23 = -(2.0 * far * near) / (far - near);
+        val m00 = 1.0 / (aspect * tan_half);
+        val m11 = 1.0 / tan_half;
+        val m22 = -(far + near) / (far - near);
+        val m23 = -(2.0 * far * near) / (far - near);
 
         self.data = [
             m00, 0.0, 0.0, 0.0,
@@ -189,9 +189,9 @@ frame Matrix {
 
     pub fn make_orthographic(left: float, right: float, top: float, bottom: float, near: float, far: float) {
         self.identity();
-        var w = right - left;
-        var h = top - bottom;
-        var d = far - near;
+        val w = right - left;
+        val h = top - bottom;
+        val d = far - near;
         if (w == 0.0 or h == 0.0 or d == 0.0) {
             return;
         }
@@ -209,7 +209,7 @@ frame Matrix {
         var fx = eye_x - target_x;
         var fy = eye_y - target_y;
         var fz = eye_z - target_z;
-        var flen = arith.sqrt(fx * fx + fy * fy + fz * fz);
+        val flen = arith.sqrt(fx * fx + fy * fy + fz * fz);
         if (flen > 0.000001) {
             fx = fx / flen;
             fy = fy / flen;
@@ -221,7 +221,7 @@ frame Matrix {
         var rx = up_y * fz - up_z * fy;
         var ry = up_z * fx - up_x * fz;
         var rz = up_x * fy - up_y * fx;
-        var rlen = arith.sqrt(rx * rx + ry * ry + rz * rz);
+        val rlen = arith.sqrt(rx * rx + ry * ry + rz * rz);
         if (rlen > 0.000001) {
             rx = rx / rlen;
             ry = ry / rlen;
@@ -230,13 +230,13 @@ frame Matrix {
             rx = 1.0;
         }
 
-        var ux = fy * rz - fz * ry;
-        var uy = fz * rx - fx * rz;
-        var uz = fx * ry - fy * rx;
+        val ux = fy * rz - fz * ry;
+        val uy = fz * rx - fx * rz;
+        val uz = fx * ry - fy * rx;
 
-        var tx = -(rx * eye_x + ry * eye_y + rz * eye_z);
-        var ty = -(ux * eye_x + uy * eye_y + uz * eye_z);
-        var tz = -(fx * eye_x + fy * eye_y + fz * eye_z);
+        val tx = -(rx * eye_x + ry * eye_y + rz * eye_z);
+        val ty = -(ux * eye_x + uy * eye_y + uz * eye_z);
+        val tz = -(fx * eye_x + fy * eye_y + fz * eye_z);
 
         self.data = [
             rx,  ry,  rz,  tx,
@@ -247,22 +247,22 @@ frame Matrix {
     }
 
     pub fn transform_point(px: float, py: float, pz: float): [float] {
-        var x = self.data[0] * px + self.data[1] * py + self.data[2] * pz + self.data[3];
-        var y = self.data[4] * px + self.data[5] * py + self.data[6] * pz + self.data[7];
-        var z = self.data[8] * px + self.data[9] * py + self.data[10] * pz + self.data[11];
-        var w = self.data[12] * px + self.data[13] * py + self.data[14] * pz + self.data[15];
+        val x = self.data[0] * px + self.data[1] * py + self.data[2] * pz + self.data[3];
+        val y = self.data[4] * px + self.data[5] * py + self.data[6] * pz + self.data[7];
+        val z = self.data[8] * px + self.data[9] * py + self.data[10] * pz + self.data[11];
+        val w = self.data[12] * px + self.data[13] * py + self.data[14] * pz + self.data[15];
 
         if (w != 0.0 and w != 1.0) {
-            var inv_w = 1.0 / w;
+            val inv_w = 1.0 / w;
             return [x * inv_w, y * inv_w, z * inv_w, w];
         }
         return [x, y, z, w];
     }
 
     pub fn transform_direction(dx: float, dy: float, dz: float): [float] {
-        var x = self.data[0] * dx + self.data[1] * dy + self.data[2] * dz;
-        var y = self.data[4] * dx + self.data[5] * dy + self.data[6] * dz;
-        var z = self.data[8] * dx + self.data[9] * dy + self.data[10] * dz;
+        val x = self.data[0] * dx + self.data[1] * dy + self.data[2] * dz;
+        val y = self.data[4] * dx + self.data[5] * dy + self.data[6] * dz;
+        val z = self.data[8] * dx + self.data[9] * dy + self.data[10] * dz;
         return [x, y, z];
     }
 }

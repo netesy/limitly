@@ -101,7 +101,7 @@ frame SocketOptions {
 
 pub fn server_socket_options(): SocketOptions {
     // Server defaults: reuse address/port, keep-alive, larger buffers
-    var opts = SocketOptions();
+    val opts = SocketOptions();
     opts.with_tcp_nodelay(false);       // Servers often batch responses
     opts.with_reuse_addr(true);
     opts.with_reuse_port(false);
@@ -113,7 +113,7 @@ pub fn server_socket_options(): SocketOptions {
 
 pub fn client_socket_options(): SocketOptions {
     // Client defaults: low latency (TCP_NODELAY), keep-alive for connection reuse
-    var opts = SocketOptions();
+    val opts = SocketOptions();
     opts.with_tcp_nodelay(true);        // Clients want low latency
     opts.with_reuse_addr(false);
     opts.with_reuse_port(false);
@@ -125,7 +125,7 @@ pub fn client_socket_options(): SocketOptions {
 
 pub fn high_throughput_socket_options(): SocketOptions {
     // High throughput: large buffers, batch responses
-    var opts = SocketOptions();
+    val opts = SocketOptions();
     opts.with_tcp_nodelay(false);       // Batch small writes
     opts.with_reuse_addr(true);
     opts.with_reuse_port(true);         // Load balance across cores
@@ -137,7 +137,7 @@ pub fn high_throughput_socket_options(): SocketOptions {
 
 pub fn low_latency_socket_options(): SocketOptions {
     // Low latency: TCP_NODELAY, small buffers, frequent keep-alives
-    var opts = SocketOptions();
+    val opts = SocketOptions();
     opts.with_tcp_nodelay(true);        // Send immediately
     opts.with_reuse_addr(true);
     opts.with_send_buffer(65536);       // 64 KB

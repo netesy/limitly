@@ -130,7 +130,7 @@ frame Command {
         var res = self.program;
         var i: int = 0;
         while (i < len(self.args)) {
-            var a = self.args[i];
+            val a = self.args[i];
             if (has_space(a)) {
                 res = res + " \"" + a + "\"";
             } else {
@@ -151,14 +151,14 @@ frame Command {
             os.chdir(self.working_dir);
         }
 
-        var saved_envs: {str: str} = {};
+        val saved_envs: {str: str} = {};
         iter (k, v in self.env_vars) {
-            var old = os.getenv_or(k, "");
+            val old = os.getenv_or(k, "");
             saved_envs[k] = old;
             os.setenv(k, v);
         }
 
-        var argv = [] as [any];
+        val argv = [] as [any];
         argv.append(self.program);
         var i: int = 0;
         while (i < len(self.args)) {
@@ -166,7 +166,7 @@ frame Command {
             i = i + 1;
         }
 
-        var result = service.request_with(rt.OP_SPAWN, argv);
+        val result = service.request_with(rt.OP_SPAWN, argv);
 
         iter (k, old_v in saved_envs) {
             if (old_v == "") {
@@ -194,7 +194,7 @@ frame Command {
     ///
     /// @return Populated `Output` object.
     pub fn output(): Output {
-        var st = self.status();
+        val st = self.status();
         return Output(status=st, stdout="", stderr="");
     }
 
@@ -208,9 +208,9 @@ frame Command {
 
 fn has_space(s: str): bool {
     var i = 0;
-    var n = len(s);
+    val n = len(s);
     while (i < n) {
-        var ch = _builtin_substring(s, i, i + 1);
+        val ch = _builtin_substring(s, i, i + 1);
         if (ch == " " or ch == "\t" or ch == "\n") return true;
         i = i + 1;
     }

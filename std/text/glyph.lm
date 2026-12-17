@@ -49,16 +49,16 @@ frame GlyphOutline {
 
     // Flattens quadratic Bézier contours into linear segments scaled to target pixel dimensions.
     pub fn get_scaled_segments(scale_x: float, scale_y: float): [LineSegment] {
-        var segments: [LineSegment] = [];
+        val segments: [LineSegment] = [];
 
         for (var c = 0; c < len(self.contours); c = c + 1) {
-            var pts = self.contours[c];
-            var count = len(pts);
+            val pts = self.contours[c];
+            val count = len(pts);
             if (count >= 2) {
                 // Extract to primitive arrays so we don't hold or move linear frames
-                var raw_x: [float] = [];
-                var raw_y: [float] = [];
-                var raw_on: [bool] = [];
+                val raw_x: [float] = [];
+                val raw_y: [float] = [];
+                val raw_on: [bool] = [];
                 for (var k = 0; k < count; k = k + 1) {
                     raw_x.append(pts[k].x);
                     raw_y.append(pts[k].y);
@@ -80,8 +80,8 @@ frame GlyphOutline {
                             fon.append(raw_on[i]);
                         }
                     } else {
-                        var mid_x = (raw_x[0] + raw_x[count - 1]) * 0.5;
-                        var mid_y = (raw_y[0] + raw_y[count - 1]) * 0.5;
+                        val mid_x = (raw_x[0] + raw_x[count - 1]) * 0.5;
+                        val mid_y = (raw_y[0] + raw_y[count - 1]) * 0.5;
                         fx = [mid_x];
                         fy = [mid_y];
                         fon = [true];
@@ -97,16 +97,16 @@ frame GlyphOutline {
                     fon = raw_on;
                 }
 
-                var n = len(fx);
+                val n = len(fx);
                 var i = 0;
                 var curr_x = fx[0];
                 var curr_y = fy[0];
 
                 while (i < n) {
-                    var next_idx = (i + 1) % n;
-                    var p1_x = fx[next_idx];
-                    var p1_y = fy[next_idx];
-                    var p1_on = fon[next_idx];
+                    val next_idx = (i + 1) % n;
+                    val p1_x = fx[next_idx];
+                    val p1_y = fy[next_idx];
+                    val p1_on = fon[next_idx];
 
                     if (p1_on) {
                         segments.append(LineSegment(curr_x * scale_x, curr_y * scale_y, p1_x * scale_x, p1_y * scale_y));
@@ -114,10 +114,10 @@ frame GlyphOutline {
                         curr_y = p1_y;
                         i = i + 1;
                     } else {
-                        var next2_idx = (i + 2) % n;
-                        var p2_x = fx[next2_idx];
-                        var p2_y = fy[next2_idx];
-                        var p2_on = fon[next2_idx];
+                        val next2_idx = (i + 2) % n;
+                        val p2_x = fx[next2_idx];
+                        val p2_y = fy[next2_idx];
+                        val p2_on = fon[next2_idx];
 
                         var end_x = p2_x;
                         var end_y = p2_y;
@@ -129,15 +129,15 @@ frame GlyphOutline {
                             i = i + 2;
                         }
 
-                        var steps = 4;
+                        val steps = 4;
                         var prev_bx = curr_x;
                         var prev_by = curr_y;
 
                         for (var step = 1; step <= steps; step = step + 1) {
-                            var t_val = (step as float) / (steps as float);
-                            var omt = 1.0 - t_val;
-                            var bx = (omt * omt * curr_x) + (2.0 * omt * t_val * p1_x) + (t_val * t_val * end_x);
-                            var by = (omt * omt * curr_y) + (2.0 * omt * t_val * p1_y) + (t_val * t_val * end_y);
+                            val t_val = (step as float) / (steps as float);
+                            val omt = 1.0 - t_val;
+                            val bx = (omt * omt * curr_x) + (2.0 * omt * t_val * p1_x) + (t_val * t_val * end_x);
+                            val by = (omt * omt * curr_y) + (2.0 * omt * t_val * p1_y) + (t_val * t_val * end_y);
 
                             segments.append(LineSegment(prev_bx * scale_x, prev_by * scale_y, bx * scale_x, by * scale_y));
                             prev_bx = bx;
@@ -156,17 +156,17 @@ frame GlyphOutline {
 }
 
 pub fn parse_glyph(reader: r.ByteReader, info: t.Info, glyph_idx: int): GlyphOutline {
-    var outline = GlyphOutline();
-    var off_len = info.get_glyph_offset_and_length(reader, glyph_idx);
-    var offset = off_len[0];
-    var length = off_len[1];
+    val outline = GlyphOutline();
+    val off_len = info.get_glyph_offset_and_length(reader, glyph_idx);
+    val offset = off_len[0];
+    val length = off_len[1];
 
     if (offset == 0 or length == 0) {
         return outline; // Empty glyph (e.g. space)
     }
 
     reader.seek(offset);
-    var num_contours = reader.read_i16();
+    val num_contours = reader.read_i16();
     outline.x_min = reader.read_i16();
     outline.y_min = reader.read_i16();
     outline.x_max = reader.read_i16();
@@ -178,24 +178,24 @@ pub fn parse_glyph(reader: r.ByteReader, info: t.Info, glyph_idx: int): GlyphOut
 
     if (num_contours > 0) {
         // Simple Glyph
-        var end_pts: [int] = [];
+        val end_pts: [int] = [];
         for (var i = 0; i < num_contours; i = i + 1) {
             end_pts.append(reader.read_u16());
         }
 
-        var num_points = end_pts[num_contours - 1] + 1;
-        var instruction_length = reader.read_u16();
+        val num_points = end_pts[num_contours - 1] + 1;
+        val instruction_length = reader.read_u16();
         reader.skip(instruction_length);
 
         // Read flags
-        var flags: [int] = [];
+        val flags: [int] = [];
         var p = 0;
         while (p < num_points) {
-            var flag = reader.read_u8();
+            val flag = reader.read_u8();
             flags.append(flag);
             p = p + 1;
             if ((flag & 8) != 0) { // REPEAT flag
-            var repeat_count = reader.read_u8();
+            val repeat_count = reader.read_u8();
             for (var r_idx = 0; r_idx < repeat_count; r_idx = r_idx + 1) {
                 flags.append(flag);
                 p = p + 1;
@@ -204,13 +204,13 @@ pub fn parse_glyph(reader: r.ByteReader, info: t.Info, glyph_idx: int): GlyphOut
     }
 
     // Read X coordinates (delta decoded)
-    var x_coords: [float] = [];
+    val x_coords: [float] = [];
     var curr_x: float = 0.0;
     for (var i = 0; i < num_points; i = i + 1) {
-        var flag = flags[i];
+        val flag = flags[i];
         var dx: float = 0.0;
         if ((flag & 2) != 0) { // X_SHORT_VECTOR
-        var byte_val = reader.read_u8();
+        val byte_val = reader.read_u8();
         dx = byte_val as float;
         if ((flag & 16) == 0) { // Negative if bit 4 not set
         dx = 0.0 - dx;
@@ -226,13 +226,13 @@ x_coords.append(curr_x);
 }
 
 // Read Y coordinates (delta decoded)
-var y_coords: [float] = [];
+val y_coords: [float] = [];
 var curr_y: float = 0.0;
 for (var i = 0; i < num_points; i = i + 1) {
-    var flag = flags[i];
+    val flag = flags[i];
     var dy: float = 0.0;
     if ((flag & 4) != 0) { // Y_SHORT_VECTOR
-    var byte_val = reader.read_u8();
+    val byte_val = reader.read_u8();
     dy = byte_val as float;
     if ((flag & 32) == 0) { // Negative if bit 5 not set
     dy = 0.0 - dy;
@@ -248,13 +248,13 @@ y_coords.append(curr_y);
 }
 
 // Assemble contours
-var contours: [[Point]] = [];
+val contours: [[Point]] = [];
 var pt_idx = 0;
 for (var c = 0; c < num_contours; c = c + 1) {
-    var end_idx = end_pts[c];
-    var contour_pts: [Point] = [];
+    val end_idx = end_pts[c];
+    val contour_pts: [Point] = [];
     while (pt_idx <= end_idx) {
-        var on_c = ((flags[pt_idx] & 1) != 0);
+        val on_c = ((flags[pt_idx] & 1) != 0);
         contour_pts.append(Point(x_coords[pt_idx], y_coords[pt_idx], on_c));
         pt_idx = pt_idx + 1;
     }
@@ -266,12 +266,12 @@ outline.is_empty = false;
 return outline;
 } else {
     // Composite Glyph (num_contours == -1)
-    var composite_contours: [[Point]] = [];
+    val composite_contours: [[Point]] = [];
     var more_components = true;
 
     while (more_components) {
-        var comp_flags = reader.read_u16();
-        var sub_glyph_idx = reader.read_u16();
+        val comp_flags = reader.read_u16();
+        val sub_glyph_idx = reader.read_u16();
 
         var arg1 = 0;
         var arg2 = 0;
@@ -302,20 +302,20 @@ scale_d = (reader.read_i16() as float) / 16384.0;
 }
 
 // Save reader position and recursively parse subglyph
-var saved_pos = reader.tell();
-var sub_outline = parse_glyph(reader, info, sub_glyph_idx);
+val saved_pos = reader.tell();
+val sub_outline = parse_glyph(reader, info, sub_glyph_idx);
 reader.seek(saved_pos);
 
 var dx = arg1 as float;
 var dy = arg2 as float;
 
 for (var c = 0; c < len(sub_outline.contours); c = c + 1) {
-    var sub_pts = sub_outline.contours[c];
-    var transformed: [Point] = [];
+    val sub_pts = sub_outline.contours[c];
+    val transformed: [Point] = [];
     for (var p_i = 0; p_i < len(sub_pts); p_i = p_i + 1) {
-        var pt = sub_pts[p_i];
-        var tx = (scale_a * pt.x + scale_c * pt.y) + dx;
-        var ty = (scale_b * pt.x + scale_d * pt.y) + dy;
+        val pt = sub_pts[p_i];
+        val tx = (scale_a * pt.x + scale_c * pt.y) + dx;
+        val ty = (scale_b * pt.x + scale_d * pt.y) + dy;
         transformed.append(Point(tx, ty, pt.on_curve));
     }
     composite_contours.append(transformed);

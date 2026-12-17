@@ -8,7 +8,7 @@ import std.internal.runtime as rt;
 ///
 /// @return Absolute working directory path, or empty string when unavailable.
 pub fn cwd(): str {
-    var result = service.request(rt.OP_CWD);
+    val result = service.request(rt.OP_CWD);
     if (result == nil) return "";
     return result as str;
 }
@@ -20,7 +20,7 @@ pub fn cwd(): str {
 /// @return True if directory change succeeded, false otherwise.
 pub fn chdir(path: str): bool {
     contract(len(path) > 0, "Target directory path must not be empty");
-    var result = service.request_with(rt.OP_CHDIR, [path]);
+    val result = service.request_with(rt.OP_CHDIR, [path]);
     if (result as bool) return true;
     return false;
 }
@@ -29,7 +29,7 @@ pub fn chdir(path: str): bool {
 ///
 /// @return Absolute path to the user's home folder.
 pub fn home_dir(): str {
-    var result = service.request(rt.OP_HOME_DIR);
+    val result = service.request(rt.OP_HOME_DIR);
     if (result == nil) return "";
     return result as str;
 }
@@ -38,7 +38,7 @@ pub fn home_dir(): str {
 ///
 /// @return Temporary directory path.
 pub fn temp_dir(): str {
-    var result = service.request(rt.OP_TEMP_DIR);
+    val result = service.request(rt.OP_TEMP_DIR);
     if (result == nil) return "";
     return result as str;
 }
@@ -47,7 +47,7 @@ pub fn temp_dir(): str {
 ///
 /// @return Path to current executable binary.
 pub fn exe_path(): str {
-    var result = service.request(rt.OP_EXE_PATH);
+    val result = service.request(rt.OP_EXE_PATH);
     if (result == nil) return "";
     return result as str;
 }

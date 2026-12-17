@@ -230,8 +230,8 @@ frame GraphicsContext {
         val was_batching = self.batching;
         self.batching = false;
 
-        var di = 0;
-        var ti = 0;
+        val di = 0;
+        val ti = 0;
         iter (oi in 0..b.op_count) {
             val op = b.ops[oi];
             match (op) {
@@ -310,7 +310,7 @@ frame GraphicsContext {
     }
 }
 
-pub var global_graphics_context: GraphicsContext = GraphicsContext();
+pub val global_graphics_context: GraphicsContext = GraphicsContext();
 
 // 1 when the native driver path (std.gg.native) owns the frame; 0 means
 // the rt resource path (sokol/CPU software) is active.
@@ -726,7 +726,7 @@ pub fn draw_line_primitive(x1: float, y1: float, x2: float, y2: float, r: float,
     var sy = 1.0;
     var step = 0;
     while (step < 32) {
-        var next_x = (sx + sy) / 2.0;
+        val next_x = (sx + sy) / 2.0;
         if (next_x == sx) {
             break;
         }
@@ -753,7 +753,7 @@ pub fn draw_line_primitive(x1: float, y1: float, x2: float, y2: float, r: float,
     var syb = 1.0;
     var stepb = 0;
     while (stepb < 32) {
-        var next_xb = (sxb + syb) / 2.0;
+        val next_xb = (sxb + syb) / 2.0;
         if (next_xb == sxb) {
             break;
         }
@@ -850,20 +850,20 @@ pub fn draw_pie_slice(cx: float, cy: float, radius: float, a0: float, a1: float,
         ggn.draw_pie_slice(cx, cy, radius, a0, a1, r, g, b, a);
         return;
     }
-    var sweep = a1 - a0;
+    val sweep = a1 - a0;
     var n: float = sweep / 0.05;
     if (n < 2.0) { n = 2.0; }
     if (n > 128.0) { n = 128.0; }
-    var da = sweep / n;
+    val da = sweep / n;
     var ang = a0;
     var i: float = 0.0;
     while (i < n) {
         var a2 = ang + da;
         if (i == n - 1.0) { a2 = a1; }
-        var x1 = cx + radius * math.cos(ang);
-        var y1 = cy + radius * math.sin(ang);
-        var x2 = cx + radius * math.cos(a2);
-        var y2 = cy + radius * math.sin(a2);
+        val x1 = cx + radius * math.cos(ang);
+        val y1 = cy + radius * math.sin(ang);
+        val x2 = cx + radius * math.cos(a2);
+        val y2 = cy + radius * math.sin(a2);
         draw_triangle_primitive(cx, cy, x1, y1, x2, y2, r, g, b, a);
         ang = a2;
         i = i + 1.0;
@@ -950,7 +950,7 @@ pub fn measure_texts_px(texts: [str], px: float): [float] {
     if (osid.GG_BACKEND != osid.GG_BACKEND_SOKOL and _native_on != 0) {
         return ggn.measure_texts_px(texts, px);
     }
-    var out: [float] = [];
+    val out: [float] = [];
     iter (t in texts) {
         out.append(measure_text_px(t, px));
     }

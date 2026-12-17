@@ -11,9 +11,9 @@ import std.internal.runtime as rt;
 /// @return Fallible string value, or nil/error when absent.
 pub fn getenv(key: str): str | nil {
     contract(len(key) > 0, "Environment key must not be empty");
-    var result = service.request_with(rt.OP_ENV_GET, [key]);
+    val result = service.request_with(rt.OP_ENV_GET, [key]);
     if (result == nil) {
-        var missing: str | nil = nil;
+        val missing: str | nil = nil;
         return missing;
     }
     return result as str;
@@ -27,7 +27,7 @@ pub fn getenv(key: str): str | nil {
 /// @return Variable value or fallback string.
 pub fn getenv_or(key: str, fallback: str): str {
     contract(len(key) > 0, "Environment key must not be empty");
-    var result = service.request_with(rt.OP_ENV_GET, [key]);
+    val result = service.request_with(rt.OP_ENV_GET, [key]);
     if (result == nil) return fallback;
     return result as str;
 }
@@ -40,7 +40,7 @@ pub fn getenv_or(key: str, fallback: str): str {
 /// @return True if operation succeeded, false otherwise.
 pub fn setenv(key: str, value: str): bool {
     contract(len(key) > 0, "Environment key must not be empty");
-    var result = service.request_with(rt.OP_ENV_SET, [key, value]);
+    val result = service.request_with(rt.OP_ENV_SET, [key, value]);
     if (result as bool) return true;
     return false;
 }
@@ -52,7 +52,7 @@ pub fn setenv(key: str, value: str): bool {
 /// @return True if operation succeeded, false otherwise.
 pub fn unsetenv(key: str): bool {
     contract(len(key) > 0, "Environment key must not be empty");
-    var result = service.request_with(rt.OP_ENV_UNSET, [key]);
+    val result = service.request_with(rt.OP_ENV_UNSET, [key]);
     if (result as bool) return true;
     return false;
 }
@@ -61,7 +61,7 @@ pub fn unsetenv(key: str): bool {
 ///
 /// @return List of formatted environment key-value pairs.
 pub fn env_vars(): [str] {
-    var result = service.request(rt.OP_ENV_LIST);
+    val result = service.request(rt.OP_ENV_LIST);
     if (result == nil) { return [] as [str]; }
     return result as [str];
 }

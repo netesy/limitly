@@ -3,7 +3,6 @@
 
 import std.d3.geometry as geom;
 import std.math.arithmetic as arith;
-import std.math.constants as mconst;
 import std.math.trigonometry as trig;
 
 const ICO_PHI: float = 1.6180339887;
@@ -93,7 +92,7 @@ fn hash_3d(ix: int, iy: int, iz: int, seed: int): float {
 /// @param height_scale Vertical elevation multiplier.
 /// @param seed Random seed for the procedural terrain generation.
 pub fn terrain(width: float = 20.0, depth: float = 20.0, cols: int = 16, rows: int = 16, height_scale: float = 3.0, seed: int = 1): geom.Geometry {
-    var g = geom.Geometry();
+    val g = geom.Geometry();
     if (cols < 1 or rows < 1) {
         return g;
     }
@@ -105,8 +104,8 @@ pub fn terrain(width: float = 20.0, depth: float = 20.0, cols: int = 16, rows: i
 
     // 1. Generate Vertex Grid (parallelized for larger terrain grids)
     if ((rows + 1) * (cols + 1) >= 256) {
-        var row_verts: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
-        var row_cols: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
+        val row_verts: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
+        val row_cols: [[float]] = [[] as [float], [] as [float], [] as [float], [] as [float]];
         val workers = 4;
         val total_rows = rows + 1;
         parallel(cores=4) {
@@ -206,7 +205,7 @@ pub fn terrain(width: float = 20.0, depth: float = 20.0, cols: int = 16, rows: i
 /// @param segments_h Vertical latitude segments (default 8).
 /// @param seed Random seed controlling crater distribution.
 pub fn asteroid(radius: float = 1.0, roughness: float = 0.35, segments_w: int = 12, segments_h: int = 8, seed: int = 1): geom.Geometry {
-    var g = geom.Geometry();
+    val g = geom.Geometry();
     val pi = 3.1415926535;
 
     // 1. Generate displaced sphere vertices
@@ -287,7 +286,7 @@ pub fn icosphere(radius: float = 1.0, subdivisions: int = 1): geom.Geometry {
     // Recursive Subdivision
     var sub = 0;
     while (sub < subdivisions) {
-        var new_g = geom.Geometry();
+        val new_g = geom.Geometry();
         // Copy current vertices
         var cur_v = 0;
         val cur_vcount = g.get_vertex_count();

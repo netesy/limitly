@@ -25,7 +25,7 @@ frame StreamWriter : Writer {
     /// @param args Data arguments to write.
     /// @return Fallible unit completion.
     pub fn write(args: [any]): nil? {
-        var success = self.w.write(args);
+        val success = self.w.write(args);
         if (success == nil) return err();
         return nil;
     }

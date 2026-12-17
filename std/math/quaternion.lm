@@ -62,7 +62,7 @@ frame Quaternion {
     ///
     /// @return Unit-length quaternion.
     pub fn normalize(): Quaternion {
-        var m = self.mag();
+        val m = self.mag();
         if (m == 0.0) {
             return Quaternion(0.0, 0.0, 0.0, 1.0);
         }

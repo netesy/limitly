@@ -12,8 +12,8 @@ frame HitTest {
 
         var i = len(root.children) - 1;
         while (i >= 0) {
-            var child = root.children[i];
-            var hit = self.test(child as node.Node, point);
+            val child = root.children[i];
+            val hit = self.test(child as node.Node, point);
             if (hit != nil) return hit;
             i = i - 1;
         }

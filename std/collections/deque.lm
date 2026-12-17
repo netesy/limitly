@@ -10,7 +10,7 @@ staged frame Deque(T: type) {
     }
 
     fn _copy_range(lo: int, hi: int): [T] {
-        var out: [T] = [];
+        val out: [T] = [];
         var j = 0;
         var i = lo;
         while (i < hi) {
@@ -27,7 +27,7 @@ staged frame Deque(T: type) {
     }
 
     pub fn push_front(item: T) {
-        var new_data: [T] = [];
+        val new_data: [T] = [];
         new_data[0] = item;
         var i = 0;
         while (i < self.size) {
@@ -56,7 +56,7 @@ staged frame Deque(T: type) {
         if (self.size == 0) {
             return nil;
         }
-        var item = self.data[self.size - 1];
+        val item = self.data[self.size - 1];
         self.data = self._copy_range(0, self.size - 1);
         self.size = self.size - 1;
         return item;
@@ -66,7 +66,7 @@ staged frame Deque(T: type) {
         if (self.size == 0) {
             return nil;
         }
-        var item = self.data[0];
+        val item = self.data[0];
         self.data = self._copy_range(1, self.size);
         self.size = self.size - 1;
         return item;

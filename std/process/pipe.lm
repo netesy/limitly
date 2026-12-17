@@ -19,7 +19,7 @@ frame PipeReader {
     pub fn read(buffer_size: int = 1024): str {
         contract(buffer_size > 0, "Buffer size must be positive");
         if (!self.resource.is_open()) return "";
-        var result = res._call(self.resource.handle, res.OP_READ, [buffer_size]);
+        val result = res._call(self.resource.handle, res.OP_READ, [buffer_size]);
         if (result == nil) return "";
         return result as str;
     }
@@ -31,7 +31,7 @@ frame PipeReader {
         var total = "";
         var keep_reading = true;
         while (self.is_open() and keep_reading) {
-            var chunk = self.read(4096);
+            val chunk = self.read(4096);
             if (len(chunk) == 0) {
                 keep_reading = false;
             } else {
@@ -48,7 +48,7 @@ frame PipeReader {
         var line = "";
         var keep_reading = true;
         while (self.is_open() and keep_reading) {
-            var ch = self.read(1);
+            val ch = self.read(1);
             if (len(ch) == 0 or ch == "\n") {
                 keep_reading = false;
             } else {
@@ -89,7 +89,7 @@ frame PipeWriter {
     /// @return True if write succeeded, false otherwise.
     pub fn write(content: str): bool {
         if (!self.resource.is_open()) return false;
-        var result = res._call(self.resource.handle, res.OP_WRITE, [content]);
+        val result = res._call(self.resource.handle, res.OP_WRITE, [content]);
         if (result as bool) return true;
         return false;
     }
@@ -107,7 +107,7 @@ frame PipeWriter {
     /// @return True on success.
     pub fn flush(): bool {
         if (!self.resource.is_open()) return false;
-        var result = res._call(self.resource.handle, res.OP_FLUSH, []);
+        val result = res._call(self.resource.handle, res.OP_FLUSH, []);
         if (result as bool) return true;
         return false;
     }
@@ -180,7 +180,7 @@ frame Pipe {
     pub writer: PipeWriter;
 
     pub init() {
-        var pair = create_pipe();
+        val pair = create_pipe();
         self.reader = pair.reader;
         self.writer = pair.writer;
     }
@@ -226,10 +226,10 @@ frame Pipe {
 ///
 /// @return `PipePair` containing reader and writer endpoints.
 pub fn create_pipe(): PipePair {
-    var r_res = res.create(res.KIND_FILE, ["pipe_read"])? else {
+    val r_res = res.create(res.KIND_FILE, ["pipe_read"])? else {
         return PipePair(PipeReader(res.Resource(-1, res.KIND_FILE)), PipeWriter(res.Resource(-1, res.KIND_FILE)));
     };
-    var w_res = res.create(res.KIND_FILE, ["pipe_write"])? else {
+    val w_res = res.create(res.KIND_FILE, ["pipe_write"])? else {
         return PipePair(PipeReader(r_res), PipeWriter(res.Resource(-1, res.KIND_FILE)));
     };
     return PipePair(PipeReader(r_res), PipeWriter(w_res));

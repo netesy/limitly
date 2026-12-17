@@ -1369,7 +1369,7 @@ fn fmt_size(format: int): int {
 // 16-byte elements align to 16, 8-byte to 8, odd sizes to their scalar
 // alignment (float3 -> 4). Matches how vs_5_0 packs INPUT signature offsets.
 fn fmt_align(format: int): int {
-    var sz = fmt_size(format);
+    val sz = fmt_size(format);
     if (sz >= 16) { return 16; }
     if (sz == 8) { return 8; }
     if (sz == 2) { return 2; }

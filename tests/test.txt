@@ -594,3 +594,7 @@ tests/ui_widgets.lm
 # Stdlib - Net
 tests/stdlib/net/net_test.lm
 tests/net/socket_bind_test.lm
+tests/purity_inference_test.lm
+tests/parallel_purity_test.lm
+tests/const_purity_test.lm
+tests/parallel_purity_method_regression_test.lm

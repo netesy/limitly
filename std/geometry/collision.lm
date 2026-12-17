@@ -67,17 +67,17 @@ pub fn test_aabb_aabb(a: Rect, b: Rect): Contact2D {
         return Contact2D(collided=false);
     }
 
-    var a_center = Vector2(a.x + a.w * 0.5, a.y + a.h * 0.5);
-    var b_center = Vector2(b.x + b.w * 0.5, b.y + b.h * 0.5);
-    var diff = b_center.sub(a_center);
+    val a_center = Vector2(a.x + a.w * 0.5, a.y + a.h * 0.5);
+    val b_center = Vector2(b.x + b.w * 0.5, b.y + b.h * 0.5);
+    val diff = b_center.sub(a_center);
 
-    var a_half_w = a.w * 0.5;
-    var a_half_h = a.h * 0.5;
-    var b_half_w = b.w * 0.5;
-    var b_half_h = b.h * 0.5;
+    val a_half_w = a.w * 0.5;
+    val a_half_h = a.h * 0.5;
+    val b_half_w = b.w * 0.5;
+    val b_half_h = b.h * 0.5;
 
-    var overlap_x = (a_half_w + b_half_w) - math.abs(diff.x);
-    var overlap_y = (a_half_h + b_half_h) - math.abs(diff.y);
+    val overlap_x = (a_half_w + b_half_w) - math.abs(diff.x);
+    val overlap_y = (a_half_h + b_half_h) - math.abs(diff.y);
 
     var normal = Vector2();
     var penetration = 0.0;
@@ -107,9 +107,9 @@ pub fn test_aabb_aabb(a: Rect, b: Rect): Contact2D {
 }
 
 pub fn test_circle_circle(a: Circle, b: Circle): Contact2D {
-    var diff = b.center.sub(a.center);
-    var dist = diff.mag();
-    var r_sum = a.radius + b.radius;
+    val diff = b.center.sub(a.center);
+    val dist = diff.mag();
+    val r_sum = a.radius + b.radius;
 
     if (dist >= r_sum or dist <= 0.0) {
         if (dist <= 0.0 and (a.radius > 0.0 or b.radius > 0.0)) {
@@ -123,32 +123,32 @@ pub fn test_circle_circle(a: Circle, b: Circle): Contact2D {
         return Contact2D(collided=false);
     }
 
-    var normal = diff.scale(1.0 / dist);
-    var penetration = r_sum - dist;
-    var point = a.center.add(normal.scale(a.radius));
+    val normal = diff.scale(1.0 / dist);
+    val penetration = r_sum - dist;
+    val point = a.center.add(normal.scale(a.radius));
 
     return Contact2D(collided=true, normal=normal, penetration=penetration, point=point);
 }
 
 pub fn test_circle_aabb(c: Circle, b: Rect): Contact2D {
-    var closest_x = math.clamp(c.center.x, b.x, b.x + b.w);
-    var closest_y = math.clamp(c.center.y, b.y, b.y + b.h);
-    var closest = Vector2(closest_x, closest_y);
+    val closest_x = math.clamp(c.center.x, b.x, b.x + b.w);
+    val closest_y = math.clamp(c.center.y, b.y, b.y + b.h);
+    val closest = Vector2(closest_x, closest_y);
 
-    var diff = closest.sub(c.center);
-    var dist = diff.mag();
+    val diff = closest.sub(c.center);
+    val dist = diff.mag();
 
     if (dist > c.radius) {
         return Contact2D(collided=false);
     }
 
     if (dist == 0.0) {
-        var left = c.center.x - b.x;
-        var right = (b.x + b.w) - c.center.x;
-        var top = c.center.y - b.y;
-        var bottom = (b.y + b.h) - c.center.y;
+        val left = c.center.x - b.x;
+        val right = (b.x + b.w) - c.center.x;
+        val top = c.center.y - b.y;
+        val bottom = (b.y + b.h) - c.center.y;
 
-        var min_d = math.min(math.min(left, right), math.min(top, bottom));
+        val min_d = math.min(math.min(left, right), math.min(top, bottom));
         var normal = Vector2(0.0, -1.0);
         if (min_d == left) { normal = Vector2(-1.0, 0.0); }
         elif (min_d == right) { normal = Vector2(1.0, 0.0); }
@@ -164,7 +164,7 @@ pub fn test_circle_aabb(c: Circle, b: Rect): Contact2D {
     }
 
     var normal = diff.scale(1.0 / dist);
-    var penetration = c.radius - dist;
+    val penetration = c.radius - dist;
     return Contact2D(collided=true, normal=normal, penetration=penetration, point=closest);
 }
 
@@ -183,13 +183,13 @@ pub fn raycast_aabb(ray: Ray2D, b: Rect, max_dist: float = 10000.0): RayHit2D {
         inv_y = 1000000.0;
     }
 
-    var t1 = (b.x - ray.origin.x) * inv_x;
-    var t2 = (b.x + b.w - ray.origin.x) * inv_x;
-    var t3 = (b.y - ray.origin.y) * inv_y;
-    var t4 = (b.y + b.h - ray.origin.y) * inv_y;
+    val t1 = (b.x - ray.origin.x) * inv_x;
+    val t2 = (b.x + b.w - ray.origin.x) * inv_x;
+    val t3 = (b.y - ray.origin.y) * inv_y;
+    val t4 = (b.y + b.h - ray.origin.y) * inv_y;
 
-    var tmin = math.max(math.min(t1, t2), math.min(t3, t4));
-    var tmax = math.min(math.max(t1, t2), math.max(t3, t4));
+    val tmin = math.max(math.min(t1, t2), math.min(t3, t4));
+    val tmax = math.min(math.max(t1, t2), math.max(t3, t4));
 
     if (tmax < 0.0 or tmin > tmax or tmin > max_dist) {
         return RayHit2D(hit=false);
@@ -201,10 +201,10 @@ pub fn raycast_aabb(ray: Ray2D, b: Rect, max_dist: float = 10000.0): RayHit2D {
         return RayHit2D(hit=false);
     }
 
-    var hit_point = ray.point_at(t);
+    val hit_point = ray.point_at(t);
     var normal = Vector2();
 
-    var eps = 0.001;
+    val eps = 0.001;
     if (math.abs(hit_point.x - b.x) < eps) { normal = Vector2(-1.0, 0.0); }
     elif (math.abs(hit_point.x - (b.x + b.w)) < eps) { normal = Vector2(1.0, 0.0); }
     elif (math.abs(hit_point.y - b.y) < eps) { normal = Vector2(0.0, -1.0); }
@@ -214,15 +214,15 @@ pub fn raycast_aabb(ray: Ray2D, b: Rect, max_dist: float = 10000.0): RayHit2D {
 }
 
 pub fn raycast_circle(ray: Ray2D, c: Circle, max_dist: float = 10000.0): RayHit2D {
-    var oc = ray.origin.sub(c.center);
-    var b = oc.dot(ray.direction);
-    var c_term = oc.dot(oc) - c.radius * c.radius;
+    val oc = ray.origin.sub(c.center);
+    val b = oc.dot(ray.direction);
+    val c_term = oc.dot(oc) - c.radius * c.radius;
 
     if (c_term > 0.0 and b > 0.0) {
         return RayHit2D(hit=false);
     }
 
-    var discriminant = b * b - c_term;
+    val discriminant = b * b - c_term;
     if (discriminant < 0.0) {
         return RayHit2D(hit=false);
     }
@@ -236,8 +236,8 @@ pub fn raycast_circle(ray: Ray2D, c: Circle, max_dist: float = 10000.0): RayHit2
         return RayHit2D(hit=false);
     }
 
-    var hit_point = ray.point_at(t);
-    var normal = hit_point.sub(c.center).normalize();
+    val hit_point = ray.point_at(t);
+    val normal = hit_point.sub(c.center).normalize();
 
     return RayHit2D(hit=true, point=hit_point, normal=normal, distance=t);
 }

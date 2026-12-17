@@ -16,12 +16,12 @@ staged frame BufferAttribute(T: type) {
     }
 
     pub fn get(index: int, component: int = 0): T {
-        var offset = index * self.item_size + component;
+        val offset = index * self.item_size + component;
         return self.data[offset];
     }
 
     pub fn set(index: int, component: int, value: T) {
-        var offset = index * self.item_size + component;
+        val offset = index * self.item_size + component;
         self.data[offset] = value;
     }
 }

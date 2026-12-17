@@ -23,9 +23,9 @@ pub fn measure_width(text: str, char_w: float = 8.0): float {
 // measure_width's units). Prefers breaking at the last space that fits;
 // hard-breaks overlong words. Empty input yields one empty line.
 pub fn wrap_text(text: str, max_chars: int): [str] {
-    var out: [str] = [] as [str];
+    val out: [str] = [] as [str];
     if (max_chars <= 0) { max_chars = 1; }
-    var paragraphs = split_lines(text);
+    val paragraphs = split_lines(text);
     iter (para in paragraphs) {
         wrap_paragraph(para, max_chars, out);
     }
@@ -37,12 +37,12 @@ pub fn wrap_text(text: str, max_chars: int): [str] {
 
 fn split_lines(text: str): [str] {
     // Split on '\n' preserving empty segments.
-    var out: [str] = [] as [str];
+    val out: [str] = [] as [str];
     var cur: str = "";
     var i: int = 0;
-    var n: int = len(text);
+    val n: int = len(text);
     while (i < n) {
-        var ch = _builtin_substring(text, i, i + 1);
+        val ch = _builtin_substring(text, i, i + 1);
         if (ch == "\n") {
             out.append(cur);
             cur = "";
@@ -56,17 +56,17 @@ fn split_lines(text: str): [str] {
 }
 
 fn wrap_paragraph(para: str, max_chars: int, out: [str]): nil {
-    var cps = utf8.decode(para);
-    var n: int = len(cps);
+    val cps = utf8.decode(para);
+    val n: int = len(cps);
     var start: int = 0;
     while (start < n) {
-        var remaining: int = n - start;
+        val remaining: int = n - start;
         if (remaining <= max_chars) {
             out.append(utf8.encode(slice_cps(cps, start, n)));
             return;
         }
         // Find break point: last space within the window.
-        var window_end: int = start + max_chars;
+        val window_end: int = start + max_chars;
         var break_at: int = -1;
         var k: int = start;
         while (k < window_end) {
@@ -88,7 +88,7 @@ fn wrap_paragraph(para: str, max_chars: int, out: [str]): nil {
 }
 
 fn slice_cps(cps: [int], lo: int, hi: int): [int] {
-    var out: [int] = [] as [int];
+    val out: [int] = [] as [int];
     var i: int = lo;
     while (i < hi) {
         out.append(cps[i]);

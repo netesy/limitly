@@ -491,6 +491,9 @@ namespace AST {
         std::vector<std::string> genericParams;
         bool throws = false;
         
+        // Effect tracking: inferred purity (no observable side effects).
+        bool isPure = false;
+        
         // GPU stage metadata (GpuStage::None for ordinary functions).
         GpuStage gpuStage = GpuStage::None;
         std::vector<std::shared_ptr<Expression>> gpuThreads;      // threads(x, y, z)
@@ -787,6 +790,7 @@ namespace AST {
         bool isDeinit = false;  // Special marker for deinit() method
         bool isStatic = false;   // Static method (no self binding)
         bool isGenericTemplate = false;
+        bool isPure = false;      // inferred purity
         bool isGenerated = false;
         std::vector<LM::Frontend::Token> templateTokens;
 

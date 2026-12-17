@@ -20,10 +20,10 @@ import std.core show Error;
 pub fn json_encode(value: str): str {
     var result = "\"";
     var i: int = 0;
-    var length: int = len(value);
+    val length: int = len(value);
 
     while (i < length) {
-        var ch = _builtin_substring(value, i, i + 1);
+        val ch = _builtin_substring(value, i, i + 1);
 
         if (ch == "\"") {
             result = result + "\\\"";
@@ -48,7 +48,7 @@ pub fn json_encode(value: str): str {
 // Undo json_encode. Rejects input that is not wrapped in double quotes, which
 // is what an unquoted JSON scalar or an empty string looks like here.
 pub fn json_decode(value: str): str?Error {
-    var length: int = len(value);
+    val length: int = len(value);
     if (length < 2) {
         return err(Error(code="DecodeError", message="not a JSON string: too short"));
     }
@@ -61,11 +61,11 @@ pub fn json_decode(value: str): str?Error {
     var i: int = 1;
 
     while (i < length - 1) {
-        var ch = _builtin_substring(value, i, i + 1);
+        val ch = _builtin_substring(value, i, i + 1);
 
         if (ch == "\\") {
             if (i + 1 < length - 1) {
-                var next_ch = _builtin_substring(value, i + 1, i + 2);
+                val next_ch = _builtin_substring(value, i + 1, i + 2);
 
                 if (next_ch == "\"") {
                     result = result + "\"";
@@ -134,12 +134,12 @@ pub fn binary_encode(value: str): str {
 }
 
 pub fn binary_decode(value: str): str?Error {
-    var vlen = len(value);
+    val vlen = len(value);
     if (vlen < 4) {
         return err(Error(code="DecodeError", message="binary frame: too short for a length prefix"));
     }
 
-    var length = bytes_to_int(_builtin_substring(value, 0, 4));
+    val length = bytes_to_int(_builtin_substring(value, 0, 4));
     if (length < 0 or vlen < 4 + length) {
         return err(Error(code="DecodeError", message="binary frame: length prefix exceeds payload"));
     }
@@ -149,17 +149,17 @@ pub fn binary_decode(value: str): str?Error {
 
 // `[type_id:1][length:4][payload]`.
 pub fn binary_encode_typed(data: str, type_id: int): str {
-    var type_byte = _builtin_string_from_bytes([type_id % 256]);
+    val type_byte = _builtin_string_from_bytes([type_id % 256]);
     return type_byte + int_to_bytes(len(data), 4) + data;
 }
 
 pub fn binary_decode_typed(value: str): str?Error {
-    var vlen = len(value);
+    val vlen = len(value);
     if (vlen < 5) {
         return err(Error(code="DecodeError", message="typed binary frame: too short for a header"));
     }
 
-    var length = bytes_to_int(_builtin_substring(value, 1, 5));
+    val length = bytes_to_int(_builtin_substring(value, 1, 5));
     if (length < 0 or vlen < 5 + length) {
         return err(Error(code="DecodeError", message="typed binary frame: length prefix exceeds payload"));
     }
@@ -182,11 +182,11 @@ pub fn binary_type_of(value: str): int?Error {
 
 // Big-endian, most significant byte first.
 fn int_to_bytes(value: int, num_bytes: int): str {
-    var bytes: [int] = [];
+    val bytes: [int] = [];
     var i: int = 0;
 
     while (i < num_bytes) {
-        var b = (value >> ((num_bytes - 1 - i) * 8)) & 0xFF;
+        val b = (value >> ((num_bytes - 1 - i) * 8)) & 0xFF;
         bytes.append(b);
         i = i + 1;
     }
@@ -195,14 +195,14 @@ fn int_to_bytes(value: int, num_bytes: int): str {
 }
 
 fn bytes_to_int(bytes: str): int {
-    var blen = len(bytes);
+    val blen = len(bytes);
     if (blen == 0) return 0;
 
     var result = 0;
     var i: int = 0;
 
     while (i < blen) {
-        var byte = _builtin_string_byte_at(bytes, i);
+        val byte = _builtin_string_byte_at(bytes, i);
         result = (result << 8) | byte;
         i = i + 1;
     }

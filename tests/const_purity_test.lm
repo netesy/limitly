@@ -1,0 +1,9 @@
+fn double_it(x: int): int {
+    return x + x;
+}
+
+fn main(): int {
+    const c = double_it(21);
+    print(c);
+    return 0;
+}

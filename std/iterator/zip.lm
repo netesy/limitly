@@ -2,11 +2,11 @@
 
 import std.iterator.iterator show Iterator;
 
-staged frame ZipIter(A: type, B: type): Iterator((A, B)) {
-    pub left: Iterator(A);
-    pub right: Iterator(B);
+staged frame ZipIter(a: type, b: type): Iterator((a, b)) {
+    pub left: Iterator(a);
+    pub right: Iterator(b);
 
-    pub init(left: Iterator(A), right: Iterator(B)) {
+    pub init(left: Iterator(a), right: Iterator(b)) {
         self.left = left;
         self.right = right;
     }
@@ -15,17 +15,17 @@ staged frame ZipIter(A: type, B: type): Iterator((A, B)) {
         return self.left.has_next() and self.right.has_next();
     }
 
-    pub fn next(): (A, B) | nil {
+    pub fn next(): (a, b) | nil {
         if (not self.has_next()) {
             return nil;
         }
-        val a = self.left.next() as A;
-        val b = self.right.next() as B;
+        val a = self.left.next() as a;
+        val b = self.right.next() as b;
         return (a, b);
     }
 }
 
-pub fn zip(A: type, B: type, left: Iterator(A), right: Iterator(B)): Iterator((A, B)) {
-    val z: ZipIter(A, B) = ZipIter(A, B)(left, right);
+pub fn zip(a: type, b: type, left: Iterator(a), right: Iterator(b)): Iterator((a, b)) {
+    val z: ZipIter(a, b) = ZipIter(a, b)(left, right);
     return z;
 }

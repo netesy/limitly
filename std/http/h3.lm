@@ -107,7 +107,7 @@ pub fn decode_varint(buf: [int], pos: int): (int, int) {
 // --- RFC 9114 Frame Codec ---
 
 pub fn encode_h3_frame(f: H3Frame): [int] {
-    var out: [int] = [] as [int];
+    val out: [int] = [] as [int];
     encode_varint(out, f.frame_type);
     encode_varint(out, len(f.payload));
     iter (b in f.payload) {
@@ -117,7 +117,7 @@ pub fn encode_h3_frame(f: H3Frame): [int] {
 }
 
 pub fn decode_h3_frames(raw: [int]): [H3Frame] {
-    var frames: [H3Frame] = [] as [H3Frame];
+    val frames: [H3Frame] = [] as [H3Frame];
     var pos = 0;
     while (pos < len(raw)) {
         val tr = decode_varint(raw, pos);
@@ -128,14 +128,14 @@ pub fn decode_h3_frames(raw: [int]): [H3Frame] {
         val flen = lr.0;
         pos = lr.1;
         if (pos + flen > len(raw)) break;
-        var payload: [int] = [] as [int];
+        val payload: [int] = [] as [int];
         var i = 0;
         while (i < flen) {
             payload.append(raw[pos + i] & 0xFF);
             i = i + 1;
         }
         pos = pos + flen;
-        var f = H3Frame();
+        val f = H3Frame();
         f.frame_type = ftype;
         f.payload = payload;
         frames.append(f);
@@ -209,7 +209,7 @@ fn _qpack_static_entry(idx: int): (str, str) {
 }
 
 pub fn encode_qpack_request(method: any, path: str, scheme: str, authority: str, headers: {str: str}): [int] {
-    var out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
+    val out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
     val m = common.method_name(method);
     if (m == "GET") { _qpack_static_indexed(out, 17); }
     elif (m == "POST") { _qpack_static_indexed(out, 20); }
@@ -241,7 +241,7 @@ pub fn encode_qpack_request(method: any, path: str, scheme: str, authority: str,
 }
 
 pub fn encode_qpack_response(status: int, headers: {str: str}): [int] {
-    var out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
+    val out: [int] = [0, 0] as [int]; // Required Insert Count=0, Delta Base=0
     if (status == 200) { _qpack_static_indexed(out, 25); }
     elif (status == 204) { _qpack_static_indexed(out, 64); }
     elif (status == 206) { _qpack_static_indexed(out, 65); }
@@ -282,7 +282,7 @@ fn _qpack_decode_str(buf: [int], pos_in: int, prefix_bits: int): (str, int) {
     val lr = _qpack_decode_int(buf, pos_in, prefix_bits);
     val slen = lr.0;
     var pos = lr.1;
-    var bs: [int] = [] as [int];
+    val bs: [int] = [] as [int];
     var i = 0;
     while (i < slen and pos < len(buf)) {
         bs.append(buf[pos]);
@@ -293,7 +293,7 @@ fn _qpack_decode_str(buf: [int], pos_in: int, prefix_bits: int): (str, int) {
 }
 
 pub fn decode_qpack_headers(buf: [int]): {str: str} {
-    var out: {str: str} = {} as {str: str};
+    val out: {str: str} = {} as {str: str};
     if (len(buf) < 2) return out;
     // Skip 2-byte Encoded Field Section Prefix (RIC=0, DeltaBase=0)
     var pos = 2;
@@ -321,7 +321,7 @@ pub fn decode_qpack_headers(buf: [int]): {str: str} {
 // --- QUIC-over-UDP Packet Wire Format (with OpenSSL SHA-256 Integrity Tag) ---
 
 fn _split_pipe(s: str): [str] {
-    var parts: [str] = [] as [str];
+    val parts: [str] = [] as [str];
     var start = 0;
     var i = 0;
     while (i <= len(s)) {
@@ -346,7 +346,7 @@ fn _packet_mac(conn_id: str, stream_id: int, payload_hex: str): str {
 }
 
 pub fn encode_quic_h3_packet(conn_id: str, reply_host: str, reply_port: int, pkt_type: int, stream_id: int, frames: [H3Frame]): str {
-    var raw: [int] = [] as [int];
+    val raw: [int] = [] as [int];
     iter (f in frames) {
         val enc = encode_h3_frame(f);
         iter (b in enc) { raw.append(b); }
@@ -384,7 +384,7 @@ pub fn decode_quic_h3_request(raw: str): H3Request | nil {
     if (bytes_opt == nil) return nil;
     val frames = decode_h3_frames(bytes_opt as [int]);
 
-    var req = H3Request();
+    val req = H3Request();
     req.conn_id = conn_id;
     req.reply_host = reply_host;
     req.reply_port = reply_port;
@@ -424,7 +424,7 @@ pub fn decode_quic_h3_response(raw: str): H3Response | nil {
     if (bytes_opt == nil) return nil;
     val frames = decode_h3_frames(bytes_opt as [int]);
 
-    var resp = H3Response();
+    val resp = H3Response();
     resp.stream_id = stream_id;
     iter (f in frames) {
         if (f.frame_type == H3_FRAME_HEADERS) {
@@ -443,14 +443,14 @@ pub fn decode_quic_h3_response(raw: str): H3Response | nil {
 }
 
 pub fn encode_server_response(conn_id: str, stream_id: int, status: int, headers: {str: str}, body: str): str {
-    var frames: [H3Frame] = [] as [H3Frame];
-    var hf = H3Frame();
+    val frames: [H3Frame] = [] as [H3Frame];
+    val hf = H3Frame();
     hf.frame_type = H3_FRAME_HEADERS;
     hf.payload = encode_qpack_response(status, headers);
     frames.append(hf);
 
     if (len(body) > 0) {
-        var df = H3Frame();
+        val df = H3Frame();
         df.frame_type = H3_FRAME_DATA;
         df.payload = common.str_to_bytes(body);
         frames.append(df);
@@ -475,23 +475,23 @@ fn _udp_bind(bind_host: str, port: int): res.Resource | nil {
     }
 }
 
-frame _BoundUdp {
+frame BoundUdp {
     pub var r: res.Resource | nil = nil;
     pub var port: int = -1;
 }
 
-fn _bind_ephemeral(bind_host: str): _BoundUdp {
+fn _bind_ephemeral(bind_host: str): BoundUdp {
     var port = 52100;
     var tries = 0;
     while (tries < 64) {
         val r = _udp_bind(bind_host, port);
         if (r != nil) {
-            return _BoundUdp(r=r, port=port);
+            return BoundUdp(r=r, port=port);
         }
         port = port + 1;
         tries = tries + 1;
     }
-    return _BoundUdp(r=nil, port=-1);
+    return BoundUdp(r=nil, port=-1);
 }
 
 pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: {str: str}, body: str, timeout_ms: int = 800): H3Response? {
@@ -507,22 +507,22 @@ pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: 
     val local_port = bres.port;
 
     val conn_id = "h3_" + (local_port as str) + "_" + (port as str);
-    var frames: [H3Frame] = [] as [H3Frame];
+    val frames: [H3Frame] = [] as [H3Frame];
 
     // SETTINGS frame
-    var sf = H3Frame();
+    val sf = H3Frame();
     sf.frame_type = H3_FRAME_SETTINGS;
     frames.append(sf);
 
     // HEADERS frame
-    var hf = H3Frame();
+    val hf = H3Frame();
     hf.frame_type = H3_FRAME_HEADERS;
     hf.payload = encode_qpack_request(method, path, "https", host + ":" + (port as str), headers);
     frames.append(hf);
 
     // DATA frame
     if (len(body) > 0) {
-        var df = H3Frame();
+        val df = H3Frame();
         df.frame_type = H3_FRAME_DATA;
         df.payload = common.str_to_bytes(body);
         frames.append(df);
@@ -532,14 +532,14 @@ pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: 
     var target_host = host;
     if (host == "localhost") { target_host = "127.0.0.1"; }
     val sent = res._call(h=sock.handle, op=res.OP_SEND_TO, args=[target_host, port, packet]);
-    if (sent == nil or sent == false) {
+    if (sent == nil or not sent) {
         sock.close();
         return err();
     }
 
     var elapsed = 0;
     while (elapsed < timeout_ms) {
-        if (res._call(h=sock.handle, op=res.OP_POLL, args=[]) == true) {
+        if (res._call(h=sock.handle, op=res.OP_POLL, args=[])) {
             val raw = res._call(h=sock.handle, op=res.OP_RECV_FROM, args=[]);
             if (raw != nil) {
                 val resp_opt = decode_quic_h3_response(raw as str);
@@ -582,7 +582,7 @@ frame H3Endpoint {
     pub fn has_pending(): bool {
         if (self.resource == nil) return false;
         val r = self.resource as res.Resource;
-        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]);
     }
 
     pub fn recv_request(): H3Request | nil {
@@ -598,7 +598,7 @@ frame H3Endpoint {
         val r = self.resource as res.Resource;
         val pkt = encode_server_response(conn_id, stream_id, status, headers, body);
         val sent = res._call(h=r.handle, op=res.OP_SEND_TO, args=[reply_host, reply_port, pkt]);
-        return sent != nil and sent != false;
+        return sent != nil and sent;
     }
 
     pub fn close(): nil {

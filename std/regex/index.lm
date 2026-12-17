@@ -20,7 +20,7 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn first_match(pattern: str, text: str): regex.Match {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.find_match(text, 0);
     }
 
@@ -32,7 +32,7 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn all_matches(pattern: str, text: str): [regex.Match] {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.find_matches(text);
     }
 
@@ -44,7 +44,7 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn is_match(pattern: str, text: str): bool {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.is_match(text);
     }
 
@@ -57,7 +57,7 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn replace(pattern: str, text: str, replacement: str): str {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.replace(text, replacement);
     }
 
@@ -70,7 +70,7 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn replace_all(pattern: str, text: str, replacement: str): str {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.replace_all(text, replacement);
     }
 
@@ -82,6 +82,6 @@ pub import std.regex.regex show Match, Regex, RegexPatterns;
     pub fn split(pattern: str, text: str): [str] {
         contract(len(pattern) > 0, "pattern cannot be empty");
         contract(len(text) >= 0, "text must be a valid string");
-        var r = regex.Regex(pattern, 0);
+        val r = regex.Regex(pattern, 0);
         return r.split(text);
     }

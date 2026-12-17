@@ -14,7 +14,7 @@ pub fn parse_obj(content: str): geom.Geometry {
         val raw_line = trim_mod.trim(raw);
         if (len(raw_line) > 0 and raw_line[0] != "#") {
             val parts = split.split(raw_line, " ");
-            var tokens: [str] = [];
+            val tokens: [str] = [];
             iter (part in parts) {
                 val p = trim_mod.trim(part);
                 if (len(p) > 0) {
@@ -29,7 +29,7 @@ pub fn parse_obj(content: str): geom.Geometry {
             } elif (len(tokens) >= 3 and tokens[0] == "vt") {
                 g.add_uv(tokens[1] as float, tokens[2] as float);
             } elif (len(tokens) >= 4 and tokens[0] == "f") {
-                var face_verts: [int] = [];
+                val face_verts: [int] = [];
                 var f_idx = 1;
                 while (f_idx < len(tokens)) {
                     val sub = split.split(tokens[f_idx], "/");

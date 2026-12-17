@@ -59,7 +59,7 @@ frame BackpressureMonitor {
             return BACKPRESSURE_NONE;
         }
         
-        var pressure_pct = (self.current_queue_depth * 100) / self.buffer_size_max;
+        val pressure_pct = (self.current_queue_depth * 100) / self.buffer_size_max;
         
         if (pressure_pct > 90) {
             return BACKPRESSURE_CRITICAL;
@@ -105,7 +105,7 @@ frame BackpressureMonitor {
     
     // Get adaptive throttle delay (milliseconds)
     pub fn get_throttle_delay(): int {
-        var pressure = self.check_backpressure();
+        val pressure = self.check_backpressure();
         
         match (pressure) {
             BACKPRESSURE_CRITICAL => {
@@ -128,7 +128,7 @@ frame BackpressureMonitor {
     
     // Drop packets if critical (called when buffer full)
     pub fn drop_if_critical(): bool {
-        var pressure = self.check_backpressure();
+        val pressure = self.check_backpressure();
         
         if (pressure == BACKPRESSURE_CRITICAL) {
             self.dropped_packets = self.dropped_packets + 1;
@@ -140,7 +140,7 @@ frame BackpressureMonitor {
     
     // Register callback for backpressure events
     pub fn on_backpressure(callback: fn(int): nil): nil {
-        var new_callbacks: [fn(int): nil] = [];
+        val new_callbacks: [fn(int): nil] = [];
         iter (cb in self.alert_callbacks) {
             new_callbacks.append(cb);
         }
@@ -150,7 +150,7 @@ frame BackpressureMonitor {
     
     // Trigger callbacks when pressure level changes
     pub fn check_and_alert(): nil {
-        var current_level = self.check_backpressure();
+        val current_level = self.check_backpressure();
         
         iter (callback in self.alert_callbacks) {
             callback(current_level);
@@ -199,7 +199,7 @@ frame AdaptiveFlowControl {
     pub fn apply_before_send(data_size: int): int {
         self.monitor.update_queue_depth(self.monitor.current_queue_depth + data_size);
         
-        var pressure = self.monitor.check_backpressure();
+        val pressure = self.monitor.check_backpressure();
         
         match (self.policy) {
             POLICY_DROP => {
@@ -239,7 +239,7 @@ frame AdaptiveFlowControl {
     
     // Get stats for monitoring
     pub fn get_stats(): {str: int} {
-        var stats = {} as {str: int};
+        val stats = {} as {str: int};
         stats["queue_depth"] = self.monitor.current_queue_depth;
         stats["peak_buffer"] = self.monitor.peak_buffer_level;
         stats["throttle_events"] = self.monitor.throttle_events;
@@ -295,7 +295,7 @@ frame ServerBackpressurePolicy {
     
     // Unmark connection as slow (accepting data again)
     pub fn unmark_slow(connection_id: int): nil {
-        var new_list: [int] = [];
+        val new_list: [int] = [];
         iter (cid in self.slow_clients) {
             if (cid != connection_id) {
                 new_list.append(cid);

@@ -2,7 +2,6 @@
 // Curated theme presets for Limitless / Lymar.
 
 import std.color as color;
-import std.theme.types as types;
 import std.theme.types show Theme;
 
 pub fn default_theme(): Theme {
@@ -14,7 +13,7 @@ pub fn dark_theme(): Theme {
 }
 
 pub fn light_theme(): Theme {
-    var t = Theme();
+    val t = Theme();
     t.bg_window          = color.hex(0xf0f2f5, 0.98);
     t.bg_window_title    = color.hex(0xdde1e6, 1.0);
     t.bg_panel           = color.hex(0xffffff, 1.0);
@@ -45,7 +44,7 @@ pub fn light_theme(): Theme {
 }
 
 pub fn cyberpunk_theme(): Theme {
-    var t = Theme();
+    val t = Theme();
     t.bg_window          = color.hex(0x0d0d1a, 0.95);
     t.bg_window_title    = color.hex(0x160033, 1.0);
     t.bg_panel           = color.hex(0x180040, 0.90);
@@ -76,7 +75,7 @@ pub fn cyberpunk_theme(): Theme {
 }
 
 pub fn retro_theme(): Theme {
-    var t = Theme();
+    val t = Theme();
     t.bg_window          = color.hex(0xc0c0c0, 1.0);
     t.bg_window_title    = color.hex(0x000080, 1.0);
     t.bg_panel           = color.hex(0xd4d0c8, 1.0);
@@ -111,7 +110,7 @@ pub fn retro_theme(): Theme {
 }
 
 pub fn nord_theme(): Theme {
-    var t = Theme();
+    val t = Theme();
     t.bg_window          = color.hex(0x2e3440, 0.96);
     t.bg_window_title    = color.hex(0x3b4252, 1.0);
     t.bg_panel           = color.hex(0x434c5e, 0.92);

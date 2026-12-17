@@ -272,7 +272,7 @@ fn kind_from_int(k: int): nt.EventKind {
 }
 
 fn block_pop_event(block: int): any {
-    var count: int = cb_load(block, OFF_COUNT);
+    val count: int = cb_load(block, OFF_COUNT);
     if (count == 0) { return nil; }
     unsafe {
         var head: int = cb_load(block, OFF_HEAD);
@@ -363,7 +363,7 @@ pub fn available(): bool {
 }
 
 pub fn next_window_id(): int {
-    var id: int = _next_id;
+    val id: int = _next_id;
     _next_id = _next_id + 1;
     return id;
 }
@@ -604,16 +604,16 @@ fn utf8_first(buf: int): int {
 }
 
 pub fn poll_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) { return nt.event_none(); }
     if (cb_load(block, OFF_COUNT) == 0) { pump_events(0); }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) { return nt.event_none(); }
     return er as nt.Event;
 }
 
 pub fn wait_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -624,7 +624,7 @@ pub fn wait_event(win: nt.Window): nt.Event {
         guard = guard + 1;
         if (cb_load(block, OFF_CLOSED) != 0) { break; }
     }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -665,7 +665,7 @@ pub fn set_size(win: nt.Window, width: int, height: int): nil {
 }
 
 pub fn client_size(win: nt.Window): (int, int) {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block != 0) {
         return (cb_load(block, OFF_W), cb_load(block, OFF_H));
     }
@@ -674,7 +674,7 @@ pub fn client_size(win: nt.Window): (int, int) {
 
 pub fn destroy(win: nt.Window): nil {
     win.closed = true;
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block != 0) { cb_store(block, OFF_CLOSED, 1); }
     unsafe {
         // orderOut + release (balances alloc/init).

@@ -10,21 +10,21 @@ import std.string.split as split;
 /// @param text Raw CSV formatted string.
 /// @return 2D list of row records and column field strings.
 pub fn parse_csv(text: str): [[str]] {
-    var rows: [[str]] = [];
-    var lines = split.split(text, "\n");
+    val rows: [[str]] = [];
+    val lines = split.split(text, "\n");
     var i = 0;
-    var lines_len = len(lines);
+    val lines_len = len(lines);
     while (i < lines_len) {
         var line = lines[i];
-        var line_len = len(line);
+        val line_len = len(line);
         if (line_len > 0) {
-            var last_ch = _builtin_substring(line, line_len - 1, line_len);
+            val last_ch = _builtin_substring(line, line_len - 1, line_len);
             if (last_ch == "\r") {
                 line = _builtin_substring(line, 0, line_len - 1);
             }
         }
         if (line != "") {
-            var cols = split.split(line, ",");
+            val cols = split.split(line, ",");
             rows.append(cols);
         }
         i = i + 1;

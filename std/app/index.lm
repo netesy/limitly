@@ -136,8 +136,8 @@ frame App {
         if (global_app_state.is_running == 0) {
             global_app_state.is_running = 1;
         }
-        var env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
-        var uncapped = env_vsync == "0" or self.swap_interval == 0;
+        val env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
+        val uncapped = env_vsync == "0" or self.swap_interval == 0;
         while (global_app_state.is_running != 0) {
             self.step();
             if (not uncapped and self.swap_interval == 0) {
@@ -184,7 +184,7 @@ frame App {
         _end_pass();
         global_app_state.frame_count = global_app_state.frame_count + 1;
         val shot_path = osenv.getenv_or("LYMAR_SCREENSHOT_EXIT", "");
-        var shot_frame = osenv.getenv_or("LYMAR_SCREENSHOT_FRAME", "5");
+        val shot_frame = osenv.getenv_or("LYMAR_SCREENSHOT_FRAME", "5");
         var shot_at = parse_num.parse_int(shot_frame)? else { 5 };
         if (shot_at < 1) { shot_at = 1; }
         if (shot_path != "" and global_app_state.frame_count >= shot_at) {
@@ -347,7 +347,7 @@ frame State {
     pub var delta_time: float;
 }
 
-pub var global_app_state: State = State(
+pub val global_app_state: State = State(
     is_initialized=0,
     is_running=0,
     window_config=WindowConfig(
@@ -488,8 +488,8 @@ fn _end_pass(): nil {
     // submit() must still replay it every frame — skipping submit would
     // commit a cleared pass with nothing drawn (blank window).
     if (_ui_active != 0) {
-        var w: int = global_app_state.width;
-        var h: int = global_app_state.height;
+        val w: int = global_app_state.width;
+        val h: int = global_app_state.height;
         ui_tree.update(_ui_root as ui_component.Component, w as float, h as float);
         ui_tree.submit();
     }
@@ -510,12 +510,12 @@ fn _show_window(): nil {
     if (_native_mode != 0) {
         return;
     }
-    var w: int = global_app_state.width;
-    var h: int = global_app_state.height;
-    var title: str = global_app_state.window_config.title;
+    val w: int = global_app_state.width;
+    val h: int = global_app_state.height;
+    val title: str = global_app_state.window_config.title;
     if (native.available()) {
-        var win_r = native.create_window_hidden(title, w, h);
-        var win: native.Window = win_r ? else {
+        val win_r = native.create_window_hidden(title, w, h);
+        val win: native.Window = win_r ? else {
             gg.spawn_window(w, h, title, global_app_state.window_config.resizable);
             return;
         };
@@ -526,7 +526,7 @@ fn _show_window(): nil {
         if (gg.attach_window(win.handle, cw, ch)) {
             // Window is a move-only frame binding: hand events its own
             // copy, then keep the original for destroy/set_title/set_size.
-            var win_copy = native.Window(handle=win.handle, id=win.id,
+            val win_copy = native.Window(handle=win.handle, id=win.id,
                                          width=win.width, height=win.height,
                                          closed=win.closed, backend=win.backend);
             val win_hwnd: int = win.handle;

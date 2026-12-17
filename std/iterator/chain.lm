@@ -2,12 +2,12 @@
 
 import std.iterator.iterator show Iterator;
 
-staged frame ChainIter(T: type): Iterator(T) {
-    pub left: Iterator(T);
+staged frame ChainIter(t: type): Iterator(t) {
+    pub left: Iterator(t);
     pub on_left: bool;
-    pub right: Iterator(T);
+    pub right: Iterator(t);
 
-    pub init(left: Iterator(T), right: Iterator(T)) {
+    pub init(left: Iterator(t), right: Iterator(t)) {
         self.left = left;
         self.right = right;
         self.on_left = true;
@@ -23,7 +23,7 @@ staged frame ChainIter(T: type): Iterator(T) {
         return self.right.has_next();
     }
 
-    pub fn next(): T | nil {
+    pub fn next(): t | nil {
         if (not self.has_next()) {
             return nil;
         }
@@ -34,7 +34,7 @@ staged frame ChainIter(T: type): Iterator(T) {
     }
 }
 
-pub fn chain(T: type, left: Iterator(T), right: Iterator(T)): Iterator(T) {
-    val c: ChainIter(T) = ChainIter(T)(left, right);
+pub fn chain(t: type, left: Iterator(t), right: Iterator(t)): Iterator(t) {
+    val c: ChainIter(t) = ChainIter(t)(left, right);
     return c;
 }

@@ -55,13 +55,13 @@ pub fn geometry_bounds(geo: geom.Geometry): (float, float, float, float) {
 pub fn world_sphere(geo: geom.Geometry, world: Matrix): (float, float, float, float) {
     val b = geometry_bounds(geo);
     val m = world.data;
-    var cx = m[0] * b.0 + m[1] * b.1 + m[2] * b.2 + m[3];
-    var cy = m[4] * b.0 + m[5] * b.1 + m[6] * b.2 + m[7];
-    var cz = m[8] * b.0 + m[9] * b.1 + m[10] * b.2 + m[11];
+    val cx = m[0] * b.0 + m[1] * b.1 + m[2] * b.2 + m[3];
+    val cy = m[4] * b.0 + m[5] * b.1 + m[6] * b.2 + m[7];
+    val cz = m[8] * b.0 + m[9] * b.1 + m[10] * b.2 + m[11];
     // Uniform-ish scale estimate: longest transformed basis column.
-    var sx = arith.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
-    var sy = arith.sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
-    var sz = arith.sqrt(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
+    val sx = arith.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+    val sy = arith.sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
+    val sz = arith.sqrt(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
     var s = sx;
     if (sy > s) { s = sy; }
     if (sz > s) { s = sz; }
@@ -74,7 +74,7 @@ pub fn world_sphere(geo: geom.Geometry, world: Matrix): (float, float, float, fl
 // Order: left, right, bottom, top, near, far.
 pub fn frustum_planes(vp: Matrix): [float] {
     val m = vp.data;
-    var planes: [float] = [];
+    val planes: [float] = [];
     // clip row i coefficients: row0 = m[0..3], row1 = m[4..7],
     // row2 = m[8..11], row3 = m[12..15]. w = row3 . (x,y,z,1).
     // Lower bounds (x >= -w etc.) use row_i + row3; upper bounds row3 - row_i.

@@ -81,7 +81,7 @@ frame Vector3 {
     ///
     /// @return Normalized unit vector.
     pub fn normalize(): Vector3 {
-        var m = self.mag();
+        val m = self.mag();
         if (m == 0.0) {
             return Vector3(0.0, 0.0, 0.0);
         }

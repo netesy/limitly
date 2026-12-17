@@ -1,18 +1,18 @@
 // Standard Library HashSet Collection
 
-staged frame HashSet(T: type) {
-    pub elements: [T];
+staged frame HashSet(t: type) {
+    pub elements: [t];
 
     pub init() {
-        self.elements = [] as [T];
+        self.elements = [] as [t];
     }
 
-    pub fn add(item: T) {
+    pub fn add(item: t) {
         if (self.contains(item)) return;
         self.elements.append(item);
     }
 
-    pub fn contains(item: T): bool {
+    pub fn contains(item: t): bool {
         var i = 0;
         while (i < len(self.elements)) {
             if (self.elements[i] == item) return true;
@@ -21,8 +21,8 @@ staged frame HashSet(T: type) {
         return false;
     }
 
-    pub fn remove(item: T) {
-        var new_elements = [] as [T];
+    pub fn remove(item: t) {
+        val new_elements = [] as [t];
         var i = 0;
         var j = 0;
         while (i < len(self.elements)) {
@@ -48,7 +48,7 @@ staged frame HashSet(T: type) {
     }
 }
 
-pub fn HashSetWrapper(T: type): HashSet(T) {
-    var h: HashSet(T) = HashSet();
+pub fn HashSetWrapper(t: type): HashSet(t) {
+    val h: HashSet(t) = HashSet();
     return h;
 }

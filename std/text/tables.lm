@@ -73,7 +73,7 @@ frame CmapFormat4 {
                 if (codepoint < self.start_codes[i]) {
                     return 0;
                 }
-                var ro = self.id_range_offsets[i];
+                val ro = self.id_range_offsets[i];
                 if (ro == 0) {
                     var gid = (codepoint + self.id_deltas[i]) & 0xFFFF;
                     return gid;
@@ -81,7 +81,7 @@ frame CmapFormat4 {
                     // idRangeOffset points into the glyphIdArray
                     // offset from current id_range_offset location:
                     // location = self.id_range_offsets_base + (i * 2) + ro + ((codepoint - startCode) * 2)
-                    var glyph_offset = self.id_range_offsets_base + (i * 2) + ro + ((codepoint - self.start_codes[i]) * 2);
+                    val glyph_offset = self.id_range_offsets_base + (i * 2) + ro + ((codepoint - self.start_codes[i]) * 2);
                     var gid = reader.peek_u16(glyph_offset);
                     if (gid != 0) {
                         gid = (gid + self.id_deltas[i]) & 0xFFFF;
@@ -118,7 +118,7 @@ frame CmapFormat12 {
     pub fn get_glyph_index(codepoint: int): int {
         if (!self.is_valid) { return 0; }
         for (var i = 0; i < len(self.groups); i = i + 1) {
-            var g = self.groups[i];
+            val g = self.groups[i];
             if (codepoint >= g.start_char and codepoint <= g.end_char) {
                 return g.start_glyph + (codepoint - g.start_char);
             }
@@ -184,7 +184,7 @@ frame Info {
 
     pub fn get_glyph_index(reader: r.ByteReader, codepoint: int): int {
         if (self.cmap_format12.is_valid) {
-            var idx = self.cmap_format12.get_glyph_index(codepoint);
+            val idx = self.cmap_format12.get_glyph_index(codepoint);
             if (idx != 0) { return idx; }
         }
         if (self.cmap_format4.is_valid) {
@@ -202,11 +202,11 @@ frame Info {
         var end_off = 0;
 
         if (self.index_to_loc_format == 0) {
-            var pos = self.loca_offset + (glyph_idx * 2);
+            val pos = self.loca_offset + (glyph_idx * 2);
             start_off = reader.peek_u16(pos) * 2;
             end_off = reader.peek_u16(pos + 2) * 2;
         } else {
-            var pos = self.loca_offset + (glyph_idx * 4);
+            val pos = self.loca_offset + (glyph_idx * 4);
             start_off = reader.peek_u32(pos);
             end_off = reader.peek_u32(pos + 4);
         }
@@ -224,7 +224,7 @@ frame Info {
 
         // Use cached metrics if available
         if (len(self.glyph_metrics_cache) > glyph_idx) {
-            var cached = self.glyph_metrics_cache[glyph_idx];
+            val cached = self.glyph_metrics_cache[glyph_idx];
             return (cached.advance, cached.lsb);
         }
 
@@ -234,16 +234,16 @@ frame Info {
         }
 
         if (glyph_idx < self.num_h_metrics) {
-            var pos = self.hmtx_offset + (glyph_idx * 4);
-            var advance = reader.peek_u16(pos);
-            var lsb = reader.peek_i16(pos + 2);
+            val pos = self.hmtx_offset + (glyph_idx * 4);
+            val advance = reader.peek_u16(pos);
+            val lsb = reader.peek_i16(pos + 2);
             return (advance, lsb);
         } else {
             // Monospace or shared advance width from last hmetric
-            var last_pos = self.hmtx_offset + ((self.num_h_metrics - 1) * 4);
-            var advance = reader.peek_u16(last_pos);
-            var lsb_pos = self.hmtx_offset + (self.num_h_metrics * 4) + ((glyph_idx - self.num_h_metrics) * 2);
-            var lsb = reader.peek_i16(lsb_pos);
+            val last_pos = self.hmtx_offset + ((self.num_h_metrics - 1) * 4);
+            val advance = reader.peek_u16(last_pos);
+            val lsb_pos = self.hmtx_offset + (self.num_h_metrics * 4) + ((glyph_idx - self.num_h_metrics) * 2);
+            val lsb = reader.peek_i16(lsb_pos);
             return (advance, lsb);
         }
     }
@@ -253,19 +253,19 @@ frame Info {
             return;
         }
 
-        var cache: [CachedGlyphMetrics] = [];
+        val cache: [CachedGlyphMetrics] = [];
         for (var i = 0; i < self.num_glyphs; i = i + 1) {
             if (i < self.num_h_metrics) {
-                var pos = self.hmtx_offset + (i * 4);
-                var advance = reader.peek_u16(pos);
-                var lsb = reader.peek_i16(pos + 2);
+                val pos = self.hmtx_offset + (i * 4);
+                val advance = reader.peek_u16(pos);
+                val lsb = reader.peek_i16(pos + 2);
                 cache.append(CachedGlyphMetrics(advance, lsb));
             } else {
                 // Monospace or shared advance width from last hmetric
-                var last_pos = self.hmtx_offset + ((self.num_h_metrics - 1) * 4);
-                var advance = reader.peek_u16(last_pos);
-                var lsb_pos = self.hmtx_offset + (self.num_h_metrics * 4) + ((i - self.num_h_metrics) * 2);
-                var lsb = reader.peek_i16(lsb_pos);
+                val last_pos = self.hmtx_offset + ((self.num_h_metrics - 1) * 4);
+                val advance = reader.peek_u16(last_pos);
+                val lsb_pos = self.hmtx_offset + (self.num_h_metrics * 4) + ((i - self.num_h_metrics) * 2);
+                val lsb = reader.peek_i16(lsb_pos);
                 cache.append(CachedGlyphMetrics(advance, lsb));
             }
         }
@@ -282,8 +282,8 @@ frame Info {
         var right = len(self.kerning_pairs) - 1;
 
         while (left <= right) {
-            var mid = (left + right) / 2;
-            var entry = self.kerning_pairs[mid];
+            val mid = (left + right) / 2;
+            val entry = self.kerning_pairs[mid];
 
             if (entry.glyph1 == glyph1 and entry.glyph2 == glyph2) {
                 return entry.advance;
@@ -300,7 +300,7 @@ frame Info {
 
 pub fn get_num_fonts(reader: r.ByteReader): int {
     reader.seek(0);
-    var scalar_type = reader.read_u32();
+    val scalar_type = reader.read_u32();
 
     if (scalar_type == 0x74746366) { // 'ttcf'
     reader.skip(4); // version
@@ -312,11 +312,11 @@ return 1; // Single font file
 
 pub fn get_font_offset(reader: r.ByteReader, font_index: int): int {
     reader.seek(0);
-    var scalar_type = reader.read_u32();
+    val scalar_type = reader.read_u32();
 
     if (scalar_type == 0x74746366) { // 'ttcf'
     reader.skip(4); // version
-    var num_fonts = reader.read_u32();
+    val num_fonts = reader.read_u32();
     if (font_index < 0 or font_index >= num_fonts) {
         return -1;
     }
@@ -339,7 +339,7 @@ pub fn parse_tables(reader: r.ByteReader): Info? {
     var font_offset = 0;
     if (scalar_type == 0x74746366) { // 'ttcf'
     reader.skip(4); // version
-    var num_fonts = reader.read_u32();
+    val num_fonts = reader.read_u32();
     if (num_fonts > 0) {
         font_offset = reader.read_u32();
         reader.seek(font_offset);
@@ -347,19 +347,19 @@ pub fn parse_tables(reader: r.ByteReader): Info? {
     }
 }
 
-var num_tables = reader.read_u16();
+val num_tables = reader.read_u16();
 reader.skip(6); // searchRange, entrySelector, rangeShift
 
-var tables: [TableRecord] = [];
+val tables: [TableRecord] = [];
 for (var i = 0; i < num_tables; i = i + 1) {
-    var tag = reader.read_tag();
+    val tag = reader.read_tag();
     reader.skip(4); // checkSum
-    var offset = reader.read_u32();
-    var length = reader.read_u32();
+    val offset = reader.read_u32();
+    val length = reader.read_u32();
     tables.append(TableRecord(tag, offset, length));
 }
 
-var find_table_offset = fn(t_tag: int): int {
+val find_table_offset = fn(t_tag: int): int {
     for (var i = 0; i < len(tables); i = i + 1) {
         if (tables[i].tag == t_tag) {
             return tables[i].offset;
@@ -368,10 +368,10 @@ var find_table_offset = fn(t_tag: int): int {
     return -1;
 };
 
-var info = Info();
+val info = Info();
 
 // 1. Parse 'head' table
-var head_offset = find_table_offset(TAG_HEAD);
+val head_offset = find_table_offset(TAG_HEAD);
 if (head_offset < 0) { return err(); }
 reader.seek(head_offset + 18);
 info.units_per_em = reader.read_u16();
@@ -379,13 +379,13 @@ reader.seek(head_offset + 50);
 info.index_to_loc_format = reader.read_i16();
 
 // 2. Parse 'maxp' table
-var maxp_offset = find_table_offset(TAG_MAXP);
+val maxp_offset = find_table_offset(TAG_MAXP);
 if (maxp_offset < 0) { return err(); }
 reader.seek(maxp_offset + 4);
 info.num_glyphs = reader.read_u16();
 
 // 3. Parse 'hhea' table
-var hhea_offset = find_table_offset(TAG_HHEA);
+val hhea_offset = find_table_offset(TAG_HHEA);
 if (hhea_offset < 0) { return err(); }
 reader.seek(hhea_offset + 4);
 info.ascent = reader.read_i16();
@@ -395,15 +395,15 @@ reader.seek(hhea_offset + 34);
 info.num_h_metrics = reader.read_u16();
 
 // 4. Save offsets for 'hmtx', 'loca', 'glyf'
-var hmtx_offset = find_table_offset(TAG_HMTX);
+val hmtx_offset = find_table_offset(TAG_HMTX);
 if (hmtx_offset < 0) { return err(); }
 info.hmtx_offset = hmtx_offset;
 
-var loca_offset = find_table_offset(TAG_LOCA);
+val loca_offset = find_table_offset(TAG_LOCA);
 if (loca_offset < 0) { return err(); }
 info.loca_offset = loca_offset;
 
-var glyf_offset = find_table_offset(TAG_GLYF);
+val glyf_offset = find_table_offset(TAG_GLYF);
 if (glyf_offset < 0) { return err(); }
 info.glyf_offset = glyf_offset;
 
@@ -411,22 +411,22 @@ info.glyf_offset = glyf_offset;
 info.build_glyph_metrics_cache(reader);
 
 // 5. Parse 'cmap' table
-var cmap_offset = find_table_offset(TAG_CMAP);
+val cmap_offset = find_table_offset(TAG_CMAP);
 if (cmap_offset < 0) { return err(); }
 
 reader.seek(cmap_offset + 2);
-var num_subtables = reader.read_u16();
+val num_subtables = reader.read_u16();
 var format4_offset = 0;
 var format12_offset = 0;
 
 for (var i = 0; i < num_subtables; i = i + 1) {
-    var platform_id = reader.read_u16();
-    var encoding_id = reader.read_u16();
-    var sub_offset = cmap_offset + reader.read_u32();
+    val platform_id = reader.read_u16();
+    val encoding_id = reader.read_u16();
+    val sub_offset = cmap_offset + reader.read_u32();
 
-    var current_pos = reader.tell();
+    val current_pos = reader.tell();
     reader.seek(sub_offset);
-    var format = reader.read_u16();
+    val format = reader.read_u16();
     reader.seek(current_pos);
 
     if (format == 4 and format4_offset == 0) {
@@ -444,33 +444,33 @@ for (var i = 0; i < num_subtables; i = i + 1) {
 if (format4_offset > 0) {
     reader.seek(format4_offset);
     reader.skip(6); // format, length, language
-    var seg_count_x2 = reader.read_u16();
-    var seg_count = seg_count_x2 / 2;
+    val seg_count_x2 = reader.read_u16();
+    val seg_count = seg_count_x2 / 2;
     reader.skip(6); // searchRange, entrySelector, rangeShift
 
-    var end_codes: [int] = [];
+    val end_codes: [int] = [];
     for (var i = 0; i < seg_count; i = i + 1) {
         end_codes.append(reader.read_u16());
     }
     reader.skip(2); // reservedPad
 
-    var start_codes: [int] = [];
+    val start_codes: [int] = [];
     for (var i = 0; i < seg_count; i = i + 1) {
         start_codes.append(reader.read_u16());
     }
 
-    var id_deltas: [int] = [];
+    val id_deltas: [int] = [];
     for (var i = 0; i < seg_count; i = i + 1) {
         id_deltas.append(reader.read_i16());
     }
 
-    var id_range_offsets_base = reader.tell();
-    var id_range_offsets: [int] = [];
+    val id_range_offsets_base = reader.tell();
+    val id_range_offsets: [int] = [];
     for (var i = 0; i < seg_count; i = i + 1) {
         id_range_offsets.append(reader.read_u16());
     }
 
-    var cmap4 = CmapFormat4();
+    val cmap4 = CmapFormat4();
     cmap4.seg_count = seg_count;
     cmap4.end_codes = end_codes;
     cmap4.start_codes = start_codes;
@@ -484,22 +484,22 @@ if (format4_offset > 0) {
 // Parse format 12 if found
 if (format12_offset > 0) {
     reader.seek(format12_offset + 12);
-    var num_groups = reader.read_u32();
-    var groups: [CmapGroup] = [];
+    val num_groups = reader.read_u32();
+    val groups: [CmapGroup] = [];
     for (var i = 0; i < num_groups; i = i + 1) {
-        var s_char = reader.read_u32();
-        var e_char = reader.read_u32();
-        var s_glyph = reader.read_u32();
+        val s_char = reader.read_u32();
+        val e_char = reader.read_u32();
+        val s_glyph = reader.read_u32();
         groups.append(CmapGroup(s_char, e_char, s_glyph));
     }
-    var cmap12 = CmapFormat12();
+    val cmap12 = CmapFormat12();
     cmap12.groups = groups;
     cmap12.is_valid = true;
     info.cmap_format12 = cmap12;
 }
 
 // 6. Parse OS/2 table (typographic metrics)
-var os2_offset = find_table_offset(TAG_OS2);
+val os2_offset = find_table_offset(TAG_OS2);
 if (os2_offset >= 0) {
     reader.seek(os2_offset + 68);
     info.typo_ascent = reader.read_i16();
@@ -509,34 +509,34 @@ if (os2_offset >= 0) {
 }
 
 // 7. Parse kern table (kerning pairs)
-var kern_offset = find_table_offset(TAG_KERN);
+val kern_offset = find_table_offset(TAG_KERN);
 if (kern_offset >= 0) {
     reader.seek(kern_offset);
-    var version = reader.read_u16();
-    var num_kern_tables = reader.read_u16();
+    val version = reader.read_u16();
+    val num_kern_tables = reader.read_u16();
 
     // Look for horizontal format 0 table
     if (num_kern_tables > 0) {
         var kern_found = false;
         var k = 0;
         while (k < num_kern_tables and !kern_found) {
-            var subtable_start = reader.tell();
-            var subtable_length = reader.read_u32();
-            var coverage = reader.read_u16();
-            var format = (coverage >> 8) & 0xFF;
-            var horizontal = (coverage & 1) != 0;
+            val subtable_start = reader.tell();
+            val subtable_length = reader.read_u32();
+            val coverage = reader.read_u16();
+            val format = (coverage >> 8) & 0xFF;
+            val horizontal = (coverage & 1) != 0;
 
             // We only support format 0 horizontal kerning
             if (format == 0 and horizontal) {
-                var num_pairs = reader.read_u16();
+                val num_pairs = reader.read_u16();
                 // Skip searchRange, entrySelector, rangeShift (6 bytes)
                 reader.skip(6);
 
-                var kerning_pairs: [KerningEntry] = [];
+                val kerning_pairs: [KerningEntry] = [];
                 for (var p = 0; p < num_pairs; p = p + 1) {
-                    var left = reader.read_u16();
-                    var right = reader.read_u16();
-                    var value = reader.read_i16();
+                    val left = reader.read_u16();
+                    val right = reader.read_u16();
+                    val value = reader.read_i16();
                     kerning_pairs.append(KerningEntry(left, right, value));
                 }
 

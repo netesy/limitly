@@ -41,13 +41,13 @@ frame Memory {
 
     // Allocate or resize the buffer to `size` bytes. Returns true on success.
     pub fn resize(size: int): bool {
-        var result = rt.call(self.resource.handle, rt.OP_OPEN, [size]);
+        val result = rt.call(self.resource.handle, rt.OP_OPEN, [size]);
         return (result == true);
     }
 
     // Memory measurement: number of bytes currently allocated for this buffer.
     pub fn size(): int {
-        var result = rt.call(self.resource.handle, rt.OP_SIZE, []);
+        val result = rt.call(self.resource.handle, rt.OP_SIZE, []);
         if (result == nil) return 0;
         return result as int;
     }
@@ -59,13 +59,13 @@ frame Memory {
 
     // Copy bytes from `data` into the buffer (bounded by the current capacity).
     pub fn write(data: str): bool {
-        var result = rt.call(self.resource.handle, rt.OP_WRITE, [data]);
+        val result = rt.call(self.resource.handle, rt.OP_WRITE, [data]);
         return (result == true);
     }
 
     // Read the buffer contents back as a string.
     pub fn read(): str {
-        var result = rt.call(self.resource.handle, rt.OP_READ, []);
+        val result = rt.call(self.resource.handle, rt.OP_READ, []);
         if (result == nil) return "";
         return result as str;
     }
@@ -76,7 +76,7 @@ frame Memory {
 
     // Release the underlying buffer while keeping the handle valid.
     pub fn release(): bool {
-        var result = rt.call(self.resource.handle, rt.OP_CLOSE, []);
+        val result = rt.call(self.resource.handle, rt.OP_CLOSE, []);
         return (result == true);
     }
 
@@ -95,7 +95,7 @@ frame Reader {
     }
     // Binary read: returns [int] list of raw byte values (handles \0 bytes correctly).
     pub fn read_bytes(): [int] {
-        var result = rt.call(self.resource.handle, rt.OP_READ_BYTES, []);
+        val result = rt.call(self.resource.handle, rt.OP_READ_BYTES, []);
         if (result == nil) { return [] as [int]; }
         return result as [int];
     }
@@ -121,7 +121,7 @@ frame Pollable {
         self.resource = r;
     }
     pub fn poll(): bool {
-        var result = rt.call(self.resource.handle, rt.OP_POLL, []);
+        val result = rt.call(self.resource.handle, rt.OP_POLL, []);
         return (result == true);
     }
 }
@@ -132,7 +132,7 @@ frame Poller {
         self.resource = r;
     }
     pub fn poll(): bool {
-        var result = rt.call(self.resource.handle, rt.OP_POLL, []);
+        val result = rt.call(self.resource.handle, rt.OP_POLL, []);
         return (result == true);
     }
 }
@@ -143,7 +143,7 @@ frame Connector {
         self.resource = r;
     }
     pub fn connect(args: [any]): bool {
-        var result = rt.call(self.resource.handle, rt.OP_CONNECT, args);
+        val result = rt.call(self.resource.handle, rt.OP_CONNECT, args);
         return (result == true);
     }
 }
@@ -154,7 +154,7 @@ frame Binder {
         self.resource = r;
     }
     pub fn bind(args: [any]): bool {
-        var result = rt.call(self.resource.handle, rt.OP_BIND, args);
+        val result = rt.call(self.resource.handle, rt.OP_BIND, args);
         return (result == true);
     }
 }
@@ -165,7 +165,7 @@ frame Listener {
         self.resource = r;
     }
     pub fn listen(args: [any]): bool {
-        var result = rt.call(self.resource.handle, rt.OP_LISTEN, args);
+        val result = rt.call(self.resource.handle, rt.OP_LISTEN, args);
         return (result == true);
     }
 }
@@ -176,31 +176,31 @@ frame Accepter {
         self.resource = r;
     }
     pub fn accept(): int {
-        var result = rt.call(self.resource.handle, rt.OP_ACCEPT, []);
+        val result = rt.call(self.resource.handle, rt.OP_ACCEPT, []);
         if (result == nil) return -1;
         return result as int;
     }
 }
 
-pub var stdout: Resource = Resource(h=0, k=rt.RT_STDOUT);
-pub var stderr: Resource = Resource(h=1, k=rt.RT_STDERR);
+pub val stdout: Resource = Resource(h=0, k=rt.RT_STDOUT);
+pub val stderr: Resource = Resource(h=1, k=rt.RT_STDERR);
 
 pub fn create_hash_engine(): Resource? {
-    var h = rt.create(rt.RT_HASH_ENGINE, []);
+    val h = rt.create(rt.RT_HASH_ENGINE, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_HASH_ENGINE);
 }
 
 pub fn create_dns_resolver(): Resource? {
-    var h = rt.create(rt.RT_DNS_RESOLVER, []);
+    val h = rt.create(rt.RT_DNS_RESOLVER, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_DNS_RESOLVER);
 }
 
 pub fn open_file(path: str, mode: str): Resource? {
-    var h = rt.create(rt.RT_FILE, []);
+    val h = rt.create(rt.RT_FILE, []);
     if (h == -1) return err();
-    var success = rt.call(h, rt.OP_OPEN, [path, mode]);
+    val success = rt.call(h, rt.OP_OPEN, [path, mode]);
     if (not success) {
         rt.destroy(h);
         return err();
@@ -209,43 +209,43 @@ pub fn open_file(path: str, mode: str): Resource? {
 }
 
 pub fn create_fs_resource(): Resource? {
-    var h = rt.create(rt.RT_FILE, []);
+    val h = rt.create(rt.RT_FILE, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_FILE);
 }
 
 pub fn create_socket(): Resource? {
-    var h = rt.create(rt.RT_SOCKET, []);
+    val h = rt.create(rt.RT_SOCKET, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_SOCKET);
 }
 
 pub fn create_udp_socket(): Resource? {
-    var h = rt.create(rt.RT_UDP_SOCKET, []);
+    val h = rt.create(rt.RT_UDP_SOCKET, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_UDP_SOCKET);
 }
 
 pub fn create_websocket(): Resource? {
-    var h = rt.create(rt.RT_WEBSOCKET, []);
+    val h = rt.create(rt.RT_WEBSOCKET, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_WEBSOCKET);
 }
 
 pub fn create_entropy(): Resource? {
-    var h = rt.create(rt.RT_ENTROPY, []);
+    val h = rt.create(rt.RT_ENTROPY, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_ENTROPY);
 }
 
 pub fn create_os_resource(): Resource? {
-    var h = rt.create(rt.RT_OS, []);
+    val h = rt.create(rt.RT_OS, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_OS);
 }
 
 pub fn create_process_resource(): Resource? {
-    var h = rt.create(rt.RT_PROCESS, []);
+    val h = rt.create(rt.RT_PROCESS, []);
     if (h == -1) return err();
     return Resource(h=h, k=rt.RT_PROCESS);
 }
@@ -253,9 +253,9 @@ pub fn create_process_resource(): Resource? {
 // Create a byte-buffer memory resource with memory measurement support.
 // `size` is the initial number of bytes to allocate (0 for an empty buffer).
 pub fn create_memory(size: int): Memory? {
-    var h = rt.create(rt.RT_MEMORY, []);
+    val h = rt.create(rt.RT_MEMORY, []);
     if (h == -1) return err();
-    var mem = Memory(Resource(h=h, k=rt.RT_MEMORY));
+    val mem = Memory(Resource(h=h, k=rt.RT_MEMORY));
     if (size > 0) {
         if (not mem.resize(size)) {
             rt.destroy(h);
@@ -266,7 +266,7 @@ pub fn create_memory(size: int): Memory? {
 }
 
 pub fn create(type_id: int, args: [any]): Resource? {
-    var h = rt.create(type_id, args);
+    val h = rt.create(type_id, args);
     if (h == -1) return err();
     return Resource(h=h, k=type_id);
 }
@@ -274,7 +274,7 @@ pub fn create(type_id: int, args: [any]): Resource? {
 pub fn adopt_socket(fd: int): Resource {
     // Wrap the raw fd in a registered SOCKET resource so rt.call/destroy
     // operate on a resource-manager handle rather than the bare descriptor.
-    var h = rt.create(rt.RT_SOCKET, [fd]);
+    val h = rt.create(rt.RT_SOCKET, [fd]);
     if (h == -1) return Resource(h=-1, k=rt.RT_SOCKET);
     return Resource(h=h, k=rt.RT_SOCKET);
 }

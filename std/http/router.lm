@@ -13,10 +13,10 @@ frame RouteRequest {
 
     pub init(method: str = "GET", path: str = "/", headers: [str] = [] as [str], body: str = "") {
         self.method = _builtin_string_to_upper(method);
-        var q_idx = _builtin_string_index_of(path, "?");
+        val q_idx = _builtin_string_index_of(path, "?");
         if (q_idx != -1) {
             self.path = _builtin_substring(path, 0, q_idx);
-            var qs = _builtin_substring(path, q_idx + 1, len(path));
+            val qs = _builtin_substring(path, q_idx + 1, len(path));
             self.query = common.parse_query_string(qs);
         } else {
             self.path = path;
@@ -26,11 +26,11 @@ frame RouteRequest {
         self.header_map = {} as {str: str};
         var i = 0;
         while (i < len(headers)) {
-            var h = headers[i];
-            var col = _builtin_string_index_of(h, ":");
+            val h = headers[i];
+            val col = _builtin_string_index_of(h, ":");
             if (col > 0) {
-                var k = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(h, 0, col)));
-                var v = _builtin_string_trim(_builtin_substring(h, col + 1, len(h)));
+                val k = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(h, 0, col)));
+                val v = _builtin_string_trim(_builtin_substring(h, col + 1, len(h)));
                 self.header_map[k] = v;
             }
             i = i + 1;
@@ -54,7 +54,7 @@ frame RouteRequest {
     }
 
     pub fn header(name: str, fallback: str = ""): str {
-        var lower = _builtin_string_to_lower(name);
+        val lower = _builtin_string_to_lower(name);
         if (self.header_map[lower] != nil) {
             return self.header_map[lower];
         }
@@ -124,16 +124,16 @@ frame Route {
     }
 
     pub fn extract_params(req_path: str): {str: str} {
-        var params: {str: str} = {};
-        var route_parts = split_path(self.path);
-        var req_parts = split_path(req_path);
+        val params: {str: str} = {};
+        val route_parts = split_path(self.path);
+        val req_parts = split_path(req_path);
         if (len(route_parts) != len(req_parts)) return params;
 
         var i = 0;
         while (i < len(route_parts)) {
-            var rp = route_parts[i];
+            val rp = route_parts[i];
             if (len(rp) > 1 and _builtin_substring(rp, 0, 1) == ":") {
-                var param_name = _builtin_substring(rp, 1, len(rp));
+                val param_name = _builtin_substring(rp, 1, len(rp));
                 params[param_name] = req_parts[i];
             }
             i = i + 1;
@@ -214,10 +214,10 @@ frame Router {
     pub fn handle(req: RouteRequest): RouteResponse {
         var i = 0;
         while (i < len(self.routes)) {
-            var r = self.routes[i];
+            val r = self.routes[i];
             if (r.matches(req.method, req.path)) {
                 req.params = r.extract_params(req.path);
-                var handler_fn = r.handler as fn(RouteRequest): RouteResponse;
+                val handler_fn = r.handler as fn(RouteRequest): RouteResponse;
                 if (handler_fn != nil) {
                     return handler_fn(req);
                 }
@@ -237,11 +237,11 @@ pub fn make_router(): Router {
 }
 
 fn split_path(p: str): [str] {
-    var parts: [str] = [];
+    val parts: [str] = [];
     var curr = "";
     var i = 0;
     while (i < len(p)) {
-        var ch = _builtin_substring(p, i, i + 1);
+        val ch = _builtin_substring(p, i, i + 1);
         if (ch == "/") {
             if (len(curr) > 0) {
                 parts.append(curr);
@@ -257,8 +257,8 @@ fn split_path(p: str): [str] {
 }
 
 fn match_pattern(pattern: str, actual: str): bool {
-    var pattern_parts = split_path(pattern);
-    var actual_parts = split_path(actual);
+    val pattern_parts = split_path(pattern);
+    val actual_parts = split_path(actual);
     if (len(pattern_parts) != len(actual_parts)) {
         // Check wildcard suffix e.g. /static/*
         if (len(pattern_parts) > 0 and pattern_parts[len(pattern_parts) - 1] == "*") {
@@ -276,10 +276,10 @@ fn match_pattern(pattern: str, actual: str): bool {
 
     var i = 0;
     while (i < len(pattern_parts)) {
-        var pp = pattern_parts[i];
-        var ap = actual_parts[i];
-        var is_param = len(pp) > 0 and _builtin_substring(pp, 0, 1) == ":";
-        var is_wildcard = pp == "*";
+        val pp = pattern_parts[i];
+        val ap = actual_parts[i];
+        val is_param = len(pp) > 0 and _builtin_substring(pp, 0, 1) == ":";
+        val is_wildcard = pp == "*";
         if (not is_param and not is_wildcard and pp != ap) {
             return false;
         }

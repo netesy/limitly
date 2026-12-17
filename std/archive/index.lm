@@ -144,7 +144,7 @@ frame Archive {
     /// @return Returns `self` for fluent method chaining.
     pub fn add_file(name: str, content: str): Archive {
         contract(len(name) > 0, "File name must not be empty");
-        var entry = Entry(name=name, size=len(content), is_dir=false, content=content, method=0);
+        val entry = Entry(name=name, size=len(content), is_dir=false, content=content, method=0);
         self.entries.append(entry);
         return self;
     }
@@ -160,7 +160,7 @@ frame Archive {
         if (!_builtin_string_ends_with(dir_name, "/")) {
             dir_name = dir_name + "/";
         }
-        var entry = Entry(name=dir_name, size=0, is_dir=true, content="", method=0);
+        val entry = Entry(name=dir_name, size=0, is_dir=true, content="", method=0);
         self.entries.append(entry);
         return self;
     }
@@ -189,12 +189,12 @@ frame Archive {
     /// @return Returns ok(content_str) on success, or nil if not found.
     pub fn read_text(name: str): str | nil {
         contract(len(name) > 0, "Entry name must not be empty");
-        var entry_opt = self.get_entry(name);
+        val entry_opt = self.get_entry(name);
         if (entry_opt == nil) {
-            var missing: str | nil = nil;
+            val missing: str | nil = nil;
             return missing;
         }
-        var entry = entry_opt as Entry;
+        val entry = entry_opt as Entry;
         return entry.data;
     }
 
@@ -219,7 +219,7 @@ frame Archive {
     ///
     /// @return List of entry names in order of addition.
     pub fn list(): [str] {
-        var result: [str] = [];
+        val result: [str] = [];
         var i = 0;
         while (i < len(self.entries)) {
             result.append(self.entries[i].filename);
@@ -241,13 +241,13 @@ frame Archive {
         }
         var i = 0;
         while (i < len(self.entries)) {
-            var e = self.entries[i];
-            var dest = target_dir + "/" + e.filename;
+            val e = self.entries[i];
+            val dest = target_dir + "/" + e.filename;
             if (e.is_directory) {
                 ensure_dir(dest);
             } else {
                 ensure_parent_dir(dest);
-                var f_res = io.open(dest, "w");
+                val f_res = io.open(dest, "w");
                 match (f_res) {
                     val f => {
                         var file_obj = f as io.File;
@@ -271,7 +271,7 @@ frame Archive {
     pub fn extract_entry(name: str, target_dir: str): bool {
         contract(len(name) > 0, "Entry name must not be empty");
         contract(len(target_dir) > 0, "Target directory must not be empty");
-        var entry_opt = self.get_entry(name);
+        val entry_opt = self.get_entry(name);
         match (entry_opt) {
             nil => return false,
             val entry => {
@@ -301,11 +301,11 @@ frame Archive {
     /// @tip Appends two 512-byte zero blocks at the end to conform with the TAR specification.
     /// @return Byte array containing the serialized TAR archive.
     pub fn to_tar_bytes(): [int] {
-        var bytes: [int] = [];
+        val bytes: [int] = [];
         var i = 0;
         while (i < len(self.entries)) {
-            var e = self.entries[i];
-            var hdr: [int] = [];
+            val e = self.entries[i];
+            val hdr: [int] = [];
             var h = 0;
             while (h < 512) {
                 hdr.append(0);
@@ -335,7 +335,7 @@ frame Archive {
             // Size at 124..135: 11 octal digits + space
             var data_len = 0;
             if (!e.is_directory) data_len = len(e.data);
-            var octal_size = format_octal(data_len, 11);
+            val octal_size = format_octal(data_len, 11);
             write_ascii_into(hdr, 124, octal_size + " ");
 
             // Mtime at 136..147: "00000000000 "
@@ -366,7 +366,7 @@ frame Archive {
                 sum = sum + hdr[chk];
                 chk = chk + 1;
             }
-            var octal_chk = format_octal(sum, 6);
+            val octal_chk = format_octal(sum, 6);
             write_ascii_into(hdr, 148, octal_chk);
             hdr[154] = 0;
             hdr[155] = 32;
@@ -385,9 +385,9 @@ frame Archive {
                     bytes.append(_builtin_string_byte_at(e.data, d));
                     d = d + 1;
                 }
-                var rem = data_len % 512;
+                val rem = data_len % 512;
                 if (rem > 0) {
-                    var pad = 512 - rem;
+                    val pad = 512 - rem;
                     var p = 0;
                     while (p < pad) {
                         bytes.append(0);
@@ -415,9 +415,9 @@ frame Archive {
     /// @return Returns true on success, false if file creation/write failed.
     pub fn write_tar(output_path: str): bool {
         contract(len(output_path) > 0, "Output path must not be empty");
-        var bytes = self.to_tar_bytes();
-        var content = _builtin_string_from_bytes(bytes);
-        var f_res = io.open(output_path, "w");
+        val bytes = self.to_tar_bytes();
+        val content = _builtin_string_from_bytes(bytes);
+        val f_res = io.open(output_path, "w");
         match (f_res) {
             val f => {
                 var file_obj = f as io.File;
@@ -434,21 +434,21 @@ frame Archive {
     /// @tip Entries are encoded using Stored (uncompressed) method for deterministic output.
     /// @return Byte array containing the serialized ZIP archive.
     pub fn to_zip_bytes(): [int] {
-        var bytes: [int] = [];
-        var cd_headers: [int] = [];
-        var entry_count = len(self.entries);
+        val bytes: [int] = [];
+        val cd_headers: [int] = [];
+        val entry_count = len(self.entries);
         var offset = 0;
 
         var i = 0;
         while (i < entry_count) {
-            var e = self.entries[i];
-            var name_bytes: [int] = [];
+            val e = self.entries[i];
+            val name_bytes: [int] = [];
             var n = 0;
             while (n < len(e.filename)) {
                 name_bytes.append(_builtin_string_byte_at(e.filename, n));
                 n = n + 1;
             }
-            var data_bytes: [int] = [];
+            val data_bytes: [int] = [];
             if (!e.is_directory) {
                 var d = 0;
                 while (d < len(e.data)) {
@@ -456,11 +456,11 @@ frame Archive {
                     d = d + 1;
                 }
             }
-            var name_len = len(name_bytes);
-            var data_len = len(data_bytes);
+            val name_len = len(name_bytes);
+            val data_len = len(data_bytes);
 
             // Local file header: "PK\x03\x04"
-            var local_offset = offset;
+            val local_offset = offset;
             bytes.append(80); bytes.append(75); bytes.append(3); bytes.append(4);
             bytes.append(20); bytes.append(0); // version needed (2.0)
             bytes.append(0); bytes.append(0);  // flags
@@ -492,7 +492,7 @@ frame Archive {
                 db = db + 1;
             }
 
-            var local_size = 30 + name_len + data_len;
+            val local_size = 30 + name_len + data_len;
             offset = offset + local_size;
 
             // Central directory header: "PK\x01\x02"
@@ -523,8 +523,8 @@ frame Archive {
             i = i + 1;
         }
 
-        var cd_offset = offset;
-        var cd_size = len(cd_headers);
+        val cd_offset = offset;
+        val cd_size = len(cd_headers);
 
         // Append central directory headers
         var c = 0;
@@ -553,9 +553,9 @@ frame Archive {
     /// @return Returns true on success, false if file creation/write failed.
     pub fn write_zip(output_path: str): bool {
         contract(len(output_path) > 0, "Output path must not be empty");
-        var bytes = self.to_zip_bytes();
-        var content = _builtin_string_from_bytes(bytes);
-        var f_res = io.open(output_path, "w");
+        val bytes = self.to_zip_bytes();
+        val content = _builtin_string_from_bytes(bytes);
+        val f_res = io.open(output_path, "w");
         match (f_res) {
             val f => {
                 var file_obj = f as io.File;
@@ -575,15 +575,15 @@ frame Archive {
 /// @return Returns ok(Archive) on success, or nil if file not found or invalid.
 pub fn open_tar(path: str): Archive | nil {
     contract(len(path) > 0, "TAR path must not be empty");
-    var missing: Archive | nil = nil;
+    val missing: Archive | nil = nil;
     if (!io.exists(path)) return missing;
-    var f_res = io.open(path, "r");
+    val f_res = io.open(path, "r");
     if (f_res == nil) return missing;
-    var file_obj = f_res as io.File;
-    var r = file_obj.read_bytes();
+    val file_obj = f_res as io.File;
+    val r = file_obj.read_bytes();
     file_obj.close();
     if (r == nil) return missing;
-    var bytes = r as [int];
+    val bytes = r as [int];
     return read_tar_from_bytes(path, bytes);
 }
 
@@ -593,9 +593,9 @@ pub fn open_tar(path: str): Archive | nil {
 /// @param bytes In-memory byte array of TAR archive records.
 /// @return Populated Archive instance.
 pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
-    var arch = Archive(path);
+    val arch = Archive(path);
     var offset = 0;
-    var total_len = len(bytes);
+    val total_len = len(bytes);
 
     var reading = true;
     while (offset + 512 <= total_len and reading) {
@@ -614,11 +614,11 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
 
         if (reading) {
             // Read filename up to 100 bytes
-            var name_bytes: [int] = [];
+            val name_bytes: [int] = [];
             var n = 0;
             var hit_null = false;
             while (n < 100 and not hit_null) {
-                var b = bytes[offset + n];
+                val b = bytes[offset + n];
                 if (b == 0) {
                     hit_null = true;
                 } else {
@@ -626,13 +626,13 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
                 }
                 n = n + 1;
             }
-            var filename = _builtin_string_from_bytes(name_bytes);
+            val filename = _builtin_string_from_bytes(name_bytes);
 
             // Parse octal size at offset + 124..offset + 135
             var size = 0;
             var s = 0;
             while (s < 12) {
-                var sb = bytes[offset + 124 + s];
+                val sb = bytes[offset + 124 + s];
 
                 if (sb >= 48 and sb <= 55) {
                     size = size * 8 + (sb - 48);
@@ -641,13 +641,13 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
             }
 
             // Type flag at offset + 156 ('5' for directory)
-            var type_flag = bytes[offset + 156];
-            var is_dir = (type_flag == 53) or _builtin_string_ends_with(filename, "/");
+            val type_flag = bytes[offset + 156];
+            val is_dir = (type_flag == 53) or _builtin_string_ends_with(filename, "/");
 
             var data_str = "";
-            var data_offset = offset + 512;
+            val data_offset = offset + 512;
             if (!is_dir and size > 0 and data_offset + size <= total_len) {
-                var d_bytes: [int] = [];
+                val d_bytes: [int] = [];
                 var d = 0;
                 while (d < size) {
                     d_bytes.append(bytes[data_offset + d]);
@@ -664,7 +664,7 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
             // Advance offset past header and padded data
             var data_pad = 0;
             if (size > 0) {
-                var rem = size % 512;
+                val rem = size % 512;
                 if (rem > 0) {
                     data_pad = 512 - rem;
                 }
@@ -683,15 +683,15 @@ pub fn read_tar_from_bytes(path: str, bytes: [int]): Archive {
 /// @return Returns ok(Archive) on success, or nil if file not found or invalid.
 pub fn open_zip(path: str): Archive | nil {
     contract(len(path) > 0, "ZIP path must not be empty");
-    var missing: Archive | nil = nil;
+    val missing: Archive | nil = nil;
     if (!io.exists(path)) return missing;
-    var f_res = io.open(path, "r");
+    val f_res = io.open(path, "r");
     if (f_res == nil) return missing;
-    var file_obj = f_res as io.File;
-    var r = file_obj.read_bytes();
+    val file_obj = f_res as io.File;
+    val r = file_obj.read_bytes();
     file_obj.close();
     if (r == nil) return missing;
-    var bytes = r as [int];
+    val bytes = r as [int];
     return read_zip_from_bytes(path, bytes);
 }
 
@@ -701,44 +701,44 @@ pub fn open_zip(path: str): Archive | nil {
 /// @param bytes In-memory byte array of ZIP records.
 /// @return Populated Archive instance.
 pub fn read_zip_from_bytes(path: str, bytes: [int]): Archive {
-    var arch = Archive(path);
+    val arch = Archive(path);
     var offset = 0;
-    var total_len = len(bytes);
+    val total_len = len(bytes);
 
     var reading = true;
     while (offset + 30 <= total_len and reading) {
         // Look for local header signature "PK\x03\x04"
         if (bytes[offset] == 80 and bytes[offset + 1] == 75 and bytes[offset + 2] == 3 and bytes[offset + 3] == 4) {
-            var method = bytes[offset + 8] | (bytes[offset + 9] << 8);
-            var comp_size = bytes[offset + 18] | (bytes[offset + 19] << 8) | (bytes[offset + 20] << 16) | (bytes[offset + 21] << 24);
-            var uncomp_size = bytes[offset + 22] | (bytes[offset + 23] << 8) | (bytes[offset + 24] << 16) | (bytes[offset + 25] << 24);
-            var name_len = bytes[offset + 26] | (bytes[offset + 27] << 8);
-            var extra_len = bytes[offset + 28] | (bytes[offset + 29] << 8);
+            val method = bytes[offset + 8] | (bytes[offset + 9] << 8);
+            val comp_size = bytes[offset + 18] | (bytes[offset + 19] << 8) | (bytes[offset + 20] << 16) | (bytes[offset + 21] << 24);
+            val uncomp_size = bytes[offset + 22] | (bytes[offset + 23] << 8) | (bytes[offset + 24] << 16) | (bytes[offset + 25] << 24);
+            val name_len = bytes[offset + 26] | (bytes[offset + 27] << 8);
+            val extra_len = bytes[offset + 28] | (bytes[offset + 29] << 8);
 
-            var name_bytes: [int] = [];
+            val name_bytes: [int] = [];
             var n = 0;
             while (n < name_len and offset + 30 + n < total_len) {
                 name_bytes.append(bytes[offset + 30 + n]);
                 n = n + 1;
             }
-            var filename = _builtin_string_from_bytes(name_bytes);
-            var is_dir = _builtin_string_ends_with(filename, "/");
+            val filename = _builtin_string_from_bytes(name_bytes);
+            val is_dir = _builtin_string_ends_with(filename, "/");
 
-            var data_offset = offset + 30 + name_len + extra_len;
+            val data_offset = offset + 30 + name_len + extra_len;
             var data_str = "";
             if (!is_dir and comp_size > 0 and data_offset + comp_size <= total_len) {
-                var d_bytes: [int] = [];
+                val d_bytes: [int] = [];
                 var d = 0;
                 while (d < comp_size) {
                     d_bytes.append(bytes[data_offset + d]);
                     d = d + 1;
                 }
-                var raw_data = _builtin_string_from_bytes(d_bytes);
+                val raw_data = _builtin_string_from_bytes(d_bytes);
                 if (method == 0) {
                     data_str = raw_data;
                 } elif (method == 8) {
                     // Try to decompress deflated data
-                    var decomp = zlib.decompress(raw_data, uncomp_size);
+                    val decomp = zlib.decompress(raw_data, uncomp_size);
                     match (decomp) {
                         nil => data_str = raw_data,
                         val uncomp => data_str = uncomp as str
@@ -784,7 +784,7 @@ pub fn create_zip(path: str = ""): Archive {
 pub fn extract_tar(archive_path: str, target_dir: str): bool {
     contract(len(archive_path) > 0, "Archive path must not be empty");
     contract(len(target_dir) > 0, "Target directory must not be empty");
-    var arch_opt = open_tar(archive_path);
+    val arch_opt = open_tar(archive_path);
     match (arch_opt) {
         nil => return false,
         val arch => return (arch as Archive).extract(target_dir)
@@ -800,7 +800,7 @@ pub fn extract_tar(archive_path: str, target_dir: str): bool {
 pub fn extract_zip(archive_path: str, target_dir: str): bool {
     contract(len(archive_path) > 0, "Archive path must not be empty");
     contract(len(target_dir) > 0, "Target directory must not be empty");
-    var arch_opt = open_zip(archive_path);
+    val arch_opt = open_zip(archive_path);
     match (arch_opt) {
         nil => return false,
         val arch => return (arch as Archive).extract(target_dir)
@@ -820,9 +820,9 @@ fn format_octal(val_num: int, digits: int): str {
     var num = val_num;
     var res = "";
     var d = 0;
-    var octal_chars = "01234567";
+    val octal_chars = "01234567";
     while (d < digits) {
-        var digit = num % 8;
+        val digit = num % 8;
         res = _builtin_substring(octal_chars, digit, digit + 1) + res;
         num = num / 8;
         d = d + 1;
@@ -852,14 +852,14 @@ fn ensure_parent_dir(file_path: str) {
     var last_slash = -1;
     var i = 0;
     while (i < len(file_path)) {
-        var ch = _builtin_substring(file_path, i, i + 1);
+        val ch = _builtin_substring(file_path, i, i + 1);
         if (ch == "/" or ch == "\\") {
             last_slash = i;
         }
         i = i + 1;
     }
     if (last_slash > 0) {
-        var dir = _builtin_substring(file_path, 0, last_slash);
+        val dir = _builtin_substring(file_path, 0, last_slash);
         ensure_dir(dir);
     }
 }

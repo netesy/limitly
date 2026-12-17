@@ -16,10 +16,10 @@ pub fn printf_template(template: str, args: [any]): str {
     var result = "";
     var i = 0;
     var arg_index = 0;
-    var tlen = len(template);
+    val tlen = len(template);
 
     while (i < tlen) {
-        var ch = _builtin_substring(template, i, i + 1);
+        val ch = _builtin_substring(template, i, i + 1);
 
         if (ch == "{" and i + 1 < tlen and _builtin_substring(template, i + 1, i + 2) == "}") {
             if (arg_index < len(args)) {

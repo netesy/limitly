@@ -466,6 +466,12 @@ bool TypeChecker::try_stage0_enum_value(const std::shared_ptr<LM::Frontend::AST:
 bool evaluate_const_expr(std::shared_ptr<LM::Frontend::AST::Expression> expr, long long& out_int, double& out_double, bool& is_int, TypeChecker* checker) {
     if (!expr) return false;
 
+    // Use a compile-time-folded constant if the type checker produced one (e.g. a
+    // call to a pure/staged function that was folded during type checking).
+    if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(expr)) {
+        if (call->foldedConst) expr = call->foldedConst;
+    }
+
     if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr)) {
         if (checker) {
             auto it_int = checker->constant_ints.find(var->name);
@@ -1382,7 +1388,17 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
 
     // --- staged fn: fold the call to a compile-time constant ---
     if (!target_name.empty()) {
-        auto staged_decl = find_staged_decl(target_name, stage0_scope_module_);
+        auto staged_decl = find_staged_decl(target_name, stage0_scope_module_, true);
+        // Pure (non-staged) functions are only folded when all arguments are compile-time
+        // constants; otherwise they are treated as ordinary runtime calls.
+        if (staged_decl && !staged_decl->isStaged) {
+            bool all_const = true;
+            for (auto& a : expr->arguments) {
+                long long vi = 0; double vd = 0.0; bool is_int = false;
+                if (!evaluate_const_expr(a, vi, vd, is_int, this)) { all_const = false; break; }
+            }
+            if (!all_const) staged_decl = nullptr;
+        }
         // A staged call inside a body compiled for the stage-0 VM is a real call, not a fold:
         // the arguments are values that only exist while the body runs, so there is nothing to
         // fold, and a staged fn has no runtime symbol to call. Instead the callee is lowered and

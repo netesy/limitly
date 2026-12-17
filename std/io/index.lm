@@ -32,7 +32,7 @@
     }
 
     /// Global standard console instance.
-    pub var out: Console = console.Console();
+    pub val out: Console = console.Console();
 
     /// Opens a file at the specified path with the given access mode ('r', 'w', 'a').
     ///
@@ -49,7 +49,7 @@
     ///
     /// @param msg Message to display.
     pub fn print(msg: str): nil {
-        var w = res.Writer(res.stdout);
+        val w = res.Writer(res.stdout);
         w.write([msg]);
     }
 
@@ -62,22 +62,22 @@
         }
 
         pub fn exists(path: str): bool {
-            var result = res._call(h=self.resource.handle, op=res.OP_EXISTS, args=[path]);
+            val result = res._call(h=self.resource.handle, op=res.OP_EXISTS, args=[path]);
             return (result == true);
         }
 
         pub fn delete(path: str): bool {
-            var result = res._call(h=self.resource.handle, op=res.OP_DELETE, args=[path]);
+            val result = res._call(h=self.resource.handle, op=res.OP_DELETE, args=[path]);
             return (result == true);
         }
 
         pub fn rename(old: str, new: str): bool {
-            var result = res._call(h=self.resource.handle, op=res.OP_RENAME, args=[old, new]);
+            val result = res._call(h=self.resource.handle, op=res.OP_RENAME, args=[old, new]);
             return (result == true);
         }
 
         pub fn mkdir(path: str): bool {
-            var result = res._call(h=self.resource.handle, op=res.OP_MKDIR, args=[path]);
+            val result = res._call(h=self.resource.handle, op=res.OP_MKDIR, args=[path]);
             return (result == true);
         }
 

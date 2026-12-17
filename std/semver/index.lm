@@ -54,23 +54,23 @@ frame Version {
         if (self.prerelease == "" and other.prerelease == "") return 0;
 
         // Compare pre-release components
-        var self_parts = split_by_dot(self.prerelease);
-        var other_parts = split_by_dot(other.prerelease);
+        val self_parts = split_by_dot(self.prerelease);
+        val other_parts = split_by_dot(other.prerelease);
 
         var min_len = len(self_parts);
         if (len(other_parts) < min_len) min_len = len(other_parts);
 
         var i = 0;
         while (i < min_len) {
-            var p1 = self_parts[i];
-            var p2 = other_parts[i];
+            val p1 = self_parts[i];
+            val p2 = other_parts[i];
 
-            var p1_num = is_numeric(p1);
-            var p2_num = is_numeric(p2);
+            val p1_num = is_numeric(p1);
+            val p2_num = is_numeric(p2);
 
             if (p1_num and p2_num) {
-                var n1 = to_int(p1);
-                var n2 = to_int(p2);
+                val n1 = to_int(p1);
+                val n2 = to_int(p2);
                 if (n1 > n2) return 1;
                 if (n1 < n2) return -1;
             } elif (p1_num and not p2_num) {
@@ -78,7 +78,7 @@ frame Version {
             } elif (not p1_num and p2_num) {
                 return 1;
             } else {
-                var cmp = compare_strings(p1, p2);
+                val cmp = compare_strings(p1, p2);
                 if (cmp != 0) return cmp;
             }
             i = i + 1;
@@ -160,14 +160,14 @@ pub fn parse(s: str): Version? {
     if (s == "") return err();
 
     // Check for build metadata '+'
-    var plus_idx = index_of(s, "+");
+    val plus_idx = index_of(s, "+");
     var s_without_build = s;
     var build = "";
     if (plus_idx != -1) {
         build = substring(s, plus_idx + 1, len(s));
         s_without_build = substring(s, 0, plus_idx);
 
-        var b_parts = split_by_dot(build);
+        val b_parts = split_by_dot(build);
         var i = 0;
         while (i < len(b_parts)) {
             if (not is_valid_build_id(b_parts[i])) return err();
@@ -176,14 +176,14 @@ pub fn parse(s: str): Version? {
     }
 
     // Check for prerelease metadata '-'
-    var dash_idx = index_of(s_without_build, "-");
+    val dash_idx = index_of(s_without_build, "-");
     var core_version = s_without_build;
     var prerelease = "";
     if (dash_idx != -1) {
         prerelease = substring(s_without_build, dash_idx + 1, len(s_without_build));
         core_version = substring(s_without_build, 0, dash_idx);
 
-        var p_parts = split_by_dot(prerelease);
+        val p_parts = split_by_dot(prerelease);
         var i = 0;
         while (i < len(p_parts)) {
             if (not is_valid_prerelease_id(p_parts[i])) return err();
@@ -192,15 +192,15 @@ pub fn parse(s: str): Version? {
     }
 
     // Parse core version (major.minor.patch)
-    var dot1 = index_of(core_version, ".");
+    val dot1 = index_of(core_version, ".");
     if (dot1 == -1) return err();
-    var major_str = substring(core_version, 0, dot1);
-    var rest_version = substring(core_version, dot1 + 1, len(core_version));
+    val major_str = substring(core_version, 0, dot1);
+    val rest_version = substring(core_version, dot1 + 1, len(core_version));
 
-    var dot2 = index_of(rest_version, ".");
+    val dot2 = index_of(rest_version, ".");
     if (dot2 == -1) return err();
-    var minor_str = substring(rest_version, 0, dot2);
-    var patch_str = substring(rest_version, dot2 + 1, len(rest_version));
+    val minor_str = substring(rest_version, 0, dot2);
+    val patch_str = substring(rest_version, dot2 + 1, len(rest_version));
 
     if (index_of(patch_str, ".") != -1) return err();
 
@@ -208,11 +208,11 @@ pub fn parse(s: str): Version? {
         return err();
     }
 
-    var major = to_int(major_str);
+    val major = to_int(major_str);
     if (major == -1) return err();
-    var minor = to_int(minor_str);
+    val minor = to_int(minor_str);
     if (minor == -1) return err();
-    var patch = to_int(patch_str);
+    val patch = to_int(patch_str);
     if (patch == -1) return err();
 
     return Version(major, minor, patch, prerelease, build);
@@ -247,7 +247,7 @@ fn to_int(s: str): int {
     var result_val: int = 0;
     var i: int = 0;
     while (i < len(s)) {
-        var ch = substring(s, i, i + 1);
+        val ch = substring(s, i, i + 1);
         if (ch == "0") { result_val = result_val * 10 + 0; }
         elif (ch == "1") { result_val = result_val * 10 + 1; }
         elif (ch == "2") { result_val = result_val * 10 + 2; }
@@ -274,11 +274,11 @@ fn index_of(s: str, char: str): int {
 }
 
 fn split_by_dot(s: str): [str] {
-    var parts: [str] = [];
+    val parts: [str] = [];
     var current: str = "";
     var i: int = 0;
     while (i < len(s)) {
-        var ch = substring(s, i, i + 1);
+        val ch = substring(s, i, i + 1);
         if (ch == ".") {
             parts.append(current);
             current = "";
@@ -293,7 +293,7 @@ fn split_by_dot(s: str): [str] {
 
 fn is_numeric(s: str): bool {
     if (s == "") return false;
-    var digits = "0123456789";
+    val digits = "0123456789";
     var i: int = 0;
     while (i < len(s)) {
         if (index_of(digits, substring(s, i, i + 1)) == -1) return false;
@@ -303,19 +303,19 @@ fn is_numeric(s: str): bool {
 }
 
 fn byte_ord(ch: str): int {
-    var alphabet = "abcdefghijklmnopqrstuvwxyz";
+    val alphabet = "abcdefghijklmnopqrstuvwxyz";
     var i: int = 0;
     while (i < len(alphabet)) {
         if (substring(alphabet, i, i + 1) == ch) return 97 + i;
         i = i + 1;
     }
-    var u_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    val u_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     i = 0;
     while (i < len(u_alphabet)) {
         if (substring(u_alphabet, i, i + 1) == ch) return 65 + i;
         i = i + 1;
     }
-    var digits = "0123456789";
+    val digits = "0123456789";
     i = 0;
     while (i < len(digits)) {
         if (substring(digits, i, i + 1) == ch) return 48 + i;
@@ -328,7 +328,7 @@ fn byte_ord(ch: str): int {
 }
 
 fn is_valid_char(ch: str): bool {
-    var valid_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+    val valid_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
     return index_of(valid_chars, ch) != -1;
 }
 
@@ -366,17 +366,17 @@ fn has_invalid_leading_zero(s: str): bool {
 
 fn compare_strings(s1: str, s2: str): int {
     if (s1 == s2) return 0;
-    var len1 = len(s1);
-    var len2 = len(s2);
+    val len1 = len(s1);
+    val len2 = len(s2);
     var min_len = len1;
     if (len2 < min_len) min_len = len2;
     var i = 0;
     while (i < min_len) {
-        var c1 = substring(s1, i, i + 1);
-        var c2 = substring(s2, i, i + 1);
+        val c1 = substring(s1, i, i + 1);
+        val c2 = substring(s2, i, i + 1);
         if (c1 != c2) {
-            var o1 = byte_ord(c1);
-            var o2 = byte_ord(c2);
+            val o1 = byte_ord(c1);
+            val o2 = byte_ord(c2);
             if (o1 > o2) return 1;
             return -1;
         }

@@ -41,7 +41,7 @@ frame Preferences {
     }
 }
 
-pub var global_animation_preferences: Preferences = Preferences(true, false, 1.0);
+pub val global_animation_preferences: Preferences = Preferences(true, false, 1.0);
 
 // ── Easing Resolver ─────────────────────────────────────────────────────────
 
@@ -106,12 +106,12 @@ frame Spring {
 
     pub fn update(current: float, target: float, dt: float): float {
         if (dt <= 0.0) return current;
-        var force = -self.stiffness * (current - target);
-        var damping_force = -self.damping * self.velocity;
-        var accel = (force + damping_force) / self.mass;
+        val force = -self.stiffness * (current - target);
+        val damping_force = -self.damping * self.velocity;
+        val accel = (force + damping_force) / self.mass;
 
         self.velocity = self.velocity + accel * dt;
-        var next_val = current + self.velocity * dt;
+        val next_val = current + self.velocity * dt;
         return next_val;
     }
 
@@ -168,19 +168,19 @@ frame Keyframes {
         if (p < 0.0) p = 0.0;
         if (p > 1.0) p = 1.0;
 
-        var n = len(self.frames);
+        val n = len(self.frames);
         if (n == 0) return 0.0;
         if (n == 1 or p <= self.frames[0].progress) return self.frames[0].value;
         if (p >= self.frames[n - 1].progress) return self.frames[n - 1].value;
 
         var i = 0;
         while (i < n - 1) {
-            var k1 = self.frames[i];
-            var k2 = self.frames[i + 1];
+            val k1 = self.frames[i];
+            val k2 = self.frames[i + 1];
             if (p >= k1.progress and p <= k2.progress) {
-                var range = k2.progress - k1.progress;
+                val range = k2.progress - k1.progress;
                 if (range <= 0.0) return k1.value;
-                var local_t = (p - k1.progress) / range;
+                val local_t = (p - k1.progress) / range;
                 return lerp_float(k1.value, k2.value, local_t);
             }
             i = i + 1;
@@ -258,7 +258,7 @@ frame PropertyAnimation {
     }
 
     pub fn reverse(): PropertyAnimation {
-        var tmp = self.start_val;
+        val tmp = self.start_val;
         self.start_val = self.target_val;
         self.target_val = tmp;
         self.elapsed = 0.0;
@@ -276,7 +276,7 @@ frame PropertyAnimation {
         if (p < 0.0) p = 0.0;
         if (p > 1.0) p = 1.0;
         self.elapsed = p * self.duration;
-        var eased_t = apply_easing(p, self.easing);
+        val eased_t = apply_easing(p, self.easing);
         self.current_val = lerp_float(self.start_val, self.target_val, eased_t);
         return self.current_val;
     }
@@ -308,7 +308,7 @@ frame PropertyAnimation {
             }
         }
 
-        var effective_dur = self.duration * global_animation_preferences.duration_scale;
+        val effective_dur = self.duration * global_animation_preferences.duration_scale;
 
         if (self.is_spring) {
             self.current_val = self.spring_model.update(self.current_val, self.target_val, dt);
@@ -331,7 +331,7 @@ frame PropertyAnimation {
                     if (self.is_repeat) {
                         self.elapsed = 0.0;
                         if (self.is_reverse) {
-                            var tmp = self.start_val;
+                            val tmp = self.start_val;
                             self.start_val = self.target_val;
                             self.target_val = tmp;
                         }
@@ -348,7 +348,7 @@ frame PropertyAnimation {
                     if (len(self.keyframes_model.frames) > 0) {
                         self.current_val = self.keyframes_model.evaluate(progress);
                     } else {
-                        var eased_t = apply_easing(progress, self.easing);
+                        val eased_t = apply_easing(progress, self.easing);
                         self.current_val = lerp_float(self.start_val, self.target_val, eased_t);
                     }
                 }
@@ -379,11 +379,11 @@ frame Sequence {
             if (len(self.anims) > 0) return self.anims[len(self.anims) - 1].current_val;
             return 0.0;
         }
-        var cur = self.anims[self.current_idx];
+        val cur = self.anims[self.current_idx];
         if (cur.state == State.Idle) {
             cur.play();
         }
-        var v_out = cur.update(dt);
+        val v_out = cur.update(dt);
         if (cur.state == State.Completed) {
             self.current_idx = self.current_idx + 1;
         }
@@ -392,7 +392,7 @@ frame Sequence {
 }
 
 pub fn sequence(a1: PropertyAnimation, a2: PropertyAnimation): Sequence {
-    var seq = Sequence();
+    val seq = Sequence();
     seq.add(a1);
     seq.add(a2);
     return seq;
@@ -413,7 +413,7 @@ frame Parallel {
     pub fn update(dt: float): nil {
         var i = 0;
         while (i < len(self.anims)) {
-            var a = self.anims[i];
+            val a = self.anims[i];
             if (a.state == State.Idle) {
                 a.play();
             }
@@ -435,7 +435,7 @@ frame Parallel {
 }
 
 pub fn parallel_group(a1: PropertyAnimation, a2: PropertyAnimation): Parallel {
-    var p = Parallel();
+    val p = Parallel();
     p.add(a1);
     p.add(a2);
     return p;
@@ -508,10 +508,10 @@ frame Animator {
     }
 
     pub fn update_all(dt: float): nil {
-        var remaining: [PropertyAnimation] = [];
+        val remaining: [PropertyAnimation] = [];
         var i = 0;
         while (i < len(self.active_animations)) {
-            var anim = self.active_animations[i];
+            val anim = self.active_animations[i];
             anim.update(dt);
             if (anim.state == State.Running or anim.state == State.Paused) {
                 remaining.append(anim);
@@ -579,12 +579,12 @@ frame IMGUIAnimationStore {
         var threshold = self.frame_counter - max_age_frames;
         if (threshold < 0) threshold = 0;
 
-        var remaining_ids: [str] = [];
-        var remaining_states = {} as {str: IMGUIAnimationState};
+        val remaining_ids: [str] = [];
+        val remaining_states = {} as {str: IMGUIAnimationState};
         var i = 0;
         while (i < len(self.active_ids)) {
-            var k = self.active_ids[i];
-            var st = self.states[k] as IMGUIAnimationState;
+            val k = self.active_ids[i];
+            val st = self.states[k] as IMGUIAnimationState;
             if (st != nil and st.last_used_frame >= threshold) {
                 remaining_ids.append(k);
                 remaining_states[k] = st;
@@ -596,5 +596,5 @@ frame IMGUIAnimationStore {
     }
 }
 
-pub var global_animation_manager: Animator = Animator();
-pub var global_imgui_anim_store: IMGUIAnimationStore = IMGUIAnimationStore();
+pub val global_animation_manager: Animator = Animator();
+pub val global_imgui_anim_store: IMGUIAnimationStore = IMGUIAnimationStore();

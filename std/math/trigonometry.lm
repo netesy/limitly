@@ -23,12 +23,12 @@ frame TrigFloat {
     ///
     /// @return Sine value in range [-1.0, 1.0].
     pub fn sin(): float {
-        var x = self.normalize_angle();
+        val x = self.normalize_angle();
         var sum = 0.0;
         var term = x;
         var i = 1;
         while (i < 20) {
-            var i_f = i as float;
+            val i_f = i as float;
             sum = sum + term;
             term = -term * x * x / ((2.0 * i_f) * (2.0 * i_f + 1.0));
             i = i + 1;
@@ -40,12 +40,12 @@ frame TrigFloat {
     ///
     /// @return Cosine value in range [-1.0, 1.0].
     pub fn cos(): float {
-        var x = self.normalize_angle();
+        val x = self.normalize_angle();
         var sum = 0.0;
         var term = 1.0;
         var i = 1;
         while (i < 20) {
-            var i_f = i as float;
+            val i_f = i as float;
             sum = sum + term;
             term = -term * x * x / ((2.0 * i_f - 1.0) * (2.0 * i_f));
             i = i + 1;
@@ -67,12 +67,12 @@ frame TrigFloat {
     pub fn asin(): float {
         contract(self.value >= -1.0 and self.value <= 1.0, "Input to asin must be in [-1.0, 1.0]");
         if (self.value < -1.0 or self.value > 1.0) return const.NAN;
-        var x = self.value;
+        val x = self.value;
         var sum = x;
         var term = x;
         var i = 1;
         while (i < 50) {
-            var i_f = i as float;
+            val i_f = i as float;
             term = term * x * x * (2.0 * i_f - 1.0) / (2.0 * i_f);
             sum = sum + term / (2.0 * i_f + 1.0);
             if (arith.abs(term) < 1e-16) return sum;
@@ -94,7 +94,7 @@ frame TrigFloat {
     ///
     /// @return Angle in radians in range (-π/2, π/2).
     pub fn atan(): float {
-        var x = self.value;
+        val x = self.value;
         if (arith.abs(x) > 1.0) {
             if (x > 0.0) return const.PI / 2.0 - TrigFloat(1.0 / x).atan();
             return -const.PI / 2.0 - TrigFloat(1.0 / x).atan();
@@ -103,7 +103,7 @@ frame TrigFloat {
         var term = x;
         var i = 1;
         while (i < 50) {
-            var i_f = i as float;
+            val i_f = i as float;
             term = -term * x * x;
             sum = sum + term / (2.0 * i_f + 1.0);
             if (arith.abs(term) < 1e-16) return sum;
@@ -117,7 +117,7 @@ frame TrigFloat {
     /// @param x Horizontal Cartesian coordinate.
     /// @return Angle in radians in range (-π, π].
     pub fn atan2(x: float): float {
-        var y = self.value;
+        val y = self.value;
         if (x > 0.0) return TrigFloat(y / x).atan();
         if (x < 0.0 and y >= 0.0) return TrigFloat(y / x).atan() + const.PI;
         if (x < 0.0 and y < 0.0) return TrigFloat(y / x).atan() - const.PI;
@@ -130,7 +130,7 @@ frame TrigFloat {
     ///
     /// @return Hyperbolic sine.
     pub fn sinh(): float {
-        var e = arith.exp(self.value);
+        val e = arith.exp(self.value);
         return (e - 1.0 / e) / 2.0;
     }
 
@@ -138,7 +138,7 @@ frame TrigFloat {
     ///
     /// @return Hyperbolic cosine.
     pub fn cosh(): float {
-        var e = arith.exp(self.value);
+        val e = arith.exp(self.value);
         return (e + 1.0 / e) / 2.0;
     }
 
@@ -146,7 +146,7 @@ frame TrigFloat {
     ///
     /// @return Hyperbolic tangent in range (-1.0, 1.0).
     pub fn tanh(): float {
-        var e = arith.exp(2.0 * self.value);
+        val e = arith.exp(2.0 * self.value);
         return (e - 1.0) / (e + 1.0);
     }
 

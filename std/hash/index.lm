@@ -46,7 +46,7 @@ pub fn fnv1a_32_str(s: str): int {
     var i: int = 0;
     while (i < len(s)) {
         var c: int = 0;
-        var ch: str = substring(s, i, i + 1);
+        val ch: str = substring(s, i, i + 1);
         c = byte_value(ch);
         h = h ^ c;
         h = (h * 0x01000193) & 0xFFFFFFFF;
@@ -62,15 +62,15 @@ pub fn fnv1a_32_str(s: str): int {
 pub fn fnv1a_64_str(s: str): int {
     var lo: int = 0xCBF29CE4;
     var hi: int = 0x84222325;
-    var prime_lo: int = 0x000001B3;
-    var prime_hi: int = 0x00000100;
+    val prime_lo: int = 0x000001B3;
+    val prime_hi: int = 0x00000100;
     var i: int = 0;
     while (i < len(s)) {
-        var c: int = byte_value(substring(s, i, i + 1));
+        val c: int = byte_value(substring(s, i, i + 1));
         lo = lo ^ c;
-        var old_lo: int = lo;
+        val old_lo: int = lo;
         lo = (lo * prime_lo) & 0xFFFFFFFF;
-        var cross: int = (old_lo * prime_hi) & 0xFFFFFFFF;
+        val cross: int = (old_lo * prime_hi) & 0xFFFFFFFF;
         var carry: int = 0;
         if (lo < cross) {
             carry = 1;
@@ -107,7 +107,7 @@ pub fn sdbm(s: str): int {
     var h: int = 0;
     var i: int = 0;
     while (i < len(s)) {
-        var c: int = byte_value(substring(s, i, i + 1));
+        val c: int = byte_value(substring(s, i, i + 1));
         h = c + (h << 6) + (h << 16) - h;
         h = h & 0x7FFFFFFF;
         i = i + 1;
@@ -145,10 +145,10 @@ pub fn jenkins_oaat(s: str): int {
 /// @example
 /// var h = hash.murmur3_32("data", 42);
 pub fn murmur3_32(s: str, seed: int = 0): int {
-    var c1: int = 0xCC9E2D51;
-    var c2: int = 0x1B873593;
+    val c1: int = 0xCC9E2D51;
+    val c2: int = 0x1B873593;
     var h1: int = seed;
-    var nblocks: int = len(s) / 4;
+    val nblocks: int = len(s) / 4;
     var i: int = 0;
 
     // Process 4-byte blocks
@@ -170,7 +170,7 @@ pub fn murmur3_32(s: str, seed: int = 0): int {
 
     // Process remaining bytes
     var k1: int = 0;
-    var remaining: int = len(s) & 3;
+    val remaining: int = len(s) & 3;
     if (remaining >= 3) {
         k1 = k1 ^ (byte_value(substring(s, i + 2, i + 3)) << 16);
     }
@@ -203,7 +203,7 @@ pub fn murmur3_32(s: str, seed: int = 0): int {
 /// @param s Input string.
 /// @return 32-bit CRC checksum integer.
 pub fn crc32(s: str): int {
-    var table: [int] = [];
+    val table: [int] = [];
     var i: int = 0;
     while (i < 256) {
         var c: int = i;
@@ -223,8 +223,8 @@ pub fn crc32(s: str): int {
     var crc: int = 0xFFFFFFFF;
     var k: int = 0;
     while (k < len(s)) {
-        var byte_val: int = byte_value(substring(s, k, k + 1));
-        var index: int = (crc ^ byte_val) & 0xFF;
+        val byte_val: int = byte_value(substring(s, k, k + 1));
+        val index: int = (crc ^ byte_val) & 0xFF;
         crc = (crc >> 8) ^ table[index];
         k = k + 1;
     }
@@ -238,7 +238,7 @@ pub fn crc32(s: str): int {
 pub fn adler32(s: str): int {
     var a: int = 1;
     var b: int = 0;
-    var mod: int = 65521;
+    val mod: int = 65521;
     var i: int = 0;
     while (i < len(s)) {
         a = (a + byte_value(substring(s, i, i + 1))) % mod;
@@ -254,7 +254,7 @@ pub fn adler32(s: str): int {
 /// @param h2 Second hash value.
 /// @return Combined 31-bit integer hash.
 pub fn combine_hashes(h1: int, h2: int): int {
-    var combined: int = h1 ^ (h2 + 0x9E3779B9 + (h1 << 6) + (h1 >> 2));
+    val combined: int = h1 ^ (h2 + 0x9E3779B9 + (h1 << 6) + (h1 >> 2));
     return combined & 0x7FFFFFFF;
 }
 

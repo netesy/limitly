@@ -96,14 +96,14 @@ frame Circle {
     }
 
     pub fn intersects_circle(other: Circle): bool {
-        var r_sum = self.radius + other.radius;
+        val r_sum = self.radius + other.radius;
         return self.center.dist_sq(other.center) <= (r_sum * r_sum);
     }
 
     pub fn intersects_rect(r: Rect): bool {
-        var closest_x = math.clamp(self.center.x, r.x, r.x + r.w);
-        var closest_y = math.clamp(self.center.y, r.y, r.y + r.h);
-        var closest = Vector2(closest_x, closest_y);
+        val closest_x = math.clamp(self.center.x, r.x, r.x + r.w);
+        val closest_y = math.clamp(self.center.y, r.y, r.y + r.h);
+        val closest = Vector2(closest_x, closest_y);
         return self.center.dist_sq(closest) <= (self.radius * self.radius);
     }
 

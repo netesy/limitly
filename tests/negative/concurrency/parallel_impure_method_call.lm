@@ -1,0 +1,26 @@
+// @error:type_error
+// Impure frame method rejected in parallel dispatch
+
+frame PureFrame {
+    pub x: int;
+    pub fn get(): int { return self.x; }
+}
+
+frame ImpureFrame {
+    pub x: int;
+    pub fn get(): int {
+        print(self.x);
+        return self.x;
+    }
+}
+
+fn main(): int {
+    var b = ImpureFrame();
+    b.x = 5;
+    parallel(cores=1) {
+        iter (i in 0..1) {
+            val r = b.get();
+        }
+    }
+    return 0;
+}

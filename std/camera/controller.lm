@@ -3,11 +3,9 @@
 // (first-person look + move). Both wrap Camera3D and recompute its view
 // matrix from yaw/pitch state, so they compose with any projection type.
 
-import std.camera.camera3d as cam3d;
 import std.camera.camera3d show Camera3D;
 import std.math.trigonometry as trig;
 import std.math.arithmetic as arith;
-import std.math.constants as const;
 
 // Turntable controller: orbits `camera` around `target` at `distance`.
 // Angles are radians; pitch is clamped to avoid gimbal flip at the poles.
@@ -59,18 +57,18 @@ frame OrbitController {
 
     // Pan the target parallel to the camera's image plane.
     pub fn pan(dx: float, dy: float) {
-        var cy = trig.cos(self.yaw);
-        var sy = trig.sin(self.yaw);
-        var cp = trig.cos(self.pitch);
-        var sp = trig.sin(self.pitch);
+        val cy = trig.cos(self.yaw);
+        val sy = trig.sin(self.yaw);
+        val cp = trig.cos(self.pitch);
+        val sp = trig.sin(self.pitch);
         // Image-plane basis derived from the orbit spherical frame:
         // right = (cy, 0, -sy), up = (-sy*sp, cp, -cy*sp).
-        var rx = cy;
-        var ry = 0.0;
-        var rz = 0.0 - sy;
-        var ux = 0.0 - sy * sp;
-        var uy = cp;
-        var uz = 0.0 - cy * sp;
+        val rx = cy;
+        val ry = 0.0;
+        val rz = 0.0 - sy;
+        val ux = 0.0 - sy * sp;
+        val uy = cp;
+        val uz = 0.0 - cy * sp;
         self.target_x = self.target_x - rx * dx + ux * dy;
         self.target_y = self.target_y + ry * dx + uy * dy;
         self.target_z = self.target_z - rz * dx + uz * dy;
@@ -95,13 +93,13 @@ frame OrbitController {
 
     // Recompute camera position from spherical coords and aim at the target.
     pub fn update() {
-        var cp = trig.cos(self.pitch);
-        var sp = trig.sin(self.pitch);
-        var cy = trig.cos(self.yaw);
-        var sy = trig.sin(self.yaw);
-        var ox = self.distance * cp * sy;
-        var oy = self.distance * sp;
-        var oz = self.distance * cp * cy;
+        val cp = trig.cos(self.pitch);
+        val sp = trig.sin(self.pitch);
+        val cy = trig.cos(self.yaw);
+        val sy = trig.sin(self.yaw);
+        val ox = self.distance * cp * sy;
+        val oy = self.distance * sp;
+        val oz = self.distance * cp * cy;
         self.camera.set_position(
             self.target_x + ox,
             self.target_y + oy,
@@ -144,24 +142,24 @@ frame FlyController {
     // Move along camera axes. Amounts are world-unit distances (already scaled
     // by speed * dt by the caller).
     pub fn move(forward_amt: float, right_amt: float, up_amt: float) {
-        var cp = trig.cos(self.pitch);
-        var sp = trig.sin(self.pitch);
-        var cy = trig.cos(self.yaw);
-        var sy = trig.sin(self.yaw);
+        val cp = trig.cos(self.pitch);
+        val sp = trig.sin(self.pitch);
+        val cy = trig.cos(self.yaw);
+        val sy = trig.sin(self.yaw);
 
         // Forward = (-sin(yaw)*cos(pitch), sin(pitch), -cos(yaw)*cos(pitch))
-        var fx = 0.0 - sy * cp;
-        var fy = sp;
-        var fz = 0.0 - cy * cp;
+        val fx = 0.0 - sy * cp;
+        val fy = sp;
+        val fz = 0.0 - cy * cp;
         // Right = (cos(yaw), 0, -sin(yaw)); world up projected perpendicular
         // to forward via the cross product.
-        var rx = cy;
-        var ry = 0.0;
-        var rz = 0.0 - sy;
+        val rx = cy;
+        val ry = 0.0;
+        val rz = 0.0 - sy;
         // World up projected perpendicular to forward.
-        var ux = fz * ry - fy * rz;
-        var uy = fx * rz - fz * rx;
-        var uz = fy * rx - fx * ry;
+        val ux = fz * ry - fy * rz;
+        val uy = fx * rz - fz * rx;
+        val uz = fy * rx - fx * ry;
 
         self.camera.translate(
             fx * forward_amt + rx * right_amt + ux * up_amt,
@@ -185,16 +183,16 @@ frame FlyController {
 
     // Recompute view direction from yaw/pitch and refresh the view matrix.
     pub fn update() {
-        var cp = trig.cos(self.pitch);
-        var sp = trig.sin(self.pitch);
-        var cy = trig.cos(self.yaw);
-        var sy = trig.sin(self.yaw);
-        var fx = 0.0 - sy * cp;
-        var fy = sp;
-        var fz = 0.0 - cy * cp;
-        var px = self.camera.position_x;
-        var py = self.camera.position_y;
-        var pz = self.camera.position_z;
+        val cp = trig.cos(self.pitch);
+        val sp = trig.sin(self.pitch);
+        val cy = trig.cos(self.yaw);
+        val sy = trig.sin(self.yaw);
+        val fx = 0.0 - sy * cp;
+        val fy = sp;
+        val fz = 0.0 - cy * cp;
+        val px = self.camera.position_x;
+        val py = self.camera.position_y;
+        val pz = self.camera.position_z;
         self.camera.look_at(px + fx, py + fy, pz + fz, 0.0, 1.0, 0.0);
     }
 }

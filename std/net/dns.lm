@@ -85,11 +85,11 @@ frame DNSRecord {
             if (self.cache[host] != nil) {
                 return ok(self.cache[host]);
             }
-            var r = res.create_dns_resolver()?;
-            var result = res._call(h=r.handle, op=res.OP_RESOLVE, args=[host]);
+            val r = res.create_dns_resolver()?;
+            val result = res._call(h=r.handle, op=res.OP_RESOLVE, args=[host]);
             r.close();
             if (result == nil) return err(DNSError(code="DNSError", message="failed to resolve host: " + host));
-            var ip = result as str;
+            val ip = result as str;
             self.cache[host] = ip;
             return ok(ip);
         }
@@ -102,8 +102,8 @@ frame DNSRecord {
         pub fn resolve_all(host: str): [str]?DNSError {
             contract(len(host) > 0, "Host name must not be empty");
             if (host == "") return err(DNSError(code="InvalidHost", message="host cannot be empty"));
-            var single = self.resolve(host)?;
-            var list: [str] = [];
+            val single = self.resolve(host)?;
+            val list: [str] = [];
             list.append(single);
             return ok(list);
         }
@@ -245,8 +245,8 @@ frame DNSRecord {
                 contract(len(host) > 0, "Host name must not be empty");
                 if (host == "") return err(DNSError(code="InvalidHost", message="host cannot be empty"));
                 if (host == "localhost") return ok("127.0.0.1");
-                var r = res.create_dns_resolver()?;
-                var result = res._call(h=r.handle, op=res.OP_RESOLVE, args=[host]);
+                val r = res.create_dns_resolver()?;
+                val result = res._call(h=r.handle, op=res.OP_RESOLVE, args=[host]);
                 r.close();
                 if (result == nil) return err(DNSError(code="DNSError", message="failed to resolve host: " + host));
                 return ok(result as str);
@@ -269,8 +269,8 @@ frame DNSRecord {
                 pub fn resolve_all(host: str): [str]?DNSError {
                     contract(len(host) > 0, "Host name must not be empty");
                     if (host == "") return err(DNSError(code="InvalidHost", message="host cannot be empty"));
-                    var ip = resolve(host)?;
-                    var result: [str] = [];
+                    val ip = resolve(host)?;
+                    val result: [str] = [];
                     result.append(ip);
                     return ok(result);
                 }
@@ -350,19 +350,19 @@ frame DNSRecord {
                 /// print("Valid: {is_ipv4(\"172.16.254.1\")}"); // true
                 /// print("Valid: {is_ipv4(\"256.0.0.1\")}");     // false
                 pub fn is_ipv4(address: str): bool {
-                    var parts: [str] = split_string(address, ".");
+                    val parts: [str] = split_string(address, ".");
                     if (len(parts) != 4) return false;
                     var i: int = 0;
                     while (i < 4) {
-                        var part: str = parts[i];
+                        val part: str = parts[i];
                         if (len(part) == 0 or len(part) > 3) return false;
                         var j: int = 0;
                         while (j < len(part)) {
-                            var ch: str = _builtin_substring(part, j, j + 1);
+                            val ch: str = _builtin_substring(part, j, j + 1);
                             if (not is_digit(ch)) return false;
                             j = j + 1;
                         }
-                        var val_int: int = part as int;
+                        val val_int: int = part as int;
                         if (val_int < 0 or val_int > 255) return false;
                         // Avoid leading zero for values > 0 (e.g. 01)
                         if (len(part) > 1 and _builtin_substring(part, 0, 1) == "0") return false;
@@ -386,8 +386,8 @@ frame DNSRecord {
                     /// }
                     pub fn parse_ipv4(address: str): [int] | nil {
                         if (!is_ipv4(address)) return nil;
-                        var parts: [str] = split_string(address, ".");
-                        var octets: [int] = [];
+                        val parts: [str] = split_string(address, ".");
+                        val octets: [int] = [];
                         var i = 0;
                         while (i < 4) {
                             octets.append(parts[i] as int);
@@ -427,7 +427,7 @@ frame DNSRecord {
                         var double_colon_count: int = 0;
                         var i: int = 0;
                         while (i < len(address)) {
-                            var ch: str = _builtin_substring(address, i, i + 1);
+                            val ch: str = _builtin_substring(address, i, i + 1);
                             if (ch == ":") {
                                 colon_count = colon_count + 1;
                                 if (i + 1 < len(address) and _builtin_substring(address, i + 1, i + 2) == ":") {
@@ -456,9 +456,9 @@ frame DNSRecord {
                     pub fn is_loopback(address: str): bool {
                         if (address == "::1" or address == "0:0:0:0:0:0:0:1") return true;
                         if (!is_ipv4(address)) return false;
-                        var octets = parse_ipv4(address);
+                        val octets = parse_ipv4(address);
                         if (octets == nil) return false;
-                        var o = octets as [int];
+                        val o = octets as [int];
                         return o[0] == 127;
                     }
 
@@ -479,14 +479,14 @@ frame DNSRecord {
                         pub fn is_private(address: str): bool {
                             if (!is_ipv4(address)) {
                                 if (len(address) >= 2) {
-                                    var prefix2 = _builtin_string_to_lower(_builtin_substring(address, 0, 2));
+                                    val prefix2 = _builtin_string_to_lower(_builtin_substring(address, 0, 2));
                                     if (prefix2 == "fc" or prefix2 == "fd" or prefix2 == "fe") return true;
                                 }
                                 return is_loopback(address);
                             }
-                            var octets = parse_ipv4(address);
+                            val octets = parse_ipv4(address);
                             if (octets == nil) return false;
-                            var o = octets as [int];
+                            val o = octets as [int];
                             if (o[0] == 10) return true;
                             if (o[0] == 127) return true;
                             if (o[0] == 172 and o[1] >= 16 and o[1] <= 31) return true;
@@ -506,9 +506,9 @@ frame DNSRecord {
                         /// print("Multicast: {is_multicast(\"224.0.0.1\")}"); // true
                         pub fn is_multicast(address: str): bool {
                             if (is_ipv4(address)) {
-                                var octets = parse_ipv4(address);
+                                val octets = parse_ipv4(address);
                                 if (octets == nil) return false;
-                                var o = octets as [int];
+                                val o = octets as [int];
                                 return o[0] >= 224 and o[0] <= 239;
                             }
                             if (is_ipv6(address)) {
@@ -518,7 +518,7 @@ frame DNSRecord {
                         }
 
                         fn split_string(s: str, delimiter: str): [str] {
-                            var parts: [str] = [] as [str];
+                            val parts: [str] = [] as [str];
                             var current: str = "";
                             var i: int = 0;
                             while (i < len(s)) {

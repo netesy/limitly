@@ -101,26 +101,26 @@ frame Font {
     // the next integer pixel.
     pub fn text_width(text: str, font_size: float = 16.0): float {
         if (not self.is_valid or text == "") { return 0.0; }
-        var info = self._info;
-        var rdr = self._rdr;
+        val info = self._info;
+        val rdr = self._rdr;
         // Pixel-height scaling parity: font_size maps to the
         // hhea ascent-descent extent, not the em square.
         var upem = info.ascent - info.descent;
         if (upem <= 0) { upem = 1000; }
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
         var total_w = 0.0;
         var prev_gid = -1;
         var i = 0;
-        var n = len(text);
+        val n = len(text);
         while (i < n) {
-            var cp = _utf8_next(text, i);
+            val cp = _utf8_next(text, i);
             i = _uu_next();
             if (cp == 10) { prev_gid = -1; continue; }
-            var gid = info.get_glyph_index(rdr, cp);
-            var hmet = info.get_glyph_hmetrics(rdr, gid);
+            val gid = info.get_glyph_index(rdr, cp);
+            val hmet = info.get_glyph_hmetrics(rdr, gid);
             total_w = total_w + ((hmet[0] as float) * scale);
             if (prev_gid >= 0 and info.has_kern) {
-                var kern = info.get_kern_advance(prev_gid, gid);
+                val kern = info.get_kern_advance(prev_gid, gid);
                 total_w = total_w + ((kern as float) * scale);
             }
             prev_gid = gid;
@@ -132,12 +132,12 @@ frame Font {
     // the previous measure_text_height_int.
     pub fn text_height(text: str, font_size: float = 16.0): float {
         if (not self.is_valid or text == "") { return 0.0; }
-        var info = self._info;
+        val info = self._info;
         // Pixel-height scaling parity: font_size maps to the
         // hhea ascent-descent extent, not the em square.
         var upem = info.ascent - info.descent;
         if (upem <= 0) { upem = 1000; }
-        var scale = font_size / (upem as float);
+        val scale = font_size / (upem as float);
         var line_h = ((info.ascent - info.descent + info.line_gap) as float) * scale;
         if (line_h < font_size) { line_h = font_size; }
         return ((line_h + 0.999) as int) as float;
@@ -153,14 +153,14 @@ pub fn render(text: str, font_size: float = 16.0, color: any = nil): image.Image
             c = color as image.Pixel;
         }
 
-        var info = self._info;
-        var rdr = self._rdr;
+        val info = self._info;
+        val rdr = self._rdr;
         // Pixel-height scaling parity: font_size maps to the
         // hhea ascent-descent extent, not the em square.
         var upem = info.ascent - info.descent;
         if (upem <= 0) { upem = 1000; }
-        var scale = font_size / (upem as float);
-        var ascent = (info.ascent as float) * scale;
+        val scale = font_size / (upem as float);
+        val ascent = (info.ascent as float) * scale;
         var line_h = ((info.ascent - info.descent + info.line_gap) as float) * scale;
         if (line_h < font_size) { line_h = font_size; }
 
@@ -170,9 +170,9 @@ pub fn render(text: str, font_size: float = 16.0, color: any = nil): image.Image
         var cur_w = 0.0;
         var prev_gid = -1;
         var i = 0;
-        var n = len(text);
+        val n = len(text);
         while (i < n) {
-            var cp = _utf8_next(text, i);
+            val cp = _utf8_next(text, i);
             i = _uu_next();
             if (cp == 10) {
                 if (cur_w > max_w) { max_w = cur_w; }
@@ -180,11 +180,11 @@ pub fn render(text: str, font_size: float = 16.0, color: any = nil): image.Image
                 prev_gid = -1;
                 num_lines = num_lines + 1;
             } else {
-                var gid = info.get_glyph_index(rdr, cp);
-                var hmet = info.get_glyph_hmetrics(rdr, gid);
+                val gid = info.get_glyph_index(rdr, cp);
+                val hmet = info.get_glyph_hmetrics(rdr, gid);
                 cur_w = cur_w + ((hmet[0] as float) * scale);
                 if (prev_gid >= 0 and info.has_kern) {
-                    var kern = info.get_kern_advance(prev_gid, gid);
+                    val kern = info.get_kern_advance(prev_gid, gid);
                     cur_w = cur_w + ((kern as float) * scale);
                 }
                 prev_gid = gid;
@@ -285,12 +285,12 @@ pub fn load_font(filepath: str): Font? {
     // Same pipeline as std.text.font.load_font, but resolved through this
     // module's own tables/reader aliases — naming fnt.Font here would
     // leak std.text.font's private `t`/`r` import aliases into this scope.
-    var file = _iof.open(filepath, "rb")? else { return err(); };
-    var bytes = file.read_bytes()? else { return err(); };
+    val file = _iof.open(filepath, "rb")? else { return err(); };
+    val bytes = file.read_bytes()? else { return err(); };
     file.close()? else { return err(); };
 
-    var rdr = reader.ByteReader(bytes);
-    var font_offset = tables.get_font_offset(rdr, 0);
+    val rdr = reader.ByteReader(bytes);
+    val font_offset = tables.get_font_offset(rdr, 0);
     if (font_offset < 0) { return err(); }
     rdr.seek(font_offset);
     match (tables.parse_tables(rdr)) {
@@ -300,7 +300,7 @@ pub fn load_font(filepath: str): Font? {
 }
 
 pub fn load_system_font(preferred_name: str = ""): Font? {
-    var path: str = detect_system_font(preferred_name);
+    val path: str = detect_system_font(preferred_name);
     if (path == "") {
         return err();
     }

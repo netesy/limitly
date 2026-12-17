@@ -64,7 +64,7 @@ frame H2Response {
 
 pub fn encode_frame(f: H2Frame): [int] {
     val plen = len(f.payload);
-    var out: [int] = [];
+    val out: [int] = [];
     // 24-bit payload length (big-endian)
     out.append((plen >> 16) & 0xFF);
     out.append((plen >> 8) & 0xFF);
@@ -91,13 +91,13 @@ pub fn decode_frame(raw: [int]): H2Frame | nil {
     val flags = raw[4] & 0xFF;
     val sid = ((raw[5] & 0x7F) << 24) | ((raw[6] & 0xFF) << 16) | ((raw[7] & 0xFF) << 8) | (raw[8] & 0xFF);
     if (len(raw) < 9 + plen) return nil;
-    var payload: [int] = [];
+    val payload: [int] = [];
     var i = 0;
     while (i < plen) {
         payload.append(raw[9 + i] & 0xFF);
         i = i + 1;
     }
-    var f = H2Frame();
+    val f = H2Frame();
     f.length = plen;
     f.frame_type = ftype;
     f.flags = flags;
@@ -139,7 +139,7 @@ fn _encode_literal_header(out: [int], name: str, value: str) {
 }
 
 pub fn encode_hpack_request(method: any, path: str, scheme: str, authority: str, headers: {str: str}): [int] {
-    var out: [int] = [];
+    val out: [int] = [];
     val m = common.method_name(method);
     if (m == "GET") {
         out.append(0x82); // Static index 2: :method GET
@@ -175,7 +175,7 @@ pub fn encode_hpack_request(method: any, path: str, scheme: str, authority: str,
 }
 
 pub fn encode_hpack_response(status: int, headers: {str: str}): [int] {
-    var out: [int] = [];
+    val out: [int] = [];
     if (status == 200) {
         out.append(0x88); // Static index 8: :status 200
     } elif (status == 204) {
@@ -226,7 +226,7 @@ fn _decode_hpack_str(buf: [int], pos_in: int): (str, int) {
     val len_res = _decode_hpack_int(buf, pos_in, 7);
     val slen = len_res.0;
     var pos = len_res.1;
-    var sbytes: [int] = [];
+    val sbytes: [int] = [];
     var i = 0;
     while (i < slen and pos < len(buf)) {
         sbytes.append(buf[pos]);
@@ -254,7 +254,7 @@ fn _static_entry(idx: int): (str, str) {
 }
 
 pub fn decode_hpack_headers(buf: [int]): {str: str} {
-    var out: {str: str} = {};
+    val out: {str: str} = {};
     var pos = 0;
     while (pos < len(buf)) {
         val first = buf[pos];
@@ -308,7 +308,7 @@ pub fn pack_frame_line(f: H2Frame): str {
 }
 
 pub fn make_settings_frame(ack: bool = false): H2Frame {
-    var f = H2Frame();
+    val f = H2Frame();
     f.frame_type = FRAME_SETTINGS;
     if (ack) { f.flags = FLAG_ACK; } else { f.flags = FLAG_NONE; }
     f.stream_id = 0;
@@ -320,9 +320,9 @@ pub fn make_settings_frame(ack: bool = false): H2Frame {
 
 pub fn exchange_over_tcp(sock: res.Resource, host: str, port: int, method: str, path: str, headers: {str: str}, body: str): H2Response? {
     val authority = host + ":" + (port as str);
-    var req_headers = encode_hpack_request(method, path, "http", authority, headers);
+    val req_headers = encode_hpack_request(method, path, "http", authority, headers);
 
-    var hdr_frame = H2Frame();
+    val hdr_frame = H2Frame();
     hdr_frame.frame_type = FRAME_HEADERS;
     if (len(body) == 0) {
         hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
@@ -334,7 +334,7 @@ pub fn exchange_over_tcp(sock: res.Resource, host: str, port: int, method: str, 
 
     var wire = H2_PREFACE + pack_frame_line(make_settings_frame(false)) + pack_frame_line(hdr_frame);
     if (len(body) > 0) {
-        var data_frame = H2Frame();
+        val data_frame = H2Frame();
         data_frame.frame_type = FRAME_DATA;
         data_frame.flags = FLAG_END_STREAM;
         data_frame.stream_id = 1;
@@ -342,12 +342,12 @@ pub fn exchange_over_tcp(sock: res.Resource, host: str, port: int, method: str, 
         wire = wire + pack_frame_line(data_frame);
     }
 
-    if (res._call(sock.handle, res.OP_SEND, [wire]) != true) {
+    if (not res._call(sock.handle, res.OP_SEND, [wire])) {
         return err();
     }
 
     var buf = "";
-    var resp = H2Response();
+    val resp = H2Response();
     var got_end = false;
     var attempts = 0;
     while (attempts < 32 and !got_end) {
@@ -392,9 +392,9 @@ pub fn exchange_over_tcp(sock: res.Resource, host: str, port: int, method: str, 
 
 pub fn exchange_over_tls(sock: tls.TLSSocket, host: str, port: int, method: str, path: str, headers: {str: str}, body: str): H2Response? {
     val authority = host + ":" + (port as str);
-    var req_headers = encode_hpack_request(method, path, "https", authority, headers);
+    val req_headers = encode_hpack_request(method, path, "https", authority, headers);
 
-    var hdr_frame = H2Frame();
+    val hdr_frame = H2Frame();
     hdr_frame.frame_type = FRAME_HEADERS;
     if (len(body) == 0) {
         hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
@@ -406,7 +406,7 @@ pub fn exchange_over_tls(sock: tls.TLSSocket, host: str, port: int, method: str,
 
     var wire = H2_PREFACE + pack_frame_line(make_settings_frame(false)) + pack_frame_line(hdr_frame);
     if (len(body) > 0) {
-        var data_frame = H2Frame();
+        val data_frame = H2Frame();
         data_frame.frame_type = FRAME_DATA;
         data_frame.flags = FLAG_END_STREAM;
         data_frame.stream_id = 1;
@@ -414,12 +414,12 @@ pub fn exchange_over_tls(sock: tls.TLSSocket, host: str, port: int, method: str,
         wire = wire + pack_frame_line(data_frame);
     }
 
-    if (res._call(sock.handle, res.OP_SEND, [wire]) != true) {
+    if (not res._call(sock.handle, res.OP_SEND, [wire])) {
         return err();
     }
 
     var buf = "";
-    var resp = H2Response();
+    val resp = H2Response();
     var got_end = false;
     var attempts = 0;
     while (attempts < 32 and !got_end) {
@@ -473,7 +473,7 @@ pub fn is_h2_preface(data: str): bool {
 pub fn read_server_request(sock: res.Resource, initial_data: str): H2Request | nil {
     if (!is_h2_preface(initial_data)) return nil;
     var buf = _builtin_substring(initial_data, len(H2_PREFACE), len(initial_data));
-    var req = H2Request();
+    val req = H2Request();
     var got_end = false;
     var attempts = 0;
 
@@ -521,7 +521,7 @@ pub fn read_server_request(sock: res.Resource, initial_data: str): H2Request | n
 }
 
 pub fn send_server_response(sock: res.Resource, stream_id: int, status: int, headers: {str: str}, body: str): bool {
-    var hdr_frame = H2Frame();
+    val hdr_frame = H2Frame();
     hdr_frame.frame_type = FRAME_HEADERS;
     if (len(body) == 0) {
         hdr_frame.flags = FLAG_END_HEADERS | FLAG_END_STREAM;
@@ -533,14 +533,14 @@ pub fn send_server_response(sock: res.Resource, stream_id: int, status: int, hea
 
     var wire = pack_frame_line(make_settings_frame(true)) + pack_frame_line(hdr_frame);
     if (len(body) > 0) {
-        var data_frame = H2Frame();
+        val data_frame = H2Frame();
         data_frame.frame_type = FRAME_DATA;
         data_frame.flags = FLAG_END_STREAM;
         data_frame.stream_id = stream_id;
         data_frame.payload = common.str_to_bytes(body);
         wire = wire + pack_frame_line(data_frame);
     }
-    return res._call(sock.handle, res.OP_SEND, [wire]) == true;
+    return res._call(sock.handle, res.OP_SEND, [wire]);
 }
 
 pub fn read_server_request_res(client: res.Resource, initial_data: str): H2Request | nil {

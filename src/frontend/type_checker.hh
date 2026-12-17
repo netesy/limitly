@@ -149,7 +149,10 @@ public:
     // program's same-named ones. Module staged-fn tables are populated lazily from the
     // ModuleManager ASTs so sub-module checkers resolve cross-module staged calls too.
     std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> find_staged_decl(
-            const std::string& name, const std::string& scope_module = "");
+            const std::string& name, const std::string& scope_module = "",
+            bool include_pure = false);
+    // Returns true if the named function is pure (or unknown, to be conservative).
+    bool is_function_pure(const std::string& name);
     // Import aliases declared by a module (`import a.b as c` -> {"c": "a.b"}), read from
     // the module's AST. Empty for unknown/root modules.
     std::unordered_map<std::string, std::string> module_alias_map(const std::string& module_path) const;
@@ -207,6 +210,9 @@ public:
     
     // Main entry point - type check entire program
     bool check_program(std::shared_ptr<LM::Frontend::AST::Program> program);
+    
+    // Effect (purity) tracking: classify and propagate purity through the call graph.
+    void compute_purity(std::shared_ptr<LM::Frontend::AST::Program> program);
     
     // Get errors after checking
     const std::vector<std::string>& get_errors() const { return errors; }

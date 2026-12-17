@@ -121,7 +121,7 @@ frame Duration {
     /// @param factor Scalar multiplier.
     /// @return Scaled Duration.
     pub fn multiply(factor: int): Duration {
-        var total_us: int = self.seconds * 1000000 * factor + self.microseconds * factor;
+        val total_us: int = self.seconds * 1000000 * factor + self.microseconds * factor;
         return Duration(
             total_us / 1000000,
             ((total_us % 1000000) + 1000000) % 1000000
@@ -137,7 +137,7 @@ frame Duration {
     /// @return True if equal, false otherwise.
     pub fn equals(other: Duration): bool {
         contract(other != nil, "Duration to compare must not be nil");
-        var diff: Duration = self.subtract(other);
+        val diff: Duration = self.subtract(other);
         return diff.seconds == 0 and diff.microseconds == 0;
     }
 
@@ -171,8 +171,8 @@ frame Duration {
     ///
     /// @return Float value in seconds.
     pub fn to_seconds(): float {
-        var sec = self.seconds as float;
-        var frac = (self.microseconds as float) / 1000000.0;
+        val sec = self.seconds as float;
+        val frac = (self.microseconds as float) / 1000000.0;
         return sec + frac;
     }
 
@@ -213,7 +213,7 @@ frame Duration {
                 abs_sec = abs_sec - 1;
             }
         }
-        var ms: int = abs_us / 1000;
+        val ms: int = abs_us / 1000;
         return "{abs_sec}." + pad_int(ms, 3) + "s";
     }
 
@@ -223,12 +223,12 @@ frame Duration {
     pub fn human_readable(): str {
         var total_sec: int = self.seconds;
         if (total_sec < 0) total_sec = -total_sec;
-        var days: int = total_sec / 86400;
-        var hours: int = (total_sec % 86400) / 3600;
-        var minutes: int = (total_sec % 3600) / 60;
-        var secs: int = total_sec % 60;
+        val days: int = total_sec / 86400;
+        val hours: int = (total_sec % 86400) / 3600;
+        val minutes: int = (total_sec % 3600) / 60;
+        val secs: int = total_sec % 60;
 
-        var parts: [str] = [];
+        val parts: [str] = [];
         if (days > 0) parts.append("{days}d");
         if (hours > 0) parts.append("{hours}h");
         if (minutes > 0) parts.append("{minutes}m");

@@ -21,4 +21,4 @@ frame PaintContext {
     }
 }
 
-pub var paint_ctx: PaintContext = PaintContext();
+pub val paint_ctx: PaintContext = PaintContext();

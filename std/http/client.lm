@@ -31,13 +31,13 @@ frame Request {
     }
 
     pub fn set_header(name: str, value: str): Request {
-        var lower_name = _builtin_string_to_lower(_builtin_string_trim(name));
+        val lower_name = _builtin_string_to_lower(_builtin_string_trim(name));
         self.headers[lower_name] = value;
         return self;
     }
 
     pub fn header(name: str): str {
-        var lower_name = _builtin_string_to_lower(name);
+        val lower_name = _builtin_string_to_lower(name);
         if (self.headers[lower_name] != nil) {
             return self.headers[lower_name];
         }
@@ -58,7 +58,7 @@ frame Request {
     }
 
     pub fn set_form(params: {str: str}): Request {
-        var form_body = common.build_query_string(params);
+        val form_body = common.build_query_string(params);
         return self.set_body(form_body, common.MIME_APPLICATION_FORM);
     }
 
@@ -97,7 +97,7 @@ frame Response {
     }
 
     pub fn header(name: str, fallback: str = ""): str {
-        var lower_name = _builtin_string_to_lower(name);
+        val lower_name = _builtin_string_to_lower(name);
         if (self.headers[lower_name] != nil) {
             return self.headers[lower_name];
         }
@@ -109,17 +109,17 @@ frame Response {
     }
 
     pub fn content_length(): int {
-        var cl = self.header("content-length", "0");
+        val cl = self.header("content-length", "0");
         return cl as int;
     }
 
     pub fn cookies(): {str: str} {
-        var cookie_hdr = self.header("set-cookie", "");
+        val cookie_hdr = self.header("set-cookie", "");
         return common.parse_cookies(cookie_hdr);
     }
 
     pub fn cookie(name: str): str {
-        var c = self.cookies();
+        val c = self.cookies();
         if (c[name] != nil) return c[name];
         return "";
     }
@@ -151,13 +151,13 @@ frame TcpConnectionPool {
     
     // Get or create a connection
     pub fn get_or_create(host: str, port: int): tcp.Socket | nil {
-        var key = host + ":" + (port as str);
+        val key = host + ":" + (port as str);
         
         // Check if connection exists and is still alive
         if (self.connections[key] != nil) {
             val h = self.connections[key] as int;
-            var sock = tcp.Socket(r=res.Resource(h=h, k=res.KIND_SOCKET));
-            var last = self.last_used[key];
+            val sock = tcp.Socket(r=res.Resource(h=h, k=res.KIND_SOCKET));
+            val last = self.last_used[key];
             if (last != nil) {
                 // Check if connection has exceeded keep-alive timeout
                 val elapsed = last.elapsed();
@@ -170,7 +170,7 @@ frame TcpConnectionPool {
         }
         
         // Create new connection
-        var sock = tcp.Socket();
+        val sock = tcp.Socket();
         if (sock.connect(host, port) and sock.resource != nil) {
             val r = sock.resource as res.Resource;
             self.connections[key] = r.handle;
@@ -183,7 +183,7 @@ frame TcpConnectionPool {
     
     // Mark connection as used
     pub fn mark_used(host: str, port: int): nil {
-        var key = host + ":" + (port as str);
+        val key = host + ":" + (port as str);
         self.last_used[key] = time.Instant.now();
     }
     
@@ -225,7 +225,7 @@ frame Client {
     }
 
     pub fn set_header(name: str, value: str): Client {
-        var lower = _builtin_string_to_lower(name);
+        val lower = _builtin_string_to_lower(name);
         self.default_headers[lower] = value;
         return self;
     }
@@ -235,7 +235,7 @@ frame Client {
     }
 
     pub fn request(method: any, url_str: str, body: str = "", content_type: str = ""): Response?Error {
-        var req = Request(method, url_str);
+        val req = Request(method, url_str);
         if (len(body) > 0) {
             req.set_body(body, content_type);
         }
@@ -247,13 +247,13 @@ frame Client {
     }
 
     pub fn post(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request(common.Method.POST, url_str);
+        val req = Request(common.Method.POST, url_str);
         req.set_body(body, content_type);
         return self.send(req);
     }
 
     pub fn put(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request(common.Method.PUT, url_str);
+        val req = Request(common.Method.PUT, url_str);
         req.set_body(body, content_type);
         return self.send(req);
     }
@@ -263,7 +263,7 @@ frame Client {
     }
 
     pub fn patch(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
-        var req = Request(common.Method.PATCH, url_str);
+        val req = Request(common.Method.PATCH, url_str);
         req.set_body(body, content_type);
         return self.send(req);
     }
@@ -289,9 +289,9 @@ frame Client {
         var current_req = req;
 
         while (redirect_count <= self.max_redirects) {
-            var resp = self.execute_single(current_req)?;
+            val resp = self.execute_single(current_req)?;
             if (self.follow_redirects and resp.is_redirect()) {
-                var location = resp.header("location", "");
+                val location = resp.header("location", "");
                 if (location == "") return ok(resp);
 
                 current_req = Request(current_req.method, location);
@@ -304,10 +304,10 @@ frame Client {
     }
 
     fn execute_single(req: Request): Response?Error {
-        var parsed = url.URL(req.url_str);
+        val parsed = url.URL(req.url_str);
         if (not parsed.is_valid) return err(Error(code="URLError", message="invalid URL"));
 
-        var host_ip = dns.resolve_or_passthrough(parsed.host)?;
+        val host_ip = dns.resolve_or_passthrough(parsed.host)?;
 
         var port = parsed.port;
         if (port <= 0) {
@@ -359,8 +359,8 @@ frame Client {
 
         // 2. Try HTTP/2 (over TLS ALPN or cleartext h2c TCP)
         if (self.policy.allows_h2() and !skip_h2) {
-            var h2_ok = false;
-            var h2_resp = h2.H2Response();
+            val h2_ok = false;
+            val h2_resp = h2.H2Response();
             if (parsed.scheme == "https") {
                 val cfg = tls.TLSConfig().with_sni(parsed.host).with_alpn(["h2", "http/1.1"]);
                 match (tls.connect(host_ip, port, cfg)) {
@@ -377,7 +377,7 @@ frame Client {
                     err _et => {}
                 }
             } else {
-                var sock = tcp.Socket();
+                val sock = tcp.Socket();
                 if (sock.connect(host_ip, port) and sock.resource != nil) {
                     match (h2.exchange_over_tcp(sock.resource as res.Resource, parsed.host, port, req.method, path_str, req.headers, req.body)) {
                         val r2 => { h2_resp = r2; h2_ok = true; },
@@ -388,7 +388,7 @@ frame Client {
             }
 
             if (h2_ok) {
-                var resp = Response(h2_resp.status, common.status_text(h2_resp.status), h2_resp.body);
+                val resp = Response(h2_resp.status, common.status_text(h2_resp.status), h2_resp.body);
                 resp.headers = h2_resp.headers;
                 resp.protocol = "HTTP/2";
                 resp.negotiated_version = common.HttpVersion.Http2;
@@ -409,11 +409,11 @@ frame Client {
 
     fn _send_h1(parsed: url.URL, host_ip: str, port: int, req: Request): Response?Error {
         // Use connection pool instead of creating new socket
-        var sock_opt = self.pool.get_or_create(host_ip, port);
+        val sock_opt = self.pool.get_or_create(host_ip, port);
         if (sock_opt == nil) {
             return err(Error(code="ConnectError", message="failed to connect"));
         }
-        var sock = sock_opt as tcp.Socket;
+        val sock = sock_opt as tcp.Socket;
 
         // Use keep-alive by default (HTTP/1.1 semantics)
         if (req.headers["connection"] == nil) {
@@ -451,7 +451,7 @@ frame Client {
             return err(Error(code="SendError", message="socket has no resource"));
         }
         val r = sock.resource as res.Resource;
-        if (res._call(r.handle, res.OP_SEND, [full_request]) != true) {
+        if (not res._call(r.handle, res.OP_SEND, [full_request])) {
             return err(Error(code="SendError", message="failed to send HTTP request"));
         }
 
@@ -459,7 +459,7 @@ frame Client {
         var reading = true;
         var empty_polls = 0;
         while (reading) {
-            var recv_res = res._call(r.handle, res.OP_RECEIVE, []);
+            val recv_res = res._call(r.handle, res.OP_RECEIVE, []);
             if (recv_res == nil) {
                 if (len(response_data) == 0 and empty_polls < 50) {
                     empty_polls = empty_polls + 1;
@@ -468,7 +468,7 @@ frame Client {
                     reading = false;
                 }
             } else {
-                var chunk = recv_res as str;
+                val chunk = recv_res as str;
                 if (len(chunk) == 0) {
                     if (len(response_data) == 0 and empty_polls < 50) {
                         empty_polls = empty_polls + 1;
@@ -495,11 +495,11 @@ frame Client {
 
 // Parse HTTP status line: "HTTP/1.1 200 OK" → (1.1, 200, "OK")
 fn parse_status_line(line: str): (str, int, str) {
-    var parts: [str] = [];
+    val parts: [str] = [];
     var curr = "";
     var i = 0;
     while (i < len(line)) {
-        var ch = _builtin_substring(line, i, i + 1);
+        val ch = _builtin_substring(line, i, i + 1);
         if (ch == " ") {
             if (len(curr) > 0) {
                 parts.append(curr);
@@ -513,8 +513,8 @@ fn parse_status_line(line: str): (str, int, str) {
     if (len(curr) > 0) parts.append(curr);
     
     if (len(parts) >= 3) {
-        var version = parts[0];  // HTTP/1.1
-        var code = parts[1] as int;
+        val version = parts[0];  // HTTP/1.1
+        val code = parts[1] as int;
         var reason = "";
         var j = 2;
         while (j < len(parts)) {
@@ -534,28 +534,28 @@ fn decode_chunked_response(data: str): str {
     
     while (pos < len(data)) {
         val rest = _builtin_substring(data, pos, len(data));
-        var rel_nl = _builtin_string_index_of(rest, "\r\n");
+        val rel_nl = _builtin_string_index_of(rest, "\r\n");
         var newline = -1;
         if (rel_nl != -1) { newline = pos + rel_nl; }
         if (newline == -1) {
             val rel_lf = _builtin_string_index_of(rest, "\n");
             if (rel_lf == -1) break;
             newline = pos + rel_lf;
-            var chunk_size_hex = _builtin_substring(data, pos, newline);
-            var chunk_size = parse_hex_int(chunk_size_hex);
+            val chunk_size_hex = _builtin_substring(data, pos, newline);
+            val chunk_size = parse_hex_int(chunk_size_hex);
             if (chunk_size == 0) break;
-            var chunk_start = newline + 1;
-            var chunk_end = chunk_start + chunk_size;
+            val chunk_start = newline + 1;
+            val chunk_end = chunk_start + chunk_size;
             if (chunk_end <= len(data)) {
                 result = result + _builtin_substring(data, chunk_start, chunk_end);
             }
             pos = chunk_end + 1;
         } else {
-            var chunk_size_hex = _builtin_substring(data, pos, newline);
-            var chunk_size = parse_hex_int(chunk_size_hex);
+            val chunk_size_hex = _builtin_substring(data, pos, newline);
+            val chunk_size = parse_hex_int(chunk_size_hex);
             if (chunk_size == 0) break;
-            var chunk_start = newline + 2;
-            var chunk_end = chunk_start + chunk_size;
+            val chunk_start = newline + 2;
+            val chunk_end = chunk_start + chunk_size;
             if (chunk_end <= len(data)) {
                 result = result + _builtin_substring(data, chunk_start, chunk_end);
             }
@@ -571,7 +571,7 @@ fn parse_hex_int(hex: str): int {
     var result = 0;
     var i = 0;
     while (i < len(hex)) {
-        var ch = _builtin_substring(hex, i, i + 1);
+        val ch = _builtin_substring(hex, i, i + 1);
         var digit = 0;
         if (ch >= "0" and ch <= "9") {
             digit = (ch as int) - ("0" as int);
@@ -589,7 +589,7 @@ fn parse_hex_int(hex: str): int {
 }
 
 pub fn parse_http_response(raw: str): Response {
-    var resp = Response();
+    val resp = Response();
     var header_end = _builtin_string_index_of(raw, "\r\n\r\n");
     if (header_end == -1) {
         header_end = _builtin_string_index_of(raw, "\n\n");
@@ -597,12 +597,12 @@ pub fn parse_http_response(raw: str): Response {
             resp.body = raw;
             return resp;
         }
-        var header_sec = _builtin_substring(raw, 0, header_end);
+        val header_sec = _builtin_substring(raw, 0, header_end);
         var body = _builtin_substring(raw, header_end + 2, len(raw));
         populate_response_headers(resp, header_sec);
         
         // Check for chunked encoding
-        var transfer_encoding = resp.header("transfer-encoding", "");
+        val transfer_encoding = resp.header("transfer-encoding", "");
         if (_builtin_string_contains(transfer_encoding, "chunked")) {
             body = decode_chunked_response(body);
         }
@@ -610,12 +610,12 @@ pub fn parse_http_response(raw: str): Response {
         return resp;
     }
 
-    var header_section = _builtin_substring(raw, 0, header_end);
+    val header_section = _builtin_substring(raw, 0, header_end);
     var body = _builtin_substring(raw, header_end + 4, len(raw));
     populate_response_headers(resp, header_section);
     
     // Check for chunked encoding
-    var transfer_encoding = resp.header("transfer-encoding", "");
+    val transfer_encoding = resp.header("transfer-encoding", "");
     if (_builtin_string_contains(transfer_encoding, "chunked")) {
         body = decode_chunked_response(body);
     }
@@ -624,11 +624,11 @@ pub fn parse_http_response(raw: str): Response {
 }
 
 fn populate_response_headers(resp: Response, header_section: str) {
-    var lines: [str] = [];
+    val lines: [str] = [];
     var curr = "";
     var i = 0;
     while (i < len(header_section)) {
-        var ch = _builtin_substring(header_section, i, i + 1);
+        val ch = _builtin_substring(header_section, i, i + 1);
         if (ch == "\n") {
             if (len(curr) > 0 and _builtin_substring(curr, len(curr) - 1, len(curr)) == "\r") {
                 curr = _builtin_substring(curr, 0, len(curr) - 1);
@@ -643,7 +643,7 @@ fn populate_response_headers(resp: Response, header_section: str) {
     if (len(curr) > 0) lines.append(curr);
 
     if (len(lines) > 0) {
-        var status_parts = common.parse_status_line(lines[0]);
+        val status_parts = common.parse_status_line(lines[0]);
         if (len(status_parts) >= 1) resp.protocol = status_parts[0];
         if (len(status_parts) >= 2) resp.status_code = status_parts[1] as int;
         if (len(status_parts) >= 3) resp.status_text = status_parts[2];
@@ -651,11 +651,11 @@ fn populate_response_headers(resp: Response, header_section: str) {
 
     var idx = 1;
     while (idx < len(lines)) {
-        var line = lines[idx];
-        var colon = _builtin_string_index_of(line, ":");
+        val line = lines[idx];
+        val colon = _builtin_string_index_of(line, ":");
         if (colon > 0) {
-            var name = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(line, 0, colon)));
-            var value = _builtin_string_trim(_builtin_substring(line, colon + 1, len(line)));
+            val name = _builtin_string_to_lower(_builtin_string_trim(_builtin_substring(line, 0, colon)));
+            val value = _builtin_string_trim(_builtin_substring(line, colon + 1, len(line)));
             resp.headers[name] = value;
         }
         idx = idx + 1;
@@ -664,61 +664,61 @@ fn populate_response_headers(resp: Response, header_section: str) {
 
 pub fn send(req: Request): Response?Error {
     if (req.url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.send(req);
 }
 
 pub fn get(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.get(url_str);
 }
 
 pub fn post(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.post(url_str, body, content_type);
 }
 
 pub fn put(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.put(url_str, body, content_type);
 }
 
 pub fn patch(url_str: str, body: str, content_type: str = "application/json"): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.patch(url_str, body, content_type);
 }
 
 pub fn delete(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.delete(url_str);
 }
 
 pub fn head(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.head(url_str);
 }
 
 pub fn options(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.options(url_str);
 }
 
 pub fn trace(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.trace(url_str);
 }
 
 pub fn connect(url_str: str): Response?Error {
     if (url_str == "") return err(Error(code="URLError", message="empty URL"));
-    var client = Client();
+    val client = Client();
     return client.connect(url_str);
 }
 

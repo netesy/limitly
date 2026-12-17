@@ -32,7 +32,7 @@ pub fn get_or(key: str, fallback: str): str {
 /// @return True if key is defined in the environment.
 pub fn has(key: str): bool {
     contract(len(key) > 0, "Environment variable key must not be empty");
-    var val_opt = os.getenv(key);
+    val val_opt = os.getenv(key);
     return val_opt != nil;
 }
 
@@ -54,7 +54,7 @@ pub fn contains(key: str): bool {
 /// @return Parsed integer or fallback.
 pub fn get_int(key: str, fallback: int = 0): int {
     contract(len(key) > 0, "Environment variable key must not be empty");
-    var raw = get_or(key, "");
+    val raw = get_or(key, "");
     if (raw == "") return fallback;
     var i = 0;
     if (len(raw) > 0 and _builtin_substring(raw, 0, 1) == "-") {
@@ -62,7 +62,7 @@ pub fn get_int(key: str, fallback: int = 0): int {
     }
     if (i >= len(raw)) return fallback;
     while (i < len(raw)) {
-        var ch = _builtin_substring(raw, i, i + 1);
+        val ch = _builtin_substring(raw, i, i + 1);
         if (ch < "0" or ch > "9") return fallback;
         i = i + 1;
     }
@@ -77,9 +77,9 @@ pub fn get_int(key: str, fallback: int = 0): int {
 /// @return Parsed boolean or fallback.
 pub fn get_bool(key: str, fallback: bool = false): bool {
     contract(len(key) > 0, "Environment variable key must not be empty");
-    var raw = get_or(key, "");
+    val raw = get_or(key, "");
     if (raw == "") return fallback;
-    var lower = _builtin_string_to_lower(raw);
+    val lower = _builtin_string_to_lower(raw);
     if (lower == "1" or lower == "true" or lower == "yes" or lower == "on") {
         return true;
     }
@@ -121,15 +121,15 @@ pub fn vars(): [str] {
 ///
 /// @return Dictionary of environment variables.
 pub fn to_dict(): {str: str} {
-    var all = vars();
-    var dict: {str: str} = {};
+    val all = vars();
+    val dict: {str: str} = {};
     var i = 0;
     while (i < len(all)) {
-        var entry = all[i];
-        var eq_idx = find_char(entry, "=");
+        val entry = all[i];
+        val eq_idx = find_char(entry, "=");
         if (eq_idx > 0) {
-            var k = _builtin_substring(entry, 0, eq_idx);
-            var v = _builtin_substring(entry, eq_idx + 1, len(entry));
+            val k = _builtin_substring(entry, 0, eq_idx);
+            val v = _builtin_substring(entry, eq_idx + 1, len(entry));
             dict[k] = v;
         }
         i = i + 1;
@@ -141,12 +141,12 @@ pub fn to_dict(): {str: str} {
 ///
 /// @return List of variable key strings.
 pub fn keys(): [str] {
-    var all = vars();
-    var result: [str] = [];
+    val all = vars();
+    val result: [str] = [];
     var i = 0;
     while (i < len(all)) {
-        var entry = all[i];
-        var eq_idx = find_char(entry, "=");
+        val entry = all[i];
+        val eq_idx = find_char(entry, "=");
         if (eq_idx > 0) {
             result.append(_builtin_substring(entry, 0, eq_idx));
         }
@@ -159,12 +159,12 @@ pub fn keys(): [str] {
 ///
 /// @return List of variable value strings.
 pub fn values(): [str] {
-    var all = vars();
-    var result: [str] = [];
+    val all = vars();
+    val result: [str] = [];
     var i = 0;
     while (i < len(all)) {
-        var entry = all[i];
-        var eq_idx = find_char(entry, "=");
+        val entry = all[i];
+        val eq_idx = find_char(entry, "=");
         if (eq_idx >= 0) {
             result.append(_builtin_substring(entry, eq_idx + 1, len(entry)));
         }
@@ -178,12 +178,12 @@ pub fn values(): [str] {
 /// @param content Raw .env text content.
 /// @return Dictionary of parsed configuration variables.
 pub fn parse_env(content: str): {str: str} {
-    var result: {str: str} = {};
-    var lines: [str] = [];
+    val result: {str: str} = {};
+    val lines: [str] = [];
     var curr = "";
     var i = 0;
     while (i < len(content)) {
-        var ch = _builtin_substring(content, i, i + 1);
+        val ch = _builtin_substring(content, i, i + 1);
         if (ch == "\n") {
             lines.append(curr);
             curr = "";
@@ -198,15 +198,15 @@ pub fn parse_env(content: str): {str: str} {
 
     var idx = 0;
     while (idx < len(lines)) {
-        var line = _builtin_string_trim(lines[idx]);
+        val line = _builtin_string_trim(lines[idx]);
         if (len(line) > 0 and _builtin_substring(line, 0, 1) != "#") {
-            var eq = find_char(line, "=");
+            val eq = find_char(line, "=");
             if (eq > 0) {
-                var k = _builtin_string_trim(_builtin_substring(line, 0, eq));
+                val k = _builtin_string_trim(_builtin_substring(line, 0, eq));
                 var v = _builtin_string_trim(_builtin_substring(line, eq + 1, len(line)));
                 if (len(v) >= 2) {
-                    var q1 = _builtin_substring(v, 0, 1);
-                    var q2 = _builtin_substring(v, len(v) - 1, len(v));
+                    val q1 = _builtin_substring(v, 0, 1);
+                    val q2 = _builtin_substring(v, len(v) - 1, len(v));
                     if ((q1 == "\"" and q2 == "\"") or (q1 == "'" and q2 == "'")) {
                         v = _builtin_substring(v, 1, len(v) - 1);
                     }
@@ -226,7 +226,7 @@ pub fn parse_env(content: str): {str: str} {
 /// @param content Raw .env file content.
 /// @return Number of variables successfully set.
 pub fn load_dotenv(content: str): int {
-    var parsed = parse_env(content);
+    val parsed = parse_env(content);
     var count = 0;
     iter (k, v in parsed) {
         if (set(k, v)) {
@@ -243,7 +243,7 @@ pub fn load_dotenv(content: str): int {
 /// @return Number of variables loaded, or 0 if unreadable.
 pub fn load_file(path: str): int {
     contract(len(path) > 0, "File path must not be empty");
-    var f_res = io.open(path, "r");
+    val f_res = io.open(path, "r");
     match (f_res) {
         val file_obj => {
             var f = file_obj as io.File;

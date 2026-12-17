@@ -4,7 +4,6 @@
 import std.gg as gg;
 import std.color as color;
 import std.math as math;
-import std.math.vector2 show Vector2;
 import std.gui.types as types;
 import std.gui.draw as draw;
 import std.text.controller as text_ctrl;

@@ -103,7 +103,7 @@ fn bidi_class(cp: int): int {
 fn first_strong(cps: [int]): int {
     var i: int = 0;
     while (i < len(cps)) {
-        var cls: int = bidi_class(cps[i]);
+        val cls: int = bidi_class(cps[i]);
         if (cls == BC_L) { return 0; }
         if (cls == BC_R or cls == BC_AL) { return 1; }
         i = i + 1;
@@ -114,13 +114,13 @@ fn first_strong(cps: [int]): int {
 // Resolve implicit levels (UBA X10 + W5/W6/W7 subset).
 // Returns [int] of embedding levels, one per codepoint.
 pub fn levels(text: str): [int] {
-    var cps: [int] = utf8.decode(text);
-    var n: int = len(cps);
-    var lv: [int] = [] as [int];
-    var para: int = first_strong(cps);
+    val cps: [int] = utf8.decode(text);
+    val n: int = len(cps);
+    val lv: [int] = [] as [int];
+    val para: int = first_strong(cps);
     var i: int = 0;
     while (i < n) {
-        var cls: int = bidi_class(cps[i]);
+        val cls: int = bidi_class(cps[i]);
         if (cls == BC_BN) {
             lv.append(-1); // stripped later
         } elif (para == 0) {
@@ -151,14 +151,14 @@ pub fn levels(text: str): [int] {
     // surrounding strong levels (sor/eor approximation — UBA N1/N2).
     i = 0;
     while (i < n) {
-        var cls: int = bidi_class(cps[i]);
+        val cls: int = bidi_class(cps[i]);
         var is_neutral: int = 0;
         if (cls == BC_WS or cls == BC_ON or cls == BC_ES or cls == BC_ET or
             cls == BC_CS or cls == BC_S) { is_neutral = 1; }
         if (is_neutral == 0) { i = i + 1; continue; }
         var j: int = i;
         while (j < n) {
-            var c2: int = bidi_class(cps[j]);
+            val c2: int = bidi_class(cps[j]);
             if (c2 == BC_WS or c2 == BC_ON or c2 == BC_ES or c2 == BC_ET or
                 c2 == BC_CS or c2 == BC_S or c2 == BC_BN or c2 == BC_NSM) {
                 j = j + 1;
@@ -203,8 +203,8 @@ pub fn visual_text(text: str): str {
     var n: int = len(cps);
 
     // Strip BN (controls) — keep alignment between cps and lv.
-    var keep: [int] = [] as [int];
-    var kept_lv: [int] = [] as [int];
+    val keep: [int] = [] as [int];
+    val kept_lv: [int] = [] as [int];
     var i: int = 0;
     while (i < n) {
         if (lv[i] >= 0) {
@@ -243,7 +243,7 @@ pub fn visual_text(text: str): str {
                 var a: int = i;
                 var b: int = j - 1;
                 while (a < b) {
-                    var tmp: int = cps[a];
+                    val tmp: int = cps[a];
                     cps[a] = cps[b];
                     cps[b] = tmp;
                     a = a + 1;

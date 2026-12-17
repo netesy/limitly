@@ -25,9 +25,9 @@ frame EditorController {
     }
 
     pub fn save_history(): nil {
-        var current = self.document.get_text();
+        val current = self.document.get_text();
         if (len(self.history) == 0 or self.history[self.history_idx] != current) {
-            var new_hist: [str] = [];
+            val new_hist: [str] = [];
             var i = 0;
             while (i <= self.history_idx) {
                 new_hist.append(self.history[i]);
@@ -59,12 +59,12 @@ frame EditorController {
 
     pub fn insert_text(s: str): nil {
         if (not self.selection.is_empty()) {
-            var r = self.selection.get_range();
+            val r = self.selection.get_range();
             self.document.delete_range(r[0], r[1], r[2], r[3]);
             self.cursor.set(r[0], r[1]);
             self.selection.set(r[0], r[1]);
         }
-        var res = self.document.insert_string(self.cursor.line, self.cursor.col, s);
+        val res = self.document.insert_string(self.cursor.line, self.cursor.col, s);
         self.cursor.set(res[0], res[1]);
         self.selection.set(res[0], res[1]);
         self.save_history();
@@ -72,12 +72,12 @@ frame EditorController {
 
     pub fn insert_newline(): nil {
         if (not self.selection.is_empty()) {
-            var r = self.selection.get_range();
+            val r = self.selection.get_range();
             self.document.delete_range(r[0], r[1], r[2], r[3]);
             self.cursor.set(r[0], r[1]);
             self.selection.set(r[0], r[1]);
         }
-        var res = self.document.insert_newline(self.cursor.line, self.cursor.col);
+        val res = self.document.insert_newline(self.cursor.line, self.cursor.col);
         self.cursor.set(res[0], res[1]);
         self.selection.set(res[0], res[1]);
         self.save_history();
@@ -85,7 +85,7 @@ frame EditorController {
 
     pub fn backspace(): nil {
         if (not self.selection.is_empty()) {
-            var r = self.selection.get_range();
+            val r = self.selection.get_range();
             self.document.delete_range(r[0], r[1], r[2], r[3]);
             self.cursor.set(r[0], r[1]);
             self.selection.set(r[0], r[1]);
@@ -99,7 +99,7 @@ frame EditorController {
                 self.cursor.set(self.cursor.line, prev_c);
                 self.selection.set(self.cursor.line, self.cursor.col);
             } elif (self.cursor.line > 0) {
-                var prev_line_len = len(self.document.lines[self.cursor.line - 1]);
+                val prev_line_len = len(self.document.lines[self.cursor.line - 1]);
                 self.document.delete_range(self.cursor.line - 1, prev_line_len, self.cursor.line, 0);
                 self.cursor.set(self.cursor.line - 1, prev_line_len);
                 self.selection.set(self.cursor.line, self.cursor.col);
@@ -122,7 +122,7 @@ frame EditorController {
             self.selection.extend_to(self.cursor.line, self.cursor.col);
         } else {
             if (not self.selection.is_empty()) {
-                var r = self.selection.get_range();
+                val r = self.selection.get_range();
                 self.cursor.set(r[0], r[1]);
             }
             self.selection.set(self.cursor.line, self.cursor.col);
@@ -143,7 +143,7 @@ frame EditorController {
             self.selection.extend_to(self.cursor.line, self.cursor.col);
         } else {
             if (not self.selection.is_empty()) {
-                var r = self.selection.get_range();
+                val r = self.selection.get_range();
                 self.cursor.set(r[2], r[3]);
             }
             self.selection.set(self.cursor.line, self.cursor.col);
@@ -197,15 +197,15 @@ frame EditorController {
         if (self.selection.is_empty()) {
             return self.document.lines[self.cursor.line] + "\n";
         }
-        var r = self.selection.get_range();
+        val r = self.selection.get_range();
         if (r.0 == r.2) {
-            var l = self.document.lines[r.0];
+            val l = self.document.lines[r.0];
             return _builtin_substring(l, r.1, r.3);
         }
-        var parts: [str] = [] as [str];
+        val parts: [str] = [] as [str];
         var i: int = r.0;
         while (i <= r.2 and i < len(self.document.lines)) {
-            var lt = self.document.lines[i];
+            val lt = self.document.lines[i];
             var lo: int = 0;
             var hi: int = len(lt);
             if (i == r.0) { lo = r.1; }
@@ -218,7 +218,7 @@ frame EditorController {
 
     pub fn copy(): nil {
         if (self.set_clipboard != nil) {
-            var cb: fn(str): nil = self.set_clipboard as fn(str): nil;
+            val cb: fn(str): nil = self.set_clipboard as fn(str): nil;
             cb(self.selection_text());
         }
     }
@@ -227,7 +227,7 @@ frame EditorController {
     // removes base + trailing marks as one unit. At line end it joins
     // the next line up.
     pub fn delete_char(): nil {
-        var lt = self.document.lines[self.cursor.line];
+        val lt = self.document.lines[self.cursor.line];
         if (self.cursor.col >= len(lt)) {
             if (self.cursor.line < len(self.document.lines) - 1) {
                 // Join next line up: delete_range merges first-line prefix
@@ -235,7 +235,7 @@ frame EditorController {
                 self.document.delete_range(self.cursor.line, len(lt), self.cursor.line + 1, 0);
             }
         } else {
-            var nxt_c = grapheme.next_boundary(lt, self.cursor.col);
+            val nxt_c = grapheme.next_boundary(lt, self.cursor.col);
             self.document.delete_range(self.cursor.line, self.cursor.col, self.cursor.line, nxt_c);
         }
         self.save_history();
@@ -244,7 +244,7 @@ frame EditorController {
     pub fn cut(): nil {
         self.copy();
         if (not self.selection.is_empty()) {
-            var r = self.selection.get_range();
+            val r = self.selection.get_range();
             self.document.delete_range(r[0], r[1], r[2], r[3]);
             self.cursor.set(r[0], r[1]);
             self.selection.set(r[0], r[1]);
@@ -254,8 +254,8 @@ frame EditorController {
 
     pub fn paste(): nil {
         if (self.get_clipboard != nil) {
-            var cb: fn(): str = self.get_clipboard as fn(): str;
-            var s = cb();
+            val cb: fn(): str = self.get_clipboard as fn(): str;
+            val s = cb();
             if (len(s) > 0) {
                 self.insert_text(s);
             }
@@ -310,7 +310,7 @@ frame EditorController {
         if (self.selection.is_empty()) {
             return [-1, -1, -1, -1];
         }
-        var r = self.selection.get_range();
+        val r = self.selection.get_range();
         return [r.0, r.1, r.2, r.3];
     }
 

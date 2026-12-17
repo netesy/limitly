@@ -15,9 +15,9 @@ staged frame Queue(T: type) {
         if (len(self.items) == 0) {
             return nil;
         }
-        var first = self.items[0];
-        var n = len(self.items);
-        var rest: [T] = [];
+        val first = self.items[0];
+        val n = len(self.items);
+        val rest: [T] = [];
         var i = 1;
         while (i < n) {
             rest[i - 1] = self.items[i];

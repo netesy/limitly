@@ -1,16 +1,16 @@
 // std/algorithm/transform.lm
 // Type-safe transform submodule for std.algorithm.
 
-pub fn map(T: type, U: type, items: [T], f: fn(T): U): [U] {
-    var res: [U] = [];
+pub fn map(t: type, u: type, items: [t], f: fn(t): u): [u] {
+    val res: [u] = [];
     iter (item in items) {
         res.append(f(item));
     }
     return res;
 }
 
-pub fn zip(A: type, B: type, left: [A], right: [B]): [(A, B)] {
-    var res: [(A, B)] = [];
+pub fn zip(a: type, b: type, left: [a], right: [b]): [(a, b)] {
+    val res: [(a, b)] = [];
     var i = 0;
     var count = len(left);
     if (len(right) < count) {
@@ -23,9 +23,9 @@ pub fn zip(A: type, B: type, left: [A], right: [B]): [(A, B)] {
     return res;
 }
 
-pub fn unzip(A: type, B: type, pairs: [(A, B)]): ([A], [B]) {
-    var left_res: [A] = [];
-    var right_res: [B] = [];
+pub fn unzip(a: type, b: type, pairs: [(a, b)]): ([a], [b]) {
+    val left_res: [a] = [];
+    val right_res: [b] = [];
     iter (pair in pairs) {
         left_res.append(pair.0);
         right_res.append(pair.1);
@@ -33,15 +33,15 @@ pub fn unzip(A: type, B: type, pairs: [(A, B)]): ([A], [B]) {
     return (left_res, right_res);
 }
 
-pub fn transform(T: type, U: type, items: [T], f: fn(T): U): [U] {
-    return map(T, U, items, f);
+pub fn transform(t: type, u: type, items: [t], f: fn(t): u): [u] {
+    return map(t, u, items, f);
 }
 
-fn _reverse_range(T: type, items: [T], start: int, end: int) {
+fn _reverse_range(t: type, items: [t], start: int, end: int) {
     var s = start;
     var e = end;
     while (s < e) {
-        var tmp = items[s];
+        val tmp = items[s];
         items[s] = items[e];
         items[e] = tmp;
         s = s + 1;
@@ -49,19 +49,19 @@ fn _reverse_range(T: type, items: [T], start: int, end: int) {
     }
 }
 
-pub fn reverse(T: type, items: [T]) {
-    var n = len(items);
+pub fn reverse(t: type, items: [t]) {
+    val n = len(items);
     var i = 0;
     while (i < n / 2) {
-        var tmp = items[i];
+        val tmp = items[i];
         items[i] = items[n - 1 - i];
         items[n - 1 - i] = tmp;
         i = i + 1;
     }
 }
 
-pub fn rotate(T: type, items: [T], k: int) {
-    var n = len(items);
+pub fn rotate(t: type, items: [t], k: int) {
+    val n = len(items);
     if (n == 0) return;
     var shift = k % n;
     if (shift < 0) shift = shift + n;
@@ -69,9 +69,9 @@ pub fn rotate(T: type, items: [T], k: int) {
 
     var s = 0;
     var e = n - 1;
-    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
+    while (s < e) { val t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
     s = 0; e = shift - 1;
-    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
+    while (s < e) { val t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
     s = shift; e = n - 1;
-    while (s < e) { var t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
+    while (s < e) { val t = items[s]; items[s] = items[e]; items[e] = t; s = s + 1; e = e - 1; }
 }

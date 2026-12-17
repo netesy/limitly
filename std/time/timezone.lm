@@ -20,11 +20,11 @@ frame TimeZone {
     pub fn from_offset(offset_hours: int): TimeZone {
         var name: str = "UTC";
         if (offset_hours > 0) {
-            var offset_str = offset_hours as str;
+            val offset_str = offset_hours as str;
             name = "UTC+" + offset_str;
         }
         if (offset_hours < 0) {
-            var offset_str = offset_hours as str;
+            val offset_str = offset_hours as str;
             name = "UTC" + offset_str;
         }
         return TimeZone(name, offset_hours, 0);
@@ -37,7 +37,7 @@ frame TimeZone {
     pub fn offset_string(): str {
         var sign: str = "+";
         var hours: int = self.offset_hours;
-        var minutes: int = self.offset_minutes;
+        val minutes: int = self.offset_minutes;
         if (hours < 0) {
             sign = "-";
             hours = -hours;

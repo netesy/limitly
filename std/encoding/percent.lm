@@ -15,9 +15,9 @@
 pub fn encode(s: str): str {
     var res: str = "";
     var i: int = 0;
-    var length = len(s);
+    val length = len(s);
     while (i < length) {
-        var ch = _builtin_substring(s, i, i + 1);
+        val ch = _builtin_substring(s, i, i + 1);
         if (ch == " ") {
             res = res + "%20";
         } else if (ch == "/") {
@@ -58,11 +58,11 @@ pub fn encode(s: str): str {
 pub fn decode(s: str): str {
     var res: str = "";
     var i: int = 0;
-    var length = len(s);
+    val length = len(s);
     while (i < length) {
-        var ch = _builtin_substring(s, i, i + 1);
+        val ch = _builtin_substring(s, i, i + 1);
         if (ch == "%" and i + 2 < length) {
-            var h = _builtin_substring(s, i + 1, i + 3);
+            val h = _builtin_substring(s, i + 1, i + 3);
             if (h == "20") {
                 res = res + " ";
             } else if (h == "2" + "F") {

@@ -1,7 +1,6 @@
 // std/range/index.lm
 // Public entrypoint and facade for std.range. Range generators, stepping, and range iterators.
 
-import std.traits show Iterator;
 
 frame Range {
     pub var start: int;
@@ -57,7 +56,7 @@ frame RangeIterator : Iterator(int) {
     // Yields a plain int. The previous `int?` return type leaked `ok(...)`
     // wrappers into every consumer's element stream.
     pub fn next(): i64 | nil {
-        var value = self.current;
+        val value = self.current;
         self.current = self.current + self.step;
         return value;
     }

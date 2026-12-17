@@ -252,7 +252,7 @@ frame InputManager {
 
     pub fn on_mouse_down(button: int, x: float, y: float): nil {
         self.on_mouse_move(x, y);
-        var b = button;
+        val b = button;
         if (b >= 0 and b < 3) {
             if (not self.mouse_buttons_down[b]) {
                 self.mouse_buttons_pressed[b] = true;
@@ -263,7 +263,7 @@ frame InputManager {
 
     pub fn on_mouse_up(button: int, x: float, y: float): nil {
         self.on_mouse_move(x, y);
-        var b = button;
+        val b = button;
         if (b >= 0 and b < 3) {
             if (self.mouse_buttons_down[b]) {
                 self.mouse_buttons_released[b] = true;
@@ -277,7 +277,7 @@ frame InputManager {
     }
 
     pub fn on_key_down(key: int): nil {
-        var gkey: int = vk_to_key(key);
+        val gkey: int = vk_to_key(key);
         var already_down = false;
         iter (k in self.keys_down) {
             if (k == gkey) {
@@ -304,8 +304,8 @@ frame InputManager {
     }
 
     pub fn on_key_up(key: int): nil {
-        var gkey: int = vk_to_key(key);
-        var new_keys: [int] = [];
+        val gkey: int = vk_to_key(key);
+        val new_keys: [int] = [];
         var was_down = false;
         iter (k in self.keys_down) {
             if (k == gkey) {
@@ -395,7 +395,7 @@ frame InputManager {
     }
 
     pub fn is_action_down(action_name: str): bool {
-        var keys = self.actions[action_name];
+        val keys = self.actions[action_name];
         if (keys == nil) { return false; }
         iter (k in keys) {
             if (self.is_key_down(k)) {
@@ -406,7 +406,7 @@ frame InputManager {
     }
 
     pub fn is_action_pressed(action_name: str): bool {
-        var keys = self.actions[action_name];
+        val keys = self.actions[action_name];
         if (keys == nil) { return false; }
         iter (k in keys) {
             if (self.is_key_pressed(k)) {
@@ -417,7 +417,7 @@ frame InputManager {
     }
 
     pub fn is_action_released(action_name: str): bool {
-        var keys = self.actions[action_name];
+        val keys = self.actions[action_name];
         if (keys == nil) { return false; }
         iter (k in keys) {
             if (self.is_key_released(k)) {
@@ -432,7 +432,7 @@ frame InputManager {
     }
 
     pub fn get_axis(axis_name: str): float {
-        var keys = self.axes[axis_name];
+        val keys = self.axes[axis_name];
         if (keys == nil or len(keys) < 2) { return 0.0; }
         var axis_val = 0.0;
         if (self.is_key_down(keys[0])) { axis_val = axis_val - 1.0; }
@@ -441,4 +441,4 @@ frame InputManager {
     }
 }
 
-pub var default_input: InputManager = InputManager();
+pub val default_input: InputManager = InputManager();

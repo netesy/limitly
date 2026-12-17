@@ -8,7 +8,7 @@ frame Set {
     pub fn add(value: int): Set {
         if (self.contains(value)) return self;
 
-        var new_elements = [] as [int];
+        val new_elements = [] as [int];
         var i: int = 0;
 
         while (i < len(self.elements)) {
@@ -21,11 +21,11 @@ frame Set {
     }
 
     pub fn remove(value: int): Set {
-        var index = self.find_index(value);
+        val index = self.find_index(value);
         if (index == nil) return self;
 
-        var idx = index as int;
-        var new_elements = [] as [int];
+        val idx = index as int;
+        val new_elements = [] as [int];
         var i: int = 0;
         var j: int = 0;
 
@@ -74,7 +74,7 @@ frame Set {
     }
 
     pub fn intersection(other: Set): Set {
-        var result = [] as [int];
+        val result = [] as [int];
         var i: int = 0;
         var j: int = 0;
 
@@ -90,7 +90,7 @@ frame Set {
     }
 
     pub fn difference(other: Set): Set {
-        var result = [] as [int];
+        val result = [] as [int];
         var i: int = 0;
         var j: int = 0;
 
@@ -106,8 +106,8 @@ frame Set {
     }
 
     pub fn symmetric_difference(other: Set): Set {
-        var diff1 = self.difference(other);
-        var diff2 = other.difference(self);
+        val diff1 = self.difference(other);
+        val diff2 = other.difference(self);
         return diff1.union(diff2);
     }
 
@@ -130,13 +130,13 @@ frame Set {
 
     // Functional operations
     pub fn map(f: fn(int): int): Set {
-        var result = [] as [int];
-        var seen = {} as {int: bool};
+        val result = [] as [int];
+        val seen = {} as {int: bool};
         var i: int = 0;
         var j: int = 0;
 
         while (i < len(self.elements)) {
-            var mapped_value = f(self.elements[i]);
+            val mapped_value = f(self.elements[i]);
             if (seen[mapped_value] == nil) {
                 result[j] = mapped_value;
                 seen[mapped_value] = true;
@@ -149,7 +149,7 @@ frame Set {
     }
 
     pub fn filter(predicate: fn(int): bool): Set {
-        var result = [] as [int];
+        val result = [] as [int];
         var i: int = 0;
         var j: int = 0;
 
@@ -272,7 +272,7 @@ staged frame GenericSet(T: type) {
         var i = 0;
         while (i < len(self.elements)) {
             if (self.elements[i] == value) {
-                var new_elems: [T] = [];
+                val new_elems: [T] = [];
                 var j = 0;
                 while (j < len(self.elements)) {
                     if (j != i) { new_elems.append(self.elements[j]); }

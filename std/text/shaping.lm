@@ -53,16 +53,16 @@ fn is_hebrew_letter(cp: int): bool {
 // Shape a logical string: mandatory ligatures + final forms.
 // Returns a NEW string; the input is untouched (strings immutable).
 pub fn shape(text: str): str {
-    var cps = utf8.decode(text);
-    var n: int = len(cps);
-    var out: [int] = [] as [int];
+    val cps = utf8.decode(text);
+    val n: int = len(cps);
+    val out: [int] = [] as [int];
     var i: int = 0;
     while (i < n) {
-        var cp: int = cps[i];
+        val cp: int = cps[i];
 
         // Lam-alef mandatory ligature.
         if (cp == 0x0644 and i + 1 < n) {
-            var lig: int = lam_alef_ligature(cps[i + 1]);
+            val lig: int = lam_alef_ligature(cps[i + 1]);
             if (lig >= 0) {
                 out.append(lig);
                 i = i + 2;
@@ -77,7 +77,7 @@ pub fn shape(text: str): str {
                 at_end = 0;
             }
             if (at_end == 1) {
-                var fin: int = hebrew_final(cp);
+                val fin: int = hebrew_final(cp);
                 if (fin >= 0) {
                     out.append(fin);
                     i = i + 1;
@@ -100,7 +100,7 @@ pub fn shape(text: str): str {
 // no decode/encode allocations on the hot path.
 pub fn prepare_display(text: str): str {
     var i: int = 0;
-    var n: int = len(text);
+    val n: int = len(text);
     var ascii: int = 1;
     while (i < n) {
         if (_builtin_string_byte_at(text, i) >= 0x80) {

@@ -68,10 +68,10 @@ frame ByteBuffer {
     ///
     /// @return Hexadecimal string representation.
     pub fn to_hex(): str {
-        var hex = "0123456789abcdef";
+        val hex = "0123456789abcdef";
         var res = "";
         for (var i = 0; i < len(self.data); i = i + 1) {
-            var b = self.data[i];
+            val b = self.data[i];
             res = res + substring(hex, (b / 16) % 16, (b / 16) % 16 + 1);
             res = res + substring(hex, b % 16, b % 16 + 1);
         }

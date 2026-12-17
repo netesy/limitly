@@ -108,7 +108,7 @@ frame Random {
     /// @return Array of integer byte values.
     pub fn next_bytes(count: int): [int] {
         contract(count >= 0, "Byte count must be non-negative");
-        var res_bytes: [int] = [] as [int];
+        val res_bytes: [int] = [] as [int];
         for (var i = 0; i < count; i = i + 1) {
             var b = self.next_int();
             if (b < 0) b = -b;
@@ -127,9 +127,9 @@ frame Random {
         contract(len_val >= 0, "String length must be non-negative");
         contract(len(alphabet) > 0, "Alphabet must not be empty");
         var res_str = "";
-        var a_len = len(alphabet);
+        val a_len = len(alphabet);
         for (var i = 0; i < len_val; i = i + 1) {
-            var idx = self.range_int(min_val=0, max_val=a_len);
+            val idx = self.range_int(min_val=0, max_val=a_len);
             res_str = res_str + substring(alphabet, idx, idx + 1);
         }
         return res_str;
@@ -163,8 +163,8 @@ frame SecureRandom {
     /// @return Secure random integer.
     pub fn next_int(): int {
         if (self.reader != nil) {
-            var rd = self.reader as res.Reader;
-            var s = rd.read(args=[ []]);
+            val rd = self.reader as res.Reader;
+            val s = rd.read(args=[ []]);
             if (s != nil) return s as int;
             return 0;
         }
@@ -187,7 +187,7 @@ frame SecureRandom {
     /// @return Array of secure random byte values (0-255).
     pub fn next_bytes(count: int): [int] {
         contract(count >= 0, "Byte count must be non-negative");
-        var res_bytes: [int] = [] as [int];
+        val res_bytes: [int] = [] as [int];
         for (var i = 0; i < count; i = i + 1) {
             var b = self.next_int();
             if (b < 0) b = -b;

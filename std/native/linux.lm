@@ -227,7 +227,7 @@ fn kind_from_int(k: int): nt.EventKind {
 }
 
 fn block_pop_event(block: int): any {
-    var count: int = cb_load(block, OFF_COUNT);
+    val count: int = cb_load(block, OFF_COUNT);
     if (count == 0) { return nil; }
     unsafe {
         var head: int = cb_load(block, OFF_HEAD);
@@ -304,7 +304,7 @@ fn utf8_first(buf: int, n: int): int {
 // Translate one filled XEvent (512B buffer at `buf`) into ring_push calls.
 // Returns true if the event was consumed for a known window.
 fn translate_xevent(buf: int): bool {
-    var etype: int = xev_i32(buf, 0);
+    val etype: int = xev_i32(buf, 0);
     // Event window field differs per XEvent member:
     //   key/button/motion/clientmsg: window @32
     //   configure/expose/focus/map/etc: event @32, window @40
@@ -314,18 +314,18 @@ fn translate_xevent(buf: int): bool {
         etype == XE_MOTION or etype == XE_CLIENTMSG) {
         woff = 32;
     }
-    var xwin: int = xev_field(buf, woff);
-    var block: int = find_block(xwin);
+    val xwin: int = xev_field(buf, woff);
+    val block: int = find_block(xwin);
     if (block == 0) { return false; }
 
     if (etype == XE_KEYPRESS or etype == XE_KEYRELEASE) {
-        var state: int = xev_i32(buf, 80);
-        var keycode: int = xev_i32(buf, 84);
-        var mods: int = xmods(state);
+        val state: int = xev_i32(buf, 80);
+        val keycode: int = xev_i32(buf, 84);
+        val mods: int = xmods(state);
         var kind: int = EK_KEYDOWN;
         if (etype == XE_KEYRELEASE) { kind = EK_KEYUP; }
         // keysym via XLookupKeysym(dpy, &xkey=buf+32, index=0)
-        var keysym: int = 0;
+        val keysym: int = 0;
         unsafe {
             var ks_fn = xsym("XLookupKeysym");
             if (ks_fn != 0) {
@@ -359,11 +359,11 @@ fn translate_xevent(buf: int): bool {
             }
         }
     } elif (etype == XE_BUTTONPRESS or etype == XE_BUTTONRELEASE) {
-        var state: int = xev_i32(buf, 80);
-        var button: int = xev_i32(buf, 84);
-        var x: int = xev_i32(buf, 64);
-        var y: int = xev_i32(buf, 68);
-        var mods: int = xmods(state);
+        val state: int = xev_i32(buf, 80);
+        val button: int = xev_i32(buf, 84);
+        val x: int = xev_i32(buf, 64);
+        val y: int = xev_i32(buf, 68);
+        val mods: int = xmods(state);
         var btn: int = 0;
         if (button == 4) { btn = 1; }  // wheel up -> Left-ish delta below
         if (button == 5) { btn = 2; }
@@ -382,16 +382,16 @@ fn translate_xevent(buf: int): bool {
             ring_push(block, EK_MOUSEUP, x, y, 0, 0, 0, -1, mods, 0, 0);
         }
     } elif (etype == XE_MOTION) {
-        var state: int = xev_i32(buf, 80);
-        var x: int = xev_i32(buf, 64);
-        var y: int = xev_i32(buf, 68);
+        val state: int = xev_i32(buf, 80);
+        val x: int = xev_i32(buf, 64);
+        val y: int = xev_i32(buf, 68);
         var btns: int = 0;
         if (state & 256 != 0) { btns = btns | 1; }  // Button1Mask
         if (state & 1024 != 0) { btns = btns | 2; } // Button3Mask? approx
         ring_push(block, EK_MOUSEMOVE, x, y, 0, 0, 0, -1, xmods(state), btns, 0);
     } elif (etype == XE_CONFIGURE) {
-        var w: int = xev_i32(buf, 56);
-        var h: int = xev_i32(buf, 60);
+        val w: int = xev_i32(buf, 56);
+        val h: int = xev_i32(buf, 60);
         cb_store(block, OFF_W, w);
         cb_store(block, OFF_H, h);
         // Filter out 0-size and non-resize configure noise minimally.
@@ -404,8 +404,8 @@ fn translate_xevent(buf: int): bool {
         ring_push(block, EK_UNFOCUS, 0, 0, 0, 0, 0, -1, 0, 0, 0);
     } elif (etype == XE_CLIENTMSG) {
         // WM_DELETE_WINDOW: format==32, data.l[0]==delete_atom
-        var format: int = xev_i32(buf, 48);
-        var data0: int = xev_field(buf, 56);
+        val format: int = xev_i32(buf, 48);
+        val data0: int = xev_field(buf, 56);
         if (format == 32 and data0 == _delete_atom) {
             ring_push(block, EK_CLOSE, 0, 0, 0, 0, 0, -1, 0, 0, 0);
         }
@@ -430,13 +430,13 @@ fn ensure_display(): int {
 }
 
 pub fn available(): bool {
-    var os: str = osid.os_name();
+    val os: str = osid.os_name();
     if (os != "linux" and os != "freebsd") { return false; }
     unsafe { return xsym("XOpenDisplay") != 0; }
 }
 
 pub fn next_window_id(): int {
-    var id: int = _next_id;
+    val id: int = _next_id;
     _next_id = _next_id + 1;
     return id;
 }
@@ -465,7 +465,7 @@ fn add_window_block(xwin: int, width: int, height: int): int {
 }
 
 pub fn create_window(title: str, width: int, height: int): nt.Window? {
-    var dpy: int = ensure_display();
+    val dpy: int = ensure_display();
     if (dpy == 0) { return err(); }
     unsafe {
         var xwin: int = call_i64(xsym("XCreateSimpleWindow"),
@@ -530,16 +530,16 @@ fn pump_events(blocking: int): nil {
 }
 
 pub fn poll_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) { return nt.event_none(); }
     if (cb_load(block, OFF_COUNT) == 0) { pump_events(0); }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) { return nt.event_none(); }
     return er as nt.Event;
 }
 
 pub fn wait_event(win: nt.Window): nt.Event {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block == 0) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -550,7 +550,7 @@ pub fn wait_event(win: nt.Window): nt.Event {
         guard = guard + 1;
         if (cb_load(block, OFF_CLOSED) != 0) { break; }
     }
-    var er: any = block_pop_event(block);
+    val er: any = block_pop_event(block);
     if (er == nil) {
         return nt.Event(kind=nt.EventKind.Quit, x=0, y=0, w=0, h=0,
                         key=0, ch=-1, mods=0, buttons=0, delta=0, handle=win.handle);
@@ -580,7 +580,7 @@ pub fn set_size(win: nt.Window, width: int, height: int): nil {
 }
 
 pub fn client_size(win: nt.Window): (int, int) {
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block != 0) {
         return (cb_load(block, OFF_W), cb_load(block, OFF_H));
     }
@@ -593,7 +593,7 @@ pub fn destroy(win: nt.Window): nil {
         call_void(xsym("XFlush"), [_dpy]);
     }
     win.closed = true;
-    var block: int = find_block(win.handle);
+    val block: int = find_block(win.handle);
     if (block != 0) { cb_store(block, OFF_CLOSED, 1); }
     if (active_window_count() == 0) {
         // Last window gone: close display so wait_event can exit.

@@ -13,20 +13,20 @@
 /// ```
 pub fn load_json(json_str: str): {str: any} {
     contract(len(json_str) >= 0, "json_str must be a valid string");
-    var conf = {} as {str: any};
+    val conf = {} as {str: any};
 
     var i: int = 0;
-    var length = len(json_str);
+    val length = len(json_str);
     while (i < length) {
-        var ch = _builtin_substring(json_str, i, i + 1);
+        val ch = _builtin_substring(json_str, i, i + 1);
         if (ch == "\"") {
             // Read key
-            var key_start = i + 1;
+            val key_start = i + 1;
             i = i + 1;
             while (i < length and _builtin_substring(json_str, i, i + 1) != "\"") {
                 i = i + 1;
             }
-            var key = _builtin_substring(json_str, key_start, i);
+            val key = _builtin_substring(json_str, key_start, i);
             i = i + 1; // skip closing quote
 
             // Find colon
@@ -42,24 +42,24 @@ pub fn load_json(json_str: str): {str: any} {
 
             // Read value
             if (i < length) {
-                var c = _builtin_substring(json_str, i, i + 1);
+                val c = _builtin_substring(json_str, i, i + 1);
                 if (c == "\"") {
                     // String value
-                    var val_start = i + 1;
+                    val val_start = i + 1;
                     i = i + 1;
                     while (i < length and _builtin_substring(json_str, i, i + 1) != "\"") {
                         i = i + 1;
                     }
-                    var val_str = _builtin_substring(json_str, val_start, i);
+                    val val_str = _builtin_substring(json_str, val_start, i);
                     conf[key] = val_str;
                     i = i + 1;
                 } elif (c == "t" or c == "f") {
                     // Boolean value
-                    var val_start = i;
+                    val val_start = i;
                     while (i < length and _builtin_substring(json_str, i, i + 1) >= "a" and _builtin_substring(json_str, i, i + 1) <= "z") {
                         i = i + 1;
                     }
-                    var val_str = _builtin_substring(json_str, val_start, i);
+                    val val_str = _builtin_substring(json_str, val_start, i);
                     if (val_str == "true") {
                         conf[key] = true;
                     } else {
@@ -67,17 +67,17 @@ pub fn load_json(json_str: str): {str: any} {
                     }
                 } elif ((c >= "0" and c <= "9") or c == "-") {
                     // Number value
-                    var val_start = i;
+                    val val_start = i;
                     while (i < length) {
-                        var num_c = _builtin_substring(json_str, i, i + 1);
+                        val num_c = _builtin_substring(json_str, i, i + 1);
                         if ((num_c >= "0" and num_c <= "9") or num_c == "." or num_c == "-") {
                             i = i + 1;
                         } else {
                             break;
                         }
                     }
-                    var val_str = _builtin_substring(json_str, val_start, i);
-                    var val_int = val_str as int;
+                    val val_str = _builtin_substring(json_str, val_start, i);
+                    val val_int = val_str as int;
                     conf[key] = val_int;
                 }
             }

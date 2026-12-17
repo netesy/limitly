@@ -41,13 +41,13 @@ var _adv_tiers: int = 0;
 
 fn _load(preferred: str): int {
     if (_ready != 0) { return 1; }
-    var path = imgfont.detect_system_font(preferred);
+    val path = imgfont.detect_system_font(preferred);
     if (path == "") { return 0; }
-    var file = _iof.open(path, "rb")? else { return 0; };
-    var bytes = file.read_bytes()? else { return 0; };
+    val file = _iof.open(path, "rb")? else { return 0; };
+    val bytes = file.read_bytes()? else { return 0; };
     file.close()? else { return 0; };
-    var rdr = reader.ByteReader(bytes);
-    var off = tables.get_font_offset(rdr, 0);
+    val rdr = reader.ByteReader(bytes);
+    val off = tables.get_font_offset(rdr, 0);
     if (off < 0) { return 0; }
     rdr.seek(off);
     match (tables.parse_tables(rdr)) {
@@ -241,7 +241,7 @@ pub fn measure_text_tier(text: str, tier: int): float {
 // measure_texts_tier measures a whole batch in one call so VM dispatch
 // overhead is paid once per batch instead of once per string.
 pub fn measure_texts_tier(texts: [str], tier: int): [float] {
-    var out: [float] = [];
+    val out: [float] = [];
     iter (t in texts) {
         out.append(measure_text_tier(t, tier));
     }

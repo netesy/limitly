@@ -37,7 +37,7 @@ import std.string as string;
         pub fn parse(argv: [str]) {
             contract(len(argv) >= 0, "argv argument list must be valid");
             for (var i = 1; i < len(argv); i = i + 1) {
-                var arg = argv[i];
+                val arg = argv[i];
                 if (string.String(arg).starts_with("-")) {
                     self.options[arg] = true;
                 } else {

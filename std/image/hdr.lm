@@ -101,8 +101,8 @@ pub fn to_ldr(img: HdrImage, exposure: float = 1.0): image.Image? {
     var out_ch: int = 3;
     if (img.channels == 4) { out_ch = 4; }
 
-    var ldr_opt: image.Image? = image.create(img.width, img.height, out_ch);
-    var ldr: image.Image = ldr_opt? else { return err(); };
+    val ldr_opt: image.Image? = image.create(img.width, img.height, out_ch);
+    val ldr: image.Image = ldr_opt? else { return err(); };
 
     unsafe {
         var px_count: int = img.width * img.height;

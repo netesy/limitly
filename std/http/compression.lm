@@ -2,8 +2,6 @@
 // HTTP response compression framework supporting gzip and deflate.
 // Automatically compresses responses based on Accept-Encoding header.
 
-import std.core as core;
-import std.core show Error;
 import std.compress.zlib as zlib;
 import std.compress.brotli as brotli;
 
@@ -53,9 +51,9 @@ frame Compressor {
         
         // Parse comma-separated list (may have quality values)
         // Priority: identity (none), gzip, deflate, brotli
-        var prefer_gzip = _builtin_string_contains(accept_encoding, "gzip");
-        var prefer_deflate = _builtin_string_contains(accept_encoding, "deflate");
-        var prefer_brotli = _builtin_string_contains(accept_encoding, "br");
+        val prefer_gzip = _builtin_string_contains(accept_encoding, "gzip");
+        val prefer_deflate = _builtin_string_contains(accept_encoding, "deflate");
+        val prefer_brotli = _builtin_string_contains(accept_encoding, "br");
         
         // Return first supported algorithm in preference order
         if (prefer_gzip) {
@@ -146,7 +144,7 @@ frame Compressor {
         if (body_len < self.compression_min_bytes) return false;
         
         // Only compress text-based content types
-        var is_text = _builtin_string_contains(content_type, "text") or
+        val is_text = _builtin_string_contains(content_type, "text") or
                       _builtin_string_contains(content_type, "json") or
                       _builtin_string_contains(content_type, "xml") or
                       _builtin_string_contains(content_type, "javascript");
@@ -200,7 +198,7 @@ frame ResponseCompressionMiddleware {
 // Preset compression configurations
 
 pub fn server_compression_default(): Compressor {
-    var comp = Compressor();
+    val comp = Compressor();
     comp.compression_enabled = true;
     comp.compression_level = 6;        // Balance: 6 is default zlib level
     comp.compression_min_bytes = 1024; // Compress bodies > 1 KB
@@ -209,7 +207,7 @@ pub fn server_compression_default(): Compressor {
 }
 
 pub fn server_compression_aggressive(): Compressor {
-    var comp = Compressor();
+    val comp = Compressor();
     comp.compression_enabled = true;
     comp.compression_level = 9;        // Best compression ratio
     comp.compression_min_bytes = 512;  // Compress even small responses
@@ -218,7 +216,7 @@ pub fn server_compression_aggressive(): Compressor {
 }
 
 pub fn server_compression_fast(): Compressor {
-    var comp = Compressor();
+    val comp = Compressor();
     comp.compression_enabled = true;
     comp.compression_level = 3;        // Faster compression
     comp.compression_min_bytes = 2048; // Only compress > 2 KB
@@ -227,7 +225,7 @@ pub fn server_compression_fast(): Compressor {
 }
 
 pub fn server_compression_disabled(): Compressor {
-    var comp = Compressor();
+    val comp = Compressor();
     comp.compression_enabled = false;
     return comp;
 }

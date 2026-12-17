@@ -35,7 +35,7 @@ frame Builder {
     ///
     /// @param cp Integer character code.
     pub fn append_char(cp: int): nil {
-        var ch = _builtin_string_from_bytes([cp]);
+        val ch = _builtin_string_from_bytes([cp]);
         self.parts.append(ch);
     }
 
