@@ -411,6 +411,7 @@ std::vector<DocItem> extract_items(const std::string& source, std::string& modul
             }
             if (func->canFail) sig += "?";
             sig += func->isPure ? "  // pure" : "  // impure";
+            if (!func->effects.empty()) { sig += "  // effects: "; for (size_t i=0;i<func->effects.size();++i){ if(i) sig += ", "; sig += func->effects[i]; } }
             item.signature = sig;
             items.push_back(item);
             continue;

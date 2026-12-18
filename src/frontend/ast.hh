@@ -175,7 +175,10 @@ namespace AST {
     // Error expression for graceful error recovery
     struct ErrorExpr : public Expression {
         std::string message;
-        int line;
+        int line = 0;
+        int column = 0;
+        int endColumn = 0;
+        std::string lexeme;
     };
 
     // Base statement type
@@ -493,6 +496,11 @@ namespace AST {
         
         // Effect tracking: inferred purity (no observable side effects).
         bool isPure = false;
+        // Named effects (e.g. "io", "mutates", "allocates", "concurrency",
+        // "unsafe", "nondeterministic"). Empty for pure functions.
+        std::vector<std::string> effects;
+        // Capabilities required by this function (e.g. "filesystem", "network").
+        std::vector<std::string> capabilities;
         
         // GPU stage metadata (GpuStage::None for ordinary functions).
         GpuStage gpuStage = GpuStage::None;
@@ -791,6 +799,8 @@ namespace AST {
         bool isStatic = false;   // Static method (no self binding)
         bool isGenericTemplate = false;
         bool isPure = false;      // inferred purity
+        std::vector<std::string> effects;
+        std::vector<std::string> capabilities;
         bool isGenerated = false;
         std::vector<LM::Frontend::Token> templateTokens;
 

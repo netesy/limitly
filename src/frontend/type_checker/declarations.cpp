@@ -956,7 +956,7 @@ TypePtr TypeChecker::check_frame_instantiation_expr(std::shared_ptr<LM::Frontend
     // Look up the frame declaration
     const FrameInfo* p_frame_info = lookup_frame_info(expr->frameName);
     if (!p_frame_info) {
-        add_error("Unknown frame type: " + expr->frameName, expr->line);
+        add_error("Unknown frame type: " + expr->frameName, expr->line, expr->frameName);
         return type_system.ANY_TYPE;
     }
     

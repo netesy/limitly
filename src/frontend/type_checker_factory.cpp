@@ -192,6 +192,7 @@ TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> progra
     auto t_check = std::chrono::steady_clock::now();
 
     TypeCheckResult result(program, type_system, success, checker->get_errors());
+    result.error_messages = checker->get_error_messages();
     result.import_aliases = checker->get_import_aliases();
     result.registered_modules = checker->get_registered_modules();
     result.function_signatures = checker->get_function_signatures();

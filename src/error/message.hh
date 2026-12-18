@@ -54,12 +54,23 @@ struct ErrorContext {
  * for generating both human-readable and machine-readable error output
  */
 struct Message {
+    // Structured start/end span for editor highlighting
+    struct Range {
+        int startLine = 0;
+        int startColumn = 0;
+        int endLine = 0;
+        int endColumn = 0;
+    };
+    
     std::string errorCode;                          // Unique error code (e.g., "E102")
     std::string errorType;                          // Error type (e.g., "SyntaxError")
     std::string description;                        // Main error description
     std::string filePath;                           // Source file path
     int line;                                       // Line number
     int column;                                     // Column number
+    int endColumn;                                  // End column (exclusive)
+    int spanLength;                                 // Span length in characters
+    Range range;                                    // Structured start/end span
     std::string problematicToken;                   // The specific token causing the issue
     std::string hint;                               // Contextual hint about the error
     std::string suggestion;                         // Actionable suggestion for fixing
@@ -70,12 +81,12 @@ struct Message {
     // Constructor with all required fields
     Message(const std::string& code, const std::string& type, const std::string& desc,
                 const std::string& file, int ln, int col, const std::string& token,
-                InterpretationStage errorStage)
+                InterpretationStage errorStage, int endCol = 0, int span = 0)
         : errorCode(code), errorType(type), description(desc), filePath(file),
-          line(ln), column(col), problematicToken(token), stage(errorStage) {}
+          line(ln), column(col), endColumn(endCol), spanLength(span), problematicToken(token), stage(errorStage) {}
     
     // Default constructor
-    Message() : line(0), column(0), stage(InterpretationStage::SCANNING) {}
+    Message() : line(0), column(0), endColumn(0), spanLength(0), stage(InterpretationStage::SCANNING) {}
     
     // Method to check if this is a complete error message
     bool isComplete() const {

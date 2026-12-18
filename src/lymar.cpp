@@ -190,9 +190,7 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                 : LM::Frontend::VerificationPolicy::Hybrid;
             auto type_check_result = LM::Frontend::TypeCheckerFactory::check_program(ast, source, filename, verification_policy);
             if (!type_check_result.success || !type_check_result.errors.empty()) {
-                for (const auto& err : type_check_result.errors) {
-                    std::cerr << "Type Check Error: " << err << std::endl;
-                }
+                // Errors were already reported through the debugger with full context.
                 return 1;
             }
             auto t_typecheck = std::chrono::steady_clock::now();

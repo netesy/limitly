@@ -1765,12 +1765,12 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
     }
     auto it = find_staged_decl(annotation->stagedCallName, stage0_scope_module_);
     if (!it || !is_staged_type_fn(it)) {
-        add_error("cannot find staged type constructor '" + annotation->stagedCallName + "'");
+        add_error("cannot find staged type constructor '" + annotation->stagedCallName + "'", annotation->line, annotation->stagedCallName);
         return type_system.NIL_TYPE;
     }
     auto fn = it;
     if (annotation->stagedCallArgs.size() != fn->params.size()) {
-        add_error("staged type constructor '" + annotation->stagedCallName + "' expects " + std::to_string(fn->params.size()) + " argument(s)");
+        add_error("staged type constructor '" + annotation->stagedCallName + "' expects " + std::to_string(fn->params.size()) + " argument(s)", annotation->line, annotation->stagedCallName);
         return type_system.NIL_TYPE;
     }
     // Resolve each argument: type arguments become TypePtrs, literal or const-identifier

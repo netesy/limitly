@@ -1,4 +1,5 @@
 #include "module_manager.hh"
+#include "module_cache.hh"
 #include "scanner.hh"
 #include "parser.hh"
 #include "type_checker.hh"
@@ -585,11 +586,14 @@ std::shared_ptr<Module> ModuleManager::load_module(const std::string& module_pat
     std::string source = buffer.str();
     file.close();
 
+    std::shared_ptr<AST::Program> cached_ast = ModuleCache::try_load_module(module_path, filePath);
+    std::shared_ptr<AST::Program> ast = cached_ast;
+    if (!ast) {
     Scanner scanner(source, filePath);
     scanner.scanTokens();
     // Imported modules need semantic ASTs; their concrete syntax trees are never displayed.
     Parser parser(scanner, false);
-    auto ast = parser.parse();
+    ast = parser.parse();
     if (ast) {
         ast = AST::StreamFusionVisitor::optimizeProgram(ast);
         // Specialize compile-time target constants (std.os.identity
@@ -613,6 +617,7 @@ std::shared_ptr<Module> ModuleManager::load_module(const std::string& module_pat
             }
         }
     }
+    } // if (!ast)
 
     if (!ast || LM::Error::Debugger::hasError()) {
         TypeChecker::failed_modules.insert(module_path);
@@ -634,6 +639,10 @@ std::shared_ptr<Module> ModuleManager::load_module(const std::string& module_pat
     {
         std::lock_guard<std::mutex> lock(modules_mutex_);
         modules_[module_path] = module;
+    }
+    if (module->ast) {
+        std::vector<std::string> deps = module->dependencies;
+        ModuleCache::save_module(module_path, filePath, module->ast, deps);
     }
     expand_reexports(module);
 

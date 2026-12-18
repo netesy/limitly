@@ -558,7 +558,13 @@ struct DocumentSnapshot {
                 diag.line = parse_err.line > 0 ? parse_err.line - 1 : 0;
                 diag.character = parse_err.column > 0 ? parse_err.column - 1 : 0;
                 diag.end_line = diag.line;
-                diag.end_character = diag.character + 1;
+                if (parse_err.endColumn > 0 && parse_err.endColumn > parse_err.column) {
+                    diag.end_character = parse_err.endColumn - 1;
+                } else if (parse_err.spanLength > 0) {
+                    diag.end_character = diag.character + parse_err.spanLength;
+                } else {
+                    diag.end_character = diag.character + 1;
+                }
                 diag.severity = 1;
                 diag.message = parse_err.message;
                 diagnostics.push_back(diag);
@@ -587,42 +593,68 @@ struct DocumentSnapshot {
                 type_check_valid = true;
 
                 if (last_check_result.has_value()) {
-                    for (const auto& err_str : last_check_result->errors) {
-                        LSPDiagnostic diag;
-                        diag.line = 0;
-                        diag.character = 0;
-                        diag.end_line = 0;
-                        diag.end_character = 1;
-                        diag.severity = 1;
-                        diag.message = err_str;
-
-                        size_t q1 = err_str.find('`');
-                        size_t q2 = (q1 != std::string::npos) ? err_str.find('`', q1 + 1) : std::string::npos;
-                        if (q1 == std::string::npos) {
-                            q1 = err_str.find('\'');
-                            q2 = (q1 != std::string::npos) ? err_str.find('\'', q1 + 1) : std::string::npos;
-                        }
-                        if (q1 != std::string::npos && q2 != std::string::npos) {
-                            std::string target = err_str.substr(q1 + 1, q2 - q1 - 1);
-                            size_t found_pos = content.find(target);
-                            if (found_pos != std::string::npos) {
-                                int cur_line = 0;
-                                int cur_col = 0;
-                                for (size_t i = 0; i < found_pos; ++i) {
-                                    if (content[i] == '\n') {
-                                        cur_line++;
-                                        cur_col = 0;
-                                    } else {
-                                        cur_col++;
-                                    }
+                    if (!last_check_result->error_messages.empty()) {
+                        for (const auto& em : last_check_result->error_messages) {
+                            LSPDiagnostic diag;
+                            if (em.range.startLine > 0) {
+                                diag.line = em.range.startLine - 1;
+                                diag.character = em.range.startColumn > 0 ? em.range.startColumn - 1 : 0;
+                                diag.end_line = em.range.endLine > 0 ? em.range.endLine - 1 : diag.line;
+                                diag.end_character = em.range.endColumn > 0 ? em.range.endColumn - 1 : diag.character + 1;
+                            } else {
+                                diag.line = em.line > 0 ? em.line - 1 : 0;
+                                diag.character = em.column > 0 ? em.column - 1 : 0;
+                                diag.end_line = diag.line;
+                                if (em.endColumn > 0 && em.endColumn > em.column) {
+                                    diag.end_character = em.endColumn - 1;
+                                } else if (em.spanLength > 0) {
+                                    diag.end_character = diag.character + em.spanLength;
+                                } else {
+                                    diag.end_character = diag.character + 1;
                                 }
-                                diag.line = cur_line;
-                                diag.character = cur_col;
-                                diag.end_line = cur_line;
-                                diag.end_character = cur_col + static_cast<int>(target.size());
                             }
+                            diag.severity = 1;
+                            diag.message = em.description;
+                            diagnostics.push_back(diag);
                         }
-                        diagnostics.push_back(diag);
+                    } else {
+                        for (const auto& err_str : last_check_result->errors) {
+                            LSPDiagnostic diag;
+                            diag.line = 0;
+                            diag.character = 0;
+                            diag.end_line = 0;
+                            diag.end_character = 1;
+                            diag.severity = 1;
+                            diag.message = err_str;
+
+                            size_t q1 = err_str.find('`');
+                            size_t q2 = (q1 != std::string::npos) ? err_str.find('`', q1 + 1) : std::string::npos;
+                            if (q1 == std::string::npos) {
+                                q1 = err_str.find('\'');
+                                q2 = (q1 != std::string::npos) ? err_str.find('\'', q1 + 1) : std::string::npos;
+                            }
+                            if (q1 != std::string::npos && q2 != std::string::npos) {
+                                std::string target = err_str.substr(q1 + 1, q2 - q1 - 1);
+                                size_t found_pos = content.find(target);
+                                if (found_pos != std::string::npos) {
+                                    int cur_line = 0;
+                                    int cur_col = 0;
+                                    for (size_t i = 0; i < found_pos; ++i) {
+                                        if (content[i] == '\n') {
+                                            cur_line++;
+                                            cur_col = 0;
+                                        } else {
+                                            cur_col++;
+                                        }
+                                    }
+                                    diag.line = cur_line;
+                                    diag.character = cur_col;
+                                    diag.end_line = cur_line;
+                                    diag.end_character = cur_col + static_cast<int>(target.size());
+                                }
+                            }
+                            diagnostics.push_back(diag);
+                        }
                     }
                 }
             } catch (const std::exception& e) {

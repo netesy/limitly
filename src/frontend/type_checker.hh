@@ -2,6 +2,7 @@
 
 #include "../backend/types.hh"
 #include "../frontend/ast.hh"
+#include "../error/message.hh"
 #include "../lir/lir.hh"
 #include "../memory/model.hh"
 #include <memory>
@@ -74,6 +75,7 @@ private:
     TypeSystem& type_system;
     SymbolDatabase& symbol_db_;
     std::vector<std::string> errors;
+    std::vector<LM::Error::Message> error_messages;
     // > 0 while speculatively folding a pure (non-staged) call. Fold failures
     // must fall back to a normal runtime call without reporting diagnostics.
     int suppress_errors_ = 0;
@@ -220,6 +222,7 @@ public:
     
     // Get errors after checking
     const std::vector<std::string>& get_errors() const { return errors; }
+    const std::vector<LM::Error::Message>& get_error_messages() const { return error_messages; }
     bool has_errors() const { return !errors.empty(); }
     
     // Get the type system (for LIR generator)
@@ -264,7 +267,7 @@ public:
 
 private:
     // Enhanced error reporting
-    void add_error(const std::string& message, int line = 0);
+    void add_error(const std::string& message, int line = 0, const std::string& lexeme = "");
     void add_error(const std::string& message, int line, int column, const std::string& context, 
                  const std::string& lexeme = "", const std::string& expected_value = "");
     void add_type_error(const std::string& expected, const std::string& found, int line = 0);
@@ -593,6 +596,7 @@ struct TypeCheckResult {
     std::shared_ptr<TypeSystem> type_system;
     bool success;
     std::vector<std::string> errors;
+    std::vector<LM::Error::Message> error_messages;
     std::unordered_map<std::string, std::string> import_aliases;  // Module import aliases
     std::unordered_map<std::string, ModuleInfo> registered_modules;  // Module information
     std::unordered_map<std::string, TypeChecker::FunctionSignature> function_signatures;

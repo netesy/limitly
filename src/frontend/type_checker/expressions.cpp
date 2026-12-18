@@ -87,7 +87,12 @@ TypePtr TypeChecker::check_expression(std::shared_ptr<LM::Frontend::AST::Express
         }
         type = hole->expected_type;
     } else if (auto error_expr = std::dynamic_pointer_cast<LM::Frontend::AST::ErrorExpr>(expr)) {
-        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, expr->line);
+        if (error_expr->column > 0) {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message,
+                  error_expr->line, error_expr->column, "", error_expr->lexeme, "");
+    } else {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, error_expr->line);
+    }
         type = type_system.ANY_TYPE;
     } else {
         add_error(std::string("Unknown expression type [diag] ") + typeid(*expr).name(), expr->line);
@@ -156,7 +161,12 @@ TypePtr TypeChecker::check_expression_with_expected_type(std::shared_ptr<LM::Fro
         }
         type = hole->expected_type;
     } else if (auto error_expr = std::dynamic_pointer_cast<LM::Frontend::AST::ErrorExpr>(expr)) {
-        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, expr->line);
+        if (error_expr->column > 0) {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message,
+                  error_expr->line, error_expr->column, "", error_expr->lexeme, "");
+    } else {
+        add_error(error_expr->message.empty() ? std::string("Invalid expression.") : error_expr->message, error_expr->line);
+    }
         type = type_system.ANY_TYPE;
     } else {
         add_error(std::string("Unknown expression type [diag] ") + typeid(*expr).name(), expr->line);
@@ -831,9 +841,9 @@ TypePtr TypeChecker::check_binary_expr(std::shared_ptr<LM::Frontend::AST::Binary
     if (has_right_const && short_circuit_rhs_ == 0) {
         if (expr->op == TokenType::SLASH || expr->op == TokenType::MODULUS) {
             if (right_is_int && right_int == 0) {
-                add_error("Division or modulo by zero", expr->line);
+                add_error("Division or modulo by zero", expr->line, expr->op == TokenType::MODULUS ? "%" : "/");
             } else if (!right_is_int && right_double == 0.0) {
-                add_error("Division or modulo by zero", expr->line);
+                add_error("Division or modulo by zero", expr->line, expr->op == TokenType::MODULUS ? "%" : "/");
             }
         }
         if (expr->op == TokenType::LESS_LESS || expr->op == TokenType::GREATER_GREATER) {
@@ -2107,7 +2117,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             // Look up the frame declaration
             const FrameInfo* p_frame_info = lookup_frame_info(frame_name);
             if (!p_frame_info) {
-                add_error("Unknown frame type: " + frame_name, expr->line);
+                add_error("Unknown frame type: " + frame_name, expr->line, frame_name);
                 return type_system.ANY_TYPE;
             }
             
@@ -2518,7 +2528,7 @@ TypePtr TypeChecker::check_assign_expr(std::shared_ptr<LM::Frontend::AST::Assign
             // Look up the frame declaration
             const FrameInfo* p_frame_info = lookup_frame_info(frame_name);
             if (!p_frame_info) {
-                add_error("Unknown frame type: " + frame_name, expr->line);
+                add_error("Unknown frame type: " + frame_name, expr->line, frame_name);
                 TypePtr value_type = check_expression(expr->value);
                 return value_type;
             }

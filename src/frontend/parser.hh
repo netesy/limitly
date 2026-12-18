@@ -52,6 +52,8 @@ private:
         std::string message;
         int line;
         int column;
+        int endColumn = 0;
+        int spanLength = 0;
         std::string codeContext;
         bool isMajorError = false;  // Track if this is a major structural error
     };

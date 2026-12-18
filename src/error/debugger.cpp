@@ -147,23 +147,22 @@ void Debugger::debugConsole(const Message &errorMessage)
         
         // Source code snippet with line number and caret
         if (!errorMessage.contextLines.empty()) {
-            // Show context lines
+            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
             for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (errorMessage.contextLines.size() - 1) + i;
-                // Adjust for cases where we have more than 2 context lines (error line is not the last)
-                if (errorMessage.contextLines.size() > 2) {
-                    lineNum += 1;
-                }
-                std::cerr << "   " << std::setw(4) << lineNum 
+                int lineNum = errorMessage.line - (int)error_index + (int)i;
+                std::cerr << "   " << std::setw(4) << lineNum
                           << " | " << errorMessage.contextLines[i] << "\n";
+                if (i == error_index) {
+                    std::cerr << "       | ";
+                    for (int c = 1; c < errorMessage.column; ++c) {
+                        std::cerr << " ";
+                    }
+                    {
+                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        std::cerr << std::string(_span, '^') << "\n";
+                    }
+                }
             }
-            
-            // Show caret pointing to error location
-            std::cerr << "       | ";
-            for (int i = 1; i < errorMessage.column; ++i) {
-                std::cerr << " ";
-            }
-            std::cerr << "^\n";
         }
         
         // Reason section
@@ -206,23 +205,22 @@ void Debugger::debugConsole(const Message &errorMessage)
         
         // Source code snippet with line number and caret
         if (!errorMessage.contextLines.empty()) {
-            // Show context lines
+            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
             for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (errorMessage.contextLines.size() - 1) + i;
-                // Adjust for cases where we have more than 2 context lines (error line is not the last)
-                if (errorMessage.contextLines.size() > 2) {
-                    lineNum += 1;
-                }
-                std::cerr << "   " << std::setw(4) << lineNum 
+                int lineNum = errorMessage.line - (int)error_index + (int)i;
+                std::cerr << "   " << std::setw(4) << lineNum
                           << " | " << errorMessage.contextLines[i] << "\n";
+                if (i == error_index) {
+                    std::cerr << "       | ";
+                    for (int c = 1; c < errorMessage.column; ++c) {
+                        std::cerr << " ";
+                    }
+                    {
+                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        std::cerr << std::string(_span, '^') << "\n";
+                    }
+                }
             }
-            
-            // Show caret pointing to error location
-            std::cerr << "       | ";
-            for (int i = 1; i < errorMessage.column; ++i) {
-                std::cerr << " ";
-            }
-            std::cerr << "^\n";
         }
         
         // Hint/suggestion
@@ -280,23 +278,22 @@ void Debugger::debugLog(const Message &errorMessage)
         
         // Source code snippet with line number and caret
         if (!errorMessage.contextLines.empty()) {
-            // Show context lines
+            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
             for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (errorMessage.contextLines.size() - 1) + i;
-                // Adjust for cases where we have more than 2 context lines (error line is not the last)
-                if (errorMessage.contextLines.size() > 2) {
-                    lineNum += 1;
-                }
-                logfile << "   " << std::setw(4) << lineNum 
+                int lineNum = errorMessage.line - (int)error_index + (int)i;
+                logfile << "   " << std::setw(4) << lineNum
                         << " | " << errorMessage.contextLines[i] << "\n";
+                if (i == error_index) {
+                    logfile << "       | ";
+                    for (int c = 1; c < errorMessage.column; ++c) {
+                        logfile << " ";
+                    }
+                    {
+                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        logfile << std::string(_span, '^') << "\n";
+                    }
+                }
             }
-            
-            // Show caret pointing to error location
-            logfile << "       | ";
-            for (int i = 1; i < errorMessage.column; ++i) {
-                logfile << " ";
-            }
-            logfile << "^\n";
         }
         
         // Reason section
@@ -339,23 +336,22 @@ void Debugger::debugLog(const Message &errorMessage)
         
         // Source code snippet with line number and caret
         if (!errorMessage.contextLines.empty()) {
-            // Show context lines
+            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
             for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (errorMessage.contextLines.size() - 1) + i;
-                // Adjust for cases where we have more than 2 context lines (error line is not the last)
-                if (errorMessage.contextLines.size() > 2) {
-                    lineNum += 1;
-                }
-                logfile << "   " << std::setw(4) << lineNum 
+                int lineNum = errorMessage.line - (int)error_index + (int)i;
+                logfile << "   " << std::setw(4) << lineNum
                         << " | " << errorMessage.contextLines[i] << "\n";
+                if (i == error_index) {
+                    logfile << "       | ";
+                    for (int c = 1; c < errorMessage.column; ++c) {
+                        logfile << " ";
+                    }
+                    {
+                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        logfile << std::string(_span, '^') << "\n";
+                    }
+                }
             }
-            
-            // Show caret pointing to error location
-            logfile << "       | ";
-            for (int i = 1; i < errorMessage.column; ++i) {
-                logfile << " ";
-            }
-            logfile << "^\n";
         }
         
         // Hint/suggestion
@@ -541,6 +537,14 @@ std::string Debugger::getSuggestion(const std::string &errorMessage,
         return "Check that the variable is declared before use.";
     } else if (errorMessage.find("Type mismatch") != std::string::npos) {
         return "Ensure the value type matches the expected type. Check type annotations and assignments.";
+    } else if (errorMessage.find("Division or modulo by zero") != std::string::npos) {
+        return "Use a non-zero divisor, or guard the division with a check.";
+    } else if (errorMessage.find("Unknown frame type") != std::string::npos) {
+        return "Check the frame name spelling and imports.";
+    } else if (errorMessage.find("Cannot assign value of type") != std::string::npos) {
+        return "Convert the value or change the variable type.";
+    } else if (errorMessage.find("Invalid operand types for arithmetic operation") != std::string::npos) {
+        return "Use matching types or cast one operand.";
     } else if (errorMessage.find("Cannot call non-function") != std::string::npos) {
         return "Only functions can be called. Check that the expression evaluates to a function.";
     } else if (errorMessage.find("assert() expects exactly 2 arguments") != std::string::npos) {
@@ -693,6 +697,15 @@ Message Debugger::createEnhancedErrorMessage(
     
     // Add suggestion
     msg.suggestion = getSuggestion(errorMessage, expectedValue);
+    
+    // Set end column and span length for exact highlighted ranges
+    int span = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
+    msg.spanLength = span;
+    msg.endColumn = (column > 0 ? column + span : 0);
+    msg.range.startLine = line;
+    msg.range.startColumn = column;
+    msg.range.endLine = line;
+    msg.range.endColumn = msg.endColumn;
     
     // Add block context if available
     if (blockContext.has_value()) {

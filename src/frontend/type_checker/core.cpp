@@ -666,7 +666,19 @@ bool TypeChecker::check_program(std::shared_ptr<LM::Frontend::AST::Program> prog
         std::set<std::string> intrinsics;
         for (const auto& [name, signature] : function_signatures) if (!signature.declaration) intrinsics.insert(name);
         auto facts = Memory::analyze_ownership(program, intrinsics);
-        for (const auto& error : facts->errors) add_error(error);
+        for (const auto& error : facts->errors) {
+            int error_line = 0;
+            const std::string prefix = "Ownership error at line ";
+            size_t pos = error.find(prefix);
+            if (pos != std::string::npos) {
+                size_t start = pos + prefix.size();
+                size_t end = error.find(':', start);
+                if (end != std::string::npos) {
+                    try { error_line = std::stoi(error.substr(start, end - start)); } catch (...) { error_line = 0; }
+                }
+            }
+            add_error(error, error_line);
+        }
     }
     // Effect (purity) tracking: classify and propagate purity through the call graph.
     compute_purity(program);
@@ -700,6 +712,20 @@ static bool is_builtin_pure(const std::string& name) {
     if (impure_exact.count(name)) return false;
     // Unknown builtin: conservatively impure.
     return false;
+}
+
+static std::set<std::string> builtin_effects(const std::string& name) {
+    std::set<std::string> out;
+    static const std::unordered_set<std::string> io = {"print","println","input","read_file","write_file","open","close","flush"};
+    static const std::unordered_set<std::string> conc = {"spawn","send","recv","channel","sleep","yield"};
+    static const std::unordered_set<std::string> nondet = {"random","rand","time","now","clock"};
+    static const std::unordered_set<std::string> ctl = {"assert","panic","exit"};
+    if (io.count(name)) out.insert("io");
+    else if (conc.count(name)) out.insert("concurrency");
+    else if (nondet.count(name)) out.insert("nondeterministic");
+    else if (ctl.count(name)) out.insert("control");
+    else if (!is_builtin_pure(name)) out.insert("impure");
+    return out;
 }
 
 void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> program) {
@@ -749,7 +775,8 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
     // Direct impurity check for a function body (ignoring callee purity).
     auto body_impure = [&](const std::shared_ptr<LM::Frontend::AST::FunctionDeclaration>& f,
                           const std::unordered_set<std::string>& locals,
-                          std::set<std::string>* deps_out) -> bool {
+                          std::set<std::string>* deps_out,
+                          std::set<std::string>* effects_out) -> bool {
         if (!f || !f->body) return false;
         bool impure = false;
         std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> scan_expr;
@@ -759,13 +786,21 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
             if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
                 if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
                     if (is_builtin(var->name)) {
-                        if (!is_builtin_pure(var->name)) { impure = true; return; }
+                        if (!is_builtin_pure(var->name)) {
+                            impure = true;
+                            if (effects_out) {
+                                if (var->name == "print" || var->name == "println" || var->name == "input") effects_out->insert("io");
+                                else if (var->name == "read_file" || var->name == "write_file" || var->name == "open" || var->name == "close" || var->name == "flush") effects_out->insert("io");
+                                else if (var->name == "spawn" || var->name == "send" || var->name == "recv" || var->name == "channel" || var->name == "sleep" || var->name == "yield") effects_out->insert("concurrency");
+                                else if (var->name == "random" || var->name == "rand" || var->name == "time" || var->name == "now" || var->name == "clock") effects_out->insert("nondeterministic");
+                                else effects_out->insert("impure");
+                            }
+                            return;
+                        }
                     } else if (deps_out) {
                         deps_out->insert(var->name);
                     }
-                } else if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) {
-                    impure = true; return;
-                } else {
+                } else                     if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) { impure = true; if (effects_out) effects_out->insert("mutates"); return; } else {
                     impure = true; return;
                 }
                 for (auto& a : call->arguments) scan_expr(a);
@@ -776,7 +811,7 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 scan_expr(un->right);
             } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
                 if (!asg->name.empty()) {
-                    if (locals.count(asg->name) == 0) { impure = true; return; }
+                    if (locals.count(asg->name) == 0) { impure = true; if (effects_out) effects_out->insert("mutates"); return; }
                 } else { impure = true; return; }
                 scan_expr(asg->object); scan_expr(asg->index); scan_expr(asg->value);
             } else if (auto grp = std::dynamic_pointer_cast<LM::Frontend::AST::GroupingExpr>(e)) {
@@ -841,15 +876,16 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
             } else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) {
                 if (r->value) scan_expr(r->value);
             } else if (auto u = std::dynamic_pointer_cast<LM::Frontend::AST::UnsafeStatement>(s)) {
+                if (effects_out) effects_out->insert("unsafe");
                 scan_stmt(u->body);
             } else if (auto par = std::dynamic_pointer_cast<LM::Frontend::AST::ParallelStatement>(s)) {
-                impure = true; return;
+                impure = true; if (effects_out) effects_out->insert("concurrency"); return;
             } else if (auto conc = std::dynamic_pointer_cast<LM::Frontend::AST::ConcurrentStatement>(s)) {
-                impure = true; return;
+                impure = true; if (effects_out) effects_out->insert("concurrency"); return;
             } else if (auto task = std::dynamic_pointer_cast<LM::Frontend::AST::TaskStatement>(s)) {
-                impure = true; return;
+                impure = true; if (effects_out) effects_out->insert("concurrency"); return;
             } else if (auto worker = std::dynamic_pointer_cast<LM::Frontend::AST::WorkerStatement>(s)) {
-                impure = true; return;
+                impure = true; if (effects_out) effects_out->insert("concurrency"); return;
             } else if (auto staged = std::dynamic_pointer_cast<LM::Frontend::AST::StagedBlockStatement>(s)) {
                 scan_stmt(staged->body);
             } else if (auto match = std::dynamic_pointer_cast<LM::Frontend::AST::MatchStatement>(s)) {
@@ -859,7 +895,7 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 scan_expr(cs->condition); scan_expr(cs->message);
             } else {
                 // Unknown statement: be conservative.
-                impure = true; return;
+                impure = true; if (effects_out) effects_out->insert("impure"); return;
             }
         };
         for (auto& s : f->body->statements) scan_stmt(s);
@@ -869,18 +905,23 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
     // Compute direct impurity and callee dependencies for each function.
     std::unordered_map<std::string, bool> direct_impure;
     std::unordered_map<std::string, std::set<std::string>> deps;
+    std::unordered_map<std::string, std::set<std::string>> direct_effects;
     for (auto& [name, f] : funcs) {
         auto locals = collect_locals(f);
-        direct_impure[name] = body_impure(f, locals, &deps[name]);
+        std::set<std::string> effs;
+        direct_impure[name] = body_impure(f, locals, &deps[name], &effs);
+        direct_effects[name] = effs;
     }
 
     // Propagate: function pure iff not directly impure and all callees (functions in program) are pure.
     std::unordered_map<std::string, bool> pure;
+    std::unordered_map<std::string, std::set<std::string>> func_effects;
     for (auto& [name, f] : funcs) {
         pure[name] = !direct_impure[name];
+        func_effects[name] = direct_effects[name];
     }
 
-    // Fixed-point: a function becomes impure if any callee is impure.
+    // Fixed-point: a function becomes impure if any callee is impure; union effects.
     bool changed = true;
     while (changed) {
         changed = false;
@@ -890,8 +931,16 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 auto it = funcs.find(dep);
                 if (it != funcs.end()) {
                     if (!pure[dep]) { pure[name] = false; changed = true; break; }
+                    // union callee effects
+                    for (const auto& e : func_effects[dep]) {
+                        if (func_effects[name].insert(e).second) changed = true;
+                    }
                 } else if (is_builtin(dep)) {
-                    if (!is_builtin_pure(dep)) { pure[name] = false; changed = true; break; }
+                    if (!is_builtin_pure(dep)) {
+                        pure[name] = false; changed = true; break;
+                    }
+                    auto be = builtin_effects(dep);
+                    for (const auto& e : be) if (func_effects[name].insert(e).second) changed = true;
                 } else {
                     // unknown external -> conservatively impure
                     pure[name] = false; changed = true; break;
@@ -910,10 +959,16 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
     for (auto& [name, f] : funcs) {
         if (pure[name] && is_intrinsic_stub(name)) pure[name] = false;
         f->isPure = pure[name];
+        if (!pure[name]) {
+            if (func_effects[name].empty()) func_effects[name].insert("impure");
+            f->effects.assign(func_effects[name].begin(), func_effects[name].end());
+        } else {
+            f->effects.clear();
+        }
     }
 
     // Infer purity for FrameDeclaration and MixinDeclaration methods.
-    auto method_impure = [&](const std::shared_ptr<LM::Frontend::AST::FrameMethod>& m) -> bool {
+    auto method_impure = [&](const std::shared_ptr<LM::Frontend::AST::FrameMethod>& m, std::set<std::string>* effects_out = nullptr) -> bool {
         if (!m || !m->body) return false;
         std::unordered_set<std::string> locals;
         for (const auto& p : m->parameters) locals.insert(p.first);
@@ -934,9 +989,19 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
             [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
                 if (!e || impure) return;
                 if (auto call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(e)) {
-                    if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) { impure = true; return; }
+                    if (std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(call->callee)) { impure = true; if (effects_out) effects_out->insert("mutates"); return; }
                     if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(call->callee)) {
-                        if (is_builtin(var->name) && !is_builtin_pure(var->name)) { impure = true; return; }
+                        if (is_builtin(var->name) && !is_builtin_pure(var->name)) {
+                            impure = true;
+                            if (effects_out) {
+                                if (var->name == "print" || var->name == "println" || var->name == "input") effects_out->insert("io");
+                                else if (var->name == "read_file" || var->name == "write_file" || var->name == "open" || var->name == "close" || var->name == "flush") effects_out->insert("io");
+                                else if (var->name == "spawn" || var->name == "send" || var->name == "recv" || var->name == "channel" || var->name == "sleep" || var->name == "yield") effects_out->insert("concurrency");
+                                else if (var->name == "random" || var->name == "rand" || var->name == "time" || var->name == "now" || var->name == "clock") effects_out->insert("nondeterministic");
+                                else effects_out->insert("impure");
+                            }
+                            return;
+                        }
                     }
                     for (auto& a : call->arguments) scan_expr(a);
                 } else if (auto bin = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e)) {
@@ -945,8 +1010,8 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                     scan_expr(un->right);
                 } else if (auto asg = std::dynamic_pointer_cast<LM::Frontend::AST::AssignExpr>(e)) {
                     if (!asg->name.empty()) {
-                        if (locals.count(asg->name) == 0) { impure = true; return; }
-                    } else { impure = true; return; }
+                        if (locals.count(asg->name) == 0) { impure = true; if (effects_out) effects_out->insert("mutates"); return; }
+                    } else { impure = true; if (effects_out) effects_out->insert("mutates"); return; }
                     if (asg->value) scan_expr(asg->value);
                 }
             };
@@ -961,8 +1026,10 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 else if (auto w = std::dynamic_pointer_cast<LM::Frontend::AST::WhileStatement>(s)) { if (w->condition) scan_expr(w->condition); scan_stmt(w->body); }
                 else if (auto f2 = std::dynamic_pointer_cast<LM::Frontend::AST::ForStatement>(s)) { if (f2->initializer) scan_stmt(f2->initializer); if (f2->condition) scan_expr(f2->condition); if (f2->increment) scan_expr(f2->increment); scan_stmt(f2->body); }
                 else if (auto it = std::dynamic_pointer_cast<LM::Frontend::AST::IterStatement>(s)) { scan_expr(it->iterable); scan_stmt(it->body); }
-                else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) { if (r->value) scan_expr(r->value); }
-                else if (auto u = std::dynamic_pointer_cast<LM::Frontend::AST::UnsafeStatement>(s)) { scan_stmt(u->body); }
+                else if (auto r = std::dynamic_pointer_cast<LM::Frontend::AST::ReturnStatement>(s)) { if (r->value) scan_expr(r->value);             } else if (auto u = std::dynamic_pointer_cast<LM::Frontend::AST::UnsafeStatement>(s)) {
+                if (effects_out) effects_out->insert("unsafe");
+                scan_stmt(u->body);
+            }
                 else if (auto match = std::dynamic_pointer_cast<LM::Frontend::AST::MatchStatement>(s)) { scan_expr(match->value); for (auto& c : match->cases) { scan_expr(c.guard); scan_stmt(c.body); } }
                 else if (auto cs = std::dynamic_pointer_cast<LM::Frontend::AST::ContractStatement>(s)) { scan_expr(cs->condition); scan_expr(cs->message); }
                 else { impure = true; return; }
@@ -973,14 +1040,32 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
 
     for (const auto& st : program->statements) {
         if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
-            for (auto& m : fr->methods) if (m) m->isPure = !method_impure(m);
+            for (auto& m : fr->methods) if (m) {
+                std::set<std::string> effs;
+                m->isPure = !method_impure(m, &effs);
+                if (!m->isPure) {
+                    if (effs.empty()) effs.insert("impure");
+                    m->effects.assign(effs.begin(), effs.end());
+                } else m->effects.clear();
+            }
         } else if (auto mx = std::dynamic_pointer_cast<LM::Frontend::AST::MixinDeclaration>(st)) {
-            for (auto& m : mx->methods) if (m) m->isPure = !method_impure(m);
+            for (auto& m : mx->methods) if (m) {
+                std::set<std::string> effs;
+                m->isPure = !method_impure(m, &effs);
+                if (!m->isPure) {
+                    if (effs.empty()) effs.insert("impure");
+                    m->effects.assign(effs.begin(), effs.end());
+                } else m->effects.clear();
+            }
         }
     }
 
     if (std::getenv("LYMAR_DEBUG_PURITY")) {
-        for (auto& [name, f] : funcs) fprintf(stderr, "PURITY: %s = %s\n", name.c_str(), f->isPure ? "pure" : "impure");
+        for (auto& [name, f] : funcs) {
+            fprintf(stderr, "PURITY: %s = %s", name.c_str(), f->isPure ? "pure" : "impure");
+            if (!f->effects.empty()) { fprintf(stderr, " effects=["); for (size_t i=0;i<f->effects.size();++i){ if(i) fprintf(stderr,","); fprintf(stderr,"%s",f->effects[i].c_str()); } fprintf(stderr,"]"); }
+            fprintf(stderr, "\n");
+        }
         for (const auto& st : program->statements) {
             if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
                 for (auto& m : fr->methods) if (m) fprintf(stderr, "PURITY: %s.%s = %s\n", fr->name.c_str(), m->name.c_str(), m->isPure ? "pure" : "impure");
@@ -1015,12 +1100,12 @@ bool TypeChecker::is_function_pure(const std::string& name) {
     return false; // unknown -> conservatively impure
 }
 
-void TypeChecker::add_error(const std::string& message, int line) {
+void TypeChecker::add_error(const std::string& message, int line, const std::string& lexeme_hint) {
     if (suppress_errors_ > 0) return;
     errors.push_back(message);
 
     int column = 1;
-    std::string lexeme = "";
+    std::string lexeme = lexeme_hint;
     std::string context = "";
 
     // Auto-extract context, column, and lexeme if current_source and line are available
@@ -1030,22 +1115,27 @@ void TypeChecker::add_error(const std::string& message, int line) {
             std::string line_text = lines[line - 1];
             context = line_text;
 
-            // Try to find a sensible column and lexeme based on the error message
-            // E.g., if error contains "Cannot find variable `foo`" or "variable 'foo'"
-            size_t start_quote = message.find('`');
-            size_t end_quote = std::string::npos;
-            if (start_quote != std::string::npos) {
-                end_quote = message.find('`', start_quote + 1);
-            }
-            if (start_quote == std::string::npos) {
-                start_quote = message.find('\'');
+            if (lexeme.empty()) {
+                // Try to find a sensible column and lexeme based on the error message
+                // E.g., if error contains "Cannot find variable `foo`" or "variable 'foo'"
+                size_t start_quote = message.find('`');
+                size_t end_quote = std::string::npos;
                 if (start_quote != std::string::npos) {
-                    end_quote = message.find('\'', start_quote + 1);
+                    end_quote = message.find('`', start_quote + 1);
+                }
+                if (start_quote == std::string::npos) {
+                    start_quote = message.find('\'');
+                    if (start_quote != std::string::npos) {
+                        end_quote = message.find('\'', start_quote + 1);
+                    }
+                }
+
+                if (start_quote != std::string::npos && end_quote != std::string::npos) {
+                    lexeme = message.substr(start_quote + 1, end_quote - start_quote - 1);
                 }
             }
 
-            if (start_quote != std::string::npos && end_quote != std::string::npos) {
-                lexeme = message.substr(start_quote + 1, end_quote - start_quote - 1);
+            if (!lexeme.empty()) {
                 size_t pos = line_text.find(lexeme);
                 if (pos != std::string::npos) {
                     column = static_cast<int>(pos) + 1;
@@ -1063,8 +1153,18 @@ void TypeChecker::add_error(const std::string& message, int line) {
     if (line > 0 && !current_source.empty()) {
         Debugger::error(message, line, column, InterpretationStage::SEMANTIC, current_source, current_file_path, lexeme, "");
     } else {
-        Debugger::error(message, line, column, InterpretationStage::SEMANTIC, "(in REPL)", "(in REPL)", "", "");
+        Debugger::error(message, line, column, InterpretationStage::SEMANTIC, "(in REPL)", "(in REPL)", lexeme, "");
     }
+
+    LM::Error::Message _tcmsg("E003", "Semantic Error", message, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
+    int _tcspan = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
+    _tcmsg.spanLength = _tcspan;
+    _tcmsg.endColumn = (column > 0 ? column + _tcspan : 0);
+    _tcmsg.range.startLine = line;
+    _tcmsg.range.startColumn = column;
+    _tcmsg.range.endLine = line;
+    _tcmsg.range.endColumn = _tcmsg.endColumn;
+    error_messages.push_back(_tcmsg);
 }
 
 void TypeChecker::add_error(const std::string& message, int line, int column, const std::string& context, 
@@ -1081,10 +1181,20 @@ void TypeChecker::add_error(const std::string& message, int line, int column, co
     
     errors.push_back(enhancedMessage);
     if (line > 0 && !current_source.empty()) {
-        Debugger::error(enhancedMessage, line, column, InterpretationStage::SEMANTIC, current_source, current_file_path, context, "");
+        Debugger::error(enhancedMessage, line, column, InterpretationStage::SEMANTIC, current_source, current_file_path, lexeme, "");
     } else {
-        Debugger::error(enhancedMessage, line, column, InterpretationStage::SEMANTIC, "repl", "repl", context, "");
+        Debugger::error(enhancedMessage, line, column, InterpretationStage::SEMANTIC, "repl", "repl", lexeme, "");
     }
+
+    LM::Error::Message _tcmsg2("E003", "Semantic Error", enhancedMessage, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
+    int _tcspan2 = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
+    _tcmsg2.spanLength = _tcspan2;
+    _tcmsg2.endColumn = (column > 0 ? column + _tcspan2 : 0);
+    _tcmsg2.range.startLine = line;
+    _tcmsg2.range.startColumn = column;
+    _tcmsg2.range.endLine = line;
+    _tcmsg2.range.endColumn = _tcmsg2.endColumn;
+    error_messages.push_back(_tcmsg2);
 }
 
 void TypeChecker::add_type_error(const std::string& expected, const std::string& found, int line) {

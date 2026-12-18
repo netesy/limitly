@@ -208,14 +208,18 @@ void Parser::error(const std::string &message, bool suppressException) {
         // This helps report errors on the line where the problem occurred
         if (current > 0 && message.find("Expected") != std::string::npos) {
             Token prevToken = scanner.getTokens()[current - 1];
-            // If current token is on a different line, use previous token's line
-            if (currentToken.line > prevToken.line) {
+            // If current token is on a different line or has no line (EOF), use previous token's line
+            if (currentToken.line == 0 || currentToken.line > prevToken.line) {
                 line = prevToken.line;
             } else {
                 line = currentToken.line;
             }
         } else {
             line = currentToken.line;
+        }
+        if (line == 0 && current > 0) {
+            Token prevToken = scanner.getTokens()[current - 1];
+            if (prevToken.line > 0) line = static_cast<int>(prevToken.line);
         }
         
         // Calculate column number relative to the start of the line
@@ -236,6 +240,29 @@ void Parser::error(const std::string &message, bool suppressException) {
         
         // Extract code context (source line)
         if (line > 0) {
+            size_t srcLen = src.length();
+            size_t lineStartPos = 0, lineEnd = srcLen;
+            int curLine = 1;
+            for (size_t i = 0; i < srcLen; ++i) {
+                if (curLine == line) {
+                    lineStartPos = i;
+                    while (lineStartPos > 0 && src[lineStartPos - 1] != '\n') --lineStartPos;
+                    lineEnd = i;
+                    while (lineEnd < srcLen && src[lineEnd] != '\n') ++lineEnd;
+                    codeContext = src.substr(lineStartPos, lineEnd - lineStartPos);
+                    break;
+                }
+                if (src[i] == '\n') ++curLine;
+            }
+        }
+    } else if (!scanner.getTokens().empty()) {
+        Token lastToken = scanner.getTokens().back();
+        lexeme = lastToken.lexeme;
+        line = static_cast<int>(lastToken.line);
+        if (line < 1) line = 1;
+        column = 1;
+        const std::string& src = scanner.getSource();
+        if (!src.empty()) {
             size_t srcLen = src.length();
             size_t lineStartPos = 0, lineEnd = srcLen;
             int curLine = 1;
@@ -290,7 +317,14 @@ void Parser::error(const std::string &message, bool suppressException) {
     bool isMajor = (message.find("Expected '}'") != std::string::npos ||
                     message.find("Unclosed") != std::string::npos ||
                     message.find("expected `}`") != std::string::npos);
-    errors.push_back(ParseError{enhancedMessage, line, column, codeContext, isMajor});
+    int _pspan = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
+    if (current < (int)scanner.getTokens().size()) {
+        const Token& _ct = scanner.getTokens()[current];
+        if (_ct.end > _ct.start) _pspan = static_cast<int>(_ct.end - _ct.start);
+        else if (!_ct.lexeme.empty()) _pspan = static_cast<int>(_ct.lexeme.size());
+    }
+    int _pendCol = (column > 0) ? (column + _pspan) : 0;
+    errors.push_back(ParseError{enhancedMessage, line, column, _pendCol, _pspan, codeContext, isMajor});
     if (errors.size() >= MAX_ERRORS) {
         throw std::runtime_error("Too many syntax errors; aborting parse.");
     }
@@ -377,8 +411,39 @@ std::string Parser::parseStringLiteral(const std::string& tokenLexeme) {
 
 std::shared_ptr<LM::Frontend::AST::ErrorExpr> Parser::makeErrorExpr(const std::string& message) {
     auto expr = std::make_shared<LM::Frontend::AST::ErrorExpr>();
-    expr->line = current > 0 ? scanner.getTokens()[current - 1].line : 1;
+    Token tok;
+    bool hasTok = false;
+    if (current < (int)scanner.getTokens().size()) { tok = scanner.getTokens()[current]; hasTok = true; }
+    else if (!scanner.getTokens().empty()) { tok = scanner.getTokens().back(); hasTok = true; }
+    int exprLine = 1;
+    if (hasTok && tok.line > 0) exprLine = (int)tok.line;
+    else if (current > 0 && current <= (int)scanner.getTokens().size()) {
+        size_t idx = (current - 1 < scanner.getTokens().size()) ? (size_t)(current - 1) : scanner.getTokens().size() - 1;
+        if (idx < scanner.getTokens().size() && scanner.getTokens()[idx].line > 0) exprLine = (int)scanner.getTokens()[idx].line;
+        else {
+            for (int i = (int)scanner.getTokens().size() - 1; i >= 0; --i) {
+                if (scanner.getTokens()[i].line > 0) { exprLine = (int)scanner.getTokens()[i].line; break; }
+            }
+        }
+    }
+    expr->line = exprLine;
+    static_cast<LM::Frontend::AST::Node*>(expr.get())->line = exprLine;
     expr->message = message;
+    if (hasTok) {
+        expr->lexeme = tok.lexeme;
+        const std::string& src = scanner.getSource();
+        size_t charOffset = tok.start;
+        size_t lineStart = 0;
+        for (size_t i = 0; i < charOffset && i < src.length(); ++i) {
+            if (src[i] == '\n') lineStart = i + 1;
+        }
+        int col = (int)(charOffset - lineStart) + 1;
+        if (col < 1) col = 1;
+        expr->column = col;
+        int span = (tok.end > tok.start) ? (int)(tok.end - tok.start) : (tok.lexeme.empty() ? 1 : (int)tok.lexeme.size());
+        if (span < 1) span = 1;
+        expr->endColumn = col + span;
+    }
     return expr;
 }
 

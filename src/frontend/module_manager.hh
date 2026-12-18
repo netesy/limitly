@@ -117,6 +117,9 @@ public:
     static void set_gg_backend(int code) { gg_backend_code_ = code; }
     static int gg_backend() { return gg_backend_code_; }
 
+    // Resolve a module name to its on-disk source file path.
+    std::string find_module_file(const std::string& module_path);
+
     // Set search directories for module imports
     void set_include_dirs(const std::vector<std::string>& dirs);
     // Add a single search directory (used by c: scheme binding generation)
@@ -278,7 +281,6 @@ private:
     mutable std::mutex modules_mutex_;
 
     std::shared_ptr<Module> get_module_unlocked(const std::string& name) const;
-    std::string find_module_file(const std::string& module_path);
     void extract_metadata(std::shared_ptr<Module> module);
     void expand_reexports(std::shared_ptr<Module> module);
 };
