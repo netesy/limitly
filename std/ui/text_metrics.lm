@@ -153,7 +153,7 @@ pub fn text_widths(texts: [str], font_scale: float = 1.0): [float] {
         return out;
     }
     // No renderer metrics: identical to per-item text_width.
-    val j2 = 0;
+    var j2 = 0;
     while (j2 < len(pending)) {
         val w2 = text_width(pending[j2], font_scale);
         out[pending_slot[j2]] = w2;
@@ -178,7 +178,7 @@ pub fn line_height(font_scale: float = 1.0): float {
         _lh_last_val = hv;
         return hv;
     }
-    val h: float = 0.0;
+    var h: float = 0.0;
     if (using_renderer_metrics()) {
         h = gg.get_line_height_px(px);
     }

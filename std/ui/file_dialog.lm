@@ -23,7 +23,7 @@ pub fn set_debug(v: int): nil {
 // Returns (codepoint, seq_len); falls back to (0xFFFD, 1) on invalid input.
 fn utf8_at(s: str, pos: int): (int, int) {
     val n: int = len(s);
-    val b0: int = 0;
+    var b0: int = 0;
     unsafe {
         b0 = _builtin_string_byte_at(s, pos);
     }
@@ -39,7 +39,7 @@ fn utf8_at(s: str, pos: int): (int, int) {
     var cp: int = b0 & (0x7F >> sl);
     var k: int = 1;
     while (k < sl) {
-        val bx: int = 0;
+        var bx: int = 0;
         unsafe {
             bx = _builtin_string_byte_at(s, pos + k);
         }
@@ -53,12 +53,12 @@ fn utf8_at(s: str, pos: int): (int, int) {
 // Write a Lymar str as UTF-16LE into an ffi buffer (zero-terminated).
 // Returns the number of WCHARs written (excluding terminator).
 fn write_wide(buf: ffi.pubptr, s: str): int {
-    val o = 0;
+    var o = 0;
     var i = 0;
     val n: int = len(s);
     while (i < n) {
         val dec = utf8_at(s, i);
-        val cp: int = dec.0;
+        var cp: int = dec.0;
         i = i + dec.1;
         unsafe {
             if (cp >= 0x10000) {
@@ -81,8 +81,8 @@ fn write_wide(buf: ffi.pubptr, s: str): int {
 // UTF-16LE code units -> UTF-8 bytes into out; returns byte length.
 // Handles BMP codepoints and surrogate pairs.
 fn utf16_to_utf8(wbuf: ffi.pubptr, max_chars: int, out: ffi.pubptr): int {
-    val o = 0;
-    val i = 0;
+    var o = 0;
+    var i = 0;
     unsafe {
         while (i < max_chars) {
             var cu: int = ffi.load_u16(ffi.ptr_add(wbuf, i * 2));
@@ -136,9 +136,9 @@ fn desktop_hwnd(): int {
 // against ends at lpTemplateName; larger tails return CDERR_STRUCTSIZE.
 // lpstrFile buffer: 1024 WCHARs.
 fn pick_open(owner: int, title: str, save_mode: int): str | nil {
-    val lib: int = 0;
-    val proc: int = 0;
-    val res: int = 0;
+    var lib: int = 0;
+    var proc: int = 0;
+    var res: int = 0;
     unsafe {
         lib = ffi.library_load("comdlg32.dll");
         if (lib == 0) { return nil; }

@@ -1,13 +1,13 @@
 // Standard Library FlatMap Iterator
 import std.iterator.iterator show Iterator;
 
-staged frame FlatMapIter(t: type, u: type): Iterator(u) {
-    pub source: Iterator(t);
-    pub f: fn(t): [u];
-    pub inner: [u];
+staged frame FlatMapIter(T: type, U: type): Iterator(U) {
+    pub source: Iterator(T);
+    pub f: fn(T): [U];
+    pub inner: [U];
     pub inner_index: int;
 
-    pub init(source: Iterator(t), f: fn(t): [u]) {
+    pub init(source: Iterator(T), f: fn(T): [U]) {
         self.source = source;
         self.f = f;
         self.inner = [];
@@ -22,7 +22,7 @@ staged frame FlatMapIter(t: type, u: type): Iterator(u) {
             if (not self.source.has_next()) {
                 return false;
             }
-            self.inner = self.f(self.source.next() as t);
+            self.inner = self.f(self.source.next() as T);
             self.inner_index = 0;
         }
         return true;
@@ -32,7 +32,7 @@ staged frame FlatMapIter(t: type, u: type): Iterator(u) {
         return self._fill();
     }
 
-    pub fn next(): u | nil {
+    pub fn next(): U | nil {
         if (not self._fill()) {
             return nil;
         }
@@ -42,12 +42,12 @@ staged frame FlatMapIter(t: type, u: type): Iterator(u) {
     }
 }
 
-staged frame FlattenIter(t: type): Iterator(t) {
-    pub source: Iterator([t]);
-    pub inner: [t];
+staged frame FlattenIter(T: type): Iterator(T) {
+    pub source: Iterator([T]);
+    pub inner: [T];
     pub inner_index: int;
 
-    pub init(source: Iterator([t])) {
+    pub init(source: Iterator([T])) {
         self.source = source;
         self.inner = [];
         self.inner_index = 0;
@@ -58,7 +58,7 @@ staged frame FlattenIter(t: type): Iterator(t) {
             if (not self.source.has_next()) {
                 return false;
             }
-            self.inner = self.source.next() as [t];
+            self.inner = self.source.next() as [T];
             self.inner_index = 0;
         }
         return true;
@@ -68,7 +68,7 @@ staged frame FlattenIter(t: type): Iterator(t) {
         return self._fill();
     }
 
-    pub fn next(): t | nil {
+    pub fn next(): T | nil {
         if (not self._fill()) {
             return nil;
         }
@@ -78,12 +78,12 @@ staged frame FlattenIter(t: type): Iterator(t) {
     }
 }
 
-pub fn flat_map(t: type, u: type, source: Iterator(t), f: fn(t): [u]): Iterator(u) {
-    val it: FlatMapIter(t, u) = FlatMapIter(t, u)(source, f);
+pub fn flat_map(T: type, U: type, source: Iterator(T), f: fn(T): [U]): Iterator(U) {
+    val it: FlatMapIter(T, U) = FlatMapIter(T, U)(source, f);
     return it;
 }
 
-pub fn flatten(t: type, source: Iterator([t])): Iterator(t) {
-    val it: FlattenIter(t) = FlattenIter(t)(source);
+pub fn flatten(T: type, source: Iterator([T])): Iterator(T) {
+    val it: FlattenIter(T) = FlattenIter(T)(source);
     return it;
 }

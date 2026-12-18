@@ -230,8 +230,8 @@ frame GraphicsContext {
         val was_batching = self.batching;
         self.batching = false;
 
-        val di = 0;
-        val ti = 0;
+        var di = 0;
+        var ti = 0;
         iter (oi in 0..b.op_count) {
             val op = b.ops[oi];
             match (op) {

@@ -31,6 +31,7 @@ import std.native.vulkan as vk;
 import std.native.d3d11 as d3d;
 import std.text.sdf_atlas as sdfatlas;
 import std.text.cov_atlas as covatlas;
+import std.text.utf8 as utf8;
 import std.os.environment as osenv;
 
 // ── state ────────────────────────────────────────────────────────────
@@ -97,7 +98,7 @@ var _inv_fh: float = 0.0;
 var _persist_pages: [int] = [];
 
 fn alloc_persist(bytes: int): int {
-    val p = nbuf.alloc_zeroed(bytes);
+    var p = nbuf.alloc_zeroed(bytes);
     if (p == 0) { return 0; }
     _persist_pages.append(p);
     return p;
@@ -185,7 +186,7 @@ fn drv_scissor(x: int, y: int, w: int, h: int): nil {
 fn drv_create_tex_rgba(w: int, h: int, ptr: int): int {
     if (_is_vk != 0) { return vk.gfx_texture_create_rgba(w, h, ptr); }
     if (osid.TARGET_OS == osid.OS_WINDOWS) {
-        val tex = d3d.gfx_texture_create_rgba(w, h, ptr);
+        var tex = d3d.gfx_texture_create_rgba(w, h, ptr);
         if (tex == 0) { return 0; }
         return d3d.gpu_srv_create(tex);
     }
@@ -217,8 +218,8 @@ fn ensure_font_atlas(): int {
         // Atlas: 2048x2048 packs 39 integer-px tiers (10..48).
         // Glyph/metric buffers are sized for the tier count;
         // size_idx*3456 stride is per-tier (96 records * 36 bytes).
-        val atlas_w = 2048;
-        val atlas_h = 2048;
+        var atlas_w = 2048;
+        var atlas_h = 2048;
         _atlas_rgba = alloc_persist(atlas_w * atlas_h * 4);
         _glyphs_buf = alloc_persist(39 * 96 * 36);
         _metrics_buf = alloc_persist(39 * 3 * 4);
@@ -242,7 +243,7 @@ fn ensure_font_atlas(): int {
 
         // Native bake — same buffers/semantics as the former stb
         // init_font_atlas_multi FFI call.
-        val baked = covatlas.bake("", atlas_w, atlas_h, _sizes_buf, 39,
+        var baked = covatlas.bake("", atlas_w, atlas_h, _sizes_buf, 39,
                                   _atlas_rgba, _glyphs_buf, _metrics_buf);
         if (baked != 1) { return 0; }
     }
@@ -263,7 +264,7 @@ fn ensure_font_atlas(): int {
 
 fn ensure_white_tex(): int {
     if (_white_tex == 0) {
-        val buf = alloc_persist(8 * 8 * 4);
+        var buf = alloc_persist(8 * 8 * 4);
         if (buf == 0) { return 0; }
         nbuf.view(buf, 8 * 8 * 4).fill(0, 255, 8 * 8 * 4);
         _white_tex = drv_create_tex_rgba(8, 8, buf);
@@ -287,11 +288,11 @@ var _VS_SPV: [int] = [119734787, 65536, 851978, 38, 0, 131089, 1, 393227, 1, 128
 var _PS_SPV: [int] = [119734787, 65536, 851978, 162, 0, 131089, 1, 393227, 1, 1280527431, 1685353262, 808793134, 0, 196622, 0, 1, 589839, 4, 4, 1852399981, 0, 45, 61, 67, 68, 196624, 4, 7, 196611, 2, 450, 655364, 1197427783, 1279741775, 1885560645, 1953718128, 1600482425, 1701734764, 1919509599, 1769235301, 25974, 524292, 1197427783, 1279741775, 1852399429, 1685417059, 1768185701, 1952671090, 6649449, 262149, 4, 1852399981, 0, 589829, 14, 1853190002, 1701994340, 1935635555, 1982359140, 1983591014, 1715155558, 15153, 196613, 11, 112, 196613, 12, 98, 196613, 13, 114, 196613, 16, 113, 327685, 45, 1885302377, 1835102817, 115, 196613, 54, 97, 262149, 58, 1702125429, 120, 262149, 61, 1969188457, 118, 327685, 67, 1601467759, 1869377379, 114, 262149, 68, 1667198569, 27759, 262149, 81, 1768186226, 29557, 327685, 84, 1685221218, 2002743909, 0, 327685, 87, 1718378856, 2053731167, 101, 196613, 90, 112, 196613, 92, 100, 262149, 93, 1634886000, 109, 262149, 95, 1634886000, 109, 262149, 97, 1634886000, 109, 196613, 100, 7761763, 262149, 106, 1920298082, 0, 196613, 109, 116, 262149, 135, 1970233188, 7497076, 262149, 137, 1852399460, 7497070, 262215, 45, 30, 2, 262215, 58, 34, 0, 262215, 58, 33, 32, 262215, 61, 30, 0, 262215, 67, 30, 0, 262215, 68, 30, 1, 131091, 2, 196641, 3, 2, 196630, 6, 32, 262167, 7, 6, 2, 262176, 8, 7, 7, 262176, 9, 7, 6, 393249, 10, 6, 8, 8, 9, 262187, 6, 25, 0, 327724, 7, 26, 25, 25, 262165, 29, 32, 0, 262187, 29, 30, 0, 262187, 29, 33, 1, 262167, 43, 6, 4, 262176, 44, 1, 43, 262203, 44, 45, 1, 262187, 29, 46, 2, 262176, 47, 1, 6, 131092, 50, 589849, 55, 6, 1, 0, 0, 0, 1, 0, 196635, 56, 55, 262176, 57, 0, 56, 262203, 57, 58, 0, 262176, 60, 1, 7, 262203, 60, 61, 1, 262187, 29, 64, 3, 262176, 66, 3, 43, 262203, 66, 67, 3, 262203, 44, 68, 1, 262167, 69, 6, 3, 262187, 6, 102, 3129152111, 262187, 6, 119, 1065353216, 262187, 6, 125, 1075838976, 262187, 6, 131, 981668463, 262187, 6, 142, 1056964608, 327734, 2, 4, 0, 3, 131320, 5, 262203, 9, 54, 7, 262203, 9, 81, 7, 262203, 9, 84, 7, 262203, 8, 87, 7, 262203, 8, 90, 7, 262203, 9, 92, 7, 262203, 8, 93, 7, 262203, 8, 95, 7, 262203, 9, 97, 7, 262203, 9, 100, 7, 262203, 9, 106, 7, 262203, 9, 109, 7, 262203, 9, 116, 7, 262203, 9, 135, 7, 262203, 9, 137, 7, 327745, 47, 48, 45, 46, 262205, 6, 49, 48, 327868, 50, 51, 49, 25, 196855, 53, 0, 262394, 51, 52, 53, 131320, 52, 262205, 56, 59, 58, 262205, 7, 62, 61, 327767, 43, 63, 59, 62, 327761, 6, 65, 63, 3, 196670, 54, 65, 262205, 43, 70, 68, 524367, 69, 71, 70, 70, 0, 1, 2, 327745, 47, 72, 68, 64, 262205, 6, 73, 72, 262205, 6, 74, 54, 327813, 6, 75, 73, 74, 327761, 6, 76, 71, 0, 327761, 6, 77, 71, 1, 327761, 6, 78, 71, 2, 458832, 43, 79, 76, 77, 78, 75, 196670, 67, 79, 65789, 131320, 53, 327745, 47, 82, 45, 30, 262205, 6, 83, 82, 196670, 81, 83, 327745, 47, 85, 45, 33, 262205, 6, 86, 85, 196670, 84, 86, 262205, 43, 88, 45, 458831, 7, 89, 88, 88, 2, 3, 196670, 87, 89, 262205, 7, 91, 61, 196670, 90, 91, 262205, 7, 94, 90, 196670, 93, 94, 262205, 7, 96, 87, 196670, 95, 96, 262205, 6, 98, 81, 196670, 97, 98, 458809, 6, 99, 14, 93, 95, 97, 196670, 92, 99, 196670, 100, 25, 262205, 6, 101, 84, 327864, 50, 103, 101, 102, 196855, 105, 0, 262394, 103, 104, 129, 131320, 104, 262205, 6, 107, 84, 262271, 6, 108, 107, 196670, 106, 108, 262205, 6, 110, 92, 458764, 6, 111, 1, 40, 110, 25, 262205, 6, 112, 106, 327816, 6, 113, 111, 112, 196670, 109, 113, 262205, 6, 114, 92, 327864, 50, 115, 114, 25, 196855, 118, 0, 262394, 115, 117, 120, 131320, 117, 196670, 116, 119, 131321, 118, 131320, 120, 262205, 6, 121, 109, 262271, 6, 122, 121, 262205, 6, 123, 109, 327813, 6, 124, 122, 123, 327813, 6, 126, 124, 125, 393228, 6, 127, 1, 27, 126, 196670, 116, 127, 131321, 118, 131320, 118, 262205, 6, 128, 116, 196670, 100, 128, 131321, 105, 131320, 129, 262205, 6, 130, 84, 327866, 50, 132, 130, 131, 196855, 134, 0, 262394, 132, 133, 148, 131320, 133, 262205, 6, 136, 92, 196670, 135, 136, 262205, 6, 138, 84, 262271, 6, 139, 138, 262205, 6, 140, 92, 327811, 6, 141, 139, 140, 196670, 137, 141, 262205, 6, 143, 135, 262205, 6, 144, 137, 458764, 6, 145, 1, 40, 143, 144, 327811, 6, 146, 142, 145, 524300, 6, 147, 1, 43, 146, 25, 119, 196670, 100, 147, 131321, 134, 131320, 148, 262205, 6, 149, 92, 327811, 6, 150, 142, 149, 524300, 6, 151, 1, 43, 150, 25, 119, 196670, 100, 151, 131321, 134, 131320, 134, 131321, 105, 131320, 105, 262205, 43, 152, 68, 524367, 69, 153, 152, 152, 0, 1, 2, 327745, 47, 154, 68, 64, 262205, 6, 155, 154, 262205, 6, 156, 100, 327813, 6, 157, 155, 156, 327761, 6, 158, 153, 0, 327761, 6, 159, 153, 1, 327761, 6, 160, 153, 2, 458832, 43, 161, 158, 159, 160, 157, 196670, 67, 161, 65789, 65592, 327734, 6, 14, 0, 10, 196663, 8, 11, 196663, 8, 12, 196663, 9, 13, 131320, 15, 262203, 8, 16, 7, 262205, 7, 17, 11, 393228, 7, 18, 1, 4, 17, 262205, 7, 19, 12, 327811, 7, 20, 18, 19, 262205, 6, 21, 13, 327760, 7, 22, 21, 21, 327809, 7, 23, 20, 22, 196670, 16, 23, 262205, 7, 24, 16, 458764, 7, 27, 1, 40, 24, 26, 393228, 6, 28, 1, 66, 27, 327745, 9, 31, 16, 30, 262205, 6, 32, 31, 327745, 9, 34, 16, 33, 262205, 6, 35, 34, 458764, 6, 36, 1, 40, 32, 35, 458764, 6, 37, 1, 37, 36, 25, 327809, 6, 38, 28, 37, 262205, 6, 39, 13, 327811, 6, 40, 38, 39, 131326, 40, 65592];
 
 fn brace_src(tmpl: str): str {
-    val lb = _builtin_string_from_bytes([123]);
-    val rb = _builtin_string_from_bytes([125]);
-    val q = _builtin_string_from_bytes([34]);
-    val r1 = replace(tmpl, "@", lb);
-    val r2 = replace(r1, "#", rb);
+    var lb = _builtin_string_from_bytes([123]);
+    var rb = _builtin_string_from_bytes([125]);
+    var q = _builtin_string_from_bytes([34]);
+    var r1 = replace(tmpl, "@", lb);
+    var r2 = replace(r1, "#", rb);
     return replace(r2, "~", q);
 }
 
@@ -302,9 +303,9 @@ var _PS_HLSL: str = brace_src("Texture2D tex : register(t0); SamplerState smp : 
 // ── pipeline init ───────────────────────────────────────────────────
 
 fn spv_upload(words: [int]): int {
-    val n = len(words);
-    val p = alloc_persist(n * 4);
-    val pv = nbuf.view(p, n * 4);
+    var n = len(words);
+    var p = alloc_persist(n * 4);
+    var pv = nbuf.view(p, n * 4);
     var i = 0;
     while (i < n) {
         pv.write_u32(i, words[i]);
@@ -315,10 +316,10 @@ fn spv_upload(words: [int]): int {
 
 fn pipeline_init(): int {
     if (_pipe_ready != 0) { return 1; }
-        val names: [str] = ["POSITION", "TEXCOORD", "COLOR", "NORMAL"];
+        var names: [str] = ["POSITION", "TEXCOORD", "COLOR", "NORMAL"];
         if (_is_vk != 0) {
-            val vp = spv_upload(_VS_SPV);
-            val pp = spv_upload(_PS_SPV);
+            var vp = spv_upload(_VS_SPV);
+            var pp = spv_upload(_PS_SPV);
             _vs = vk.gfx_vs_create(vp, len(_VS_SPV) * 4);
             _ps = vk.gfx_ps_create(pp, len(_PS_SPV) * 4);
             // POSITION@0 (8B), TEXCOORD@8 (8B), COLOR@16 (16B), NORMAL@32 (16B) = 48B stride
@@ -326,8 +327,8 @@ fn pipeline_init(): int {
                 [vk.DXGI_FMT_R32G32_FLOAT, vk.DXGI_FMT_R32G32_FLOAT, vk.DXGI_FMT_R32G32B32A32_FLOAT, vk.DXGI_FMT_R32G32B32A32_FLOAT],
                 [0, 8, 16, 32], 0, 0);
         } elif (osid.TARGET_OS == osid.OS_WINDOWS) {
-            val vb_ = d3d.gfx_compile(_VS_HLSL, "main", "vs_5_0");
-            val pb_ = d3d.gfx_compile(_PS_HLSL, "main", "ps_5_0");
+            var vb_ = d3d.gfx_compile(_VS_HLSL, "main", "vs_5_0");
+            var pb_ = d3d.gfx_compile(_PS_HLSL, "main", "ps_5_0");
             if (vb_ == 0 or pb_ == 0) { return 0; }
             _vs = d3d.gfx_vs_create(d3d.gfx_blob_ptr(vb_), d3d.gfx_blob_size(vb_));
             _ps = d3d.gfx_ps_create(d3d.gfx_blob_ptr(pb_), d3d.gfx_blob_size(pb_));
@@ -409,7 +410,7 @@ fn vtx(x: float, y: float, u: float, v: float,
     var inv_h = _inv_fh;
     if (inv_w <= 0.0 and _w > 0) { inv_w = 2.0 / (_w as float); _inv_fw = inv_w; }
     if (inv_h <= 0.0 and _h > 0) { inv_h = 2.0 / (_h as float); _inv_fh = inv_h; }
-    val nx = x * inv_w - 1.0;
+    var nx = x * inv_w - 1.0;
     var ny = 0.0;
     if (_is_vk != 0) {
         ny = y * inv_h - 1.0;
@@ -417,7 +418,7 @@ fn vtx(x: float, y: float, u: float, v: float,
         ny = 1.0 - y * inv_h;
     }
     // 48B vertex = vec2 pos + vec2 uv + vec4 color + vec4 params (12 f32).
-    val base = _vcount * 12;
+    var base = _vcount * 12;
     _vdata_view.write_vec2(base, nx, ny);
     _vdata_view.write_vec2(base + 2, u, v);
     _vdata_view.write_vec4(base + 4, r, g, b, a);
@@ -428,12 +429,12 @@ fn vtx(x: float, y: float, u: float, v: float,
 pub fn flush_verts(): int {
     if (_vcount == 0) { return 1; }
     if (pipeline_init() == 0) { _vcount = 0; return 0; }
-    val bytes = _vcount * 48;
+    var bytes = _vcount * 48;
     if (bytes > _vb_cap) {
         // grow: double until it fits
         var ncap = _vb_cap * 2;
         while (ncap < bytes) { ncap = ncap * 2; }
-        val nvb = drv_dyn_buf(ncap, 1, 48);
+        var nvb = drv_dyn_buf(ncap, 1, 48);
         if (nvb == 0) { _vcount = 0; return 0; }
         _vb = nvb; _vb_cap = ncap;
         drv_set_vb(0, _vb, 48, 0);
@@ -472,7 +473,7 @@ pub fn driver(): str { return _drv; }
 
 pub fn attach(hwnd: int, w: int, h: int): int {
     if (_attached != 0) { return 1; }
-        val env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
+        var env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
         var sync = 1;
         if (env_vsync == "0") { sync = 0; }
         if (osid.TARGET_OS == osid.OS_WINDOWS) { d3d.gfx_set_vsync(sync); }
@@ -519,7 +520,7 @@ pub fn detach(): nil {
 
 pub fn resize(w: int, h: int): int {
     if (_attached == 0) { return 0; }
-    val r = drv_resize(w, h);
+    var r = drv_resize(w, h);
     if (r != 0) { _w = w; _h = h; }
     return r;
 }
@@ -559,7 +560,7 @@ pub fn end_pass(): nil {
 pub fn commit(): int {
     if (_frame_open == 0) { return 0; }
     flush_verts();
-    val r = drv_end_frame();
+    var r = drv_end_frame();
     _frame_open = 0;
     return r;
 }
@@ -569,22 +570,22 @@ pub fn commit(): int {
 pub fn draw_rect_rounded(x: float, y: float, w: float, h: float, rad: float,
                          r: float, g: float, b: float, a: float): nil {
     if (w <= 0.0 or h <= 0.0 or a <= 0.001) { return; }
-    val hw = w * 0.5;
-    val hh = h * 0.5;
+    var hw = w * 0.5;
+    var hh = h * 0.5;
     var cr = rad;
     if (cr > hw) { cr = hw; }
     if (cr > hh) { cr = hh; }
     if (cr < 0.0) { cr = 0.0; }
 
     // Expand quad by 1.0px for complete sub-pixel anti-aliasing gradient
-    val qx0 = x - 1.0;
-    val qy0 = y - 1.0;
-    val qx1 = x + w + 1.0;
-    val qy1 = y + h + 1.0;
-    val u0 = 0.0 - hw - 1.0;
-    val v0 = 0.0 - hh - 1.0;
-    val u1 = hw + 1.0;
-    val v1 = hh + 1.0;
+    var qx0 = x - 1.0;
+    var qy0 = y - 1.0;
+    var qx1 = x + w + 1.0;
+    var qy1 = y + h + 1.0;
+    var u0 = 0.0 - hw - 1.0;
+    var v0 = 0.0 - hh - 1.0;
+    var u1 = hw + 1.0;
+    var v1 = hh + 1.0;
 
     vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0, hw, hh);
     vtx(qx1, qy0, u1, v0, r, g, b, a, cr, 0.0, hw, hh);
@@ -612,8 +613,8 @@ pub fn draw_texture_rect(tex_srv: int, x: float, y: float, w: float, h: float, a
     }
     flush_verts();
     drv_set_texture(0, tex_srv);
-    val x1 = x + w;
-    val y1 = y + h;
+    var x1 = x + w;
+    var y1 = y + h;
     vtx(x,  y,  0.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
     vtx(x1, y,  1.0, 0.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
     vtx(x1, y1, 1.0, 1.0, 1.0, 1.0, 1.0, a, 0.0, -1.0, 0.0, 0.0);
@@ -628,8 +629,8 @@ pub fn draw_texture_rect(tex_srv: int, x: float, y: float, w: float, h: float, a
 pub fn draw_rect_border(x: float, y: float, w: float, h: float, rad: float, border_w: float,
                         r: float, g: float, b: float, a: float): nil {
     if (w <= 0.0 or h <= 0.0 or border_w <= 0.0 or a <= 0.001) { return; }
-    val hw = w * 0.5;
-    val hh = h * 0.5;
+    var hw = w * 0.5;
+    var hh = h * 0.5;
     var cr = rad;
     if (cr > hw) { cr = hw; }
     if (cr > hh) { cr = hh; }
@@ -640,14 +641,14 @@ pub fn draw_rect_border(x: float, y: float, w: float, h: float, rad: float, bord
     if (bw > hh) { bw = hh; }
 
     // Expand quad by 1.0px for outer sub-pixel anti-aliasing
-    val qx0 = x - 1.0;
-    val qy0 = y - 1.0;
-    val qx1 = x + w + 1.0;
-    val qy1 = y + h + 1.0;
-    val u0 = 0.0 - hw - 1.0;
-    val v0 = 0.0 - hh - 1.0;
-    val u1 = hw + 1.0;
-    val v1 = hh + 1.0;
+    var qx0 = x - 1.0;
+    var qy0 = y - 1.0;
+    var qx1 = x + w + 1.0;
+    var qy1 = y + h + 1.0;
+    var u0 = 0.0 - hw - 1.0;
+    var v0 = 0.0 - hh - 1.0;
+    var u1 = hw + 1.0;
+    var v1 = hh + 1.0;
 
     vtx(qx0, qy0, u0, v0, r, g, b, a, cr, bw, hw, hh);
     vtx(qx1, qy0, u1, v0, r, g, b, a, cr, bw, hw, hh);
@@ -664,23 +665,23 @@ pub fn draw_shadow(x: float, y: float, w: float, h: float,
     var bl = blur;
     if (bl < 0.5) { bl = 0.5; }
 
-    val hw = w * 0.5;
-    val hh = h * 0.5;
+    var hw = w * 0.5;
+    var hh = h * 0.5;
     var cr = radius;
     if (cr > hw) { cr = hw; }
     if (cr > hh) { cr = hh; }
     if (cr < 0.0) { cr = 0.0; }
 
     // Expand quad by blur * 2.5 for Gaussian falloff reach
-    val ext = bl * 2.5;
-    val qx0 = x - ext;
-    val qy0 = y - ext;
-    val qx1 = x + w + ext;
-    val qy1 = y + h + ext;
-    val u0 = 0.0 - hw - ext;
-    val v0 = 0.0 - hh - ext;
-    val u1 = hw + ext;
-    val v1 = hh + ext;
+    var ext = bl * 2.5;
+    var qx0 = x - ext;
+    var qy0 = y - ext;
+    var qx1 = x + w + ext;
+    var qy1 = y + h + ext;
+    var u0 = 0.0 - hw - ext;
+    var v0 = 0.0 - hh - ext;
+    var u1 = hw + ext;
+    var v1 = hh + ext;
 
     // p1 = -bl encodes shadow mode (negative border_w)
     vtx(qx0, qy0, u0, v0, r, g, b, a, cr, 0.0 - bl, hw, hh);
@@ -708,30 +709,30 @@ pub fn draw_pie_slice(cx: float, cy: float, radius: float, a0: float, a1: float,
                       r: float, g: float, b: float, a: float): nil {
     if (radius <= 0.0 or a <= 0.001) { return; }
     if (_is_vk != 0) {
-        val sweep = a1 - a0;
+        var sweep = a1 - a0;
         var n: float = sweep / 0.04;
         if (n < 2.0) { n = 2.0; }
         if (n > 256.0) { n = 256.0; }
-        val da = sweep / n;
+        var da = sweep / n;
         var ang = a0;
         var i: float = 0.0;
         while (i < n) {
             var a2 = ang + da;
             if (i == n - 1.0) { a2 = a1; }
-            val x1 = cx + radius * math.cos(ang);
-            val y1 = cy + radius * math.sin(ang);
-            val x2 = cx + radius * math.cos(a2);
-            val y2 = cy + radius * math.sin(a2);
+            var x1 = cx + radius * math.cos(ang);
+            var y1 = cy + radius * math.sin(ang);
+            var x2 = cx + radius * math.cos(a2);
+            var y2 = cy + radius * math.sin(a2);
             draw_tri(cx, cy, x1, y1, x2, y2, r, g, b, a);
             ang = a2;
             i = i + 1.0;
         }
         return;
     }
-    val x0 = cx - radius - 1.0;
-    val y0 = cy - radius - 1.0;
-    val x1 = cx + radius + 1.0;
-    val y1 = cy + radius + 1.0;
+    var x0 = cx - radius - 1.0;
+    var y0 = cy - radius - 1.0;
+    var x1 = cx + radius + 1.0;
+    var y1 = cy + radius + 1.0;
     vtx(x0, y0, x0 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
     vtx(x1, y0, x1 - cx, y0 - cy, r, g, b, a, radius, a0, a1, -1.0);
     vtx(x1, y1, x1 - cx, y1 - cy, r, g, b, a, radius, a0, a1, -1.0);
@@ -801,42 +802,42 @@ fn draw_text_at(text_str: str, x: float, y: float,
 
     // Glyph records: 9 f32 each (36B), 96 per tier; tier stride 3456B = 864 f32.
     // Metrics: 3 f32 per tier (12B); line height at element offset 2 (+8B).
-    val lh = _metrics_view.read_f32(size_idx * 3 + 2);
+    var lh = _metrics_view.read_f32(size_idx * 3 + 2);
 
-    val max_v = _vdata_cap / 48;
+    var max_v = _vdata_cap / 48;
     if (_vcount + len(text_str) * 6 > max_v) {
         flush_verts();
     }
 
     var cur_x = x;
     var cur_y = y;
-    val n = len(text_str);
+    var n = len(text_str);
     var i = 0;
     while (i < n) {
-        val ch = _builtin_string_byte_at(text_str, i);
+        var ch = _builtin_string_byte_at(text_str, i);
         if (ch == 10) {
             cur_y = cur_y + lh;
             cur_x = x;
         } elif (ch >= 32 and ch < 128) {
-            val idx = ch - 32;
-            val rec = size_idx * 864 + idx * 9;
-            val ox0 = _glyphs_view.read_f32(rec);
-            val oy0 = _glyphs_view.read_f32(rec + 1);
-            val ox1 = _glyphs_view.read_f32(rec + 2);
-            val oy1 = _glyphs_view.read_f32(rec + 3);
-            val gu0 = _glyphs_view.read_f32(rec + 4);
-            val gv0 = _glyphs_view.read_f32(rec + 5);
-            val gu1 = _glyphs_view.read_f32(rec + 6);
-            val gv1 = _glyphs_view.read_f32(rec + 7);
-            val xadv = _glyphs_view.read_f32(rec + 8);
+            var idx = ch - 32;
+            var rec = size_idx * 864 + idx * 9;
+            var ox0 = _glyphs_view.read_f32(rec);
+            var oy0 = _glyphs_view.read_f32(rec + 1);
+            var ox1 = _glyphs_view.read_f32(rec + 2);
+            var oy1 = _glyphs_view.read_f32(rec + 3);
+            var gu0 = _glyphs_view.read_f32(rec + 4);
+            var gv0 = _glyphs_view.read_f32(rec + 5);
+            var gu1 = _glyphs_view.read_f32(rec + 6);
+            var gv1 = _glyphs_view.read_f32(rec + 7);
+            var xadv = _glyphs_view.read_f32(rec + 8);
 
                 // Snap glyph placement to whole physical pixels to eliminate bilinear blur
-                val sx = (cur_x + 0.5) as int as float;
-                val sy = (cur_y + 0.5) as int as float;
-                val gx0 = sx + ox0;
-                val gy0 = sy + oy0;
-                val gx1 = sx + ox1;
-                val gy1 = sy + oy1;
+                var sx = (cur_x + 0.5) as int as float;
+                var sy = (cur_y + 0.5) as int as float;
+                var gx0 = sx + ox0;
+                var gy0 = sy + oy0;
+                var gx1 = sx + ox1;
+                var gy1 = sy + oy1;
 
                 vtx(gx0, gy0, gu0, gv0, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
                 vtx(gx1, gy0, gu1, gv0, r, g, b, a, 0.0, 0.0, 0.0, 0.0);
@@ -890,15 +891,15 @@ fn draw_text_sdf_px(text_str: str, x: float, y: float,
     // Bulk path: layout + vertex writes happen inside sdf_atlas with no
     // per-glyph VM dispatch. 6 verts per glyph worst case; flush first
     // if the string can't fit in the remaining vertex buffer.
-    val vcap = _vdata_cap / 48;
-    val need = len(text_str) * 6;
+    var vcap = _vdata_cap / 48;
+    var need = len(text_str) * 6;
     if (_vcount + need > vcap) { flush_verts(); }
     if (_vcount + need <= vcap) {
-        val dst = _vdata_view.addr(_vcount * 48);
+        var dst = _vdata_view.addr(_vcount * 48);
         // vend is an exclusive end bound, not an accessed offset — the
         // view guard requires off < byte_len, so keep the raw helper here.
-        val vend = nbuf.addr(_vdata, _vdata_cap);
-        val nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
+        var vend = nbuf.addr(_vdata, _vdata_cap);
+        var nv = sdfatlas.emit_text_verts(text_str, x, y, px, dst, vend,
                                           _w as float, _h as float, _is_vk,
                                           r, g, b, a, _se_srange);
         _vcount = _vcount + nv;
@@ -907,7 +908,7 @@ fn draw_text_sdf_px(text_str: str, x: float, y: float,
         // flushes inside vtx() as needed.
         sdfatlas.emit_text(text_str, x, y, px, _sdf_emit);
     }
-    val was_dirty = sdfatlas.take_dirty();
+    var was_dirty = sdfatlas.take_dirty();
     if (was_dirty != 0) {
         d3d.gfx_update_texture_rgba(_sdf_tex_raw, sdfatlas.ATLAS_W, sdfatlas.ATLAS_H, sdfatlas.atlas_ptr());
     }
@@ -951,10 +952,10 @@ pub fn measure_texts_px(texts: [str], px: float): [float] {
     if (pipeline_init() != 0 and _sdf_on != 0) {
         return sdfatlas.measure_texts_px(texts, px);
     }
-    val tier = size_index_for_px(px);
+    var tier = size_index_for_px(px);
     if (ensure_font_atlas() == 0) {
-        val apx = atlas_px(tier);
-        val out: [float] = [];
+        var apx = atlas_px(tier);
+        var out: [float] = [];
         iter (t in texts) {
             out.append((len(t) * apx * 0.6) as float);
         }

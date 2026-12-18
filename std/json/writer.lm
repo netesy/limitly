@@ -2,6 +2,7 @@
 // JSON text serializer and encoder.
 
 import std.json.value as value;
+import std.string as string;
 
 /// Serializes a JSON `Value` AST node into formatted JSON text.
 ///
@@ -97,7 +98,7 @@ pub fn encode_object(keys: [str], vals: [str]): str {
     contract(len(keys) == len(vals), "Key and value counts must match");
     var res = "{";
     var i = 0;
-    val n = len(keys);
+    var n = len(keys);
     while (i < n) {
         res = res + "\"" + keys[i] + "\":\"" + vals[i] + "\"";
         if (i < n - 1) {

@@ -1,6 +1,7 @@
 // std/http/security.lm
 // Security middleware for CORS, security headers, and protection against common attacks.
 
+import std.core as core;
 import std.time as time;
 
 // CORSConfig mixin - CORS configuration
@@ -166,7 +167,7 @@ frame RateLimitMiddleware {
     pub fn before_request(req: any): any {
         if (self.enabled) {
             // Extract key (IP address or user ID)
-            val key = "default";  // Would extract from request
+            var key = "default";  // Would extract from request
             
             // Token bucket algorithm:
             // - Start with burst_size tokens
@@ -216,7 +217,7 @@ frame RateLimitMiddleware {
 // Preset security configurations
 
 pub fn security_headers_strict(): SecurityHeadersMiddleware {
-    val headers = SecurityHeadersMiddleware();
+    var headers = SecurityHeadersMiddleware();
     headers.x_frame_options = "DENY";
     headers.x_content_type_options = "nosniff";
     headers.content_security_policy = "default-src 'none'; script-src 'self'; style-src 'self'";
@@ -226,7 +227,7 @@ pub fn security_headers_strict(): SecurityHeadersMiddleware {
 }
 
 pub fn security_headers_permissive(): SecurityHeadersMiddleware {
-    val headers = SecurityHeadersMiddleware();
+    var headers = SecurityHeadersMiddleware();
     headers.x_frame_options = "SAMEORIGIN";
     headers.content_security_policy = "default-src *";
     headers.hsts_max_age = 0;
@@ -234,7 +235,7 @@ pub fn security_headers_permissive(): SecurityHeadersMiddleware {
 }
 
 pub fn cors_allow_all(): CORSMiddleware {
-    val cors = CORSMiddleware();
+    var cors = CORSMiddleware();
     cors.allow_origin = "*";
     cors.allow_methods = "GET, POST, PUT, DELETE, OPTIONS";
     cors.allow_headers = "*";
@@ -242,7 +243,7 @@ pub fn cors_allow_all(): CORSMiddleware {
 }
 
 pub fn cors_strict(): CORSMiddleware {
-    val cors = CORSMiddleware();
+    var cors = CORSMiddleware();
     cors.allow_origin = "https://trusted-domain.com";
     cors.allow_methods = "GET, OPTIONS";
     cors.allow_headers = "Content-Type";
@@ -251,7 +252,7 @@ pub fn cors_strict(): CORSMiddleware {
 }
 
 pub fn rate_limit_default(): RateLimitMiddleware {
-    val rl = RateLimitMiddleware();
+    var rl = RateLimitMiddleware();
     rl.requests_per_second = 100;
     rl.burst_size = 10;
     rl.per_ip = true;
@@ -259,7 +260,7 @@ pub fn rate_limit_default(): RateLimitMiddleware {
 }
 
 pub fn rate_limit_strict(): RateLimitMiddleware {
-    val rl = RateLimitMiddleware();
+    var rl = RateLimitMiddleware();
     rl.requests_per_second = 10;
     rl.burst_size = 2;
     rl.per_ip = true;

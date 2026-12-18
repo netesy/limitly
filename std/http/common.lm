@@ -506,7 +506,7 @@ pub fn str_to_bytes(s: str): [int] {
 pub fn bytes_to_str(bs: [int]): str {
     val n = len(bs);
     if (n == 0) return "";
-    val out = "";
+    var out = "";
     unsafe {
         val buf = ffi.alloc(n + 1);
         val view = nbuf.view(buf, n + 1);

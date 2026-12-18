@@ -35,9 +35,11 @@
 
 import std.app as app;
 import std.events as events;
+import std.gg as gg;
 
 import std.time.timer show Timer, Duration;
 import std.gui show GUI;
+import std.theme show Theme;
 import std.math.vector2 show Vector2;
 import std.game.input show InputManager;
 import std.color as color;
@@ -128,7 +130,7 @@ frame Game {
     // A pre-configured std.app.App matching this game's Config. Build the
     // UI root / extra hooks on it, then run().
     pub fn window(): app.App {
-        val a = app.App(self.config.title, self.config.width, self.config.height);
+        var a = app.App(self.config.title, self.config.width, self.config.height);
         if (self.config.resizable) {
             a.resizable = 1;
         }
@@ -144,7 +146,7 @@ frame Game {
     // on_update hook, which runs after pump automatically).
     pub fn poll(): nil {
         // High-precision frame delta calculation
-        val el: Duration = self.timer.elapsed();
+        var el: Duration = self.timer.elapsed();
         self.timer.reset();
         var raw_dt = el.to_seconds();
         if (raw_dt <= 0.00001) {
@@ -160,7 +162,7 @@ frame Game {
         self.accumulator = self.accumulator + self.delta_time;
 
         // Exponential smoothing for FPS
-        val current_inst_fps = 1.0 / raw_dt;
+        var current_inst_fps = 1.0 / raw_dt;
         self.fps = self.fps * 0.9 + current_inst_fps * 0.1;
 
         // Live window size (resize events already landed in std.app).
@@ -206,7 +208,7 @@ frame Game {
         // is the scene/renderer clear color — apps feed it to their renderer
         // (e.g. d3.Scene3D.background) rather than overriding the window clear.
         if (self.gui != nil and self.gui.theme != nil) {
-            val bg = self.gui.theme.bg_window;
+            var bg = self.gui.theme.bg_window;
             app.set_clear_color(bg.r, bg.g, bg.b, bg.a);
         }
 

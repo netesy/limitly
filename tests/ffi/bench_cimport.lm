@@ -15,7 +15,7 @@ fn main() {
     // Direct c-import leaf: AOT emits a native `call fixture_add` with no
     // libffi/foreign_call trampoline, no wrapper scaffolding, no boxing.
     var a: int = 1;
-    val t0 = clock();
+    var t0 = clock();
     while (i < N) {
         a = fx.fixture_add(a, 1);
         i = i + 1;
@@ -25,7 +25,7 @@ fn main() {
     // Same C function via dynamic ffi.load + typed helper for comparison.
     // ffi.load resolves at runtime, so this always pays the trampoline cost.
     i = 0;
-    val b: int = 1;
+    var b: int = 1;
     unsafe {
         var h = ffi.library_load("./tests/native/libcimport_fixture.dll");
         if (h == 0) { print("ffi load failed"); return 1; }

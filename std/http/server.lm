@@ -418,7 +418,7 @@ frame MiddlewareChain {
     
     // Process request through all middleware before handlers (in order)
     pub fn process_request(req: ServerRequest): ServerRequest {
-        val result = req;
+        var result = req;
         
         // Apply logging middleware
         match (self.logging_middleware) {
@@ -443,7 +443,7 @@ frame MiddlewareChain {
     
     // Process response through all middleware after handlers (in reverse order)
     pub fn process_response(resp: ServerResponse): ServerResponse {
-        val result = resp;
+        var result = resp;
         
         // Apply security middleware
         match (self.security_middleware) {
@@ -851,7 +851,7 @@ frame Server {
 
     pub fn poll_h3(): bool {
         if (self.h3_handle < 0) return false;
-        return res._call(h=self.h3_handle, op=res.OP_POLL, args=[]);
+        return res._call(h=self.h3_handle, op=res.OP_POLL, args=[]) == true;
     }
 
     pub fn read_h3_request(): ServerRequest | nil {
@@ -889,7 +889,7 @@ frame Server {
         if (self.h3_handle < 0 or req.h3_reply_port <= 0) return false;
         val pkt = h3.encode_server_response(req.h3_conn_id, req.h2_stream_id, resp.status, resp.headers, resp.body);
         val sent = res._call(h=self.h3_handle, op=res.OP_SEND_TO, args=[req.h3_reply_host, req.h3_reply_port, pkt]);
-        return sent != nil and sent;
+        return sent != nil and sent != false;
     }
 
     pub fn read_request(client: res.Resource): ServerRequest | nil {
@@ -969,7 +969,7 @@ frame Server {
 
     pub fn poll_listen(): bool {
         if (self.handle < 0) return false;
-        return res._call(self.handle, res.OP_POLL, []);
+        return res._call(self.handle, res.OP_POLL, []) == true;
     }
 
     pub fn try_accept(): res.Resource | nil {
@@ -1016,7 +1016,7 @@ frame Server {
     // Non-blocking readiness and read helpers for event-loop servers.
     pub fn poll_handle(client_handle: int): bool {
         if (client_handle < 0) return false;
-        return res._call(h=client_handle, op=res.OP_POLL, args=[]);
+        return res._call(h=client_handle, op=res.OP_POLL, args=[]) == true;
     }
 
     pub fn receive_handle(client_handle: int): str | nil {

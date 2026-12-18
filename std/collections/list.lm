@@ -1,6 +1,6 @@
 // Standard Library List Collection
 
-import std.collections.traits show Collection;
+import std.collections.traits show Collection, Indexable, Mutable;
 
 staged frame List(T: type) : Collection, Indexable(T), Mutable(T) {
     pub data: [T];
@@ -22,13 +22,13 @@ staged frame List(T: type) : Collection, Indexable(T), Mutable(T) {
     }
 
     pub fn pop(): T | nil {
-        val n = len(self.data);
+        var n = len(self.data);
         if (n == 0) {
             return nil;
         }
-        val item = self.data[n - 1];
+        var item = self.data[n - 1];
 
-        val new_data = [] as [T];
+        var new_data = [] as [T];
         var i = 0;
         while (i < n - 1) {
             new_data[i] = self.data[i];
@@ -42,8 +42,8 @@ staged frame List(T: type) : Collection, Indexable(T), Mutable(T) {
         if (index < 0 or index >= len(self.data)) {
             return nil;
         }
-        val item = self.data[index];
-        val new_data = [] as [T];
+        var item = self.data[index];
+        var new_data = [] as [T];
         var i = 0;
         while (i < len(self.data)) {
             if (i != index) {

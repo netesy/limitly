@@ -539,7 +539,7 @@ pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: 
 
     var elapsed = 0;
     while (elapsed < timeout_ms) {
-        if (res._call(h=sock.handle, op=res.OP_POLL, args=[])) {
+        if (res._call(h=sock.handle, op=res.OP_POLL, args=[]) == true) {
             val raw = res._call(h=sock.handle, op=res.OP_RECV_FROM, args=[]);
             if (raw != nil) {
                 val resp_opt = decode_quic_h3_response(raw as str);
@@ -582,7 +582,7 @@ frame H3Endpoint {
     pub fn has_pending(): bool {
         if (self.resource == nil) return false;
         val r = self.resource as res.Resource;
-        return res._call(h=r.handle, op=res.OP_POLL, args=[]);
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
     }
 
     pub fn recv_request(): H3Request | nil {
@@ -598,7 +598,7 @@ frame H3Endpoint {
         val r = self.resource as res.Resource;
         val pkt = encode_server_response(conn_id, stream_id, status, headers, body);
         val sent = res._call(h=r.handle, op=res.OP_SEND_TO, args=[reply_host, reply_port, pkt]);
-        return sent != nil and sent;
+        return sent != nil and sent != false;
     }
 
     pub fn close(): nil {

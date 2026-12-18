@@ -3,6 +3,7 @@
 
 import std.gg as gg;
 import std.color as color;
+import std.gui.types as types;
 import std.gui.draw as draw;
 import std.gui.state as st;
 import std.graphics.shadow as shadow;

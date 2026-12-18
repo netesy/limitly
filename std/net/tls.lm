@@ -73,7 +73,7 @@ frame TLSSocket {
 
     pub fn write(data: str): int {
         if (not self.is_open or self.handle == nil or self.handle == 0) { return -1; }
-        val bytes_written = 0;
+        var bytes_written = 0;
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {
@@ -96,7 +96,7 @@ frame TLSSocket {
 
     pub fn read(max_bytes: int = 4096): str {
         if (not self.is_open or self.handle == nil or self.handle == 0 or max_bytes <= 0) { return ""; }
-        val result_str = "";
+        var result_str = "";
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {
@@ -121,7 +121,7 @@ frame TLSSocket {
 
     pub fn peer_certificate(): str {
         if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
-        val result_str = "";
+        var result_str = "";
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {
@@ -146,7 +146,7 @@ frame TLSSocket {
 
     pub fn negotiated_alpn(): str {
         if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
-        val proto = "";
+        var proto = "";
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {
@@ -411,7 +411,7 @@ frame TLSServerConnection {
 
     pub fn negotiated_alpn(): str {
         if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
-        val proto = "";
+        var proto = "";
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {
@@ -544,7 +544,7 @@ frame TLSServer {
 
     pub fn negotiated_alpn(): str {
         if (not self.is_open or self.handle == nil or self.handle == 0) { return ""; }
-        val proto = "";
+        var proto = "";
         unsafe {
             var lib = hash._open_lib();
             if (lib != nil and lib != 0) {

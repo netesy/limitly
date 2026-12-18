@@ -1,7 +1,7 @@
 // std/algorithm/partition.lm
 // Type-safe partition submodule for std.algorithm.
 
-pub fn partition(t: type, items: [t], p: fn(t): bool): int {
+pub fn partition(T: type, items: [T], p: fn(T): bool): int {
     var left = 0;
     var right = len(items) - 1;
     while (left <= right) {
@@ -12,7 +12,7 @@ pub fn partition(t: type, items: [t], p: fn(t): bool): int {
             right = right - 1;
         }
         if (left < right) {
-            val temp = items[left];
+            var temp = items[left];
             items[left] = items[right];
             items[right] = temp;
             left = left + 1;
@@ -22,9 +22,9 @@ pub fn partition(t: type, items: [t], p: fn(t): bool): int {
     return left;
 }
 
-pub fn partition_copy(t: type, items: [t], p: fn(t): bool): ([t], [t]) {
-    val true_list: [t] = [];
-    val false_list: [t] = [];
+pub fn partition_copy(T: type, items: [T], p: fn(T): bool): ([T], [T]) {
+    var true_list: [T] = [];
+    var false_list: [T] = [];
     iter (item in items) {
         if (p(item)) {
             true_list.append(item);
@@ -35,7 +35,7 @@ pub fn partition_copy(t: type, items: [t], p: fn(t): bool): ([t], [t]) {
     return (true_list, false_list);
 }
 
-pub fn is_partitioned(t: type, items: [t], p: fn(t): bool): bool {
+pub fn is_partitioned(T: type, items: [T], p: fn(T): bool): bool {
     var seen_false = false;
     iter (item in items) {
         if (p(item)) {

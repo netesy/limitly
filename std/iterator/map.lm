@@ -2,11 +2,11 @@
 
 import std.iterator.iterator show Iterator;
 
-staged frame MapIter(t: type, u: type): Iterator(u) {
-    pub source: Iterator(t);
-    pub f: fn(t): u;
+staged frame MapIter(T: type, U: type): Iterator(U) {
+    pub source: Iterator(T);
+    pub f: fn(T): U;
 
-    pub init(source: Iterator(t), f: fn(t): u) {
+    pub init(source: Iterator(T), f: fn(T): U) {
         self.source = source;
         self.f = f;
     }
@@ -15,13 +15,13 @@ staged frame MapIter(t: type, u: type): Iterator(u) {
         return self.source.has_next();
     }
 
-    pub fn next(): u | nil {
-        val item = self.source.next() as t;
+    pub fn next(): U | nil {
+        val item = self.source.next() as T;
         return self.f(item);
     }
 }
 
-pub fn map(t: type, u: type, source: Iterator(t), f: fn(t): u): Iterator(u) {
-    val m: MapIter(t, u) = MapIter(t, u)(source, f);
+pub fn map(T: type, U: type, source: Iterator(T), f: fn(T): U): Iterator(U) {
+    val m: MapIter(T, U) = MapIter(T, U)(source, f);
     return m;
 }

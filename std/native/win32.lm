@@ -205,7 +205,7 @@ fn s16(v: int): int {
 
 // Modifier bitmask from GetKeyState high bits (foreign calls only).
 fn modifiers(): int {
-    val m: int = 0;
+    var m: int = 0;
     if (_getkeystate == 0) { _getkeystate = u32sym("GetKeyState"); }
     val ks: int = _getkeystate;
     if (ks != 0) {
@@ -355,8 +355,8 @@ pub fn wnd_proc(hwnd: int, msg: int, wp: int, lp: int): int {
         val d16: int = s16(wp >> 16);
         if (d16 > 0) { delta = 1; }
         if (d16 < 0) { delta = -1; }
-        val cx: int = s16(lp);
-        val cy: int = s16(lp >> 16);
+        var cx: int = s16(lp);
+        var cy: int = s16(lp >> 16);
         unsafe {
             ffi.store_i32(ffi.ptr_add(_scratch_pt, 0), cx);
             ffi.store_i32(ffi.ptr_add(_scratch_pt, 4), cy);

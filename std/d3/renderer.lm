@@ -4,6 +4,7 @@
 
 import std.d3.scene as sc;
 import std.camera as cam;
+import std.d3.mesh as msh;
 import std.d3.light as lgt;
 import std.d3.geometry as geom;
 import std.d3.material as mtrl;
@@ -104,9 +105,9 @@ fn _render_mesh_item(
     lights: [lgt.Light],
     n_lights: int
 ): nil {
-            val amb_r = renderer._amb_r;
-            val amb_g = renderer._amb_g;
-            val amb_b = renderer._amb_b;
+            var amb_r = renderer._amb_r;
+            var amb_g = renderer._amb_g;
+            var amb_b = renderer._amb_b;
             val viewport_x = renderer._vp_x;
             val viewport_y = renderer._vp_y;
             val half_vw = renderer._half_vw;
@@ -236,7 +237,7 @@ fn _render_mesh_item(
                         val e2y = p2_y - p0_y;
                         val cross_z = e1x * e2y - e1y * e2x;
 
-                        val should_cull = false;
+                        var should_cull = false;
                         match (mat_cull) {
                             types.CullMode.Back => {
                                 if (cross_z >= 0.0) { should_cull = true; }
@@ -250,10 +251,10 @@ fn _render_mesh_item(
                         }
 
                         if (not should_cull) {
-                            val out_r = mat_col_r;
-                            val out_g = mat_col_g;
-                            val out_b = mat_col_b;
-                            val is_wire = mat_wire;
+                            var out_r = mat_col_r;
+                            var out_g = mat_col_g;
+                            var out_b = mat_col_b;
+                            var is_wire = mat_wire;
 
                             match (mat_shading) {
                                 types.ShadingModel.Unlit => {
@@ -392,7 +393,7 @@ fn _ensure_gpu_buffers(geo: geom.Geometry): nil {
     val has_normals = len(geo.normals) >= nv * 3;
     val has_uvs = len(geo.uvs) >= nv * 2;
 
-    val vd: [float] = [];
+    var vd: [float] = [];
     var vi: int = 0;
     while (vi < nv) {
         val b = vi * 3;
@@ -418,7 +419,7 @@ fn _ensure_gpu_buffers(geo: geom.Geometry): nil {
         vi = vi + 1;
     }
 
-    val idf: [float] = [];
+    var idf: [float] = [];
     iter (iv in geo.indices) {
         idf.append(iv as float);
     }
@@ -733,9 +734,9 @@ fn _render_scene_cpu(
     val n_lights = len(s_lights);
 
     // Pre-accumulate ambient lights once per frame
-    val amb_r: float = 0.0;
-    val amb_g: float = 0.0;
-    val amb_b: float = 0.0;
+    var amb_r: float = 0.0;
+    var amb_g: float = 0.0;
+    var amb_b: float = 0.0;
     iter (li in 0..n_lights) {
         val cl = s_lights[li];
         match (cl.light_type) {

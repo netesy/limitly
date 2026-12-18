@@ -1,4 +1,4 @@
-val counter: atomic = 0;
+var counter: atomic = 0;
 val ch = channel();
 
 assert(counter == 0, "Initial int counter should be 0");

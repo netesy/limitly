@@ -359,8 +359,8 @@ frame Client {
 
         // 2. Try HTTP/2 (over TLS ALPN or cleartext h2c TCP)
         if (self.policy.allows_h2() and !skip_h2) {
-            val h2_ok = false;
-            val h2_resp = h2.H2Response();
+            var h2_ok = false;
+            var h2_resp = h2.H2Response();
             if (parsed.scheme == "https") {
                 val cfg = tls.TLSConfig().with_sni(parsed.host).with_alpn(["h2", "http/1.1"]);
                 match (tls.connect(host_ip, port, cfg)) {

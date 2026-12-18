@@ -4,6 +4,9 @@
 
 import std.gg as gg;
 import std.color as color;
+import std.string as std_string;
+import std.text.controller as text_ctrl;
+import std.focus.manager as focus;
 import std.animation as anim;
 import std.graphics.shadow as shadow;
 import std.gui.types as types;
@@ -71,7 +74,7 @@ frame BasicWidgets {
         val c_frame = self.get_style_color(types.COLOR_FRAME_BG);
         val c_act = self.get_style_color(types.COLOR_BUTTON_ACTIVE);
         val c_hov = self.get_style_color(types.COLOR_BUTTON_HOVER);
-        val bg = input.resolve_button_bg(is_dis, self.active_id == id, hover_t, op, c_btn, c_frame, c_act, c_hov);
+        var bg = input.resolve_button_bg(is_dis, self.active_id == id, hover_t, op, c_btn, c_frame, c_act, c_hov);
         if (not is_dis) {
             val raw_sh = self.get_active_shadow();
             if (raw_sh != nil) { self._draw_button_shadow(raw_sh as shadow.Shadow, bx, by, w, h, op, hovered, self.active_id == id); }

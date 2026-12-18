@@ -325,7 +325,7 @@ fn translate_xevent(buf: int): bool {
         var kind: int = EK_KEYDOWN;
         if (etype == XE_KEYRELEASE) { kind = EK_KEYUP; }
         // keysym via XLookupKeysym(dpy, &xkey=buf+32, index=0)
-        val keysym: int = 0;
+        var keysym: int = 0;
         unsafe {
             var ks_fn = xsym("XLookupKeysym");
             if (ks_fn != 0) {

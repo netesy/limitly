@@ -26,7 +26,7 @@ fn main() {
     }
 
     var frames = 0;
-    val running = true;
+    var running = true;
     while (running and frames < 120) {
         val ev = native.poll_event(win);
         match (ev.kind) {

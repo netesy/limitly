@@ -357,10 +357,10 @@ pub fn create_window(title: str, width: int, height: int): nt.Window? {
 // Decode one AInputEvent into ring_push calls. Returns true if consumed.
 fn translate_input(block: int, evt: int): bool {
     val etype: int = call_i64_ret(and_sym("AInputEvent_getType"), [evt], ffi.TYPE_I32);
-    val x: int = 0; val y: int = 0;
+    var x: int = 0; var y: int = 0;
     val ptr_fns = and_sym("AMotionEvent_getX");
     val ptr_fns_y = and_sym("AMotionEvent_getY");
-    val action: int = 0; val meta: int = 0;
+    var action: int = 0; var meta: int = 0;
     unsafe {
         if (etype == AIET_MOTION) {
             action = call_i64_ret(and_sym("AMotionEvent_getAction"), [evt], ffi.TYPE_I32);
@@ -546,7 +546,7 @@ pub fn destroy(win: nt.Window): nil {
 pub fn run_message_loop(): nil {
     var guard: int = 0;
     while (guard < 10000000) {
-        val any_open: int = 0;
+        var any_open: int = 0;
         unsafe {
             var b: int = _win_list;
             while (b != 0) {

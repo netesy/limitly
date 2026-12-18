@@ -6,6 +6,7 @@
 // The iterator contract is fully typed — LinkedListIterator(T) implements
 // Iterator(T) and yields T?.
 
+import std.traits show Iterator;
 
 staged frame Node(T: type) {
     pub var value: T;
@@ -34,8 +35,8 @@ staged frame LinkedListIterator(T: type): Iterator(T) {
         if (self.remaining <= 0) {
             return nil;
         }
-        val node = self.current as Node(T);
-        val item = node.value;
+        var node = self.current as Node(T);
+        var item = node.value;
         self.current = node.next;
         self.remaining = self.remaining - 1;
         return item;
@@ -54,9 +55,9 @@ staged frame LinkedList(T: type) {
     }
 
     pub fn push_back(value: T) {
-        val node: Node(T) = Node(value);
+        var node: Node(T) = Node(value);
         if (self.size > 0) {
-            val last_node: Node(T) = self.tail as Node(T);
+            var last_node: Node(T) = self.tail as Node(T);
             last_node.next = node;
             self.tail = node;
         } else {
@@ -67,7 +68,7 @@ staged frame LinkedList(T: type) {
     }
 
     pub fn push_front(value: T) {
-        val node: Node(T) = Node(value);
+        var node: Node(T) = Node(value);
         if (self.size > 0) {
             node.next = self.head;
             self.head = node;
@@ -81,8 +82,8 @@ staged frame LinkedList(T: type) {
     pub fn pop_back(): T | nil {
         if (self.size == 0) return nil;
         if (self.size == 1) {
-            val node: Node(T) = self.head as Node(T);
-            val item = node.value;
+            var node: Node(T) = self.head as Node(T);
+            var item = node.value;
             self.head = nil;
             self.tail = nil;
             self.size = 0;
@@ -95,8 +96,8 @@ staged frame LinkedList(T: type) {
             curr = (curr as Node(T)).next;
             steps = steps - 1;
         }
-        val last_node: Node(T) = self.tail as Node(T);
-        val item = last_node.value;
+        var last_node: Node(T) = self.tail as Node(T);
+        var item = last_node.value;
         (curr as Node(T)).next = nil;
         self.tail = curr;
         self.size = self.size - 1;
@@ -105,8 +106,8 @@ staged frame LinkedList(T: type) {
 
     pub fn pop_front(): T | nil {
         if (self.size == 0) return nil;
-        val node: Node(T) = self.head as Node(T);
-        val item = node.value;
+        var node: Node(T) = self.head as Node(T);
+        var item = node.value;
         self.head = node.next;
         if (self.size == 1) {
             self.tail = nil;
@@ -120,7 +121,7 @@ staged frame LinkedList(T: type) {
     pub fn is_empty(): bool { return self.size == 0; }
 
     pub fn iterator(): LinkedListIterator(T) {
-        val it: LinkedListIterator(T) = LinkedListIterator(self.size, self.head);
+        var it: LinkedListIterator(T) = LinkedListIterator(self.size, self.head);
         return it;
     }
 }

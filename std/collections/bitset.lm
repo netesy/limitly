@@ -1,5 +1,6 @@
 // Standard Library BitSet Collection
 
+import std.traits show Iterator;
 
 frame BitSetIterator : Iterator(int) {
     var bitset: BitSet;
@@ -22,7 +23,7 @@ frame BitSetIterator : Iterator(int) {
         }
         while (self.current < self.bitset.get_size()) {
             if (self.bitset.contains(self.current)) {
-                val result = self.current;
+                var result = self.current;
                 self.current = self.current + 1;
                 self.yielded = self.yielded + 1;
                 return result;
@@ -48,7 +49,7 @@ frame BitSet {
     }
 
     fn _mask(bit: int): int {
-        val offset = bit % 64; var mask = 1; var i = 0;
+        var offset = bit % 64; var mask = 1; var i = 0;
         while (i < offset) { mask = mask * 2; i = i + 1; }
         return mask;
     }
@@ -71,14 +72,14 @@ frame BitSet {
 
     pub fn set(bit: int) {
         if (self._valid(bit) and not self.contains(bit)) {
-            val word = bit / 64; self._set_word(word, self._word_value(word) + self._mask(bit));
+            var word = bit / 64; self._set_word(word, self._word_value(word) + self._mask(bit));
             self.used = self.used + 1;
         }
     }
 
     pub fn unset(bit: int) {
         if (self.contains(bit)) {
-            val word = bit / 64; self._set_word(word, self._word_value(word) - self._mask(bit));
+            var word = bit / 64; self._set_word(word, self._word_value(word) - self._mask(bit));
             self.used = self.used - 1;
         }
     }
@@ -87,7 +88,7 @@ frame BitSet {
         if (self.contains(bit)) {
             self.unset(bit);
         } else if (self._valid(bit)) {
-            val word = bit / 64;
+            var word = bit / 64;
             self._set_word(word, self._word_value(word) + self._mask(bit));
             self.used = self.used + 1;
         }
@@ -95,7 +96,7 @@ frame BitSet {
 
     pub fn contains(bit: int): bool {
         if (not self._valid(bit)) { return false; }
-        val word = bit / 64; val mask = self._mask(bit);
+        var word = bit / 64; var mask = self._mask(bit);
         return ((self._word_value(word) / mask) % 2) == 1;
     }
 

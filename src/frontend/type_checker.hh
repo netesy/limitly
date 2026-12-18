@@ -74,6 +74,10 @@ private:
     TypeSystem& type_system;
     SymbolDatabase& symbol_db_;
     std::vector<std::string> errors;
+    // > 0 while speculatively folding a pure (non-staged) call. Fold failures
+    // must fall back to a normal runtime call without reporting diagnostics.
+    int suppress_errors_ = 0;
+    int short_circuit_rhs_ = 0;
     
     // Symbol table for variable types
     std::unordered_map<std::string, TypePtr> variable_types;

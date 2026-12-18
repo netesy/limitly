@@ -2,11 +2,11 @@
 
 import std.iterator.iterator show Iterator;
 
-staged frame EnumerateIter(t: type): Iterator((i64, t)) {
+staged frame EnumerateIter(T: type): Iterator((i64, T)) {
     pub index: int;
-    pub source: Iterator(t);
+    pub source: Iterator(T);
 
-    pub init(source: Iterator(t)) {
+    pub init(source: Iterator(T)) {
         self.source = source;
         self.index = 0;
     }
@@ -15,18 +15,18 @@ staged frame EnumerateIter(t: type): Iterator((i64, t)) {
         return self.source.has_next();
     }
 
-    pub fn next(): (i64, t) | nil {
+    pub fn next(): (i64, T) | nil {
         if (not self.source.has_next()) {
             return nil;
         }
         val idx = self.index;
-        val item = self.source.next() as t;
+        val item = self.source.next() as T;
         self.index = self.index + 1;
         return (idx, item);
     }
 }
 
-pub fn enumerate(t: type, source: Iterator(t)): Iterator((i64, t)) {
-    val e: EnumerateIter(t) = EnumerateIter(t)(source);
+pub fn enumerate(T: type, source: Iterator(T)): Iterator((i64, T)) {
+    val e: EnumerateIter(T) = EnumerateIter(T)(source);
     return e;
 }

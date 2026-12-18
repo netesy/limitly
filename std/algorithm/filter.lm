@@ -1,8 +1,8 @@
 // std/algorithm/filter.lm
 // Type-safe filter submodule for std.algorithm.
 
-pub fn filter(t: type, items: [t], p: fn(t): bool): [t] {
-    val res: [t] = [];
+pub fn filter(T: type, items: [T], p: fn(T): bool): [T] {
+    var res: [T] = [];
     iter (item in items) {
         if (p(item)) {
             res.append(item);
@@ -11,8 +11,8 @@ pub fn filter(t: type, items: [t], p: fn(t): bool): [t] {
     return res;
 }
 
-pub fn remove_if(t: type, items: [t], p: fn(t): bool): [t] {
-    val res: [t] = [];
+pub fn remove_if(T: type, items: [T], p: fn(T): bool): [T] {
+    var res: [T] = [];
     iter (item in items) {
         if (not p(item)) {
             res.append(item);

@@ -4,7 +4,7 @@
 import std.math as math;
 import std.algorithm.sort as sort;
 
-pub fn sum(t: type, items: [t]): float {
+pub fn sum(T: type, items: [T]): float {
     var s = 0.0;
     iter (item in items) {
         s = s + (item as float);
@@ -12,7 +12,7 @@ pub fn sum(t: type, items: [t]): float {
     return s;
 }
 
-pub fn mean(t: type, items: [t]): float {
+pub fn mean(T: type, items: [T]): float {
     val n = len(items);
     if (n == 0) return 0.0;
     var s = 0.0;
@@ -22,11 +22,11 @@ pub fn mean(t: type, items: [t]): float {
     return s / (n as float);
 }
 
-pub fn median(t: type, items: [t]): float {
+pub fn median(T: type, items: [T]): float {
     val n = len(items);
     if (n == 0) return 0.0;
 
-    val copy: [t] = [];
+    var copy: [T] = [];
     iter (item in items) {
         copy.append(item);
     }
@@ -38,7 +38,7 @@ pub fn median(t: type, items: [t]): float {
     return ((copy[n / 2 - 1] as float) + (copy[n / 2] as float)) / 2.0;
 }
 
-pub fn variance(t: type, items: [t]): float {
+pub fn variance(T: type, items: [T]): float {
     val n = len(items);
     if (n < 2) return 0.0;
     var sum_v = 0.0;
@@ -54,7 +54,7 @@ pub fn variance(t: type, items: [t]): float {
     return s / (n as float);
 }
 
-pub fn stddev(t: type, items: [t]): float {
+pub fn stddev(T: type, items: [T]): float {
     val n = len(items);
     if (n < 2) return 0.0;
     var sum_v = 0.0;

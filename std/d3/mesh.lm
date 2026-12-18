@@ -4,6 +4,8 @@
 import std.d3.transform as trans;
 import std.d3.geometry as geom;
 import std.d3.material as mtrl;
+import std.math.matrix as mat;
+import std.math.matrix show Matrix;
 
 frame Mesh {
     embed trans.Transform3D;
@@ -55,7 +57,7 @@ frame Mesh {
             return;
         }
 
-        val chain: [Mesh] = [];
+        var chain: [Mesh] = [];
         var p = self.parent;
         var depth = 0;
         while (p != nil and depth < 64) {

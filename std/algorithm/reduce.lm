@@ -2,7 +2,7 @@
 //
 // Type-safe left-associative accumulation and fold operations.
 
-pub fn reduce(t: type, u: type, items: [t], f: fn(u, t): u, initial: u): u {
+pub fn reduce(T: type, U: type, items: [T], f: fn(U, T): U, initial: U): U {
     var acc = initial;
     iter (item in items) {
         acc = f(acc, item);
@@ -10,7 +10,7 @@ pub fn reduce(t: type, u: type, items: [t], f: fn(u, t): u, initial: u): u {
     return acc;
 }
 
-pub fn fold(t: type, u: type, items: [t], initial: u, f: fn(u, t): u): u {
+pub fn fold(T: type, U: type, items: [T], initial: U, f: fn(U, T): U): U {
     var acc = initial;
     iter (item in items) {
         acc = f(acc, item);

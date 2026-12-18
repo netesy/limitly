@@ -5,6 +5,7 @@
 // Usage: Each connection gets its own reader task, writer task, and timeout monitor.
 // Mixins provide shared state; embeds provide zero-cost I/O component access.
 
+import std.internal.runtime as rt;
 import std.resource as res;
 import std.resource { Reader, Writer, Pollable };
 import std.time as time;
@@ -58,7 +59,7 @@ frame Connection {
     // Check if connection has data available (non-blocking)
     pub fn has_data(): bool {
         if (self.closed) { return false; }
-        return res._call(h=self.resource.handle, op=res.OP_POLL, args=[]);
+        return res._call(h=self.resource.handle, op=res.OP_POLL, args=[]) == true;
     }
     
     // Read data (non-blocking, returns nil if no data available)
@@ -66,12 +67,12 @@ frame Connection {
         if (not self.has_data()) {
             return nil;
         }
-        val raw = res._call(h=self.resource.handle, op=res.OP_READ, args=[]);
+        var raw = res._call(h=self.resource.handle, op=res.OP_READ, args=[]);
         if (raw == nil) {
             self.closed = true;
             return nil;
         }
-        val chunk = raw as str;
+        var chunk = raw as str;
         if (len(chunk) == 0) {
             self.closed = true;
             return nil;
@@ -83,8 +84,8 @@ frame Connection {
     
     // Write data (non-blocking, returns bytes written or nil on error)
     pub fn try_write(data: str): int | nil {
-        val result = res._call(h=self.resource.handle, op=res.OP_WRITE, args=[data]);
-        if (result) {
+        var result = res._call(h=self.resource.handle, op=res.OP_WRITE, args=[data]);
+        if (result == true) {
             self.bytes_written = self.bytes_written + len(data);
             self.last_activity = time.Instant.now();
             return len(data);
@@ -122,7 +123,7 @@ frame ReaderWorker {
     // Run the reader loop until timeout or error
     pub fn run(): nil {
         while (self.active and self.conn.is_open()) {
-            val data = self.conn.try_read();
+            var data = self.conn.try_read();
             if (data == nil) {
                 // No data available yet, yield
                 time.sleep_ms(1);
@@ -231,7 +232,7 @@ frame ConnectionPool {
             return nil;
         }
         
-        val new_conn = create_fn();
+        var new_conn = create_fn();
         if (new_conn.is_open()) {
             self.current_count = self.current_count + 1;
             return new_conn;
@@ -287,9 +288,9 @@ frame TimeoutMonitor {
         while (self.active and self.conn.is_open()) {
             time.sleep_ms(self.deadline_check_interval_ms);
             
-            val now = time.Instant.now();
-            val elapsed = last_check.elapsed();
-            val elapsed_ms = elapsed.to_milliseconds();
+            var now = time.Instant.now();
+            var elapsed = last_check.elapsed();
+            var elapsed_ms = elapsed.to_milliseconds();
             last_check = now;
             
             // Check read deadline
@@ -306,8 +307,8 @@ frame TimeoutMonitor {
             
             // Check idle deadline
             if (self.idle_deadline_ms > 0) {
-                val idle = self.conn.last_activity.elapsed();
-                val idle_ms = idle.to_milliseconds();
+                var idle = self.conn.last_activity.elapsed();
+                var idle_ms = idle.to_milliseconds();
                 if (idle_ms > self.idle_deadline_ms) {
                     self.conn.close();
                     return;

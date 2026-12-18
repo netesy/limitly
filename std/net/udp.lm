@@ -2,6 +2,9 @@
 // UDP socket module: non-blocking datagram primitives for concurrent usage.
 // All I/O uses resource-based polling and worker patterns.
 
+import std.internal.runtime as rt;
+import std.core as core;
+import std.core show Error;
 import std.time as time;
 import std.resource as res;
 
@@ -64,7 +67,7 @@ frame Socket {
     pub fn has_data(): bool {
         if (self.resource == nil) { return false; }
         val r = self.resource as res.Resource;
-        return res._call(h=r.handle, op=res.OP_POLL, args=[]);
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
     }
     
     // Receive a datagram (non-blocking, returns nil if no data available)
@@ -73,11 +76,11 @@ frame Socket {
             return nil;
         }
         val r = self.resource as res.Resource;
-        val raw = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
+        var raw = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
         if (raw == nil) {
             return nil;
         }
-        val packet = raw as str;
+        var packet = raw as str;
         if (len(packet) == 0) {
             return nil;
         }
@@ -90,8 +93,8 @@ frame Socket {
     pub fn send_to(remote_addr: str, remote_port: int, data: str): int | nil {
         if (self.resource == nil) { return nil; }
         val r = self.resource as res.Resource;
-        val result = res._call(h=r.handle, op=res.OP_SEND_TO, args=[remote_addr, remote_port, data]);
-        if (result != nil and result) {
+        var result = res._call(h=r.handle, op=res.OP_SEND_TO, args=[remote_addr, remote_port, data]);
+        if (result != nil and result != false) {
             self.packets_sent = self.packets_sent + 1;
             self.bytes_sent = self.bytes_sent + len(data);
             self.last_send_addr = remote_addr;
@@ -132,7 +135,7 @@ frame Server {
     
     // Bind to an address and port
     pub fn bind(address: str, port: int): bool {
-        val sock = Socket(addr=address, port=port);
+        var sock = Socket(addr=address, port=port);
         if (sock.bind(address, port)) {
             self.socket = sock;
             self.address = address;

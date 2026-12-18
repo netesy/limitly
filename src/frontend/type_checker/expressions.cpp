@@ -472,6 +472,10 @@ bool evaluate_const_expr(std::shared_ptr<LM::Frontend::AST::Expression> expr, lo
         if (call->foldedConst) expr = call->foldedConst;
     }
 
+    if (auto grouping = std::dynamic_pointer_cast<LM::Frontend::AST::GroupingExpr>(expr)) {
+        return evaluate_const_expr(grouping->expression, out_int, out_double, is_int, checker);
+    }
+
     if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr)) {
         if (checker) {
             auto it_int = checker->constant_ints.find(var->name);
@@ -786,12 +790,28 @@ TypePtr TypeChecker::check_binary_expr(std::shared_ptr<LM::Frontend::AST::Binary
 
     TypePtr left_type = check_expression(expr->left, left_expected);
 
+    // Verify compile-time constant evaluation for safety constraints (Phase 3.D)
+    long long left_int = 0, right_int = 0;
+    double left_double = 0.0, right_double = 0.0;
+    bool left_is_int = false, right_is_int = false;
+
+    bool has_left_const = evaluate_const_expr(expr->left, left_int, left_double, left_is_int, this);
+    // `and`/`or` short-circuit at runtime: do not evaluate or diagnose the right
+    // operand when the constant left operand already decides the result.
+    bool short_circuits = false;
+    if (has_left_const && (expr->op == TokenType::AND || expr->op == TokenType::OR)) {
+        bool ltruth = left_is_int ? (left_int != 0) : (left_double != 0.0);
+        short_circuits = (expr->op == TokenType::AND) ? !ltruth : ltruth;
+    }
+
     TypePtr right_expected = left_type;
     if (expr->op == TokenType::AND || expr->op == TokenType::OR) {
         right_expected = type_system.BOOL_TYPE;
     }
 
+    if (short_circuits) ++short_circuit_rhs_;
     TypePtr right_type = check_expression(expr->right, right_expected);
+    if (short_circuits) --short_circuit_rhs_;
 
     // Failed operand checks already emitted a diagnostic; do not inspect a
     // missing type while recovering from that error.
@@ -805,15 +825,10 @@ TypePtr TypeChecker::check_binary_expr(std::shared_ptr<LM::Frontend::AST::Binary
     if (left_type && left_type->tag == TypeTag::Refined) expr->left->inferred_type = left_base;
     if (right_type && right_type->tag == TypeTag::Refined) expr->right->inferred_type = right_base;
 
-    // Verify compile-time constant evaluation for safety constraints (Phase 3.D)
-    long long left_int = 0, right_int = 0;
-    double left_double = 0.0, right_double = 0.0;
-    bool left_is_int = false, right_is_int = false;
+    bool has_right_const = !short_circuits &&
+        evaluate_const_expr(expr->right, right_int, right_double, right_is_int, this);
 
-    bool has_left_const = evaluate_const_expr(expr->left, left_int, left_double, left_is_int, this);
-    bool has_right_const = evaluate_const_expr(expr->right, right_int, right_double, right_is_int, this);
-
-    if (has_right_const) {
+    if (has_right_const && short_circuit_rhs_ == 0) {
         if (expr->op == TokenType::SLASH || expr->op == TokenType::MODULUS) {
             if (right_is_int && right_int == 0) {
                 add_error("Division or modulo by zero", expr->line);
@@ -1389,15 +1404,20 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
     // --- staged fn: fold the call to a compile-time constant ---
     if (!target_name.empty()) {
         auto staged_decl = find_staged_decl(target_name, stage0_scope_module_, true);
-        // Pure (non-staged) functions are only folded when all arguments are compile-time
-        // constants; otherwise they are treated as ordinary runtime calls.
-        if (staged_decl && !staged_decl->isStaged) {
-            bool all_const = true;
-            for (auto& a : expr->arguments) {
-                long long vi = 0; double vd = 0.0; bool is_int = false;
-                if (!evaluate_const_expr(a, vi, vd, is_int, this)) { all_const = false; break; }
+        const bool pure_speculative = staged_decl && !staged_decl->isStaged;
+        // Pure (non-staged) functions are folded only as an optimization: all
+        // arguments must be constants, and a failed fold falls back to a normal
+        // runtime call with no diagnostic. Staged functions keep strict errors.
+        if (pure_speculative) {
+            bool eligible = expr->namedArgs.empty() && staged_decl->optionalParams.empty() &&
+                            expr->arguments.size() == staged_decl->params.size();
+            if (eligible) {
+                for (auto& a : expr->arguments) {
+                    long long vi = 0; double vd = 0.0; bool is_int = false;
+                    if (!evaluate_const_expr(a, vi, vd, is_int, this)) { eligible = false; break; }
+                }
             }
-            if (!all_const) staged_decl = nullptr;
+            if (!eligible) staged_decl = nullptr;
         }
         // A staged call inside a body compiled for the stage-0 VM is a real call, not a fold:
         // the arguments are values that only exist while the body runs, so there is nothing to
@@ -1456,7 +1476,84 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             }
             if (sig_it != function_signatures.end()) rt = sig_it->second.return_type;
 
-            if (!expr->namedArgs.empty()) {
+            bool folded_ok = false;
+            if (pure_speculative) {
+                auto saved_args = expr->arguments;
+                auto saved_ints = constant_ints;
+                auto saved_doubles = constant_doubles;
+                auto saved_types = constant_types_;
+                auto saved_enums = constant_enums_;
+                const size_t saved_steps = staged_steps_;
+                const size_t saved_bytes = staged_bytes_;
+                const bool saved_budget_exhausted = staged_budget_exhausted_;
+                struct SuppressGuard {
+                    int& counter;
+                    ~SuppressGuard() { --counter; }
+                } suppress{++suppress_errors_};
+                bool bind_ok = true;
+                for (size_t i = 0; i < fn->params.size(); ++i) {
+                    auto fa = fold_stage0_expr(expr->arguments[i], 0);
+                    expr->arguments[i] = fa;
+                    const std::string& pname = fn->params[i].first;
+                    long long etag = 0; std::string ename;
+                    if (try_stage0_enum_value(fa, etag, ename)) {
+                        constant_ints.erase(pname);
+                        constant_doubles.erase(pname);
+                        constant_enums_[pname] = {ename, etag};
+                        continue;
+                    }
+                    long long vi = 0; double vd = 0.0; bool is_int = false;
+                    if (!evaluate_const_expr(fa, vi, vd, is_int, this)) { bind_ok = false; break; }
+                    constant_ints.erase(pname);
+                    constant_doubles.erase(pname);
+                    constant_enums_.erase(pname);
+                    if (is_int) constant_ints[pname] = vi; else constant_doubles[pname] = vd;
+                }
+                long long oi = 0; double od = 0.0; bool oisint = false;
+                TypePtr dummy;
+                bool folded = bind_ok && fold_staged_body(fn, oi, od, oisint, dummy, false);
+                constant_ints = saved_ints;
+                constant_doubles = saved_doubles;
+                constant_types_ = saved_types;
+                constant_enums_ = saved_enums;
+                staged_steps_ = saved_steps;
+                staged_bytes_ = saved_bytes;
+                staged_budget_exhausted_ = saved_budget_exhausted;
+                if (folded) {
+                    auto lit = std::make_shared<LM::Frontend::AST::LiteralExpr>();
+                    lit->line = expr->line;
+                    if (rt && rt->tag == TypeTag::Bool) {
+                        bool b = (oi != 0);
+                        lit->value = b;
+                        lit->literalType = b ? TokenType::TRUE : TokenType::FALSE;
+                        lit->inferred_type = type_system.BOOL_TYPE;
+                    } else if (oisint) {
+                        lit->value = std::to_string(oi);
+                        lit->literalType = TokenType::INT_LITERAL;
+                        lit->inferred_type = type_system.INT64_TYPE;
+                    } else {
+                        lit->value = std::to_string(od);
+                        lit->literalType = TokenType::FLOAT_LITERAL;
+                        lit->inferred_type = type_system.FLOAT64_TYPE;
+                    }
+                    if (rt && (rt->tag == ::TypeTag::Decimal2 || rt->tag == ::TypeTag::Decimal4 ||
+                              rt->tag == ::TypeTag::Decimal6)) {
+                        lit->inferred_type = rt;
+                    }
+                    expr->foldedConst = lit;
+                    expr->inferred_type = rt;
+                    folded_ok = true;
+                } else {
+                    expr->arguments = std::move(saved_args);
+                    expr->foldedConst.reset();
+                }
+                if (folded_ok) return rt;
+                // Fall through to ordinary runtime call checking.
+                staged_decl = nullptr;
+            }
+            if (!staged_decl) {
+                // Pure fold failed; continue below as a normal call.
+            } else if (!expr->namedArgs.empty()) {
                 add_error("staged fn '" + target_name + "' must be called with positional arguments", expr->line);
             } else if (expr->arguments.size() != fn->params.size()) {
                 add_error("staged fn '" + target_name + "' expects " + std::to_string(fn->params.size()) + " argument(s)", expr->line);
@@ -1500,7 +1597,12 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                     if (folded) {
                         auto lit = std::make_shared<LM::Frontend::AST::LiteralExpr>();
                         lit->line = expr->line;
-                        if (oisint) {
+                        if (rt && rt->tag == TypeTag::Bool) {
+                            bool b = (oi != 0);
+                            lit->value = b;
+                            lit->literalType = b ? TokenType::TRUE : TokenType::FALSE;
+                            lit->inferred_type = type_system.BOOL_TYPE;
+                        } else if (oisint) {
                             lit->value = std::to_string(oi);
                             lit->literalType = TokenType::INT_LITERAL;
                             lit->inferred_type = type_system.INT64_TYPE;
@@ -1527,9 +1629,11 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                     constant_enums_ = saved_enums;
                 }
             }
-            // Recorded an error above; still return the declared type to avoid cascades.
-            expr->inferred_type = rt;
-            return rt;
+            if (staged_decl) {
+                // Recorded an error above; still return the declared type to avoid cascades.
+                expr->inferred_type = rt;
+                return rt;
+            }
         }
     }
 

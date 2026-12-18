@@ -5,6 +5,8 @@
 // geometry primitives directly into widget state representations.
 
 import std.math as math;
+import std.math.arithmetic as arith;
+import std.math.trigonometry as trig;
 import std.math.vector2 show Vector2;
 import std.geometry show Rect;
 

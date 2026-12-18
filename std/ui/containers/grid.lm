@@ -8,6 +8,9 @@ import std.ui.component as comp;
 import std.ui.component show Placed;
 import std.ui.types as ui_types;
 import std.ui.event as uievent;
+import std.ui.context as uictx;
+import std.ui.draw_list as dl;
+import std.ui.state as state;
 import std.ui.tree as tree;
 import std.events as events;
 import std.color as color;
@@ -90,12 +93,12 @@ frame Grid {
         // Height: sum of per-row max heights at cell width _cw.
         self._ch = 0.0;
         var r = 0;
-        val rows = self.row_count();
+        var rows = self.row_count();
         while (r < rows) {
             self._rh = 0.0;
             var c = 0;
             while (c < self.cols) {
-                val idx = r * self.cols + c;
+                var idx = r * self.cols + c;
                 if (idx < len(self.children)) {
                     val s = self.children[idx].measure(0.0, self._cw, 0.0, comp.MEASURE_LOOSE);
                     if (s.h > self._rh) { self._rh = s.h; }
@@ -125,14 +128,14 @@ frame Grid {
         self._cw = (w - (self.cols - 1) * self.spacing) / (self.cols as float);
         if (self._cw < 0.0) { self._cw = 0.0; }
         var r = 0;
-        val rows = self.row_count();
+        var rows = self.row_count();
         self._cy = y;
         while (r < rows) {
             // Row height = tallest cell this row at the arranged width.
             self._rh = 0.0;
             var c = 0;
             while (c < self.cols) {
-                val idx = r * self.cols + c;
+                var idx = r * self.cols + c;
                 if (idx < len(self.children)) {
                     val s = self.children[idx].measure(0.0, self._cw, 0.0, comp.MEASURE_LOOSE);
                     if (s.h > self._rh) { self._rh = s.h; }
@@ -142,7 +145,7 @@ frame Grid {
             c = 0;
             self._cx = x;
             while (c < self.cols) {
-                val idx = r * self.cols + c;
+                var idx = r * self.cols + c;
                 if (idx < len(self.children)) {
                     val cell = self.children[idx];
                     val s = cell.measure(0.0, self._cw, 0.0, self._rh);

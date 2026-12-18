@@ -3,16 +3,16 @@
 // Termination is out-of-band: `has_next()` reports whether a value remains and
 // `next()` yields `T?`. Consumers must check `has_next()` before calling `next()`.
 
-staged trait Iterator(t: type) {
+staged trait Iterator(T: type) {
     fn has_next(): bool;
-    fn next(): t | nil;
+    fn next(): T | nil;
 }
 
-staged frame ListIter(t: type): Iterator(t) {
+staged frame ListIter(T: type): Iterator(T) {
     pub index: int;
-    pub items: [t];
+    pub items: [T];
 
-    pub init(items: [t]) {
+    pub init(items: [T]) {
         self.items = items;
         self.index = 0;
     }
@@ -23,7 +23,7 @@ staged frame ListIter(t: type): Iterator(t) {
         return self.index < len(self.items);
     }
 
-    pub fn next(): t | nil {
+    pub fn next(): T | nil {
         if (self.index >= len(self.items)) {
             return nil;
         }
@@ -78,12 +78,12 @@ frame StrByteIter: Iterator(int) {
     }
 }
 
-staged frame DictKeysIter(k: type, v: type): Iterator(k) {
-    pub keys: [k];
+staged frame DictKeysIter(K: type, V: type): Iterator(K) {
+    pub keys: [K];
     pub index: int;
 
-    pub init(d: {k: v}) {
-        val ks: [k] = [];
+    pub init(d: {K: V}) {
+        var ks: [K] = [];
         iter (k, _v in d) {
             ks.append(k);
         }
@@ -95,7 +95,7 @@ staged frame DictKeysIter(k: type, v: type): Iterator(k) {
         return self.index < len(self.keys);
     }
 
-    pub fn next(): k | nil {
+    pub fn next(): K | nil {
         if (self.index >= len(self.keys)) { return nil; }
         val k = self.keys[self.index];
         self.index = self.index + 1;
@@ -103,12 +103,12 @@ staged frame DictKeysIter(k: type, v: type): Iterator(k) {
     }
 }
 
-staged frame DictValuesIter(k: type, v: type): Iterator(v) {
-    pub vals: [v];
+staged frame DictValuesIter(K: type, V: type): Iterator(V) {
+    pub vals: [V];
     pub index: int;
 
-    pub init(d: {k: v}) {
-        val vs: [v] = [];
+    pub init(d: {K: V}) {
+        var vs: [V] = [];
         iter (_k, v in d) {
             vs.append(v);
         }
@@ -120,7 +120,7 @@ staged frame DictValuesIter(k: type, v: type): Iterator(v) {
         return self.index < len(self.vals);
     }
 
-    pub fn next(): v | nil {
+    pub fn next(): V | nil {
         if (self.index >= len(self.vals)) { return nil; }
         val v = self.vals[self.index];
         self.index = self.index + 1;
@@ -128,12 +128,12 @@ staged frame DictValuesIter(k: type, v: type): Iterator(v) {
     }
 }
 
-staged frame PeekableIter(t: type): Iterator(t) {
-    pub cached: t | nil;
+staged frame PeekableIter(T: type): Iterator(T) {
+    pub cached: T | nil;
     pub has_cached: bool;
-    pub source: Iterator(t);
+    pub source: Iterator(T);
 
-    pub init(source: Iterator(t)) {
+    pub init(source: Iterator(T)) {
         self.source = source;
         self.cached = nil;
         self.has_cached = false;
@@ -141,7 +141,7 @@ staged frame PeekableIter(t: type): Iterator(t) {
 
     // A separate flag is required: a cached nil is a real element, so
     // `cached != nil` cannot distinguish "buffered" from "empty".
-    pub fn peek(): t | nil {
+    pub fn peek(): T | nil {
         if (self.has_cached) {
             return self.cached;
         }
@@ -160,7 +160,7 @@ staged frame PeekableIter(t: type): Iterator(t) {
         return self.source.has_next();
     }
 
-    pub fn next(): t | nil {
+    pub fn next(): T | nil {
         if (self.has_cached) {
             val item = self.cached;
             self.cached = nil;
@@ -171,13 +171,13 @@ staged frame PeekableIter(t: type): Iterator(t) {
     }
 }
 
-staged frame ChunkIter(t: type): Iterator([t]) {
+staged frame ChunkIter(T: type): Iterator([T]) {
     pub size: int;
-    pub source: Iterator(t);
+    pub source: Iterator(T);
     pub ready: bool;
-    pub pending: [t];
+    pub pending: [T];
 
-    pub init(source: Iterator(t), size: int) {
+    pub init(source: Iterator(T), size: int) {
         self.source = source;
         self.size = size;
         if (self.size < 1) { self.size = 1; }
@@ -192,10 +192,10 @@ staged frame ChunkIter(t: type): Iterator([t]) {
         if (not self.source.has_next()) {
             return false;
         }
-        val chunk: [t] = [];
+        var chunk: [T] = [];
         var i = 0;
         while (i < self.size and self.source.has_next()) {
-            chunk.append(self.source.next() as t);
+            chunk.append(self.source.next() as T);
             i = i + 1;
         }
         self.pending = chunk;
@@ -203,7 +203,7 @@ staged frame ChunkIter(t: type): Iterator([t]) {
         return true;
     }
 
-    pub fn next(): [t] | nil {
+    pub fn next(): [T] | nil {
         if (not self.has_next()) {
             return nil;
         }
@@ -214,14 +214,14 @@ staged frame ChunkIter(t: type): Iterator([t]) {
     }
 }
 
-staged frame CycleIter(t: type): Iterator(t) {
+staged frame CycleIter(T: type): Iterator(T) {
     pub index: int;
-    pub items: [t];
-    pub init(items: [t]) { self.items = items; self.index = 0; }
+    pub items: [T];
+    pub init(items: [T]) { self.items = items; self.index = 0; }
     pub fn has_next(): bool {
         return len(self.items) > 0;
     }
-    pub fn next(): t | nil {
+    pub fn next(): T | nil {
         if (len(self.items) == 0) { return nil; }
         val item = self.items[self.index];
         self.index = (self.index + 1) % len(self.items);
@@ -229,17 +229,17 @@ staged frame CycleIter(t: type): Iterator(t) {
     }
 }
 
-staged frame StepByIter(t: type): Iterator(t) {
-    pub source: Iterator(t);
+staged frame StepByIter(T: type): Iterator(T) {
+    pub source: Iterator(T);
     pub step: int;
-    pub init(source: Iterator(t), step: int) {
+    pub init(source: Iterator(T), step: int) {
         self.source = source;
         if (step < 1) { self.step = 1; } else { self.step = step; }
     }
     pub fn has_next(): bool {
         return self.source.has_next();
     }
-    pub fn next(): t | nil {
+    pub fn next(): T | nil {
         if (not self.source.has_next()) { return nil; }
         val item = self.source.next();
         var i = 1;
@@ -253,8 +253,8 @@ staged frame StepByIter(t: type): Iterator(t) {
 
 // --- Typed constructors & consumers ---
 
-pub fn iter_from(t: type, items: [t]): Iterator(t) {
-    val it: ListIter(t) = ListIter(t)(items);
+pub fn iter_from(T: type, items: [T]): Iterator(T) {
+    val it: ListIter(T) = ListIter(T)(items);
     return it;
 }
 
@@ -266,39 +266,39 @@ pub fn str_byte_iter(text: str): Iterator(int) {
     return StrByteIter(text);
 }
 
-pub fn dict_keys_iter(k: type, v: type, d: {k: v}): Iterator(k) {
-    val it: DictKeysIter(k, v) = DictKeysIter(k, v)(d);
+pub fn dict_keys_iter(K: type, V: type, d: {K: V}): Iterator(K) {
+    val it: DictKeysIter(K, V) = DictKeysIter(K, V)(d);
     return it;
 }
 
-pub fn dict_values_iter(k: type, v: type, d: {k: v}): Iterator(v) {
-    val it: DictValuesIter(k, v) = DictValuesIter(k, v)(d);
+pub fn dict_values_iter(K: type, V: type, d: {K: V}): Iterator(V) {
+    val it: DictValuesIter(K, V) = DictValuesIter(K, V)(d);
     return it;
 }
 
-pub fn collect(t: type, it: Iterator(t)): [t] {
-    val res: [t] = [];
+pub fn collect(T: type, it: Iterator(T)): [T] {
+    var res: [T] = [];
     while (it.has_next()) {
-        res.append(it.next() as t);
+        res.append(it.next() as T);
     }
     return res;
 }
 
-pub fn fold(t: type, u: type, it: Iterator(t), initial: u, f: fn(u, t): u): u {
+pub fn fold(T: type, U: type, it: Iterator(T), initial: U, f: fn(U, T): U): U {
     var acc = initial;
     while (it.has_next()) {
-        acc = f(acc, it.next() as t);
+        acc = f(acc, it.next() as T);
     }
     return acc;
 }
 
-pub fn for_each(t: type, it: Iterator(t), f: fn(t): nil) {
+pub fn for_each(T: type, it: Iterator(T), f: fn(T): nil) {
     while (it.has_next()) {
-        f(it.next() as t);
+        f(it.next() as T);
     }
 }
 
-pub fn count(t: type, it: Iterator(t)): int {
+pub fn count(T: type, it: Iterator(T)): int {
     var n = 0;
     while (it.has_next()) {
         it.next();
@@ -307,21 +307,21 @@ pub fn count(t: type, it: Iterator(t)): int {
     return n;
 }
 
-pub fn chunk(t: type, it: Iterator(t), size: int): Iterator([t]) {
-    val c: ChunkIter(t) = ChunkIter(t)(it, size);
+pub fn chunk(T: type, it: Iterator(T), size: int): Iterator([T]) {
+    val c: ChunkIter(T) = ChunkIter(T)(it, size);
     return c;
 }
 
-pub fn cycle(t: type, items: [t]): Iterator(t) {
-    val c: CycleIter(t) = CycleIter(t)(items);
+pub fn cycle(T: type, items: [T]): Iterator(T) {
+    val c: CycleIter(T) = CycleIter(T)(items);
     return c;
 }
 
-pub fn step_by(t: type, it: Iterator(t), step: int): Iterator(t) {
-    val s: StepByIter(t) = StepByIter(t)(it, step);
+pub fn step_by(T: type, it: Iterator(T), step: int): Iterator(T) {
+    val s: StepByIter(T) = StepByIter(T)(it, step);
     return s;
 }
 
-pub fn peekable(t: type, it: Iterator(t)): PeekableIter(t) {
-    return PeekableIter(t)(it);
+pub fn peekable(T: type, it: Iterator(T)): PeekableIter(T) {
+    return PeekableIter(T)(it);
 }

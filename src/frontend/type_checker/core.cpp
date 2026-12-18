@@ -1016,6 +1016,7 @@ bool TypeChecker::is_function_pure(const std::string& name) {
 }
 
 void TypeChecker::add_error(const std::string& message, int line) {
+    if (suppress_errors_ > 0) return;
     errors.push_back(message);
 
     int column = 1;
@@ -1068,6 +1069,7 @@ void TypeChecker::add_error(const std::string& message, int line) {
 
 void TypeChecker::add_error(const std::string& message, int line, int column, const std::string& context, 
                          const std::string& lexeme, const std::string& expected_value) {
+    if (suppress_errors_ > 0) return;
     // Enhanced error with lexeme and expected value information
     std::string enhancedMessage = message;
     if (!lexeme.empty()) {

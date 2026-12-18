@@ -10,6 +10,16 @@ import time
 
 lymar_path = os.path.abspath(os.environ.get("LYMAR_EXECUTABLE", "bin/lymar.exe" if os.name == "nt" else "bin/lymar"))
 
+# On Windows, liblymar_ssl.dll depends on MSYS2 runtime DLLs (OpenSSL, zlib,
+# libregex, libintl, ...). Add the MSYS2 mingw64 bin directory to PATH when it
+# exists so FFI-backed stdlib tests load the shared library in any shell.
+if os.name == "nt":
+    msys_mingw_bin = r"C:\msys64\mingw64\bin"
+    if os.path.isdir(msys_mingw_bin):
+        current_path = os.environ.get("PATH", "")
+        if not current_path.lower().startswith(msys_mingw_bin.lower() + os.pathsep):
+            os.environ["PATH"] = msys_mingw_bin + os.pathsep + current_path
+
 # LYMAR_NO_CACHE=1 compiles every test cold. A cached artifact can make a broken
 # source file look green, so use this when std/ or the compiler changed.
 no_cache = os.environ.get("LYMAR_NO_CACHE", "") == "1"
@@ -154,10 +164,16 @@ if __name__ == "__main__":
             )
             duration = time.time() - start_time
 
-            # Check output for typical error patterns
+            # Check output for typical error patterns. Diagnostic/runtime error
+            # markers are checked on stderr: tests may intentionally print text
+            # such as "Error: Something went wrong" to stdout.
             has_error_pattern = False
             for pattern in ["error[E", "Error:", "RuntimeError", "SemanticError", "BytecodeError", "[ ] FAIL", "ASSERT FAIL", "Assertion failed"]:
-                if pattern in res.stdout or pattern in res.stderr:
+                if pattern in res.stderr:
+                    has_error_pattern = True
+                    break
+            for pattern in ["[ ] FAIL", "ASSERT FAIL"]:
+                if pattern in res.stdout:
                     has_error_pattern = True
                     break
 
