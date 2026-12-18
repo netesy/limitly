@@ -34,7 +34,7 @@ frame Random {
 pub fn random_hex(num_bytes: int): str {
     contract(num_bytes >= 0, "num_bytes must be non-negative");
     if (num_bytes <= 0) { return ""; }
-    val out_str: str = "";
+    var out_str: str = "";
     unsafe {
         var lib = hash._open_lib();
         if (lib != nil and lib != 0) {
@@ -80,7 +80,7 @@ pub fn random_int(min: int, max: int): int {
     contract(min <= max, "min must be less than or equal to max");
     if (min >= max) { return min; }
     val range_size = max - min;
-    val result_val = min;
+    var result_val = min;
     unsafe {
         var lib = hash._open_lib();
         if (lib != nil and lib != 0) {

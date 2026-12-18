@@ -163,10 +163,6 @@ pub fn take_dirty(): int {
     return d;
 }
 
-fn _upem(): float {
-    return _upem_v;
-}
-
 // _gid(cp): cmap lookup, cached in the i32 arena (get_glyph_index
 // allocates internally). Out-of-range codepoints map to gid 0 (.notdef).
 fn _gid(cp: int): int {
@@ -186,7 +182,7 @@ fn _adv_bake(cp: int): float {
         var hit = ffi.load_f64(ffi.ptr_add(_adv_mem, cp * 8));
         if (hit >= 0.0) { return hit; }
         var hmet = _info.get_glyph_hmetrics(_rdr, _gid(cp));
-        var adv = (hmet[0] as float) * (BAKE_PX / _upem());
+        var adv = (hmet[0] as float) * (BAKE_PX / _upem_v);
         ffi.store_f64(ffi.ptr_add(_adv_mem, cp * 8), adv);
         return adv;
     }
@@ -208,13 +204,13 @@ pub fn kern_px(prev_cp: int, cp: int, px: float): float {
     unsafe {
         var kptr = ffi.ptr_add(_kern_mem, slot);
         if (ffi.load_i64(kptr) == key) {
-            return ffi.load_f64(ffi.ptr_add(kptr, 8)) * (px / _upem());
+            return ffi.load_f64(ffi.ptr_add(kptr, 8)) * (px / _upem_v);
         }
         var k = _info.get_kern_advance(_gid(prev_cp), _gid(cp));
         var kv = k as float;
         ffi.store_i64(kptr, key);
         ffi.store_f64(ffi.ptr_add(kptr, 8), kv);
-        return kv * (px / _upem());
+        return kv * (px / _upem_v);
     }
 }
 
@@ -225,7 +221,7 @@ pub fn kern_px(prev_cp: int, cp: int, px: float): float {
 // kern_px(prev,cp,px) + advance_px(cp,px) in that order.
 fn _char_step(prev_cp: int, cp: int, px: float): float {
     if (_ready == 0) { return px * 0.5; }
-    val w = 0.0;
+    var w = 0.0;
     unsafe {
         if (prev_cp >= 0 and _has_kern_v != 0) {
             var key = prev_cp * 1114112 + cp;
@@ -259,12 +255,12 @@ fn _char_step(prev_cp: int, cp: int, px: float): float {
 // ascent_px / line_height_px in screen px for a given font size.
 pub fn ascent_px(px: float): float {
     if (_ready == 0) { return px * 0.8; }
-    return (_ascent_v as float) * (px / _upem());
+    return (_ascent_v as float) * (px / _upem_v);
 }
 
 pub fn line_height_px(px: float): float {
     if (_ready == 0) { return px * 1.25; }
-    var lh = (((_ascent_v - _descent_v + _line_gap_v) as float) * (px / _upem()));
+    var lh = (((_ascent_v - _descent_v + _line_gap_v) as float) * (px / _upem_v));
     if (lh < px) { lh = px; }
     return lh;
 }
@@ -309,7 +305,7 @@ fn _bake(cp: int): int {
         var adv = _adv_bake(cp);
 
         var outline = glyph.parse_glyph(_rdr, _info, _gid(cp));
-        var cov = rast.rasterize_glyph(outline, BAKE_PX / _upem());
+        var cov = rast.rasterize_glyph(outline, BAKE_PX / _upem_v);
         if (cov.width > 0 and cov.height > 0) {
             var cw = cov.width;
             var ch = cov.height;
@@ -720,8 +716,8 @@ pub fn emit_text_verts(text: str, x: float, y: float, px: float,
     if (_ready == 0 or len(text) == 0) { return 0; }
     val fw = w;
     val fh = h;
-    val vp = dst;
-    val written = 0;
+    var vp = dst;
+    var written = 0;
     val sx = px / BAKE_PX;
     var cur_x = x;
     var cur_y = y + ascent_px(px);

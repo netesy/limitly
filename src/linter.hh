@@ -56,7 +56,7 @@ public:
     static int runFix(int argc, char** argv);
     // Applies fix mutations to `lines` in place. Returns number of fixes. Records edits if edits_out != nullptr.
     static int applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
-                         const struct AstDeclarations& decls, const FixOptions& opts,
+                         struct AstDeclarations& decls, const FixOptions& opts,
                          bool dry_run, std::vector<Edit>* edits_out);
     static std::vector<LintDiagnostic> lintFile(const std::string& filepath, const Options& opts);
     static std::vector<LintDiagnostic> lintSource(const std::string& filename, const std::string& source, const Options& opts);

@@ -17,7 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from run_tests import tests, lymar_path, slow_tests
+from run_tests import tests, lymar_path, slow_tests, requires_display, has_display
 
 
 def execute(command, env, timeout=30):
@@ -51,6 +51,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lymar-fyra-parity-") as directory:
         for number, source in enumerate(args.tests or tests):
             source_norm = os.path.normpath(source).replace("\\", "/")
+            if source_norm in requires_display and not has_display():
+                record = dict(source=source, status="skipped_environment",
+                              reason="requires a windowing display")
+                records.append(record)
+                print(f"{source}: skipped_environment (requires a windowing display)", flush=True)
+                if args.report:
+                    args.report.write_text(json.dumps(records, indent=2) + "\n")
+                continue
             timeout = (25.0 if source in slow_tests or source_norm in slow_tests else 3.0) * float(os.environ.get("LYMAR_TEST_TIMEOUT_SCALE", "1"))
             vm = execute([lymar_path, "run", source], env, timeout=timeout)
             for level in args.levels:
@@ -89,7 +97,8 @@ def main():
                     args.report.write_text(json.dumps(records, indent=2) + "\n")
     counts = Counter(record["status"] for record in records)
     print(f"{len(records)} executions: {dict(counts)}")
-    return 0 if counts["pass"] == len(records) and records else 1
+    passed_or_skipped = counts["pass"] + counts["skipped_environment"]
+    return 0 if passed_or_skipped == len(records) and records else 1
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ namespace TypeCheckerFactory {
 TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> program,
                                const std::string& source,
                                const std::string& file_path,
-                               VerificationPolicy policy);
+                               VerificationPolicy policy,
+                               bool preserve_modules);
 
 std::unique_ptr<TypeChecker> create(TypeSystem& type_system, SymbolDatabase& symbol_db);
 
@@ -45,16 +46,40 @@ std::unique_ptr<TypeChecker> create(TypeSystem& type_system, SymbolDatabase& sym
 TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> program,
                               const std::string& source,
                               const std::string& file_path,
-                              VerificationPolicy policy) {
+                              VerificationPolicy policy,
+                              bool preserve_modules) {
     TypeChecker::failed_modules.clear();
     TypeChecker::failed_frames.clear();
 
     auto t_start = std::chrono::steady_clock::now();
 
-    // Resolve all modules once at the beginning
+    // Resolve all modules once at the beginning. Tools that keep several
+    // documents open (the LSP) preserve the shared parsed-module cache across
+    // revisions; unrelated modules are parked during this check and restored
+    // before returning so lookups can still see every open document's imports.
     auto& manager = ModuleManager::getInstance();
-    manager.clear();
-    manager.resolve_all(program, "root");
+    std::unordered_map<std::string, std::shared_ptr<Module>> parked_modules;
+    auto restore_parked = [&]() {
+        if (!parked_modules.empty()) {
+            manager.restore_modules(std::move(parked_modules));
+            parked_modules.clear();
+        }
+        // The root module below owns this revision's snapshot AST; it must not
+        // outlive the check or the language server would retain old snapshots.
+        if (preserve_modules) manager.remove_module("root");
+    };
+    struct ParkedRestoreGuard {
+        std::function<void()> restore;
+        ~ParkedRestoreGuard() { if (restore) restore(); }
+    } restore_guard{restore_parked};
+    if (preserve_modules) {
+        manager.reset_check_state();
+        manager.resolve_all(program, "root");
+        parked_modules = manager.detach_unreachable_modules("root");
+    } else {
+        manager.clear();
+        manager.resolve_all(program, "root");
+    }
 
     auto t_resolve = std::chrono::steady_clock::now();
 

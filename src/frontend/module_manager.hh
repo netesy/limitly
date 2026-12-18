@@ -166,6 +166,62 @@ public:
         const std::string& artifact_path
     );
 
+    // Reset per-check state while keeping the parsed module cache. Used by the
+    // language server so editing one document does not throw away modules that
+    // other open documents need for cross-module definition/reference lookup.
+    void reset_check_state() {
+        std::lock_guard<std::mutex> lock(modules_mutex_);
+        for (auto& [name, mod] : modules_) {
+            if (mod) mod->is_checked = false;
+        }
+        trait_implementors_.clear();
+        frame_method_names_.clear();
+        module_int_consts_.clear();
+        module_double_consts_.clear();
+        compiled_modules_revision_counter().fetch_add(1, std::memory_order_release);
+    }
+
+    // Remove modules that are not reachable from root_path and return them to
+    // the caller. check_program parks unrelated cached modules for the duration
+    // of one check so its graph/type-check passes see only the current program,
+    // then restores them for the language server's lookups.
+    std::unordered_map<std::string, std::shared_ptr<Module>> detach_unreachable_modules(const std::string& root_path) {
+        std::lock_guard<std::mutex> lock(modules_mutex_);
+        std::set<std::string> reachable;
+        std::vector<std::string> stack;
+        stack.push_back(root_path);
+        while (!stack.empty()) {
+            std::string cur = stack.back();
+            stack.pop_back();
+            if (!reachable.insert(cur).second) continue;
+            auto it = modules_.find(cur);
+            if (it == modules_.end() || !it->second) continue;
+            for (const auto& dep : it->second->dependencies) stack.push_back(dep);
+        }
+        std::unordered_map<std::string, std::shared_ptr<Module>> parked;
+        for (auto it = modules_.begin(); it != modules_.end(); ) {
+            if (!reachable.count(it->first)) {
+                parked.emplace(it->first, std::move(it->second));
+                it = modules_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return parked;
+    }
+
+    void restore_modules(std::unordered_map<std::string, std::shared_ptr<Module>> parked) {
+        std::lock_guard<std::mutex> lock(modules_mutex_);
+        for (auto& [name, mod] : parked) {
+            if (!modules_.count(name)) modules_.emplace(name, std::move(mod));
+        }
+    }
+
+    void remove_module(const std::string& name) {
+        std::lock_guard<std::mutex> lock(modules_mutex_);
+        modules_.erase(name);
+    }
+
     void clear() {
         std::lock_guard<std::mutex> lock(modules_mutex_);
         modules_.clear();

@@ -308,7 +308,7 @@ frame CString {
 
 pub fn string_to_cstring(s: str): CString {
     val len_val: int = len(s);
-    val p: pubptr = 0;
+    var p: pubptr = 0;
     unsafe {
         p = _builtin_string_to_cstr(s);
     }
@@ -362,7 +362,7 @@ pub fn with_cstring(s: str, body: fn(pubptr): any): any {
 }
 
 pub fn cstring_from_ptr(p: pubptr, take_ownership: int): CString {
-    val len_val: int = 0;
+    var len_val: int = 0;
     if (p != 0) {
         unsafe {
             var current: pubptr = p;
@@ -440,7 +440,7 @@ frame Library {
 }
 
 pub fn load(path: str): Library {
-    val h: pubptr = 0;
+    var h: pubptr = 0;
     unsafe {
         h = library_load(path);
     }

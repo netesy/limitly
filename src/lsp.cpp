@@ -3,6 +3,7 @@
 #include "frontend/parser.hh"
 #include "frontend/type_checker.hh"
 #include "frontend/module_manager.hh"
+#include "error/debugger.hh"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -17,16 +18,97 @@
 #include <utility>
 #include <regex>
 #include <functional>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#ifdef __linux__
+#include <malloc.h>
+#endif
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 #endif
 
 namespace LM {
 namespace {
+
+static constexpr size_t kLspMemoryLimitBytes = 4ull * 1024ull * 1024ull * 1024ull;
+
+// Cap the address space of the language server so a runaway parse cannot
+// exhaust the editor machine. The editor restarts the server on exit.
+static void apply_lsp_memory_cap() {
+#ifdef _WIN32
+    static HANDLE job = nullptr;
+    if (!job) {
+        job = CreateJobObjectW(nullptr, nullptr);
+        if (job) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info;
+            ZeroMemory(&info, sizeof(info));
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            info.ProcessMemoryLimit = kLspMemoryLimitBytes;
+            bool ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info)) &&
+                      AssignProcessToJobObject(job, GetCurrentProcess());
+            if (!ok) {
+                // Some hosts already run inside a non-breakaway job; keep serving.
+                CloseHandle(job);
+                job = nullptr;
+            }
+        }
+    }
+#else
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_AS, &limit) == 0) {
+        rlim_t cap = static_cast<rlim_t>(kLspMemoryLimitBytes);
+        if (limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur > cap) {
+            limit.rlim_cur = cap;
+            if (limit.rlim_max != RLIM_INFINITY && limit.rlim_cur > limit.rlim_max) {
+                limit.rlim_cur = limit.rlim_max;
+            }
+            setrlimit(RLIMIT_AS, &limit);
+        }
+    }
+#endif
+}
+
+// Return freed heap pages to the OS. Trimming is throttled so didChange does
+// not call HeapCompact/SetProcessWorkingSetSize on every keystroke. See
+// docs/lsp-memory.md for the full strategy and its limits.
+static constexpr uint64_t kLspTrimMinRevisions = 32;
+static constexpr auto kLspTrimMinInterval = std::chrono::seconds(5);
+static uint64_t g_lsp_revisions_since_trim = 0;
+static std::chrono::steady_clock::time_point g_lsp_last_trim{};
+
+static void trim_lsp_heap(bool force = false) {
+    auto now = std::chrono::steady_clock::now();
+    if (!force) {
+        ++g_lsp_revisions_since_trim;
+        if (g_lsp_revisions_since_trim < kLspTrimMinRevisions) return;
+        if (g_lsp_last_trim.time_since_epoch().count() != 0 &&
+            now - g_lsp_last_trim < kLspTrimMinInterval) {
+            return;
+        }
+    }
+#ifdef _WIN32
+    HeapCompact(GetProcessHeap(), 0);
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+#elif defined(__linux__)
+    malloc_trim(0);
+#elif defined(__APPLE__)
+    malloc_zone_pressure_relief(nullptr, 0);
+#endif
+    g_lsp_revisions_since_trim = 0;
+    g_lsp_last_trim = now;
+}
 
 namespace Json {
 
@@ -424,8 +506,8 @@ struct LSPDiagnostic {
 struct DocumentSnapshot {
     std::string uri;
     int version = 0;
+    int revision = 0;
     std::string content;
-    std::vector<Frontend::Token> tokens;
     std::shared_ptr<Frontend::AST::Program> ast;
     std::shared_ptr<Frontend::AST::Program> last_valid_ast;
     bool is_valid = false;
@@ -437,18 +519,32 @@ struct DocumentSnapshot {
         return ast ? ast : last_valid_ast;
     }
 
+    // Per-revision isolation: drop this snapshot's previous analysis state
+    // before building the next one. The shared ModuleManager cache is kept so
+    // other open documents can still resolve cross-module definitions and
+    // references.
+    void release_previous_revision() {
+        Error::Debugger::resetError();
+        diagnostics.clear();
+        last_check_result.reset();
+        ast.reset();
+        type_check_valid = false;
+        is_valid = false;
+    }
+
     void update_full(const std::string& new_text, int new_version = -1) {
         content = new_text;
         if (new_version >= 0) version = new_version;
         else version++;
-        type_check_valid = false;
+        revision++;
         recheck();
+        trim_lsp_heap();
     }
 
     void recheck() {
-        diagnostics.clear();
+        release_previous_revision();
         Frontend::Scanner scanner(content);
-        tokens = scanner.scanTokens();
+        scanner.scanTokens();
         try {
             Frontend::Parser parser(scanner, false);
             ast = parser.parse();
@@ -483,9 +579,11 @@ struct DocumentSnapshot {
 
         if (ast) {
             try {
-                Frontend::ModuleManager::getInstance().resolve_all(ast, "lsp");
+                // Preserve the shared module cache across revisions so every
+                // open document keeps cross-module definition/reference data.
                 last_check_result = Frontend::TypeCheckerFactory::check_program(
-                    ast, content, uri.empty() ? "lsp-input" : uri);
+                    ast, content, uri.empty() ? "lsp-input" : uri,
+                    Frontend::VerificationPolicy::Hybrid, true);
                 type_check_valid = true;
 
                 if (last_check_result.has_value()) {
@@ -549,6 +647,13 @@ public:
         file_dependencies[imported_path].push_back(file_uri);
     }
 
+    void remove_uri(const std::string& uri) {
+        file_dependencies.erase(uri);
+        for (auto& [imported, users] : file_dependencies) {
+            users.erase(std::remove(users.begin(), users.end(), uri), users.end());
+        }
+    }
+
     void invalidate(const std::string& changed_uri, std::unordered_map<std::string, DocumentSnapshot>& snapshots) {
         auto it = snapshots.find(changed_uri);
         if (it != snapshots.end()) {
@@ -603,7 +708,7 @@ public:
                     if (const auto* refined = std::get_if<RefinedType>(&hole.expected_type->extra)) {
                         auto var_expr = std::make_shared<Frontend::AST::VariableExpr>();
                         var_expr->name = name;
-                        Frontend::SMTProofResult proof = Frontend::SMTVerifier::verify_refinement(refined->condition, var_expr);
+                        Frontend::SMTProofResult proof = Frontend::SMTVerifier::verify_refinement(refined->condition.lock(), var_expr);
                         if (proof.status == Frontend::SMTProofStatus::Proven) {
                             cand.score += 20;
                             cand.proven = true;
@@ -3254,6 +3359,7 @@ static Json::Value handle_formatting(const Json::Value& params) {
 } // anonymous namespace
 
 void LSP::run() {
+    apply_lsp_memory_cap();
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -3403,6 +3509,9 @@ void LSP::run() {
             } else if (method == "textDocument/didClose") {
                 std::string uri = msg["params"]["textDocument"]["uri"].as_string();
                 send_publish_diagnostics(uri, -1, {});
+                g_document_snapshots.erase(uri);
+                g_dependency_graph.remove_uri(uri);
+                trim_lsp_heap(true);
             } else if (method == "workspace/didChangeWatchedFiles") {
                 const auto& params = msg["params"];
                 if (params.has("changes") && params["changes"].is_array()) {
@@ -3413,7 +3522,9 @@ void LSP::run() {
                         g_dependency_graph.invalidate(uri, g_document_snapshots);
                         if (type == 3) {
                             g_document_snapshots.erase(uri);
+                            g_dependency_graph.remove_uri(uri);
                             send_publish_diagnostics(uri, -1, {});
+                            trim_lsp_heap(true);
                         } else {
                             std::string file_path = uri;
                             if (file_path.rfind("file://", 0) == 0) {

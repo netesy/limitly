@@ -523,7 +523,9 @@ struct RefinedType
 {
     TypePtr baseType;
 
-    std::shared_ptr<LM::Frontend::AST::Expression> condition;
+    // Non-owning: a Type must not keep an AST expression alive, or the type
+    // graph and the syntax tree form a shared_ptr cycle across reparses.
+    std::weak_ptr<LM::Frontend::AST::Expression> condition;
 };
 
 struct FrameType

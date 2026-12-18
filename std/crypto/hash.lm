@@ -218,7 +218,7 @@ frame Hasher : Disposable {
 
     pub fn hex(): str {
         if (not self.is_open or self.ctx == nil or self.ctx == 0) { return ""; }
-        val result_str: str = "";
+        var result_str: str = "";
         unsafe {
             var lib = _open_lib();
             if (lib != nil and lib != 0) {
@@ -262,7 +262,7 @@ frame Hasher : Disposable {
 pub fn hash(algo, data: str): str {
     contract(len(data) >= 0, "data must be a valid string");
     val algo_str = algo_name(algo);
-    val out_str: str = "";
+    var out_str: str = "";
     unsafe {
         var lib = _open_lib();
         if (lib != nil and lib != 0) {

@@ -2001,12 +2001,108 @@ int Linter::runFix(int argc, char** argv) {
     std::string bold = !opts.no_color ? "\033[1m" : "";
     std::string green = !opts.no_color ? "\033[1;32m" : "";
     std::string yellow = !opts.no_color ? "\033[1;33m" : "";
-    std::string cyan = !opts.no_color ? "\033[1;36m" : "";
     std::string reset = !opts.no_color ? "\033[0m" : "";
 
     size_t total_fixes = 0;
     size_t files_modified = 0;
 
+    Options lint_opts;
+    for (const auto& file : files_to_fix) {
+        std::ifstream in(file);
+        if (!in.is_open()) continue;
+        std::vector<std::string> lines;
+        std::string l;
+        while (std::getline(in, l)) {
+            lines.push_back(l);
+        }
+        in.close();
+
+        auto diags = lintFile(file, lint_opts);
+        if (diags.empty()) continue;
+
+        // Sort diagnostics descending by line number so edits do not disrupt earlier lines
+        std::sort(diags.begin(), diags.end(), [](const LintDiagnostic& a, const LintDiagnostic& b) {
+            return a.line > b.line;
+        });
+
+        AstDeclarations decls;
+        std::string initial_content;
+        for (const auto& line_str : lines) {
+            initial_content += line_str + "\n";
+        }
+        try {
+            Frontend::Scanner scanner(initial_content, file);
+            scanner.scanTokens();
+            Frontend::Parser parser(scanner);
+            auto file_ast = parser.parse();
+            if (file_ast) {
+                for (const auto& s : file_ast->statements) {
+                    collect_declarations(s, decls);
+                }
+            }
+        } catch (...) {}
+
+        int file_fixes = Linter::applyFixes(lines, diags, decls, opts, opts.dry_run, nullptr);
+
+        if (file_fixes > 0) {
+            total_fixes += file_fixes;
+            files_modified++;
+
+            std::string new_content;
+            for (const auto& line_str : lines) {
+                if (line_str == "__LYMAR_REMOVED_LINE__") continue;
+                new_content += line_str + "\n";
+            }
+
+            if (!opts.dry_run) {
+                std::ofstream out(file);
+                if (out.is_open()) {
+                    out << new_content;
+                }
+                std::cout << green << "Fixed " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
+                          << " in " << file << reset << "\n";
+            } else {
+                std::cout << yellow << "[dry-run] Would fix " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
+                          << " in " << file << reset << "\n";
+            }
+        }
+    }
+
+    if (total_fixes == 0) {
+        std::cout << green << "✨ No fixable lint issues found." << reset << "\n";
+    } else {
+        std::cout << (opts.dry_run ? yellow : green) << bold
+                  << (opts.dry_run ? "ℹ " : "✨ ")
+                  << (opts.dry_run ? "Would fix " : "Fixed ") << total_fixes << " issue" << (total_fixes == 1 ? "" : "s")
+                  << " across " << files_modified << " file" << (files_modified == 1 ? "" : "s")
+                  << (opts.dry_run ? ". Run 'lymar fix' to apply." : ".") << reset << "\n";
+    }
+
+    return 0;
+}
+
+int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
+                      struct AstDeclarations& decls, const FixOptions& opts,
+                      bool dry_run, std::vector<Edit>* edits_out) {
+    int count = 0;
+    std::string cyan = !opts.no_color ? "\033[1;36m" : "";
+    std::string reset = !opts.no_color ? "\033[0m" : "";
+
+    auto push_edit = [&](LintDiagnostic& d, int line_no, int start_col, int end_col, const std::string& replacement) {
+        Edit e;
+        e.file = d.file;
+        e.startLine = line_no;
+        e.endLine = line_no;
+        e.startColumn = start_col;
+        e.endColumn = end_col;
+        e.replacement = replacement;
+        d.edits.push_back(e);
+        if (edits_out) edits_out->push_back(e);
+    };
+    auto line_removed = [&](int line_no) {
+        return line_no > 0 && static_cast<size_t>(line_no) <= lines.size() &&
+               lines[static_cast<size_t>(line_no) - 1] == "__LYMAR_REMOVED_LINE__";
+    };
     auto rename_identifiers_in_line = [&](std::string& line, const std::string& sym, const std::string& target) -> bool {
         bool line_modified = false;
         bool in_str = false;
@@ -2066,657 +2162,36 @@ int Linter::runFix(int argc, char** argv) {
         }
         return line_modified;
     };
-
-    Options lint_opts;
-    for (const auto& file : files_to_fix) {
-        std::ifstream in(file);
-        if (!in.is_open()) continue;
-        std::vector<std::string> lines;
-        std::string l;
-        while (std::getline(in, l)) {
-            lines.push_back(l);
-        }
-        in.close();
-
-        auto diags = lintFile(file, lint_opts);
-        if (diags.empty()) continue;
-
-        // Sort diagnostics descending by line number so edits do not disrupt earlier lines
-        std::sort(diags.begin(), diags.end(), [](const LintDiagnostic& a, const LintDiagnostic& b) {
-            return a.line > b.line;
-        });
-
-        AstDeclarations decls;
-        std::string initial_content;
-        for (const auto& line_str : lines) {
-            initial_content += line_str + "\n";
+    auto verify_program_clean = [&](const std::string& file, const std::vector<std::string>& test_lines) -> bool {
+        std::string test_source;
+        for (const auto& tl : test_lines) {
+            if (tl == "__LYMAR_REMOVED_LINE__") continue;
+            test_source += tl + "\n";
         }
         try {
-            Frontend::Scanner scanner(initial_content, file);
+            // Silence stderr/stdout during speculative verification check
+            std::stringstream sink;
+            auto* old_cerr = std::cerr.rdbuf(sink.rdbuf());
+            auto* old_cout = std::cout.rdbuf(sink.rdbuf());
+
+            Frontend::Scanner scanner(test_source, file);
             scanner.scanTokens();
             Frontend::Parser parser(scanner);
-            auto file_ast = parser.parse();
-            if (file_ast) {
-                for (const auto& s : file_ast->statements) {
-                    collect_declarations(s, decls);
-                }
+            auto prog = parser.parse();
+            bool clean = false;
+            if (prog) {
+                auto result = Frontend::TypeCheckerFactory::check_program(prog, test_source, file);
+                clean = result.success;
             }
-        } catch (...) {}
 
-        auto verify_program_clean = [&](const std::vector<std::string>& test_lines) -> bool {
-            std::string test_source;
-            for (const auto& tl : test_lines) {
-                if (tl == "__LYMAR_REMOVED_LINE__") continue;
-                test_source += tl + "\n";
-            }
-            try {
-                // Silence stderr/stdout during speculative verification check
-                std::stringstream sink;
-                auto* old_cerr = std::cerr.rdbuf(sink.rdbuf());
-                auto* old_cout = std::cout.rdbuf(sink.rdbuf());
-
-                Frontend::Scanner scanner(test_source, file);
-                scanner.scanTokens();
-                Frontend::Parser parser(scanner);
-                auto prog = parser.parse();
-                bool clean = false;
-                if (prog) {
-                    auto result = Frontend::TypeCheckerFactory::check_program(prog, test_source, file);
-                    clean = result.success;
-                }
-
-                std::cerr.rdbuf(old_cerr);
-                std::cout.rdbuf(old_cout);
-                return clean;
-            } catch (...) {
-                return false;
-            }
-        };
-
-        int file_fixes = 0;
-        std::unordered_set<int> fixed_redundant_bool_lines;
-        std::unordered_set<std::string> fixed_naming_symbols;
-        for (const auto& d : diags) {
-            if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
-            std::string& line = lines[d.line - 1];
-
-            if (d.rule == "unused-import") {
-                std::string sym;
-                auto q1 = d.message.find('\'');
-                if (q1 != std::string::npos) {
-                    auto q2 = d.message.find('\'', q1 + 1);
-                    if (q2 != std::string::npos) {
-                        sym = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                }
-
-                bool fixed = false;
-                if (!sym.empty()) {
-                    auto show_pos = line.find("show");
-                    if (show_pos != std::string::npos) {
-                        auto sym_pos = line.find(sym, show_pos);
-                        if (sym_pos != std::string::npos) {
-                            size_t comma_before = line.rfind(',', sym_pos);
-                            if (comma_before != std::string::npos && comma_before >= show_pos) {
-                                line.erase(comma_before, (sym_pos + sym.length()) - comma_before);
-                                fixed = true;
-                            } else {
-                                size_t comma_after = line.find(',', sym_pos + sym.length());
-                                if (comma_after != std::string::npos) {
-                                    size_t next_char = line.find_first_not_of(" \t", comma_after + 1);
-                                    if (next_char != std::string::npos) {
-                                        line.erase(sym_pos, next_char - sym_pos);
-                                    } else {
-                                        line.erase(sym_pos, (comma_after + 1) - sym_pos);
-                                    }
-                                    fixed = true;
-                                } else {
-                                    line = "__LYMAR_REMOVED_LINE__";
-                                    fixed = true;
-                                }
-                            }
-                        }
-                    } else {
-                        line = "__LYMAR_REMOVED_LINE__";
-                        fixed = true;
-                    }
-                } else {
-                    line = "__LYMAR_REMOVED_LINE__";
-                    fixed = true;
-                }
-
-                if (fixed) {
-                    file_fixes++;
-                    if (opts.verbose) {
-                        std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": removed unused import '" << sym << "'\n";
-                    }
-                }
-            } else if (d.rule == "redundant-bool") {
-                if (fixed_redundant_bool_lines.count(d.line)) continue;
-                fixed_redundant_bool_lines.insert(d.line);
-
-                enum class BoolFixKind { Remove, Negate };
-                struct BoolMatch {
-                    size_t op_pos;
-                    size_t op_len;
-                    BoolFixKind kind;
-                };
-
-                std::vector<BoolMatch> matches;
-                bool in_str = false;
-                char quote_char = 0;
-                for (size_t i = 0; i < line.length(); ++i) {
-                    if (in_str) {
-                        if (line[i] == '\\' && i + 1 < line.length()) {
-                            i++;
-                        } else if (line[i] == quote_char) {
-                            in_str = false;
-                        }
-                    } else {
-                        if (line[i] == '"' || line[i] == '\'') {
-                            in_str = true;
-                            quote_char = line[i];
-                        } else if (line[i] == '/' && i + 1 < line.length() && line[i + 1] == '/') {
-                            break;
-                        } else {
-                            if (line.compare(i, 8, "== false") == 0) {
-                                if (i + 8 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 8])) && line[i + 8] != '_')) {
-                                    matches.push_back({i, 8, BoolFixKind::Negate});
-                                    i += 7;
-                                    continue;
-                                }
-                            } else if (line.compare(i, 7, "!= true") == 0) {
-                                if (i + 7 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 7])) && line[i + 7] != '_')) {
-                                    matches.push_back({i, 7, BoolFixKind::Negate});
-                                    i += 6;
-                                    continue;
-                                }
-                            } else if (line.compare(i, 7, "== true") == 0) {
-                                if (i + 7 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 7])) && line[i + 7] != '_')) {
-                                    matches.push_back({i, 7, BoolFixKind::Remove});
-                                    i += 6;
-                                    continue;
-                                }
-                            } else if (line.compare(i, 8, "!= false") == 0) {
-                                if (i + 8 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 8])) && line[i + 8] != '_')) {
-                                    matches.push_back({i, 8, BoolFixKind::Remove});
-                                    i += 7;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Sort descending by position so rightmost replacements don't invalidate leftmost offsets
-                std::sort(matches.begin(), matches.end(), [](const BoolMatch& a, const BoolMatch& b) {
-                    return a.op_pos > b.op_pos;
-                });
-
-                bool fixed = false;
-                for (const auto& m : matches) {
-                    size_t op_pos = m.op_pos;
-                    size_t op_len = m.op_len;
-                    size_t left_end = op_pos;
-                    while (left_end > 0 && (line[left_end - 1] == ' ' || line[left_end - 1] == '\t')) {
-                        left_end--;
-                    }
-                    if (left_end == 0) continue;
-
-                    if (m.kind == BoolFixKind::Remove) {
-                        line.erase(left_end, (op_pos + op_len) - left_end);
-                        fixed = true;
-                    } else if (m.kind == BoolFixKind::Negate) {
-                        size_t p = left_end;
-                        if (line[p - 1] == ')') {
-                            int depth = 0;
-                            size_t cur = p - 1;
-                            bool found = false;
-                            while (true) {
-                                if (line[cur] == ')') depth++;
-                                else if (line[cur] == '(') {
-                                    depth--;
-                                    if (depth == 0) {
-                                        p = cur;
-                                        found = true;
-                                        break;
-                                    }
-                                }
-                                if (cur == 0) break;
-                                cur--;
-                            }
-                            if (!found) continue;
-
-                            // Trace backwards over any chained calls, indexing, or member accesses
-                            while (p > 0) {
-                                if (line[p - 1] == ']') {
-                                    int bdepth = 0;
-                                    size_t bcur = p - 1;
-                                    bool bfound = false;
-                                    while (true) {
-                                        if (line[bcur] == ']') bdepth++;
-                                        else if (line[bcur] == '[') {
-                                            bdepth--;
-                                            if (bdepth == 0) {
-                                                p = bcur;
-                                                bfound = true;
-                                                break;
-                                            }
-                                        }
-                                        if (bcur == 0) break;
-                                        bcur--;
-                                    }
-                                    if (!bfound) break;
-                                } else if (line[p - 1] == ')') {
-                                    int cdepth = 0;
-                                    size_t ccur = p - 1;
-                                    bool cfound = false;
-                                    while (true) {
-                                        if (line[ccur] == ')') cdepth++;
-                                        else if (line[ccur] == '(') {
-                                            cdepth--;
-                                            if (cdepth == 0) {
-                                                p = ccur;
-                                                cfound = true;
-                                                break;
-                                            }
-                                        }
-                                        if (ccur == 0) break;
-                                        ccur--;
-                                    }
-                                    if (!cfound) break;
-                                } else if (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.') {
-                                    p--;
-                                } else {
-                                    break;
-                                }
-                            }
-                        } else if (line[p - 1] == ']') {
-                            int bdepth = 0;
-                            size_t bcur = p - 1;
-                            bool bfound = false;
-                            while (true) {
-                                if (line[bcur] == ']') bdepth++;
-                                else if (line[bcur] == '[') {
-                                    bdepth--;
-                                    if (bdepth == 0) {
-                                        p = bcur;
-                                        bfound = true;
-                                        break;
-                                    }
-                                }
-                                if (bcur == 0) break;
-                                bcur--;
-                            }
-                            if (bfound) {
-                                while (p > 0 && (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.')) {
-                                    p--;
-                                }
-                            }
-                        } else {
-                            while (p > 0 && (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.')) {
-                                p--;
-                            }
-                        }
-
-                        if (p < left_end) {
-                            line.erase(left_end, (op_pos + op_len) - left_end);
-                            if (p >= 4 && line.substr(p - 4, 4) == "not ") {
-                                line.erase(p - 4, 4);
-                            } else if (p >= 1 && line[p - 1] == '!') {
-                                line.erase(p - 1, 1);
-                            } else {
-                                line.insert(p, "not ");
-                            }
-                            fixed = true;
-                        }
-                    }
-                }
-
-                if (fixed) {
-                    file_fixes++;
-                    if (opts.verbose) {
-                        std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": simplified redundant boolean comparison\n";
-                    }
-                }
-            } else if (d.rule == "this-forbidden") {
-                bool fixed = false;
-                size_t pos = 0;
-                while ((pos = line.find("this.", pos)) != std::string::npos) {
-                    line.replace(pos, 5, "self.");
-                    pos += 5;
-                    fixed = true;
-                }
-                pos = 0;
-                while ((pos = line.find("this", pos)) != std::string::npos) {
-                    bool left_boundary = (pos == 0 || (!isalnum(line[pos - 1]) && line[pos - 1] != '_'));
-                    bool right_boundary = (pos + 4 >= line.length() || (!isalnum(line[pos + 4]) && line[pos + 4] != '_'));
-                    if (left_boundary && right_boundary) {
-                        line.replace(pos, 4, "self");
-                        pos += 4;
-                        fixed = true;
-                    } else {
-                        pos += 4;
-                    }
-                }
-                if (fixed) {
-                    file_fixes++;
-                    if (opts.verbose) {
-                        std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": replaced forbidden 'this' with 'self'\n";
-                    }
-                }
-            } else if (d.rule == "unused-var") {
-                std::string var_name;
-                auto q1 = d.message.find('\'');
-                if (q1 != std::string::npos) {
-                    auto q2 = d.message.find('\'', q1 + 1);
-                    if (q2 != std::string::npos) {
-                        var_name = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                }
-                if (!var_name.empty()) {
-                    bool fixed = false;
-                    std::string target_var = "var " + var_name;
-                    auto pos = line.find(target_var);
-                    if (pos != std::string::npos) {
-                        line.replace(pos, target_var.length(), "var _" + var_name);
-                        fixed = true;
-                    } else {
-                        std::string target_val = "val " + var_name;
-                        pos = line.find(target_val);
-                        if (pos != std::string::npos) {
-                            line.replace(pos, target_val.length(), "val _" + var_name);
-                            fixed = true;
-                        }
-                    }
-                    if (fixed) {
-                        file_fixes++;
-                        if (opts.verbose) {
-                            std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": prefixed unused variable '" << var_name << "' with '_'\n";
-                        }
-                    }
-                }
-            } else if (d.rule == "prefer-val") {
-                std::string var_name;
-                auto q1 = d.message.find('\'');
-                if (q1 != std::string::npos) {
-                    auto q2 = d.message.find('\'', q1 + 1);
-                    if (q2 != std::string::npos) {
-                        var_name = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                }
-                if (!var_name.empty()) {
-                    std::string target = "var " + var_name;
-                    auto pos = line.find(target);
-                    if (pos != std::string::npos) {
-                        line.replace(pos, target.length(), "val " + var_name);
-                        file_fixes++;
-                        if (opts.verbose) {
-                            std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": changed 'var " << var_name << "' to 'val " << var_name << "'\n";
-                        }
-                    }
-                }
-            } else if (d.rule == "naming-convention") {
-                std::string sym;
-                auto q1 = d.message.find('\'');
-                if (q1 != std::string::npos) {
-                    auto q2 = d.message.find('\'', q1 + 1);
-                    if (q2 != std::string::npos) {
-                        sym = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                }
-                if (!sym.empty() && fixed_naming_symbols.find(sym) == fixed_naming_symbols.end()) {
-                    fixed_naming_symbols.insert(sym);
-
-                    std::string target;
-                    if (d.message.find("Frame '") != std::string::npos || d.message.find("Trait '") != std::string::npos) {
-                        target = to_pascal_case(sym);
-                    } else {
-                        target = to_snake_case(sym);
-                    }
-
-                    if (!target.empty() && target != sym) {
-                        bool any_renamed = false;
-                        for (auto& file_line : lines) {
-                            if (rename_identifiers_in_line(file_line, sym, target)) {
-                                any_renamed = true;
-                            }
-                        }
-                        if (any_renamed) {
-                            file_fixes++;
-                            if (opts.verbose) {
-                                std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": renamed '" << sym << "' to '" << target << "'\n";
-                            }
-                        }
-                    }
-                }
-            } else if (d.rule == "any-overuse") {
-                std::string orig_line = line;
-                bool fix_attempted = false;
-                std::string fix_desc = "";
-
-                if (d.message.find("Explicit 'any' dynamic type annotation on variable '") != std::string::npos) {
-                    std::string var_name;
-                    auto var_pos = d.message.find("variable '");
-                    if (var_pos != std::string::npos) {
-                        auto q1 = var_pos + 10;
-                        auto q2 = d.message.find('\'', q1);
-                        if (q2 != std::string::npos) var_name = d.message.substr(q1, q2 - q1);
-                    }
-                    if (!var_name.empty() && decls.vars_by_line.count(d.line)) {
-                        for (const auto& vd : decls.vars_by_line[d.line]) {
-                            if (vd->name == var_name && vd->initializer) {
-                                std::unordered_map<std::string, std::string> vtypes;
-                                std::string inferred = infer_expression_type(vd->initializer, vtypes);
-                                if (!inferred.empty() && inferred != "any") {
-                                    if (replace_var_annotation(line, var_name, "any", inferred)) {
-                                        fix_attempted = true;
-                                        fix_desc = "inferred variable '" + var_name + "' type as '" + inferred + "'";
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (d.message.find("has return type 'any'") != std::string::npos) {
-                    std::string func_name;
-                    auto q1 = d.message.find('\'');
-                    if (q1 != std::string::npos) {
-                        auto q2 = d.message.find('\'', q1 + 1);
-                        if (q2 != std::string::npos) func_name = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                    if (!func_name.empty()) {
-                        std::shared_ptr<Frontend::AST::Statement> body = nullptr;
-                        std::unordered_map<std::string, std::string> local_vars;
-                        if (decls.funcs_by_line.count(d.line)) {
-                            for (const auto& fd : decls.funcs_by_line[d.line]) {
-                                if (fd->name == func_name) {
-                                    body = fd->body;
-                                    for (const auto& [pname, ptype] : fd->params) {
-                                        if (ptype && format_type(ptype) != "any") local_vars[pname] = format_type(ptype);
-                                        else {
-                                            std::string p_inf;
-                                            find_param_uses_in_stmt(pname, fd->body, p_inf);
-                                            if (!p_inf.empty()) local_vars[pname] = p_inf;
-                                        }
-                                    }
-                                    if (fd->body) {
-                                        for (const auto& s : fd->body->statements) {
-                                            if (auto vd = std::dynamic_pointer_cast<Frontend::AST::VarDeclaration>(s)) {
-                                                if (vd->initializer) {
-                                                    std::string t = infer_expression_type(vd->initializer, local_vars);
-                                                    if (!t.empty()) local_vars[vd->name] = t;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        if (body) {
-                            std::vector<std::shared_ptr<Frontend::AST::ReturnStatement>> returns;
-                            collect_return_statements(body, returns);
-                            std::string inferred;
-                            if (returns.empty()) {
-                                inferred = "nil";
-                            } else {
-                                bool all_same = true;
-                                for (const auto& ret : returns) {
-                                    std::string t = infer_expression_type(ret->value, local_vars);
-                                    if (t.empty()) { all_same = false; break; }
-                                    if (inferred.empty()) inferred = t;
-                                    else if (inferred != t) { all_same = false; break; }
-                                }
-                                if (!all_same) inferred = "";
-                            }
-                            if (!inferred.empty() && inferred != "any") {
-                                if (replace_return_type_annotation(line, func_name, "any", inferred)) {
-                                    fix_attempted = true;
-                                    fix_desc = "inferred function '" + func_name + "' return type as '" + inferred + "'";
-                                }
-                            }
-                        }
-                    }
-                } else if (d.message.find("uses dynamic 'any' type") != std::string::npos) {
-                    std::string param_name;
-                    auto q1 = d.message.find('\'');
-                    if (q1 != std::string::npos) {
-                        auto q2 = d.message.find('\'', q1 + 1);
-                        if (q2 != std::string::npos) param_name = d.message.substr(q1 + 1, q2 - q1 - 1);
-                    }
-                    if (!param_name.empty()) {
-                        std::shared_ptr<Frontend::AST::Statement> body = nullptr;
-                        if (decls.funcs_by_line.count(d.line)) {
-                            for (const auto& fd : decls.funcs_by_line[d.line]) {
-                                for (const auto& [pname, ptype] : fd->params) {
-                                    if (pname == param_name) {
-                                        body = fd->body;
-                                        break;
-                                    }
-                                }
-                                if (body) break;
-                            }
-                        }
-                        if (body) {
-                            std::string inferred;
-                            find_param_uses_in_stmt(param_name, body, inferred);
-                            if (!inferred.empty() && inferred != "any") {
-                                if (replace_var_annotation(line, param_name, "any", inferred)) {
-                                    fix_attempted = true;
-                                    fix_desc = "inferred parameter '" + param_name + "' type as '" + inferred + "'";
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (fix_attempted) {
-                    if (verify_program_clean(lines)) {
-                        file_fixes++;
-                        if (opts.verbose) {
-                            std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": " << fix_desc << "\n";
-                        }
-                    } else {
-                        line = orig_line;
-                    }
-                }
-            } else if (d.rule == "missing-return-type") {
-                std::string orig_line = line;
-                bool fix_attempted = false;
-                std::string fix_desc = "";
-                std::string func_name;
-                auto q1 = d.message.find('\'');
-                if (q1 != std::string::npos) {
-                    auto q2 = d.message.find('\'', q1 + 1);
-                    if (q2 != std::string::npos) func_name = d.message.substr(q1 + 1, q2 - q1 - 1);
-                }
-                if (!func_name.empty() && decls.funcs_by_line.count(d.line)) {
-                    for (const auto& fd : decls.funcs_by_line[d.line]) {
-                        if (fd->name == func_name && fd->body) {
-                            std::unordered_map<std::string, std::string> local_vars;
-                            for (const auto& [pname, ptype] : fd->params) {
-                                if (ptype) local_vars[pname] = format_type(ptype);
-                            }
-                            std::vector<std::shared_ptr<Frontend::AST::ReturnStatement>> returns;
-                            collect_return_statements(fd->body, returns);
-                            std::string inferred;
-                            if (returns.empty()) {
-                                inferred = "nil";
-                            } else {
-                                bool all_same = true;
-                                for (const auto& ret : returns) {
-                                    std::string t = infer_expression_type(ret->value, local_vars);
-                                    if (t.empty()) { all_same = false; break; }
-                                    if (inferred.empty()) inferred = t;
-                                    else if (inferred != t) { all_same = false; break; }
-                                }
-                                if (!all_same) inferred = "";
-                            }
-                            if (!inferred.empty() && inferred != "any") {
-                                if (insert_return_type_annotation(line, func_name, inferred)) {
-                                    fix_attempted = true;
-                                    fix_desc = "added inferred return type ':" + inferred + "' to function '" + func_name + "'";
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-                if (fix_attempted) {
-                    if (verify_program_clean(lines)) {
-                        file_fixes++;
-                        if (opts.verbose) {
-                            std::cout << cyan << "  [fix] " << reset << file << ":" << d.line << ": " << fix_desc << "\n";
-                        }
-                    } else {
-                        line = orig_line;
-                    }
-                }
-            }
+            std::cerr.rdbuf(old_cerr);
+            std::cout.rdbuf(old_cout);
+            return clean;
+        } catch (...) {
+            return false;
         }
+    };
 
-        if (file_fixes > 0) {
-            total_fixes += file_fixes;
-            files_modified++;
-
-            std::string new_content;
-            for (const auto& line_str : lines) {
-                if (line_str == "__LYMAR_REMOVED_LINE__") continue;
-                new_content += line_str + "\n";
-            }
-
-            if (!opts.dry_run) {
-                std::ofstream out(file);
-                if (out.is_open()) {
-                    out << new_content;
-                }
-                std::cout << green << "Fixed " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
-                          << " in " << file << reset << "\n";
-            } else {
-                std::cout << yellow << "[dry-run] Would fix " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
-                          << " in " << file << reset << "\n";
-            }
-        }
-    }
-
-    if (total_fixes == 0) {
-        std::cout << green << "✨ No fixable lint issues found." << reset << "\n";
-    } else {
-        std::cout << (opts.dry_run ? yellow : green) << bold
-                  << (opts.dry_run ? "ℹ " : "✨ ")
-                  << (opts.dry_run ? "Would fix " : "Fixed ") << total_fixes << " issue" << (total_fixes == 1 ? "" : "s")
-                  << " across " << files_modified << " file" << (files_modified == 1 ? "" : "s")
-                  << (opts.dry_run ? ". Run 'lymar fix' to apply." : ".") << reset << "\n";
-    }
-
-    return 0;
-}
-
-int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
-                      const struct AstDeclarations& decls, const FixOptions& opts,
-                      bool dry_run, std::vector<Edit>* edits_out) {
-    int count = 0;
     // Handle prefer-val: var -> val
     for (auto& d : diags) {
         if (d.rule != "prefer-val") continue;
@@ -2746,6 +2221,9 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
+        if (opts.verbose) {
+            std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": changed 'var " << var_name << "' to 'val " << var_name << "'\n";
+        }
     }
 
     // this-forbidden: this -> self
@@ -2794,6 +2272,9 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
+        if (opts.verbose) {
+            std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": replaced forbidden 'this' with 'self'\n";
+        }
     }
 
     // unused-var: prefix with '_'
@@ -2829,9 +2310,528 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
+        if (opts.verbose) {
+            std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": prefixed unused variable '" << var_name << "' with '_'\n";
+        }
     }
 
-    // list-concat: not auto-fixable precisely; skip edits (lymar fix handles via removal not yet). 
+    // unused-import: remove symbol from show list or drop the line
+    for (auto& d : diags) {
+        if (d.rule != "unused-import") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        if (line_removed(d.line)) continue;
+        std::string& line = lines[d.line - 1];
+        std::string orig = line;
+        std::string sym;
+        auto q1 = d.message.find('\'');
+        if (q1 != std::string::npos) {
+            auto q2 = d.message.find('\'', q1 + 1);
+            if (q2 != std::string::npos) {
+                sym = d.message.substr(q1 + 1, q2 - q1 - 1);
+            }
+        }
+
+        bool fixed = false;
+        if (!sym.empty()) {
+            auto show_pos = line.find("show");
+            if (show_pos != std::string::npos) {
+                auto sym_pos = line.find(sym, show_pos);
+                if (sym_pos != std::string::npos) {
+                    size_t comma_before = line.rfind(',', sym_pos);
+                    if (comma_before != std::string::npos && comma_before >= show_pos) {
+                        line.erase(comma_before, (sym_pos + sym.length()) - comma_before);
+                        fixed = true;
+                    } else {
+                        size_t comma_after = line.find(',', sym_pos + sym.length());
+                        if (comma_after != std::string::npos) {
+                            size_t next_char = line.find_first_not_of(" \t", comma_after + 1);
+                            if (next_char != std::string::npos) {
+                                line.erase(sym_pos, next_char - sym_pos);
+                            } else {
+                                line.erase(sym_pos, (comma_after + 1) - sym_pos);
+                            }
+                            fixed = true;
+                        } else {
+                            line = "__LYMAR_REMOVED_LINE__";
+                            fixed = true;
+                        }
+                    }
+                }
+            } else {
+                line = "__LYMAR_REMOVED_LINE__";
+                fixed = true;
+            }
+        } else {
+            line = "__LYMAR_REMOVED_LINE__";
+            fixed = true;
+        }
+
+        if (fixed) {
+            std::string replacement = line == "__LYMAR_REMOVED_LINE__" ? "" : line;
+            push_edit(d, d.line, 1, static_cast<int>(orig.size()) + 1, replacement);
+            if (dry_run) line = orig;
+            count++;
+            if (opts.verbose) {
+                std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": removed unused import '" << sym << "'\n";
+            }
+        }
+    }
+
+    // redundant-bool: simplify == true / != false and negate == false / != true
+    {
+        std::unordered_set<int> fixed_redundant_bool_lines;
+        for (auto& d : diags) {
+            if (d.rule != "redundant-bool") continue;
+            if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+            if (line_removed(d.line)) continue;
+            if (fixed_redundant_bool_lines.count(d.line)) continue;
+            fixed_redundant_bool_lines.insert(d.line);
+
+            std::string& line = lines[d.line - 1];
+            std::string orig = line;
+
+            enum class BoolFixKind { Remove, Negate };
+            struct BoolMatch {
+                size_t op_pos;
+                size_t op_len;
+                BoolFixKind kind;
+            };
+
+            std::vector<BoolMatch> matches;
+            bool in_str = false;
+            char quote_char = 0;
+            for (size_t i = 0; i < line.length(); ++i) {
+                if (in_str) {
+                    if (line[i] == '\\' && i + 1 < line.length()) {
+                        i++;
+                    } else if (line[i] == quote_char) {
+                        in_str = false;
+                    }
+                } else {
+                    if (line[i] == '"' || line[i] == '\'') {
+                        in_str = true;
+                        quote_char = line[i];
+                    } else if (line[i] == '/' && i + 1 < line.length() && line[i + 1] == '/') {
+                        break;
+                    } else {
+                        if (line.compare(i, 8, "== false") == 0) {
+                            if (i + 8 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 8])) && line[i + 8] != '_')) {
+                                matches.push_back({i, 8, BoolFixKind::Negate});
+                                i += 7;
+                                continue;
+                            }
+                        } else if (line.compare(i, 7, "!= true") == 0) {
+                            if (i + 7 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 7])) && line[i + 7] != '_')) {
+                                matches.push_back({i, 7, BoolFixKind::Negate});
+                                i += 6;
+                                continue;
+                            }
+                        } else if (line.compare(i, 7, "== true") == 0) {
+                            if (i + 7 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 7])) && line[i + 7] != '_')) {
+                                matches.push_back({i, 7, BoolFixKind::Remove});
+                                i += 6;
+                                continue;
+                            }
+                        } else if (line.compare(i, 8, "!= false") == 0) {
+                            if (i + 8 >= line.length() || (!isalnum(static_cast<unsigned char>(line[i + 8])) && line[i + 8] != '_')) {
+                                matches.push_back({i, 8, BoolFixKind::Remove});
+                                i += 7;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sort descending by position so rightmost replacements don't invalidate leftmost offsets
+            std::sort(matches.begin(), matches.end(), [](const BoolMatch& a, const BoolMatch& b) {
+                return a.op_pos > b.op_pos;
+            });
+
+            bool fixed = false;
+            for (const auto& m : matches) {
+                size_t op_pos = m.op_pos;
+                size_t op_len = m.op_len;
+                size_t left_end = op_pos;
+                while (left_end > 0 && (line[left_end - 1] == ' ' || line[left_end - 1] == '\t')) {
+                    left_end--;
+                }
+                if (left_end == 0) continue;
+
+                if (m.kind == BoolFixKind::Remove) {
+                    line.erase(left_end, (op_pos + op_len) - left_end);
+                    fixed = true;
+                } else if (m.kind == BoolFixKind::Negate) {
+                    size_t p = left_end;
+                    if (line[p - 1] == ')') {
+                        int depth = 0;
+                        size_t cur = p - 1;
+                        bool found = false;
+                        while (true) {
+                            if (line[cur] == ')') depth++;
+                            else if (line[cur] == '(') {
+                                depth--;
+                                if (depth == 0) {
+                                    p = cur;
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if (cur == 0) break;
+                            cur--;
+                        }
+                        if (!found) continue;
+
+                        // Trace backwards over any chained calls, indexing, or member accesses
+                        while (p > 0) {
+                            if (line[p - 1] == ']') {
+                                int bdepth = 0;
+                                size_t bcur = p - 1;
+                                bool bfound = false;
+                                while (true) {
+                                    if (line[bcur] == ']') bdepth++;
+                                    else if (line[bcur] == '[') {
+                                        bdepth--;
+                                        if (bdepth == 0) {
+                                            p = bcur;
+                                            bfound = true;
+                                            break;
+                                        }
+                                    }
+                                    if (bcur == 0) break;
+                                    bcur--;
+                                }
+                                if (!bfound) break;
+                            } else if (line[p - 1] == ')') {
+                                int cdepth = 0;
+                                size_t ccur = p - 1;
+                                bool cfound = false;
+                                while (true) {
+                                    if (line[ccur] == ')') cdepth++;
+                                    else if (line[ccur] == '(') {
+                                        cdepth--;
+                                        if (cdepth == 0) {
+                                            p = ccur;
+                                            cfound = true;
+                                            break;
+                                        }
+                                    }
+                                    if (ccur == 0) break;
+                                    ccur--;
+                                }
+                                if (!cfound) break;
+                            } else if (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.') {
+                                p--;
+                            } else {
+                                break;
+                            }
+                        }
+                    } else if (line[p - 1] == ']') {
+                        int bdepth = 0;
+                        size_t bcur = p - 1;
+                        bool bfound = false;
+                        while (true) {
+                            if (line[bcur] == ']') bdepth++;
+                            else if (line[bcur] == '[') {
+                                bdepth--;
+                                if (bdepth == 0) {
+                                    p = bcur;
+                                    bfound = true;
+                                    break;
+                                }
+                            }
+                            if (bcur == 0) break;
+                            bcur--;
+                        }
+                        if (bfound) {
+                            while (p > 0 && (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.')) {
+                                p--;
+                            }
+                        }
+                    } else {
+                        while (p > 0 && (isalnum(static_cast<unsigned char>(line[p - 1])) || line[p - 1] == '_' || line[p - 1] == '.')) {
+                            p--;
+                        }
+                    }
+
+                    if (p < left_end) {
+                        line.erase(left_end, (op_pos + op_len) - left_end);
+                        if (p >= 4 && line.substr(p - 4, 4) == "not ") {
+                            line.erase(p - 4, 4);
+                        } else if (p >= 1 && line[p - 1] == '!') {
+                            line.erase(p - 1, 1);
+                        } else {
+                            line.insert(p, "not ");
+                        }
+                        fixed = true;
+                    }
+                }
+            }
+
+            if (fixed) {
+                push_edit(d, d.line, 1, static_cast<int>(orig.size()) + 1, line);
+                if (dry_run) line = orig;
+                count++;
+                if (opts.verbose) {
+                    std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": simplified redundant boolean comparison\n";
+                }
+            }
+        }
+    }
+
+    // any-overuse: replace explicit 'any' annotations with an inferred type when verification succeeds
+    for (auto& d : diags) {
+        if (d.rule != "any-overuse") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        if (line_removed(d.line)) continue;
+        std::string& line = lines[d.line - 1];
+        std::string orig_line = line;
+        bool fix_attempted = false;
+        std::string fix_desc = "";
+
+        if (d.message.find("Explicit 'any' dynamic type annotation on variable '") != std::string::npos) {
+            std::string var_name;
+            auto var_pos = d.message.find("variable '");
+            if (var_pos != std::string::npos) {
+                auto q1 = var_pos + 10;
+                auto q2 = d.message.find('\'', q1);
+                if (q2 != std::string::npos) var_name = d.message.substr(q1, q2 - q1);
+            }
+            if (!var_name.empty() && decls.vars_by_line.count(d.line)) {
+                for (const auto& vd : decls.vars_by_line[d.line]) {
+                    if (vd->name == var_name && vd->initializer) {
+                        std::unordered_map<std::string, std::string> vtypes;
+                        std::string inferred = infer_expression_type(vd->initializer, vtypes);
+                        if (!inferred.empty() && inferred != "any") {
+                            if (replace_var_annotation(line, var_name, "any", inferred)) {
+                                fix_attempted = true;
+                                fix_desc = "inferred variable '" + var_name + "' type as '" + inferred + "'";
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (d.message.find("has return type 'any'") != std::string::npos) {
+            std::string func_name;
+            auto q1 = d.message.find('\'');
+            if (q1 != std::string::npos) {
+                auto q2 = d.message.find('\'', q1 + 1);
+                if (q2 != std::string::npos) func_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+            }
+            if (!func_name.empty()) {
+                std::shared_ptr<Frontend::AST::Statement> body = nullptr;
+                std::unordered_map<std::string, std::string> local_vars;
+                if (decls.funcs_by_line.count(d.line)) {
+                    for (const auto& fd : decls.funcs_by_line[d.line]) {
+                        if (fd->name == func_name) {
+                            body = fd->body;
+                            for (const auto& [pname, ptype] : fd->params) {
+                                if (ptype && format_type(ptype) != "any") local_vars[pname] = format_type(ptype);
+                                else {
+                                    std::string p_inf;
+                                    find_param_uses_in_stmt(pname, fd->body, p_inf);
+                                    if (!p_inf.empty()) local_vars[pname] = p_inf;
+                                }
+                            }
+                            if (fd->body) {
+                                for (const auto& s : fd->body->statements) {
+                                    if (auto vd = std::dynamic_pointer_cast<Frontend::AST::VarDeclaration>(s)) {
+                                        if (vd->initializer) {
+                                            std::string t = infer_expression_type(vd->initializer, local_vars);
+                                            if (!t.empty()) local_vars[vd->name] = t;
+                                        }
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (body) {
+                    std::vector<std::shared_ptr<Frontend::AST::ReturnStatement>> returns;
+                    collect_return_statements(body, returns);
+                    std::string inferred;
+                    if (returns.empty()) {
+                        inferred = "nil";
+                    } else {
+                        bool all_same = true;
+                        for (const auto& ret : returns) {
+                            std::string t = infer_expression_type(ret->value, local_vars);
+                            if (t.empty()) { all_same = false; break; }
+                            if (inferred.empty()) inferred = t;
+                            else if (inferred != t) { all_same = false; break; }
+                        }
+                        if (!all_same) inferred = "";
+                    }
+                    if (!inferred.empty() && inferred != "any") {
+                        if (replace_return_type_annotation(line, func_name, "any", inferred)) {
+                            fix_attempted = true;
+                            fix_desc = "inferred function '" + func_name + "' return type as '" + inferred + "'";
+                        }
+                    }
+                }
+            }
+        } else if (d.message.find("uses dynamic 'any' type") != std::string::npos) {
+            std::string param_name;
+            auto q1 = d.message.find('\'');
+            if (q1 != std::string::npos) {
+                auto q2 = d.message.find('\'', q1 + 1);
+                if (q2 != std::string::npos) param_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+            }
+            if (!param_name.empty()) {
+                std::shared_ptr<Frontend::AST::Statement> body = nullptr;
+                if (decls.funcs_by_line.count(d.line)) {
+                    for (const auto& fd : decls.funcs_by_line[d.line]) {
+                        for (const auto& [pname, ptype] : fd->params) {
+                            if (pname == param_name) {
+                                body = fd->body;
+                                break;
+                            }
+                        }
+                        if (body) break;
+                    }
+                }
+                if (body) {
+                    std::string inferred;
+                    find_param_uses_in_stmt(param_name, body, inferred);
+                    if (!inferred.empty() && inferred != "any") {
+                        if (replace_var_annotation(line, param_name, "any", inferred)) {
+                            fix_attempted = true;
+                            fix_desc = "inferred parameter '" + param_name + "' type as '" + inferred + "'";
+                        }
+                    }
+                }
+            }
+        }
+
+        if (fix_attempted) {
+            if (verify_program_clean(d.file, lines)) {
+                push_edit(d, d.line, 1, static_cast<int>(orig_line.size()) + 1, line);
+                if (dry_run) line = orig_line;
+                count++;
+                if (opts.verbose) {
+                    std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": " << fix_desc << "\n";
+                }
+            } else {
+                line = orig_line;
+            }
+        }
+    }
+
+    // missing-return-type: insert inferred return type annotation when verification succeeds
+    for (auto& d : diags) {
+        if (d.rule != "missing-return-type") continue;
+        if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+        if (line_removed(d.line)) continue;
+        std::string& line = lines[d.line - 1];
+        std::string orig_line = line;
+        bool fix_attempted = false;
+        std::string fix_desc = "";
+        std::string func_name;
+        auto q1 = d.message.find('\'');
+        if (q1 != std::string::npos) {
+            auto q2 = d.message.find('\'', q1 + 1);
+            if (q2 != std::string::npos) func_name = d.message.substr(q1 + 1, q2 - q1 - 1);
+        }
+        if (!func_name.empty() && decls.funcs_by_line.count(d.line)) {
+            for (const auto& fd : decls.funcs_by_line[d.line]) {
+                if (fd->name == func_name && fd->body) {
+                    std::unordered_map<std::string, std::string> local_vars;
+                    for (const auto& [pname, ptype] : fd->params) {
+                        if (ptype) local_vars[pname] = format_type(ptype);
+                    }
+                    std::vector<std::shared_ptr<Frontend::AST::ReturnStatement>> returns;
+                    collect_return_statements(fd->body, returns);
+                    std::string inferred;
+                    if (returns.empty()) {
+                        inferred = "nil";
+                    } else {
+                        bool all_same = true;
+                        for (const auto& ret : returns) {
+                            std::string t = infer_expression_type(ret->value, local_vars);
+                            if (t.empty()) { all_same = false; break; }
+                            if (inferred.empty()) inferred = t;
+                            else if (inferred != t) { all_same = false; break; }
+                        }
+                        if (!all_same) inferred = "";
+                    }
+                    if (!inferred.empty() && inferred != "any") {
+                        if (insert_return_type_annotation(line, func_name, inferred)) {
+                            fix_attempted = true;
+                            fix_desc = "added inferred return type ':" + inferred + "' to function '" + func_name + "'";
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        if (fix_attempted) {
+            if (verify_program_clean(d.file, lines)) {
+                push_edit(d, d.line, 1, static_cast<int>(orig_line.size()) + 1, line);
+                if (dry_run) line = orig_line;
+                count++;
+                if (opts.verbose) {
+                    std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": " << fix_desc << "\n";
+                }
+            } else {
+                line = orig_line;
+            }
+        }
+    }
+
+    // naming-convention: rename identifiers across the file
+    {
+        std::unordered_set<std::string> fixed_naming_symbols;
+        for (auto& d : diags) {
+            if (d.rule != "naming-convention") continue;
+            if (d.line <= 0 || static_cast<size_t>(d.line) > lines.size()) continue;
+            if (line_removed(d.line)) continue;
+            std::string sym;
+            auto q1 = d.message.find('\'');
+            if (q1 != std::string::npos) {
+                auto q2 = d.message.find('\'', q1 + 1);
+                if (q2 != std::string::npos) {
+                    sym = d.message.substr(q1 + 1, q2 - q1 - 1);
+                }
+            }
+            if (!sym.empty() && fixed_naming_symbols.find(sym) == fixed_naming_symbols.end()) {
+                fixed_naming_symbols.insert(sym);
+
+                std::string target;
+                if (d.message.find("Frame '") != std::string::npos || d.message.find("Trait '") != std::string::npos) {
+                    target = to_pascal_case(sym);
+                } else {
+                    target = to_snake_case(sym);
+                }
+
+                if (!target.empty() && target != sym) {
+                    std::vector<std::string> before = lines;
+                    bool any_renamed = false;
+                    for (auto& file_line : lines) {
+                        if (rename_identifiers_in_line(file_line, sym, target)) {
+                            any_renamed = true;
+                        }
+                    }
+                    if (any_renamed) {
+                        for (size_t li = 0; li < lines.size(); ++li) {
+                            if (lines[li] != before[li]) {
+                                push_edit(d, static_cast<int>(li) + 1, 1,
+                                          static_cast<int>(before[li].size()) + 1, lines[li]);
+                            }
+                        }
+                        if (dry_run) lines = before;
+                        count++;
+                        if (opts.verbose) {
+                            std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": renamed '" << sym << "' to '" << target << "'\n";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // list-concat: not auto-fixable precisely; skip edits (lymar fix handles via removal not yet).
 
     return count;
 }

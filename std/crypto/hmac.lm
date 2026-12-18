@@ -71,7 +71,7 @@ frame HMAC {
 pub fn hmac(algo: str, key: str, data: str): str {
     contract(len(algo) > 0, "algo cannot be empty");
     contract(len(key) > 0, "key cannot be empty");
-    val out_str: str = "";
+    var out_str: str = "";
     unsafe {
         var lib = hash._open_lib();
         if (lib != nil and lib != 0) {

@@ -229,10 +229,12 @@ fn main(): int {
 
     print("Running interactive game showcase loop...");
 
-    while (a.is_running()) {
+    var frames = 0;
+    while (a.is_running() and frames < 300) {
         a.pump();
         g.poll();
         sim_tick = sim_tick + 1;
+        frames = frames + 1;
 
         val sw = g.width as float;
         val sh = g.height as float;

@@ -382,7 +382,7 @@ TypePtr TypeChecker::check_var_declaration(std::shared_ptr<LM::Frontend::AST::Va
         if (declared_type->tag == TypeTag::Refined && var_decl->initializer) {
             if (const auto* refined = std::get_if<RefinedType>(&declared_type->extra)) {
                 SMTProofResult proof = SMTVerifier::verify_refinement(
-                    refined->condition, var_decl->initializer);
+                    refined->condition.lock(), var_decl->initializer);
                 if (proof.status == SMTProofStatus::Counterexample) {
                     add_error("type mismatch: refinement type violation for variable '" + var_decl->name +
                               "': initializer does not satisfy " + declared_type->toString(),

@@ -4,6 +4,8 @@ The Lymar ecosystem ships with a complete, modern suite of developer tools desig
 
 This guide provides a comprehensive manual for the tools available via `lymar` (the core compiler driver) and `lyra` (the package and workflow manager).
 
+Language server memory behavior is documented in [LSP Memory Behavior](lsp-memory.md).
+
 ---
 
 ## Tooling Matrix

@@ -611,7 +611,7 @@ struct TypeCheckResult {
 
 namespace TypeCheckerFactory {
     // Create and run type checker
-    TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> program, const std::string& source = "", const std::string& file_path = "", VerificationPolicy policy = VerificationPolicy::Hybrid);
+    TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> program, const std::string& source = "", const std::string& file_path = "", VerificationPolicy policy = VerificationPolicy::Hybrid, bool preserve_modules = false);
     
     // Create type checker instance (for testing)
     std::unique_ptr<TypeChecker> create(TypeSystem& type_system, SymbolDatabase& symbol_db);
