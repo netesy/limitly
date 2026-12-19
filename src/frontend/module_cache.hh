@@ -17,11 +17,23 @@ namespace Frontend {
  * speeding up partial rebuilds: unchanged modules can be loaded from disk
  * instead of re-parsed / re-type-checked.
  */
+struct ModuleCacheStats {
+    size_t hits = 0;
+    size_t misses = 0;
+    size_t saves = 0;
+};
+
 class ModuleCache {
 public:
     // Directory used for cached module blobs (default ".cache/lymar/modules").
     static std::string get_cache_directory();
     static void set_cache_directory(const std::string& dir);
+
+    // Incremental-compilation toggle (module AST reuse). --no-cache also disables it.
+    static void set_enabled(bool enabled);
+    static bool is_enabled();
+    static ModuleCacheStats get_stats();
+    static void reset_stats();
 
     // Save a parsed module (AST + source hash + dependency hashes).
     // module_name is the cache key; source_path is the on-disk source file.

@@ -587,6 +587,7 @@ std::shared_ptr<Module> ModuleManager::load_module(const std::string& module_pat
     file.close();
 
     std::shared_ptr<AST::Program> cached_ast = ModuleCache::try_load_module(module_path, filePath);
+    bool module_cache_hit = cached_ast != nullptr;
     std::shared_ptr<AST::Program> ast = cached_ast;
     if (!ast) {
     Scanner scanner(source, filePath);
@@ -640,7 +641,7 @@ std::shared_ptr<Module> ModuleManager::load_module(const std::string& module_pat
         std::lock_guard<std::mutex> lock(modules_mutex_);
         modules_[module_path] = module;
     }
-    if (module->ast) {
+    if (module->ast && !module_cache_hit) {
         std::vector<std::string> deps = module->dependencies;
         ModuleCache::save_module(module_path, filePath, module->ast, deps);
     }

@@ -35,7 +35,7 @@ while, worker
 - **Nil**: `nil` (represents a null/empty state)
 
 ### 1.3 Operators
-- **Arithmetic**: `+`, `-`, `*`, `/`, `%`, `**` (power)
+- **Arithmetic**: `+`, `-`, `*`, `/`, `%`, `**` (power); `+` also concatenates two lists
 - **Comparison**: `==`, `!=`, `<`, `>`, `<=`, `>=`
 - **Logical**: `and`, `or`, `not`, `!` (not)
 - **Bitwise**: `&` (and), `|` (or), `^` (xor), `~` (not), `<<` (left shift), `>>` (right shift)
@@ -90,7 +90,7 @@ So `flags & READ == READ` parses as `(flags & READ) == READ`, and `flags << 1 ==
 - **Casting**: Narrowing casts (e.g., `d4 as d2`) trigger mandatory runtime traps if precision is lost.
 
 ### 2.3 Composite Types
-- **List**: `[Type]` — Dynamic array of elements.
+- **List**: `[Type]` — Dynamic array of elements. `list1 + list2` returns a new list with the concatenated elements.
 - **Dictionary**: `{KeyType: ValueType}` — Key-value map.
 - **Tuple**: `(Type1, Type2, ...)` — Fixed-size collection of heterogeneous types.
 - **Union**: `Type1 | Type2` — Value that is either Type1 or Type2.
@@ -121,7 +121,7 @@ fn name([params])[: ReturnType] { body }
 - Supports optional parameters: `name: Type = default`
 - Function-level modifiers (parallel to visibility, not interchangeable): `static`.
 
-Module-level bindings are **mutable module state**: a module-level `var` can be read and assigned from any function, method, init/deinit, or closure body in the program (the store lands — there is no scoping restriction), while module-level `val`/`const` bindings are immutable everywhere. This is the mechanism behind deliberate module singletons such as lazily-loaded FFI handles and shared caches. Prefer frame-held state (`var _state = State()` with methods mutating `self`) for state that should stay encapsulated — module globals are process-wide and bypass encapsulation, so concurrent tasks should not race on them unsynchronized.
+Module-level bindings are **mutable module state**: a module-level `var` can be read and assigned from any function, method, init/deinit, or closure body in the program, including from other modules when the binding is `pub` (`mod.state = x`). The store lands — there is no scoping restriction — while module-level `val`/`const` bindings are immutable everywhere. This is the mechanism behind deliberate module singletons such as lazily-loaded FFI handles and shared caches. Prefer frame-held state (`var _state = State()` with methods mutating `self`) for state that should stay encapsulated — module globals are process-wide and bypass encapsulation, so concurrent tasks should not race on them unsynchronized.
 
 ### 3.3 Frames (Objects)
 
@@ -288,9 +288,15 @@ Two facts that bite in practice:
 `iter` works inside frame methods — list, dict, range and string iteration all
 lower correctly in linear (method) mode and match the VM at every opt level.
 
-`in` is a keyword but **not an expression operator**: it only appears in the
-`iter`/`for` clauses. For dictionary containment, read the key and compare
-against `nil`, since a missing key reads back as `nil`:
+`in` is an expression operator for membership tests on lists and dictionaries:
+
+```
+if (item in items) { ... }
+if (key in states) { ... }
+```
+
+It also appears in `iter`/`for` clauses. For dictionaries you can alternatively
+read a key and compare against `nil`, since a missing key reads back as `nil`:
 
 ```
 if (states[key] != nil) { ... }
@@ -404,3 +410,12 @@ frame Counter {
 ## Standard-library syntax conformance
 
 The compiler parser is the source of truth for Lymar syntax. Standard-library modules use supported statement-level control flow (`if (...) { ... } else { ... }`), `self` for frame receivers, concrete collection shorthand types such as `[int]` and `[any]`, and function types such as `fn(any): any`. Expression-level conditional forms and `this` are not part of the standard-library style.
+
+## 9. Inferred Effects and Capabilities
+
+The compiler infers, not annotates, the side effects and required capabilities of every function and frame method.
+
+- **Effects**: `pure`, `io`, `mutates`, `concurrency`, `nondeterministic`, `unsafe`, `control`, `impure`.
+- **Capabilities** (coarser, derived from effects): `filesystem`, `network`, `concurrency`, `unsafe`.
+
+Set `LYMAR_DEBUG_PURITY=1` and run with `--no-cache` to print them. The doc generator prints `// effects: ...` and `// capabilities: ...` in function signatures.

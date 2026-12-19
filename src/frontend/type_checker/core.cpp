@@ -1,6 +1,7 @@
 #include "../type_checker.hh"
 #include "../module_manager.hh"
 #include "../../error/debugger.hh"
+#include "../../error/error_catalog.hh"
 #include "../../memory/model.hh"
 #include "../parser.hh"
 #include "../scanner.hh"
@@ -728,6 +729,16 @@ static std::set<std::string> builtin_effects(const std::string& name) {
     return out;
 }
 
+static std::vector<std::string> derive_capabilities(const std::set<std::string>& effects) {
+    std::set<std::string> caps;
+    for (const auto& e : effects) {
+        if (e == "io") caps.insert("filesystem");
+        else if (e == "concurrency") caps.insert("concurrency");
+        else if (e == "unsafe") caps.insert("unsafe");
+    }
+    return std::vector<std::string>(caps.begin(), caps.end());
+}
+
 void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> program) {
     if (!program) return;
 
@@ -962,8 +973,10 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
         if (!pure[name]) {
             if (func_effects[name].empty()) func_effects[name].insert("impure");
             f->effects.assign(func_effects[name].begin(), func_effects[name].end());
+            f->capabilities = derive_capabilities(func_effects[name]);
         } else {
             f->effects.clear();
+            f->capabilities.clear();
         }
     }
 
@@ -1046,7 +1059,8 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 if (!m->isPure) {
                     if (effs.empty()) effs.insert("impure");
                     m->effects.assign(effs.begin(), effs.end());
-                } else m->effects.clear();
+                    m->capabilities = derive_capabilities(effs);
+                } else { m->effects.clear(); m->capabilities.clear(); }
             }
         } else if (auto mx = std::dynamic_pointer_cast<LM::Frontend::AST::MixinDeclaration>(st)) {
             for (auto& m : mx->methods) if (m) {
@@ -1055,7 +1069,8 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
                 if (!m->isPure) {
                     if (effs.empty()) effs.insert("impure");
                     m->effects.assign(effs.begin(), effs.end());
-                } else m->effects.clear();
+                    m->capabilities = derive_capabilities(effs);
+                } else { m->effects.clear(); m->capabilities.clear(); }
             }
         }
     }
@@ -1064,11 +1079,17 @@ void TypeChecker::compute_purity(std::shared_ptr<LM::Frontend::AST::Program> pro
         for (auto& [name, f] : funcs) {
             fprintf(stderr, "PURITY: %s = %s", name.c_str(), f->isPure ? "pure" : "impure");
             if (!f->effects.empty()) { fprintf(stderr, " effects=["); for (size_t i=0;i<f->effects.size();++i){ if(i) fprintf(stderr,","); fprintf(stderr,"%s",f->effects[i].c_str()); } fprintf(stderr,"]"); }
+            if (!f->capabilities.empty()) { fprintf(stderr, " capabilities=["); for (size_t i=0;i<f->capabilities.size();++i){ if(i) fprintf(stderr,","); fprintf(stderr,"%s",f->capabilities[i].c_str()); } fprintf(stderr,"]"); }
             fprintf(stderr, "\n");
         }
         for (const auto& st : program->statements) {
             if (auto fr = std::dynamic_pointer_cast<LM::Frontend::AST::FrameDeclaration>(st)) {
-                for (auto& m : fr->methods) if (m) fprintf(stderr, "PURITY: %s.%s = %s\n", fr->name.c_str(), m->name.c_str(), m->isPure ? "pure" : "impure");
+                for (auto& m : fr->methods) if (m) {
+                    fprintf(stderr, "PURITY: %s.%s = %s", fr->name.c_str(), m->name.c_str(), m->isPure ? "pure" : "impure");
+                    if (!m->effects.empty()) { fprintf(stderr, " effects=["); for (size_t i=0;i<m->effects.size();++i){ if(i) fprintf(stderr,","); fprintf(stderr,"%s",m->effects[i].c_str()); } fprintf(stderr,"]"); }
+                    if (!m->capabilities.empty()) { fprintf(stderr, " capabilities=["); for (size_t i=0;i<m->capabilities.size();++i){ if(i) fprintf(stderr,","); fprintf(stderr,"%s",m->capabilities[i].c_str()); } fprintf(stderr,"]"); }
+                    fprintf(stderr, "\n");
+                }
             }
         }
     }
@@ -1098,6 +1119,49 @@ bool TypeChecker::is_function_pure(const std::string& name) {
         }
     }
     return false; // unknown -> conservatively impure
+}
+
+std::string TypeChecker::with_reason_help(const std::string& message,
+                                          const std::string& reason,
+                                          const std::string& help) {
+    return message + "\n\n= reason: " + reason + "\n= help: " + help;
+}
+
+std::string TypeChecker::staged_arity_message(
+    const std::string& subject,
+    const std::vector<std::string>& param_names,
+    size_t got, const std::string& call_name,
+    const std::string& argument_kind) {
+    const size_t want = param_names.size();
+    std::string msg = subject + " expects " + std::to_string(want) + " " + argument_kind +
+                      (want == 1 ? "" : "s") + ", got " + std::to_string(got);
+    std::string names;
+    for (size_t i = 0; i < param_names.size(); ++i) {
+        if (i) names += ", ";
+        names += param_names[i];
+    }
+    return with_reason_help(
+        msg,
+        "staged declarations are evaluated at compile time, so each call must match the declared parameter list",
+        "call `" + call_name + "(" + names + ")`");
+}
+
+std::string TypeChecker::staged_arity_message(
+    const std::string& subject,
+    const std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>>& params,
+    size_t got, const std::string& call_name,
+    const std::string& argument_kind) {
+    std::vector<std::string> names;
+    names.reserve(params.size());
+    for (const auto& p : params) names.push_back(p.first);
+    return staged_arity_message(subject, names, got, call_name, argument_kind);
+}
+
+std::string TypeChecker::staged_constant_message(const std::string& subject) {
+    return with_reason_help(
+        subject,
+        "staged code runs at compile time, so this value must be known before the program runs",
+        "use a literal, a `const` binding, or an expression made only of compile-time constants");
 }
 
 void TypeChecker::add_error(const std::string& message, int line, const std::string& lexeme_hint) {
@@ -1156,14 +1220,12 @@ void TypeChecker::add_error(const std::string& message, int line, const std::str
         Debugger::error(message, line, column, InterpretationStage::SEMANTIC, "(in REPL)", "(in REPL)", lexeme, "");
     }
 
-    LM::Error::Message _tcmsg("E003", "Semantic Error", message, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
+    LM::Error::Message _tcmsg(
+        LM::Error::ErrorCatalog::getInstance().codeFor(message, InterpretationStage::SEMANTIC),
+        "Semantic Error", message, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
     int _tcspan = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
     _tcmsg.spanLength = _tcspan;
     _tcmsg.endColumn = (column > 0 ? column + _tcspan : 0);
-    _tcmsg.range.startLine = line;
-    _tcmsg.range.startColumn = column;
-    _tcmsg.range.endLine = line;
-    _tcmsg.range.endColumn = _tcmsg.endColumn;
     error_messages.push_back(_tcmsg);
 }
 
@@ -1186,14 +1248,12 @@ void TypeChecker::add_error(const std::string& message, int line, int column, co
         Debugger::error(enhancedMessage, line, column, InterpretationStage::SEMANTIC, "repl", "repl", lexeme, "");
     }
 
-    LM::Error::Message _tcmsg2("E003", "Semantic Error", enhancedMessage, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
+    LM::Error::Message _tcmsg2(
+        LM::Error::ErrorCatalog::getInstance().codeFor(enhancedMessage, InterpretationStage::SEMANTIC),
+        "Semantic Error", enhancedMessage, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
     int _tcspan2 = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
     _tcmsg2.spanLength = _tcspan2;
     _tcmsg2.endColumn = (column > 0 ? column + _tcspan2 : 0);
-    _tcmsg2.range.startLine = line;
-    _tcmsg2.range.startColumn = column;
-    _tcmsg2.range.endLine = line;
-    _tcmsg2.range.endColumn = _tcmsg2.endColumn;
     error_messages.push_back(_tcmsg2);
 }
 

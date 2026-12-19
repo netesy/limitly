@@ -41,6 +41,7 @@ namespace LM {
         size_t profile_top = 25;
         bool profile_json = false;
         bool no_cache = false;
+        bool incremental = true; // reuse unchanged module ASTs between builds
         std::vector<std::string> include_dirs;
         // Foreign .c/.cpp sources compiled by the native toolchain and linked
         // into the produced artifact (roadmap item 2a). Unlike -I directories,
@@ -62,6 +63,7 @@ namespace LM {
     class Compiler {
     public:
         static int executeFile(const std::string& filename, const CompileOptions& options);
+        static void clearCaches();
     };
 
     class Formatter {

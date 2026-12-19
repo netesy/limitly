@@ -308,9 +308,9 @@ on the focused component — reuse, don't rewrite.
   (signals, `EditorController`, `Rect`) are references; only the top-level
   struct is copied. `var r = widget.rect` taken before `add()` is a live
   alias *if* arrange mutates in place (never rebinds `self.rect`).
-- **Module `pub var`s are read-only from other modules** (writes
-  rejected at compile time) — mutable module state changes through
-  `pub fn` setters only.
+- **Module `pub var`s are writable from other modules** (`mod.state = x`
+  is allowed when `state` is declared `pub var`) — prefer `pub fn` setters
+  when mutable module state should change only through a controlled API.
 - **Module-qualified fn values — FIXED**: `mod.fn` used as a value used
   to lower to `LoadGlobal`, but functions are never stored in globals_,
   so the value was always nil (silent no-op calls). Now lowers to a

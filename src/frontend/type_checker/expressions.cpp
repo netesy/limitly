@@ -1408,7 +1408,13 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
     }
 
     if (!target_name.empty()) {
-        resolve_call_arguments(expr, target_name);
+        // Staged calls keep their raw argument list so the staged diagnostic path below can
+        // report arity mismatches itself; resolve_call_arguments would silently truncate
+        // extra positional arguments.
+        auto pre_staged = find_staged_decl(target_name, stage0_scope_module_, true);
+        if (!pre_staged || !pre_staged->isStaged) {
+            resolve_call_arguments(expr, target_name);
+        }
     }
 
     // --- staged fn: fold the call to a compile-time constant ---
@@ -1461,8 +1467,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 staged_callee_return = sig_it->second.return_type;
                 const size_t want = sig_it->second.param_types.size();
                 if (expr->namedArgs.empty() && want != expr->arguments.size()) {
-                    add_error("staged fn '" + target_name + "' expects " + std::to_string(want) +
-                              " argument(s), got " + std::to_string(expr->arguments.size()),
+                    add_error(staged_arity_message("staged fn '" + target_name + "'", staged_decl->params,
+                                                   expr->arguments.size(), target_name),
                               expr->line);
                 }
             }
@@ -1564,9 +1570,10 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             if (!staged_decl) {
                 // Pure fold failed; continue below as a normal call.
             } else if (!expr->namedArgs.empty()) {
-                add_error("staged fn '" + target_name + "' must be called with positional arguments", expr->line);
+                add_error("staged fn '" + target_name + "' must be called with positional arguments" + "\n\n= reason: staged functions are evaluated at compile time and do not accept named arguments" + "\n= help: pass the arguments in parameter order: `" + target_name + "(...)`", expr->line);
             } else if (expr->arguments.size() != fn->params.size()) {
-                add_error("staged fn '" + target_name + "' expects " + std::to_string(fn->params.size()) + " argument(s)", expr->line);
+                add_error(staged_arity_message("staged fn '" + target_name + "'", fn->params,
+                                               expr->arguments.size(), target_name), expr->line);
             } else {
                 bool bind_ok = true;
                 auto saved_ints = constant_ints;
@@ -1587,7 +1594,9 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                     }
                     long long vi = 0; double vd = 0.0; bool is_int = false;
                     if (!evaluate_const_expr(fa, vi, vd, is_int, this)) {
-                        add_error("staged fn '" + target_name + "' argument " + std::to_string(i + 1) + " must be a compile-time constant", expr->line);
+                        add_error(staged_constant_message(
+                            "staged fn '" + target_name + "' argument " + std::to_string(i + 1) +
+                            " ('" + pname + "') must be a compile-time constant"), expr->line);
                         bind_ok = false;
                         break;
                     }

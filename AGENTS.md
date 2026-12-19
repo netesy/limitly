@@ -20,9 +20,9 @@ This document provides essential guidelines for AI agents generating code for th
   * For plain absence prefer `T | nil`; for failures prefer `T?` / `T?ErrorType`.
 
 ### **List Concatenation**
-- [ ] `list1 + list2` - List concatenation using the `+` operator is NOT supported.
-- [x] **Use `append(list, item)`** instead to add a single item to a list.
-- [x] **Use `append(list, other_list)`** to append all elements from another list.
+- [x] `list1 + list2` concatenates two lists and returns a new list.
+- [x] **Use `append(list, item)`** to add a single item to an existing list.
+- [x] **Use `append(list, other_list)`** to mutate an existing list by appending all elements from another list.
 
 ### **Module Name Prefixing in Identifiers (Package/Module Stutter)**
 - [ ] **DO NOT prefix frame, enum, or trait names with the enclosing module name** (e.g., `HTTPRequest`, `HTTPClient`, `HTTPMethod` in `std.http`, or `NOLValue`, `JSONValue`, `TOMLValue`, `TimeDuration`). The module boundary *is* the namespace. When imported as `import std.http as http;`, prefixing creates redundant stutter: `http.HTTPRequest`. Clashing imports are resolved at the call site using `as` or selective `show`, never by polluting symbol names.
@@ -35,7 +35,7 @@ This document provides essential guidelines for AI agents generating code for th
 
 ### **`pub var` for Module Constants (Anti-Pattern)**
 - [ ] **DO NOT use `pub var` or `var` for constants** (e.g., `pub var METHOD_GET = "GET";`, `pub var STATUS_OK = 200;`, `pub var PI = 3.14;`, `pub var RT_FILE = 0;`). `pub var` creates a mutable global variable, allowing accidental mutation, disabling compiler immutability guarantees, preventing stage-0 constant folding, and forcing defensive runtime `Mov` register copying in the VM.
-- [x] **Use `pub const` for module-level constants**: `pub const METHOD_GET = "GET";`, `pub const STATUS_OK = 200;`, `pub const PI = 3.14159;`. The compiler enforces immutability (`error[E003]: Cannot reassign to immutable variable`) and folds accesses at compile time.
+- [x] **Use `pub const` for module-level constants**: `pub const METHOD_GET = "GET";`, `pub const STATUS_OK = 200;`, `pub const PI = 3.14159;`. The compiler enforces immutability (`error[E306]: Cannot reassign to immutable variable`) and folds accesses at compile time.
 
 ### **`var` for Single-Assignment Locals**
 - [ ] **DO NOT declare local variables that are never mutated with `var`** (e.g., `var client = Client();`, `var doc = parse(text);`). Overusing `var` signals intent to mutate and disables compiler immutable register optimizations.
@@ -92,7 +92,7 @@ This document provides essential guidelines for AI agents generating code for th
  - `for (var i = 0; i < 10; i = i + 1) { ... }`
  - `iter (item in collection) { ... }` (for lists, ranges, channels)  
    `iter (key, value in dict) { ... }` (two-variable form unpacks pairs; the single-variable form `iter (key in dict)` binds the **key**)  
-   `iter` works inside **frame methods**. `in` is not an expression operator: test dictionary containment with `if (dict[key] != nil)`.
+   `iter` works inside **frame methods**. `in` is also an expression operator for list and dictionary membership tests: `if (item in list)` and `if (key in dict)`.
 - **Pattern Matching (Match)**: Uses block syntax `pattern => { statements }`.
  ```lymar
  match (value) {
@@ -260,7 +260,7 @@ Lymar does not use generic `Result` types. Instead, it uses fallible annotations
 - **Import Specific Symbols**: `import std.collections { List, Map };` (utilizes show filters under the hood).
 - **Import Alias**: Imports can be aliased with `as`. Qualified names are referenced as `alias.Symbol`.
 - **Import Visibility**: `import std.collections show Iterator;`
-- **Cross-Module `pub var` Access**: Module-level `pub var` bindings are **read-only across module boundaries**. Reading `mod.state` from another module works, but assigning `mod.state = x` is a compile error (`E003`). Mutable module state must be changed through a `pub fn` setter/mutator declared in the owning module (e.g. `tree.request_repaint()` instead of `tree.dirty = 1`). This is intentional encapsulation — design module APIs around setter functions, not direct field writes.
+- **Cross-Module `pub var` Access**: Module-level `pub var` bindings are writable across module boundaries: `mod.state = x` is allowed when `state` is declared `pub var` in the owning module. Direct writes are valid but bypass encapsulation; prefer a `pub fn` setter/mutator when module state should change only through a controlled API (e.g. `tree.request_repaint()` instead of `tree.dirty = 1`). Module-level `val`/`const` bindings remain immutable everywhere.
 - **Declarative C Header Import** (`c:` scheme): triggers the header→binding pipeline at compile time, no CLI flag required.
  - Full header bound to a shared library: `import "c:math_ops.h" from "libmath_ops" as math;`
  - Cherry-pick symbols (brace-select is sugar for `show`): `import "c:math_ops.h" from "libmath_ops" as math { add_points, sub_points };`
@@ -311,6 +311,15 @@ frame Vector {
 - **Concurrent Block**: `concurrent(cores=2) { ... }` handles channel-based execution.
 - **Tasks**: `task(i in 1..10) { ... }` spawns parallel tasks.
 - **Workers**: `worker(data in stream) { ... }` processes streams.
+
+### **8. Inferred Effects and Capabilities**
+
+The compiler infers, not annotates, the side effects and required capabilities of every function and frame method. The compiler reports them in debug output and in generated documentation.
+
+- **Effects** (fine-grained): `pure`, `io`, `mutates`, `concurrency`, `nondeterministic`, `unsafe`, `control`, `impure`.
+- **Capabilities** (coarser, derived from effects): `filesystem`, `network`, `concurrency`, `unsafe`. A function that only mutates memory or is nondeterministic may have no capabilities.
+- Set `LYMAR_DEBUG_PURITY=1` and run with `--no-cache` to print lines such as `PURITY: name = impure effects=[io] capabilities=[filesystem]`.
+- The doc generator prints `// effects: ...` and `// capabilities: ...` in function signatures.
 
 ==================================================
 Backend Conformance

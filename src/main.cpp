@@ -94,6 +94,8 @@ void printUsage(const char* programName) {
     std::cout << "        -debug                Enable debug output\n";
     std::cout << "        --verify=strict       Reject unproved contracts/refinements\n";
     std::cout << "        --verify=hybrid       Keep runtime checks for unknown proofs (default)\n";
+    std::cout << "        --no-cache            Disable the compiled-program cache\n";
+    std::cout << "        --no-incremental      Re-parse all imported modules\n";
     std::cout << "\n  Compilation (AOT/WASM):\n";
 #ifdef FYRA_AVAILABLE
     std::cout << "    " << programName << " build [options] <source_file>\n";
@@ -116,6 +118,8 @@ void printUsage(const char* programName) {
     std::cout << "        --bind-header <file.h>  Parse C header and generate FFI bindings (repeatable)\n";
     std::cout << "        --bind-lib <path>       Library path for generated bindings (paired with --bind-header)\n";
     std::cout << "        --bind-namespace <name> Override module name for generated bindings\n";
+    std::cout << "        --no-cache            Disable the build cache and module cache\n";
+    std::cout << "        --no-incremental      Re-parse all imported modules\n";
 #else
     std::cout << "    (AOT/WASM compilation disabled - Fyra backend not available)\n";
 #endif
@@ -155,7 +159,7 @@ void printUsage(const char* programName) {
     std::cout << "    " << programName << " env                  Show Lyra and Lymar environment paths\n";
     std::cout << "    " << programName << " toolchain <cmd>      Manage compiler toolchains (list, install, use, update)\n";
     std::cout << "    " << programName << " clean                Clean build and package artifacts\n";
-    std::cout << "    " << programName << " cache                Clear package index and download caches\n";
+    std::cout << "    " << programName << " cache                Clear package, compiler, and build caches\n";
     std::cout << "\n  Tooling:\n";
     std::cout << "    " << programName << " test [options] [filter] Run project tests (parallel, filtered)\n";
     std::cout << "    " << programName << " lint [options] [files]  Run linter & static analysis\n";
@@ -268,7 +272,12 @@ int main(int argc, char* argv[]) {
 
     // Maintenance & Toolchain
     if (command == "clean") return Lyra::handle_clean();
-    if (command == "cache") return Lyra::handle_cache_clear();
+    if (command == "cache") {
+        int rc = Lyra::handle_cache_clear();
+        LM::Compiler::clearCaches();
+        std::cout << "Cleared Lymar compiler and build caches.\n";
+        return rc;
+    }
     if (command == "doctor") return Lyra::handle_doctor();
     if (command == "env") return Lyra::handle_env();
     if (command == "toolchain") return Lyra::handle_toolchain(argc, argv);
@@ -318,6 +327,12 @@ int main(int argc, char* argv[]) {
             }
             else if (arg == "--no-cache") {
                 options.no_cache = true;
+            }
+            else if (arg == "--incremental") {
+                options.incremental = true;
+            }
+            else if (arg == "--no-incremental") {
+                options.incremental = false;
             }
             else if (arg == "--verify=strict") options.strict_verification = true;
             else if (arg == "--verify=hybrid") options.strict_verification = false;
@@ -372,6 +387,9 @@ int main(int argc, char* argv[]) {
                 while (std::getline(input, feature, ',')) package_features.push_back(feature);
             }
             else if (arg == "-target" && i + 1 < argc) options.target = argv[++i];
+            else if (arg == "--no-cache") options.no_cache = true;
+            else if (arg == "--incremental") options.incremental = true;
+            else if (arg == "--no-incremental") options.incremental = false;
             else if (arg == "--verify=strict") options.strict_verification = true;
             else if (arg == "--verify=hybrid") options.strict_verification = false;
             else if (arg == "-o" && i + 1 < argc) options.output_file = argv[++i];

@@ -50,6 +50,7 @@ private:
 
     struct ParseError {
         std::string message;
+        std::string code;
         int line;
         int column;
         int endColumn = 0;

@@ -7,6 +7,7 @@
 #include "frontend/memory_checker.hh"
 #include "frontend/optimizer/stream_fusion.hh"
 #include "frontend/module_manager.hh"
+#include "frontend/module_cache.hh"
 #include "frontend/cheader_import.hh"
 #include "memory/ownership.hh"
 #include "lir/generator.hh"
@@ -17,6 +18,7 @@
 #include "backend/native/header_parser.hh"
 #include "backend/native/binding_generator.hh"
 #include "error/debugger.hh"
+#include "error/error_catalog.hh"
 #include "runtime/os_info.hh"
 #include "profiler.hh"
 
@@ -47,11 +49,37 @@ static std::string readFile(const std::string& filename) {
     return buffer.str();
 }
 
+static LIR::BuildCacheOptions makeBuildCacheOptions(const CompileOptions& options) {
+    LIR::BuildCacheOptions bc;
+    bc.target = options.target;
+    bc.arch = options.arch;
+    bc.opt_level = options.opt_level;
+    bc.artifact_type = static_cast<int>(options.artifact_type);
+    bc.debug = options.debug;
+    bc.strip = options.strip;
+    bc.strict_verification = options.strict_verification;
+    bc.use_wasm = options.use_wasm;
+    bc.use_wasi = options.use_wasi;
+    bc.output_file = options.output_file;
+    bc.include_dirs = options.include_dirs;
+    bc.native_sources = options.native_sources;
+    bc.native_include_dirs = options.native_include_dirs;
+    bc.native_cflags = options.native_cflags;
+    bc.native_link_libs = options.native_link_libs;
+    bc.bind_headers = options.bind_headers;
+    bc.bind_lib_paths = options.bind_lib_paths;
+    bc.bind_namespaces = options.bind_namespaces;
+    return bc;
+}
+
 int Compiler::executeFile(const std::string& filename, const CompileOptions& options) {
     // Hand the script's own arguments to the PROCESS resource so
     // std.process.args()/command_name() report them. A standalone AOT
     // executable never reaches here and reads its native argv instead.
     LM::Runtime::OS::set_program_arguments(filename, options.program_args);
+    LIR::CacheManager::set_cache_enabled(!options.no_cache);
+    LM::Frontend::ModuleCache::set_enabled(options.incremental && !options.no_cache);
+    LM::Frontend::ModuleCache::reset_stats();
     try {
         std::unique_ptr<LIR::LIR_Function> lir_function = nullptr;
         std::string exported_module;
@@ -63,6 +91,21 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
         // Include paths are needed even on LIR-cache hits: artifact discovery
         // validates .meta sidecars against module sources via find_module_file.
         LM::Frontend::ModuleManager::getInstance().set_include_dirs(options.include_dirs);
+
+        // Persistent build cache for AOT output. A hit restores the exact
+        // artifact when all source dependencies and build options are unchanged.
+        bool can_build_cache = options.use_aot && !options.no_cache &&
+                               !options.print_tokens && !options.print_ast &&
+                               !options.print_cst && !options.print_lir &&
+                               !options.print_fyra_ir && !options.dump_intermediate &&
+                               !options.profile && !options.output_file.empty();
+        if (can_build_cache) {
+            auto bc = makeBuildCacheOptions(options);
+            if (LIR::CacheManager::try_restore_build_cache(filename, bc)) {
+                std::cout << "Build cache hit: restored " << options.output_file << "\n";
+                return 0;
+            }
+        }
 
         if (can_cache) {
             auto t_cache_start = std::chrono::steady_clock::now();
@@ -198,8 +241,11 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
             auto memory_check_result = LM::Frontend::MemoryCheckerFactory::check_program(type_check_result.program, source, filename);
             if (!memory_check_result.success) {
                 std::cerr << "Memory Check Failed! Local errors count: " << memory_check_result.errors.size() << std::endl;
+                const auto& catalog = LM::Error::ErrorCatalog::getInstance();
                 for (const auto& err : memory_check_result.errors) {
-                    std::cerr << "  Memory Error: " << err << std::endl;
+                    std::cerr << "error["
+                              << catalog.codeFor(err, InterpretationStage::MEMORY)
+                              << "]: " << err << std::endl;
                 }
                 return 1;
             }
@@ -229,13 +275,19 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
             lir_function = lir_generator.generate_program(type_check_result);
             if (lir_generator.has_errors()) {
                 std::cerr << "[ERROR] LIR generation had errors:" << std::endl;
+                const auto& catalog = LM::Error::ErrorCatalog::getInstance();
                 for (const auto& err : lir_generator.get_errors()) {
-                    std::cerr << "  " << err << std::endl;
+                    std::cerr << "error["
+                              << catalog.codeFor(err, InterpretationStage::BYTECODE)
+                              << "]: " << err << std::endl;
                 }
                 return 1;
             }
             if (!lir_function) {
-                std::cerr << "[ERROR] LIR generation failed" << std::endl;
+                std::cerr << "error["
+                          << LM::Error::ErrorCatalog::getInstance().codeFor(
+                                 "LIR generation failed", InterpretationStage::BYTECODE)
+                          << "]: LIR generation failed" << std::endl;
                 return 1;
             }
             auto t_lir = std::chrono::steady_clock::now();
@@ -248,6 +300,8 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                           << "Parse: " << ms(t_parse - t_start) << " ms\n"
                           << "Stream Fusion: " << ms(t_opt - t_parse) << " ms\n"
                           << "Type Check & Imports: " << ms(t_typecheck - t_opt) << " ms (" << type_check_result.loaded_modules_count << " modules)\n"
+                          << "  - Module Cache: " << Frontend::ModuleCache::get_stats().hits << " hits, "
+                          << Frontend::ModuleCache::get_stats().misses << " misses\n"
                           << "  - Module Resolution: " << type_check_result.resolve_all_ms << " ms\n"
                           << "  - Decl Resolution:   " << type_check_result.decl_resolve_ms << " ms\n"
                           << "  - Type Checking:     " << type_check_result.typecheck_ms << " ms\n"
@@ -373,6 +427,7 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                             std::cerr << "  Message: " << result.error_message << std::endl;
                             return 1;
                         }
+                        LIR::CacheManager::save_build_cache(filename, makeBuildCacheOptions(options));
                         return 0;
                     }
                 }
@@ -400,6 +455,7 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                     std::cerr << "  Message: " << result.error_message << std::endl;
                     return 1;
                 }
+                LIR::CacheManager::save_build_cache(filename, makeBuildCacheOptions(options));
                 return 0;
             } catch (const std::exception& e) {
                 std::cerr << "[ERROR] Exception in Fyra backend: " << e.what() << std::endl;
@@ -428,10 +484,18 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
             }
         }
     } catch (const std::exception& e) {
-        std::cerr << "Error: " << e.what() << "\n";
+        std::cerr << "error["
+                  << LM::Error::ErrorCatalog::getInstance().codeFor(
+                         e.what(), InterpretationStage::COMPILING)
+                  << "]: " << e.what() << "\n";
         return 1;
     }
     return 0;
+}
+
+void Compiler::clearCaches() {
+    LIR::CacheManager::clear_cache();
+    Frontend::ModuleCache::clear();
 }
 
 std::string Formatter::format(const std::string& source) {

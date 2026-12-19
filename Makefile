@@ -172,7 +172,7 @@ LIR_CORE_SRCS := src/lir/lir.cpp src/lir/lir_utils.cpp src/lir/functions.cpp \
 
 BACKEND_COMMON_SRCS := src/backend/symbol_table.cpp src/frontend/value.cpp src/backend/utf8.cpp 
 
-ERROR_SRCS := src/error/debugger.cpp
+ERROR_SRCS := src/error/debugger.cpp src/error/error_catalog.cpp
 
 DAP_SRCS := src/dap/dap.cpp src/dap/dap_server.cpp src/dap/vm_debug_target.cpp src/dap/lldb_dap_target.cpp
 

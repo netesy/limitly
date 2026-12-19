@@ -42,6 +42,7 @@ public:
         bool json_output = false;
         bool no_color = false;
         bool verbose = false;
+        bool style_rules = false; // opt-in AGENTS.md convention warnings (--style)
         std::vector<std::string> target_paths;
     };
 

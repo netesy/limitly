@@ -528,7 +528,7 @@ var my_option = Option.Some(42); // prints Some(42)
 ```
 
 There is no brace object literal for frames or records. `Point { x: 1, y: 2 }` parses but is
-rejected by the type checker with `E003: Unknown expression type`, followed by a spurious
+rejected by the type checker with `E399: Unknown expression type`, followed by a spurious
 `Type 'Nil' has no member ...`. Construct frames through their constructor instead — `Point()`
 then field assignment, or `Point(1, 2)` when the frame declares `init(x: int, y: int)`.
 

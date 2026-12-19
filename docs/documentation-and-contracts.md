@@ -144,11 +144,8 @@ The Lymar linter performs deep semantic inspection to enforce language design ru
 
 | Rule | Severity | Description |
 | :--- | :--- | :--- |
-| `list-concat` | **Warning** | Flagged when using `list1 + list2`. Per `AGENTS.md`, list concatenation with `+` is unsupported; use `append(list, item)` or `append(list, other_list)`. |
 | `self-comparison` | **Warning** | Flagged when comparing a variable to itself (e.g. `x == x`, `a != a`), which is redundant or constant. |
 | `variable-shadowing` | **Warning** | Flagged when an inner variable shadows an outer variable in an enclosing scope. |
-| `this-forbidden` | **Warning** | Flagged when using `this` instead of `self`. In Lymar, `self` is the canonical instance reference. |
-| `reserved-identifier` | **Warning** | Flagged when using reserved language keywords (`iter`, `any`, `var`, `val`, `fn`, `frame`, `contract`, etc.) as variable or function names. |
 | `constant-condition` | **Warning** | Flagged when conditions are compile-time constants (e.g. `if (true)`, `while (false)`). |
 | `unhandled-fallible` | **Warning** | Flagged when calling a fallible function (`Type?`) as a statement without propagating (`?`), handling (`? else`), or binding. |
 | `unused-import` | **Warning** | Flagged when an imported module or symbol is never referenced anywhere in the file. |
@@ -156,10 +153,29 @@ The Lymar linter performs deep semantic inspection to enforce language design ru
 | `dead-code` | **Warning** | Flagged when statements appear after a `return`, `break`, or `continue` statement. |
 | `empty-block` | **Warning** | Flagged when `if`, `while`, `for`, or `iter` branches contain zero statements. |
 | `redundant-bool` | **Warning** | Flagged when comparing expressions to boolean literals (e.g. `cond == true` or `flag != false`). |
-| `any-overuse` | **Warning** | Flagged when explicitly annotating variables or parameters with dynamic `any` instead of concrete types or traits. |
 | `naming-convention` | **Warning** | Enforces `snake_case` for functions/variables/methods and `PascalCase` for frames/traits/enums. |
 
-### 3.2 Running the Linter
+### 3.2 Optional AGENTS.md Style Rules
+
+AGENTS.md convention checks are opt-in warnings enabled with `lymar lint --style` (aliases: `--agents`, `--agents-style`, `--style-rules`, `--conventions`). They are not reported by default, and `--deny-warnings` still promotes them to build-breaking failures when explicitly enabled.
+
+| Rule | Severity | Description |
+| :--- | :--- | :--- |
+| `prefer-val` | **Warning** | Flags `var` bindings that are never reassigned; prefer `val` for immutable locals. |
+| `this-forbidden` | **Warning** | Flags `this`; use `self` as the canonical instance reference. |
+| `reserved-identifier` | **Warning** | Flags reserved language keywords used as identifiers. |
+| `any-overuse` | **Warning** | Flags explicit dynamic `any` annotations where concrete types or traits should be used. |
+| `module-stutter` | **Warning** | Flags declaration names that repeat the enclosing module name. |
+| `pub-var-constant` | **Warning** | Flags module constants declared with mutable `var`; use `const` or `pub const`. |
+| `var-export-alias` | **Warning** | Flags `pub var X = module.Y` re-export aliases; use `pub import ... show`. |
+| `magic-int-enums` | **Warning** | Flags groups of integer state constants; use `enum` and `match`. |
+| `prefer-native-iter` | **Warning** | Flags manual index loops over `len(collection)`; use `iter`. |
+| `prefer-fallible-return` | **Warning** | Flags `return -1` sentinel returns in `int` functions; use a fallible return type. |
+| `untyped-domain-dict` | **Warning** | Flags `{str: any}` domain dictionaries; prefer a `frame`. |
+| `transitive-reexport-pollution` | **Warning** | Flags public imports re-exporting foundational types from `std.color`/`std.math`/`std.time`. |
+| `stdlib-collection-type` | **Warning** | Flags aliases shadowing built-in `List`, `Dict`, or `Array` types. |
+
+### 3.3 Running the Linter
 
 ```bash
 # Lint current workspace / target files
@@ -171,11 +187,14 @@ lymar lint -Werror src/
 
 # Emit machine-readable JSON diagnostics for IDE and CI integrations
 lymar lint --json src/
+
+# Enable optional AGENTS.md style warnings
+lymar lint --style src/ tests/
 ```
 
 Example JSON output:
 ```json
-{"file":"src/main.lm","line":12,"rule":"list-concat","severity":"warning","message":"List concatenation with '+' is unsupported in Lymar; use 'append(list, item)' instead (AGENTS.md)"}
+{"file":"src/main.lm","line":12,"rule":"self-comparison","severity":"warning","message":"Self-comparison detected: 'x' compared to itself","help":"comparing a variable to itself always evaluates to a constant; remove or fix comparison operand"}
 ```
 
 ---

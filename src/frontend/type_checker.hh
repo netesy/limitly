@@ -394,6 +394,22 @@ private:
     bool fold_staged_body(std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> fn,
                           long long& out_int, double& out_double, bool& out_is_int,
                           TypePtr& out_type, bool want_type);
+    // Diagnostic helpers for staged calls: format arity mismatches (with the expected
+    // parameter list) and compile-time constant requirement errors with a reason and help line.
+    static std::string with_reason_help(const std::string& message,
+                                        const std::string& reason,
+                                        const std::string& help);
+    static std::string staged_arity_message(
+        const std::string& subject,
+        const std::vector<std::pair<std::string, std::shared_ptr<LM::Frontend::AST::TypeAnnotation>>>& params,
+        size_t got, const std::string& call_name,
+        const std::string& argument_kind = "argument");
+    static std::string staged_arity_message(
+        const std::string& subject,
+        const std::vector<std::string>& param_names,
+        size_t got, const std::string& call_name,
+        const std::string& argument_kind = "argument");
+    static std::string staged_constant_message(const std::string& subject);
     // Executes a single statement of a staged fn body against the constant environment.
     // Returns false when the statement cannot be reduced at compile time.
     bool exec_staged_stmt(std::shared_ptr<LM::Frontend::AST::Statement> stmt,

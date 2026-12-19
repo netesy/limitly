@@ -1112,6 +1112,194 @@ struct VarMeta {
     bool is_fallible = false;
 };
 
+// AGENTS.md style/convention rules are opt-in warnings enabled with --style.
+bool is_agents_style_rule(const std::string& rule) {
+    static const std::unordered_set<std::string> rules = {
+        "reserved-identifier",
+        "this-forbidden",
+        "prefer-val",
+        "any-overuse",
+        "module-stutter",
+        "pub-var-constant",
+        "var-export-alias",
+        "magic-int-enums",
+        "prefer-native-iter",
+        "prefer-fallible-return",
+        "untyped-domain-dict",
+        "transitive-reexport-pollution",
+        "stdlib-collection-type"
+    };
+    return rules.find(rule) != rules.end();
+}
+
+std::string normalize_module_token(const std::string& value) {
+    std::string out;
+    for (char c : value) {
+        if (c == '_' || c == '-') continue;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        out.push_back(c);
+    }
+    return out;
+}
+
+bool is_foundational_domain_type(const std::string& name) {
+    static const std::unordered_set<std::string> names = {
+        "Color", "Vec2", "Vec3", "Vec4", "Rect", "Duration", "Instant"
+    };
+    return names.find(name) != names.end();
+}
+
+bool is_len_expression(const std::shared_ptr<Frontend::AST::Expression>& expr) {
+    auto call = std::dynamic_pointer_cast<Frontend::AST::CallExpr>(expr);
+    if (!call || call->arguments.empty()) return false;
+    if (auto callee = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(call->callee)) {
+        return callee->name == "len" || callee->name == "str_len";
+    }
+    if (auto member = std::dynamic_pointer_cast<Frontend::AST::MemberExpr>(call->callee)) {
+        return member->name == "len" || member->name == "length";
+    }
+    return false;
+}
+
+bool match_len_condition(const std::shared_ptr<Frontend::AST::Expression>& cond, std::string& index_var) {
+    auto bin = std::dynamic_pointer_cast<Frontend::AST::BinaryExpr>(cond);
+    if (!bin) return false;
+    auto left_var = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(bin->left);
+    auto right_var = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(bin->right);
+    bool left_less = (bin->op == Frontend::TokenType::LESS || bin->op == Frontend::TokenType::LESS_EQUAL);
+    bool left_greater = (bin->op == Frontend::TokenType::GREATER || bin->op == Frontend::TokenType::GREATER_EQUAL);
+    if (left_less && left_var && is_len_expression(bin->right)) {
+        index_var = left_var->name;
+        return true;
+    }
+    if (left_greater && right_var && is_len_expression(bin->left)) {
+        index_var = right_var->name;
+        return true;
+    }
+    return false;
+}
+
+bool expr_contains_index_of(const std::shared_ptr<Frontend::AST::Expression>& expr, const std::string& var);
+bool stmt_contains_index_of(const std::shared_ptr<Frontend::AST::Statement>& stmt, const std::string& var);
+
+bool expr_contains_index_of(const std::shared_ptr<Frontend::AST::Expression>& expr, const std::string& var) {
+    if (!expr) return false;
+    if (auto idx = std::dynamic_pointer_cast<Frontend::AST::IndexExpr>(expr)) {
+        if (auto iv = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(idx->index)) {
+            if (iv->name == var) return true;
+        }
+        return expr_contains_index_of(idx->object, var) || expr_contains_index_of(idx->index, var);
+    }
+    if (auto bin = std::dynamic_pointer_cast<Frontend::AST::BinaryExpr>(expr)) {
+        return expr_contains_index_of(bin->left, var) || expr_contains_index_of(bin->right, var);
+    }
+    if (auto un = std::dynamic_pointer_cast<Frontend::AST::UnaryExpr>(expr)) {
+        return expr_contains_index_of(un->right, var);
+    }
+    if (auto call = std::dynamic_pointer_cast<Frontend::AST::CallExpr>(expr)) {
+        if (expr_contains_index_of(call->callee, var)) return true;
+        for (const auto& a : call->arguments) if (expr_contains_index_of(a, var)) return true;
+        for (const auto& kv : call->namedArgs) if (expr_contains_index_of(kv.second, var)) return true;
+        return false;
+    }
+    if (auto assign = std::dynamic_pointer_cast<Frontend::AST::AssignExpr>(expr)) {
+        return expr_contains_index_of(assign->object, var) || expr_contains_index_of(assign->index, var) || expr_contains_index_of(assign->value, var);
+    }
+    if (auto member = std::dynamic_pointer_cast<Frontend::AST::MemberExpr>(expr)) {
+        return expr_contains_index_of(member->object, var);
+    }
+    if (auto grouping = std::dynamic_pointer_cast<Frontend::AST::GroupingExpr>(expr)) {
+        return expr_contains_index_of(grouping->expression, var);
+    }
+    if (auto cast = std::dynamic_pointer_cast<Frontend::AST::CastExpr>(expr)) {
+        return expr_contains_index_of(cast->expression, var);
+    }
+    if (auto list = std::dynamic_pointer_cast<Frontend::AST::ListExpr>(expr)) {
+        for (const auto& e : list->elements) if (expr_contains_index_of(e, var)) return true;
+        return false;
+    }
+    if (auto tuple = std::dynamic_pointer_cast<Frontend::AST::TupleExpr>(expr)) {
+        for (const auto& e : tuple->elements) if (expr_contains_index_of(e, var)) return true;
+        return false;
+    }
+    if (auto fallible = std::dynamic_pointer_cast<Frontend::AST::FallibleExpr>(expr)) {
+        if (expr_contains_index_of(fallible->expression, var)) return true;
+        return stmt_contains_index_of(fallible->elseHandler, var);
+    }
+    return false;
+}
+
+bool stmt_contains_index_of(const std::shared_ptr<Frontend::AST::Statement>& stmt, const std::string& var) {
+    if (!stmt) return false;
+    if (auto vd = std::dynamic_pointer_cast<Frontend::AST::VarDeclaration>(stmt)) {
+        return expr_contains_index_of(vd->initializer, var);
+    }
+    if (auto es = std::dynamic_pointer_cast<Frontend::AST::ExprStatement>(stmt)) {
+        return expr_contains_index_of(es->expression, var);
+    }
+    if (auto ret = std::dynamic_pointer_cast<Frontend::AST::ReturnStatement>(stmt)) {
+        return expr_contains_index_of(ret->value, var);
+    }
+    if (auto block = std::dynamic_pointer_cast<Frontend::AST::BlockStatement>(stmt)) {
+        for (const auto& s : block->statements) if (stmt_contains_index_of(s, var)) return true;
+        return false;
+    }
+    if (auto ifs = std::dynamic_pointer_cast<Frontend::AST::IfStatement>(stmt)) {
+        return expr_contains_index_of(ifs->condition, var) || stmt_contains_index_of(ifs->thenBranch, var) || stmt_contains_index_of(ifs->elseBranch, var);
+    }
+    if (auto wh = std::dynamic_pointer_cast<Frontend::AST::WhileStatement>(stmt)) {
+        return expr_contains_index_of(wh->condition, var) || stmt_contains_index_of(wh->body, var);
+    }
+    if (auto fs = std::dynamic_pointer_cast<Frontend::AST::ForStatement>(stmt)) {
+        return stmt_contains_index_of(fs->initializer, var) || expr_contains_index_of(fs->condition, var) ||
+               expr_contains_index_of(fs->increment, var) || stmt_contains_index_of(fs->body, var);
+    }
+    if (auto it = std::dynamic_pointer_cast<Frontend::AST::IterStatement>(stmt)) {
+        return expr_contains_index_of(it->iterable, var) || stmt_contains_index_of(it->body, var);
+    }
+    if (auto unsafe = std::dynamic_pointer_cast<Frontend::AST::UnsafeStatement>(stmt)) {
+        return stmt_contains_index_of(unsafe->body, var);
+    }
+    if (auto destr = std::dynamic_pointer_cast<Frontend::AST::DestructuringDeclaration>(stmt)) {
+        return expr_contains_index_of(destr->initializer, var);
+    }
+    return false;
+}
+
+bool is_int_literal_expr(const std::shared_ptr<Frontend::AST::Expression>& expr) {
+    if (!expr) return false;
+    if (auto lit = std::dynamic_pointer_cast<Frontend::AST::LiteralExpr>(expr)) {
+        return lit->literalType == Frontend::TokenType::INT_LITERAL ||
+               lit->literalType == Frontend::TokenType::HEX_LITERAL;
+    }
+    if (auto un = std::dynamic_pointer_cast<Frontend::AST::UnaryExpr>(expr)) {
+        if (un->op == Frontend::TokenType::MINUS || un->op == Frontend::TokenType::PLUS) {
+            return is_int_literal_expr(un->right);
+        }
+    }
+    return false;
+}
+
+bool is_negative_one_literal(const std::shared_ptr<Frontend::AST::Expression>& expr) {
+    if (!expr) return false;
+    if (auto lit = std::dynamic_pointer_cast<Frontend::AST::LiteralExpr>(expr)) {
+        if (auto s = std::get_if<std::string>(&lit->value)) {
+            return *s == "-1";
+        }
+        return false;
+    }
+    if (auto un = std::dynamic_pointer_cast<Frontend::AST::UnaryExpr>(expr)) {
+        if (un->op == Frontend::TokenType::MINUS) {
+            if (auto lit = std::dynamic_pointer_cast<Frontend::AST::LiteralExpr>(un->right)) {
+                if (auto s = std::get_if<std::string>(&lit->value)) {
+                    return *s == "1";
+                }
+            }
+        }
+    }
+    return false;
+}
+
 class LintVisitor {
 public:
     std::string filename;
@@ -1125,6 +1313,8 @@ public:
 
     bool in_trait = false;
     bool is_runtime_bridge = false;
+    bool style_rules = false;
+    std::vector<std::string> module_prefixes;
 
     // Assigned variable names for the current function/module scope (for prefer-val)
     std::unordered_set<std::string> module_assigned;
@@ -1162,7 +1352,70 @@ public:
     }
 
     void add_diag(int line, int col, const std::string& rule, const std::string& message, const std::string& help = "", const std::string& severity = "warning") {
-        diagnostics.push_back({filename, line, col, severity, rule, message, help});
+        std::string final_severity = severity;
+        if (is_agents_style_rule(rule)) {
+            if (!style_rules) return;
+            final_severity = "warning"; // AGENTS.md style checks are optional warnings
+        }
+        diagnostics.push_back({filename, line, col, final_severity, rule, message, help});
+    }
+
+    void init_module_prefixes() {
+        module_prefixes.clear();
+        auto add_prefix = [&](const std::string& raw) {
+            std::string norm = normalize_module_token(raw);
+            if (norm.size() < 3) return;
+            static const std::unordered_set<std::string> generic = {
+                "std", "src", "source", "tests", "test", "tmp", "temp", "main", "index", "lib",
+                "users", "appdata", "local", "project", "projects", "limitless", "bin", "build"
+            };
+            if (generic.find(norm) != generic.end()) return;
+            if (std::find(module_prefixes.begin(), module_prefixes.end(), norm) == module_prefixes.end()) {
+                module_prefixes.push_back(norm);
+            }
+        };
+        try {
+            fs::path p(filename);
+            std::string stem = p.stem().string();
+            add_prefix(stem);
+            std::string parent = p.parent_path().filename().string();
+            bool parent_is_lower = !parent.empty();
+            for (char c : parent) {
+                if (!(c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'))) {
+                    parent_is_lower = false;
+                    break;
+                }
+            }
+            if (parent_is_lower) add_prefix(parent);
+        } catch (...) {}
+    }
+
+    void check_module_stutter(const std::string& name, int line, const std::string& kind) {
+        if (!style_rules || name.empty()) return;
+        std::string lower = normalize_module_token(name);
+        for (const auto& prefix : module_prefixes) {
+            if (lower.size() <= prefix.size()) continue;
+            if (lower.compare(0, prefix.size(), prefix) != 0) continue;
+            size_t idx = prefix.size();
+            if (idx < name.size()) {
+                char next = name[idx];
+                if ((next >= 'A' && next <= 'Z') || next == '_') {
+                    add_diag(line, 1, "module-stutter",
+                             kind + " '" + name + "' repeats the module name '" + prefix + "'",
+                             "drop the module prefix and use a clean name; consumers already qualify imports (AGENTS.md)");
+                    return;
+                }
+            }
+        }
+    }
+
+    void check_untyped_dict_type(const std::shared_ptr<Frontend::AST::TypeAnnotation>& type, int line, const std::string& subject) {
+        if (!style_rules || !type || !type->isDict) return;
+        if (format_type(type->keyType) == "str" && format_type(type->valueType) == "any") {
+            add_diag(line, 1, "untyped-domain-dict",
+                     subject + " uses untyped dictionary type '{str: any}'",
+                     "define a frame or named record for structured data instead of '{str: any}' (AGENTS.md)");
+        }
     }
 
     void visit_program(const std::shared_ptr<Frontend::AST::Program>& program) {
@@ -1172,6 +1425,8 @@ public:
                              filename.find("resource") != std::string::npos ||
                              filename.find("gg") != std::string::npos);
 
+        if (style_rules) init_module_prefixes();
+
         push_scope();
 
         // 1. First pass: record imports and declarations
@@ -1180,14 +1435,33 @@ public:
             int line = 0;
         };
         std::vector<ImportInfo> imports;
+        std::unordered_set<std::string> imported_aliases;
 
         for (const auto& stmt : program->statements) {
             if (auto imp = std::dynamic_pointer_cast<Frontend::AST::ImportStatement>(stmt)) {
                 if (imp->visibility == Frontend::AST::VisibilityLevel::Public) {
+                    if (style_rules && imp->filter.has_value() &&
+                        imp->filter.value().type == Frontend::AST::ImportFilterType::Show) {
+                        for (const auto& id : imp->filter.value().identifiers) {
+                            if (is_foundational_domain_type(id)) {
+                                add_diag(imp->line, 1, "transitive-reexport-pollution",
+                                         "Public import re-exports foundational type '" + id + "'",
+                                         "do not re-export std.color/std.math/std.time types from client modules; let consumers import the defining module (AGENTS.md)");
+                            }
+                        }
+                        for (const auto& rename_pair : imp->filter.value().renames) {
+                            if (is_foundational_domain_type(rename_pair.second)) {
+                                add_diag(imp->line, 1, "transitive-reexport-pollution",
+                                         "Public import re-exports foundational type '" + rename_pair.second + "'",
+                                         "do not re-export std.color/std.math/std.time types from client modules; let consumers import the defining module (AGENTS.md)");
+                            }
+                        }
+                    }
                     continue; // Re-exported symbols via pub import are exported for consumers
                 }
                 if (imp->alias.has_value() && !imp->alias.value().empty()) {
                     imports.push_back({imp->alias.value(), imp->line});
+                    imported_aliases.insert(imp->alias.value());
                 } else if (imp->filter.has_value() && !imp->filter.value().identifiers.empty()) {
                     for (const auto& id : imp->filter.value().identifiers) {
                         imports.push_back({id, imp->line});
@@ -1197,6 +1471,7 @@ public:
                     size_t dot = mod.rfind('.');
                     std::string sym = (dot != std::string::npos) ? mod.substr(dot + 1) : mod;
                     imports.push_back({sym, imp->line});
+                    imported_aliases.insert(sym);
                 }
             } else if (auto func = std::dynamic_pointer_cast<Frontend::AST::FunctionDeclaration>(stmt)) {
                 if (func->canFail) {
@@ -1220,6 +1495,64 @@ public:
             if (auto frame = std::dynamic_pointer_cast<Frontend::AST::FrameDeclaration>(stmt)) {
                 if (!frame->embeds.empty()) {
                     has_frame_embeds = true;
+                }
+            }
+        }
+
+        if (style_rules) {
+            std::vector<std::pair<std::string, int>> int_constants;
+            for (const auto& stmt : program->statements) {
+                if (auto frame = std::dynamic_pointer_cast<Frontend::AST::FrameDeclaration>(stmt)) {
+                    if (!frame->isGenerated) check_module_stutter(frame->name, frame->line, "Frame");
+                } else if (auto en = std::dynamic_pointer_cast<Frontend::AST::EnumDeclaration>(stmt)) {
+                    check_module_stutter(en->name, en->line, "Enum");
+                } else if (auto tr = std::dynamic_pointer_cast<Frontend::AST::TraitDeclaration>(stmt)) {
+                    if (!tr->isGenerated) check_module_stutter(tr->name, tr->line, "Trait");
+                } else if (auto td = std::dynamic_pointer_cast<Frontend::AST::TypeDeclaration>(stmt)) {
+                    check_module_stutter(td->name, td->line, "Type");
+                    if (td->name == "List" || td->name == "Dict" || td->name == "Array") {
+                        add_diag(td->line, 1, "stdlib-collection-type",
+                                 "Type alias '" + td->name + "' shadows a built-in compiler collection type",
+                                 "do not define replacement types for List/Dict/Array; use the built-in collection types (AGENTS.md)");
+                    }
+                } else if (auto mx = std::dynamic_pointer_cast<Frontend::AST::MixinDeclaration>(stmt)) {
+                    check_module_stutter(mx->name, mx->line, "Mixin");
+                } else if (auto vd = std::dynamic_pointer_cast<Frontend::AST::VarDeclaration>(stmt)) {
+                    if (!vd->isConst && vd->name.size() > 1 && is_all_caps(vd->name)) {
+                        add_diag(vd->line, 1, "pub-var-constant",
+                                 "Module constant '" + vd->name + "' is declared with mutable 'var'",
+                                 "use 'const' (or 'pub const' when exported) for immutable module constants (AGENTS.md)");
+                    }
+                    if (vd->visibility == Frontend::AST::VisibilityLevel::Public && vd->initializer) {
+                        if (auto member = std::dynamic_pointer_cast<Frontend::AST::MemberExpr>(vd->initializer)) {
+                            if (auto obj = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(member->object)) {
+                                if (imported_aliases.find(obj->name) != imported_aliases.end()) {
+                                    add_diag(vd->line, 1, "var-export-alias",
+                                             "Public 'var' re-exports '" + member->name + "' from module '" + obj->name + "'",
+                                             "import the symbol in consumers instead of re-exporting it with a var alias; aliases break type resolution (AGENTS.md)");
+                                }
+                            }
+                        }
+                    }
+                    if (vd->isConst && vd->initializer && is_int_literal_expr(vd->initializer)) {
+                        int_constants.emplace_back(vd->name, vd->line);
+                    }
+                }
+            }
+            if (int_constants.size() >= 2) {
+                bool any_used = false;
+                for (const auto& c : int_constants) {
+                    if (all_referenced.find(c.first) != all_referenced.end()) {
+                        any_used = true;
+                        break;
+                    }
+                }
+                if (any_used) {
+                    for (const auto& c : int_constants) {
+                        add_diag(c.second, 1, "magic-int-enums",
+                                 "Integer constant '" + c.first + "' is part of a constant group used as state values",
+                                 "represent states, modes, tags, or roles with an 'enum' and exhaustive 'match' (AGENTS.md)");
+                    }
                 }
             }
         }
@@ -1307,6 +1640,7 @@ public:
                              "Parameter '" + param + "' uses dynamic 'any' type",
                              "prefer a concrete type (e.g. 'int', 'str') or trait contract to enable static safety");
                 }
+                check_untyped_dict_type(type, func->line, "Parameter '" + param + "'");
                 VarMeta meta;
                 meta.line = func->line;
                 meta.is_list = (type && type->isList);
@@ -1317,6 +1651,21 @@ public:
                 add_diag(func->line, 1, "any-overuse",
                          "Function '" + func->name + "' has return type 'any'",
                          "prefer concrete return type or trait for static verification");
+            }
+            if (func->returnType.has_value()) {
+                check_untyped_dict_type(func->returnType.value(), func->line, "Return type of '" + func->name + "'");
+            }
+            if (style_rules && func->body && func->returnType.has_value() && func->returnType.value() &&
+                !func->canFail && format_type(func->returnType.value()) == "int") {
+                std::vector<std::shared_ptr<Frontend::AST::ReturnStatement>> returns;
+                collect_return_statements(func->body, returns);
+                for (const auto& ret : returns) {
+                    if (is_negative_one_literal(ret->value)) {
+                        add_diag(ret->line, 1, "prefer-fallible-return",
+                                 "Function '" + func->name + "' returns -1 to signal failure",
+                                 "use a fallible return type (int?) or option type instead of a sentinel value (AGENTS.md)");
+                    }
+                }
             }
 
             std::unordered_set<std::string> func_assigned;
@@ -1367,6 +1716,7 @@ public:
                                  "Frame field '" + field->name + "' should be snake_case",
                                  "rename field to follow snake_case convention");
                     }
+                    check_untyped_dict_type(field->type, field->line, "Frame field '" + field->name + "'");
                 }
             }
 
@@ -1441,6 +1791,9 @@ public:
                          "Explicit 'any' dynamic type annotation on variable '" + var_decl->name + "'",
                          "prefer concrete type or trait contract to enable compiler optimizations and checks");
             }
+            if (var_decl->type.has_value()) {
+                check_untyped_dict_type(var_decl->type.value(), var_decl->line, "Variable '" + var_decl->name + "'");
+            }
 
             VarMeta meta;
             meta.line = var_decl->line;
@@ -1481,7 +1834,17 @@ public:
             return;
         }
 
-        if (auto while_stmt = std::dynamic_pointer_cast<Frontend::AST::WhileStatement>(stmt)) {
+                if (auto while_stmt = std::dynamic_pointer_cast<Frontend::AST::WhileStatement>(stmt)) {
+            if (style_rules) {
+                std::string index_var;
+                if (match_len_condition(while_stmt->condition, index_var) &&
+                    stmt_contains_index_of(while_stmt->body, index_var)) {
+                    add_diag(while_stmt->line, 1, "prefer-native-iter",
+                             "Manual index loop over a collection; use native 'iter' instead of while + index",
+                             "iterate the collection directly with 'iter (item in collection)' (AGENTS.md)");
+                }
+            }
+
             if (auto lit = std::dynamic_pointer_cast<Frontend::AST::LiteralExpr>(while_stmt->condition)) {
                 if (std::holds_alternative<bool>(lit->value)) {
                     bool val = std::get<bool>(lit->value);
@@ -1506,6 +1869,15 @@ public:
         }
 
         if (auto for_stmt = std::dynamic_pointer_cast<Frontend::AST::ForStatement>(stmt)) {
+            if (style_rules) {
+                std::string index_var;
+                if (match_len_condition(for_stmt->condition, index_var) &&
+                    stmt_contains_index_of(for_stmt->body, index_var)) {
+                    add_diag(for_stmt->line, 1, "prefer-native-iter",
+                             "Manual index loop over a collection; use native 'iter' instead of for + index",
+                             "iterate the collection directly with 'iter (item in collection)' (AGENTS.md)");
+                }
+            }
             push_scope();
             visit_statement(for_stmt->initializer);
             visit_expression(for_stmt->condition);
@@ -1654,29 +2026,6 @@ public:
                 }
             }
 
-            // List concatenation via '+' check (unsupported per AGENTS.md)
-            if (bin->op == Frontend::TokenType::PLUS) {
-                bool is_left_list = std::dynamic_pointer_cast<Frontend::AST::ListExpr>(bin->left) != nullptr;
-                bool is_right_list = std::dynamic_pointer_cast<Frontend::AST::ListExpr>(bin->right) != nullptr;
-
-                if (!is_left_list) {
-                    if (auto lv = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(bin->left)) {
-                        is_left_list = is_known_list_var(lv->name);
-                    }
-                }
-                if (!is_right_list) {
-                    if (auto rv = std::dynamic_pointer_cast<Frontend::AST::VariableExpr>(bin->right)) {
-                        is_right_list = is_known_list_var(rv->name);
-                    }
-                }
-
-                if (is_left_list || is_right_list) {
-                    add_diag(bin->line, 1, "list-concat",
-                             "List concatenation with '+' is unsupported in Lymar",
-                             "in Lymar, '+' is not supported for lists; use 'append(list, item)' or 'append(list, other_list)' instead (AGENTS.md)");
-                }
-            }
-
             visit_expression(bin->left);
             visit_expression(bin->right);
             return;
@@ -1794,8 +2143,34 @@ void print_friendly_diagnostic(const LintDiagnostic& d, const std::vector<std::s
 
 } // namespace
 
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    static const char* hex = "0123456789abcdef";
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out += "\\u00";
+                    out.push_back(hex[(c >> 4) & 0xF]);
+                    out.push_back(hex[c & 0xF]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
 std::vector<LintDiagnostic> Linter::lintSource(const std::string& filename, const std::string& source, const Options& opts) {
-    (void)opts;
     try {
         Frontend::Scanner scanner(source, filename);
         scanner.scanTokens();
@@ -1805,6 +2180,7 @@ std::vector<LintDiagnostic> Linter::lintSource(const std::string& filename, cons
 
         LintVisitor visitor;
         visitor.filename = filename;
+        visitor.style_rules = opts.style_rules;
         visitor.visit_program(program);
         return visitor.diagnostics;
     } catch (const std::exception& e) {
@@ -1841,6 +2217,9 @@ int Linter::run(int argc, char** argv) {
             opts.no_color = true;
         } else if (arg == "-v" || arg == "--verbose") {
             opts.verbose = true;
+        } else if (arg == "--style" || arg == "--agents" || arg == "--agents-style" ||
+                   arg == "--style-rules" || arg == "--conventions") {
+            opts.style_rules = true;
         } else if (arg[0] != '-') {
             opts.target_paths.push_back(arg);
         }
@@ -1907,18 +2286,18 @@ int Linter::run(int argc, char** argv) {
             else warning_count++;
 
             if (opts.json_output) {
-                std::cout << "{\"file\":\"" << d.file << "\",\"line\":" << d.line
+                std::cout << "{\"file\":\"" << json_escape(d.file) << "\",\"line\":" << d.line
                           << ",\"column\":" << d.column
-                          << ",\"rule\":\"" << d.rule << "\",\"severity\":\"" << d.severity
-                          << "\",\"message\":\"" << d.message << "\",\"help\":\"" << d.help << "\",\"edits\":[";
+                          << ",\"rule\":\"" << json_escape(d.rule) << "\",\"severity\":\"" << json_escape(d.severity)
+                          << "\",\"message\":\"" << json_escape(d.message) << "\",\"help\":\"" << json_escape(d.help) << "\",\"edits\":[";
                 for (size_t ei = 0; ei < d.edits.size(); ++ei) {
                     const auto& e = d.edits[ei];
                     if (ei) std::cout << ",";
-                    std::cout << "{\"file\":\"" << e.file << "\",\"startLine\":" << e.startLine
+                    std::cout << "{\"file\":\"" << json_escape(e.file) << "\",\"startLine\":" << e.startLine
                               << ",\"startColumn\":" << e.startColumn
                               << ",\"endLine\":" << e.endLine
                               << ",\"endColumn\":" << e.endColumn
-                              << ",\"replacement\":\"" << e.replacement << "\"}";
+                              << ",\"replacement\":\"" << json_escape(e.replacement) << "\"}";
                 }
                 std::cout << "]}\n";
             } else {
@@ -1960,9 +2339,13 @@ int Linter::runFix(int argc, char** argv) {
     enable_ansi_colors();
 
     FixOptions opts;
+    bool style_rules = false;
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--dry-run") {
+        if (arg == "--style" || arg == "--agents" || arg == "--agents-style" ||
+            arg == "--style-rules" || arg == "--conventions") {
+            style_rules = true;
+        } else if (arg == "--dry-run") {
             opts.dry_run = true;
         } else if (arg == "-v" || arg == "--verbose") {
             opts.verbose = true;
@@ -2007,6 +2390,7 @@ int Linter::runFix(int argc, char** argv) {
     size_t files_modified = 0;
 
     Options lint_opts;
+    lint_opts.style_rules = style_rules;
     for (const auto& file : files_to_fix) {
         std::ifstream in(file);
         if (!in.is_open()) continue;
@@ -2016,14 +2400,21 @@ int Linter::runFix(int argc, char** argv) {
             lines.push_back(l);
         }
         in.close();
+        bool trailing_newline = false;
+        {
+            std::ifstream probe(file, std::ios::binary | std::ios::ate);
+            if (probe.is_open()) {
+                std::streamoff sz = probe.tellg();
+                if (sz > 0) {
+                    probe.seekg(-1, std::ios::end);
+                    char last = 0;
+                    if (probe.get(last) && last == '\n') trailing_newline = true;
+                }
+            }
+        }
 
         auto diags = lintFile(file, lint_opts);
         if (diags.empty()) continue;
-
-        // Sort diagnostics descending by line number so edits do not disrupt earlier lines
-        std::sort(diags.begin(), diags.end(), [](const LintDiagnostic& a, const LintDiagnostic& b) {
-            return a.line > b.line;
-        });
 
         AstDeclarations decls;
         std::string initial_content;
@@ -2048,10 +2439,15 @@ int Linter::runFix(int argc, char** argv) {
             total_fixes += file_fixes;
             files_modified++;
 
-            std::string new_content;
+            std::vector<std::string> final_lines;
             for (const auto& line_str : lines) {
                 if (line_str == "__LYMAR_REMOVED_LINE__") continue;
-                new_content += line_str + "\n";
+                final_lines.push_back(line_str);
+            }
+            std::string new_content;
+            for (size_t li = 0; li < final_lines.size(); ++li) {
+                new_content += final_lines[li];
+                if (li + 1 < final_lines.size() || trailing_newline) new_content += "\n";
             }
 
             if (!opts.dry_run) {
@@ -2084,6 +2480,9 @@ int Linter::runFix(int argc, char** argv) {
 int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
                       struct AstDeclarations& decls, const FixOptions& opts,
                       bool dry_run, std::vector<Edit>* edits_out) {
+    (void)dry_run; // fixes are always applied to the in-memory lines; callers decide whether to write them
+    const std::vector<std::string> original_lines = lines;
+    const size_t edits_out_base = edits_out ? edits_out->size() : 0;
     int count = 0;
     std::string cyan = !opts.no_color ? "\033[1;36m" : "";
     std::string reset = !opts.no_color ? "\033[0m" : "";
@@ -2215,9 +2614,7 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         e.startColumn = static_cast<int>(pos) + 1;
         e.endColumn = static_cast<int>(pos + 3) + 1; // 'var' length 3
         e.replacement = "val";
-        if (!dry_run) {
-            line.replace(pos, 3, "val");
-        }
+        line.replace(pos, 3, "val");
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
@@ -2265,10 +2662,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         e.startColumn = 1;
         e.endColumn = static_cast<int>(orig.size()) + 1;
         e.replacement = line;
-        // revert line to orig for dry-run? apply mutation already done above (line is new). For dry_run we mutated; need to revert if dry_run.
-        if (dry_run) {
-            lines[d.line - 1] = orig;
-        }
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
@@ -2306,7 +2699,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         e.startColumn = 1;
         e.endColumn = static_cast<int>(orig.size()) + 1;
         e.replacement = line;
-        if (dry_run) lines[d.line - 1] = orig;
         d.edits.push_back(e);
         if (edits_out) edits_out->push_back(e);
         count++;
@@ -2369,7 +2761,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         if (fixed) {
             std::string replacement = line == "__LYMAR_REMOVED_LINE__" ? "" : line;
             push_edit(d, d.line, 1, static_cast<int>(orig.size()) + 1, replacement);
-            if (dry_run) line = orig;
             count++;
             if (opts.verbose) {
                 std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": removed unused import '" << sym << "'\n";
@@ -2570,7 +2961,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
 
             if (fixed) {
                 push_edit(d, d.line, 1, static_cast<int>(orig.size()) + 1, line);
-                if (dry_run) line = orig;
                 count++;
                 if (opts.verbose) {
                     std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": simplified redundant boolean comparison\n";
@@ -2708,7 +3098,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         if (fix_attempted) {
             if (verify_program_clean(d.file, lines)) {
                 push_edit(d, d.line, 1, static_cast<int>(orig_line.size()) + 1, line);
-                if (dry_run) line = orig_line;
                 count++;
                 if (opts.verbose) {
                     std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": " << fix_desc << "\n";
@@ -2769,7 +3158,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         if (fix_attempted) {
             if (verify_program_clean(d.file, lines)) {
                 push_edit(d, d.line, 1, static_cast<int>(orig_line.size()) + 1, line);
-                if (dry_run) line = orig_line;
                 count++;
                 if (opts.verbose) {
                     std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": " << fix_desc << "\n";
@@ -2820,7 +3208,6 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
                                           static_cast<int>(before[li].size()) + 1, lines[li]);
                             }
                         }
-                        if (dry_run) lines = before;
                         count++;
                         if (opts.verbose) {
                             std::cout << cyan << "  [fix] " << reset << d.file << ":" << d.line << ": renamed '" << sym << "' to '" << target << "'\n";
@@ -2831,7 +3218,172 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
         }
     }
 
-    // list-concat: not auto-fixable precisely; skip edits (lymar fix handles via removal not yet).
+    // Rebuild canonical, non-overlapping machine-applicable edits from the
+    // original lines to the final fixed lines. Provisional edits recorded by
+    // individual rules can overlap when several fixes touch one line.
+    std::vector<std::vector<int>> touched_lines(diags.size());
+    for (size_t di = 0; di < diags.size(); ++di) {
+        for (const auto& e : diags[di].edits) {
+            int a = std::max(1, e.startLine);
+            int b = std::max(a, e.endLine);
+            for (int l = a; l <= b; ++l) touched_lines[di].push_back(l);
+        }
+        diags[di].edits.clear();
+    }
+
+    std::vector<std::string> final_lines;
+    final_lines.reserve(lines.size());
+    for (const auto& ln : lines) {
+        if (ln != "__LYMAR_REMOVED_LINE__") final_lines.push_back(ln);
+    }
+
+    struct RawEdit {
+        int sl = 1, sc = 1, el = 1, ec = 1;
+        std::string replacement;
+    };
+    std::vector<RawEdit> raw_edits;
+
+    auto add_line_replacement = [&](size_t oi, size_t fi) {
+        const std::string& a = original_lines[oi];
+        const std::string& b = final_lines[fi];
+        if (a == b) return;
+        size_t prefix = 0;
+        while (prefix < a.size() && prefix < b.size() && a[prefix] == b[prefix]) prefix++;
+        size_t suffix = 0;
+        while (suffix < a.size() - prefix && suffix < b.size() - prefix &&
+               a[a.size() - 1 - suffix] == b[b.size() - 1 - suffix]) suffix++;
+        RawEdit re;
+        re.sl = static_cast<int>(oi) + 1;
+        re.sc = static_cast<int>(prefix) + 1;
+        re.el = static_cast<int>(oi) + 1;
+        re.ec = static_cast<int>(a.size() - suffix) + 1;
+        re.replacement = b.substr(prefix, b.size() - prefix - suffix);
+        raw_edits.push_back(std::move(re));
+    };
+    auto add_deletion = [&](size_t d0, size_t d1) {
+        RawEdit re;
+        re.sl = static_cast<int>(d0) + 1;
+        re.sc = 1;
+        // Span through the next line start so the line break is deleted too.
+        // For a final line without a trailing newline, patch appliers clamp
+        // the end position to end-of-file.
+        re.el = static_cast<int>(d1) + 2;
+        re.ec = 1;
+        re.replacement = "";
+        raw_edits.push_back(std::move(re));
+    };
+    auto add_insertion = [&](size_t before_orig, size_t f0, size_t f1) {
+        std::string ins;
+        for (size_t k = f0; k < f1; ++k) {
+            ins += final_lines[k];
+            ins += "\n";
+        }
+        RawEdit re;
+        if (before_orig < original_lines.size()) {
+            re.sl = static_cast<int>(before_orig) + 1;
+            re.sc = 1;
+            re.el = re.sl;
+            re.ec = 1;
+        } else if (!original_lines.empty()) {
+            re.sl = static_cast<int>(original_lines.size());
+            re.sc = static_cast<int>(original_lines.back().size()) + 1;
+            re.el = re.sl;
+            re.ec = re.sc;
+        } else {
+            re.sl = re.sc = re.el = re.ec = 1;
+        }
+        re.replacement = ins;
+        raw_edits.push_back(std::move(re));
+    };
+
+    size_t n = original_lines.size();
+    size_t m = final_lines.size();
+    size_t pref = 0;
+    while (pref < n && pref < m && original_lines[pref] == final_lines[pref]) pref++;
+    size_t suf = 0;
+    while (suf < n - pref && suf < m - pref &&
+           original_lines[n - 1 - suf] == final_lines[m - 1 - suf]) suf++;
+    size_t a_start = pref, a_end = n - suf;
+    size_t b_start = pref, b_end = m - suf;
+    size_t ac = a_end - a_start, bc = b_end - b_start;
+    if (ac > 0 || bc > 0) {
+        bool used_lcs = false;
+        std::vector<std::pair<size_t, size_t>> matches;
+        if (ac > 0 && bc > 0 && ac * bc <= 4000000ULL) {
+            size_t cols = bc + 1;
+            std::vector<uint32_t> dp((ac + 1) * (bc + 1), 0);
+            for (size_t i = ac; i-- > 0;) {
+                for (size_t j = bc; j-- > 0;) {
+                    if (original_lines[a_start + i] == final_lines[b_start + j]) {
+                        dp[i * cols + j] = dp[(i + 1) * cols + j + 1] + 1;
+                    } else {
+                        dp[i * cols + j] = std::max(dp[(i + 1) * cols + j], dp[i * cols + j + 1]);
+                    }
+                }
+            }
+            size_t i = 0, j = 0;
+            while (i < ac && j < bc) {
+                if (original_lines[a_start + i] == final_lines[b_start + j]) {
+                    matches.emplace_back(i, j);
+                    i++; j++;
+                } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+                    i++;
+                } else {
+                    j++;
+                }
+            }
+            used_lcs = true;
+        }
+        auto flush_segment = [&](size_t oi, size_t fj, size_t oi_end, size_t fj_end) {
+            size_t oc = oi_end - oi;
+            size_t fc = fj_end - fj;
+            size_t pairs = std::min(oc, fc);
+            for (size_t k = 0; k < pairs; ++k) add_line_replacement(a_start + oi + k, b_start + fj + k);
+            if (oc > fc) add_deletion(a_start + oi + fc, a_start + oi_end - 1);
+            else if (fc > oc) add_insertion(a_start + oi_end, b_start + fj + oc, b_start + fj_end);
+        };
+        if (used_lcs) {
+            size_t oi = 0, fj = 0;
+            for (const auto& mm : matches) {
+                flush_segment(oi, fj, mm.first, mm.second);
+                oi = mm.first + 1;
+                fj = mm.second + 1;
+            }
+            flush_segment(oi, fj, ac, bc);
+        } else {
+            flush_segment(0, 0, ac, bc);
+        }
+    }
+
+    if (edits_out) edits_out->resize(edits_out_base);
+    for (const auto& re : raw_edits) {
+        int chosen = -1;
+        // Prefer a diagnostic that produced a provisional edit starting on this line.
+        for (size_t di = 0; di < diags.size() && chosen < 0; ++di) {
+            for (const auto& pe : touched_lines[di]) {
+                if (pe == re.sl) { chosen = static_cast<int>(di); break; }
+            }
+        }
+        for (size_t di = 0; di < diags.size() && chosen < 0; ++di) {
+            for (int l : touched_lines[di]) {
+                if (l >= re.sl && l <= re.el) { chosen = static_cast<int>(di); break; }
+            }
+        }
+        for (size_t di = 0; di < diags.size() && chosen < 0; ++di) {
+            if (diags[di].line == re.sl) chosen = static_cast<int>(di);
+        }
+        if (chosen >= 0) {
+            Edit e;
+            e.file = diags[chosen].file;
+            e.startLine = re.sl;
+            e.startColumn = re.sc;
+            e.endLine = re.el;
+            e.endColumn = re.ec;
+            e.replacement = re.replacement;
+            diags[chosen].edits.push_back(e);
+            if (edits_out) edits_out->push_back(e);
+        }
+    }
 
     return count;
 }

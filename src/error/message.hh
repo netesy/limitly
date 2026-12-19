@@ -28,40 +28,11 @@ struct BlockContext {
 };
 
 /**
- * @brief Enhanced context information for error reporting
- * Contains all the contextual information needed to generate comprehensive error messages
- */
-struct ErrorContext {
-    std::string filePath;                           // Path to the source file
-    int line;                                       // Line number where error occurred
-    int column;                                     // Column number where error occurred
-    std::string sourceCode;                         // Complete source code for context display
-    std::string lexeme;                             // The specific token causing the issue
-    std::string expectedValue;                      // What was expected (if applicable)
-    InterpretationStage stage;                      // Stage where the error occurred
-    std::optional<BlockContext> blockContext;      // Block context for unclosed constructs
-    
-    ErrorContext() = default;
-    ErrorContext(const std::string& file, int ln, int col, const std::string& code,
-                 const std::string& lex, const std::string& expected, InterpretationStage st)
-        : filePath(file), line(ln), column(col), sourceCode(code), 
-          lexeme(lex), expectedValue(expected), stage(st) {}
-};
-
-/**
  * @brief Complete structured error message with all enhanced information
  * This is the main data structure that contains all the information needed
  * for generating both human-readable and machine-readable error output
  */
 struct Message {
-    // Structured start/end span for editor highlighting
-    struct Range {
-        int startLine = 0;
-        int startColumn = 0;
-        int endLine = 0;
-        int endColumn = 0;
-    };
-    
     std::string errorCode;                          // Unique error code (e.g., "E102")
     std::string errorType;                          // Error type (e.g., "SyntaxError")
     std::string description;                        // Main error description
@@ -70,7 +41,6 @@ struct Message {
     int column;                                     // Column number
     int endColumn;                                  // End column (exclusive)
     int spanLength;                                 // Span length in characters
-    Range range;                                    // Structured start/end span
     std::string problematicToken;                   // The specific token causing the issue
     std::string hint;                               // Contextual hint about the error
     std::string suggestion;                         // Actionable suggestion for fixing

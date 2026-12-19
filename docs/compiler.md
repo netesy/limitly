@@ -32,6 +32,28 @@ The compiler entry point is implemented in `src/main.cpp` and `src/lymar.cpp`.
 - `lymar -format <file>`: Runs the built-in source code formatter.
 - `lymar -lsp`: Spawns the Language Server Protocol background daemon.
 
+### Build Cache & Incremental Compilation
+
+Lymar keeps persistent compiler caches under `.cache/lymar` (override with `LYMAR_CACHE_DIR`):
+
+- **Build cache**: `lymar build` stores each AOT artifact with a manifest of the entry source, every loaded module, native sources, and bind headers. A rebuild restores the artifact without recompiling when all dependency content hashes, compiler binary, target/arch, optimization level, artifact type, strip/debug settings, and native/import options are unchanged. A hit prints `Build cache hit: restored <output>`.
+- **Module cache (incremental compilation)**: imported modules are cached as parsed, optimized ASTs with source and dependency hashes. Unchanged modules are reused between compiles instead of being re-parsed. Target OS and graphics-backend specialization are part of the cache key.
+- **Program cache**: `lymar run` reuses the compiled LIR program when all dependencies and the compiler binary are unchanged.
+
+Use `--no-cache` to bypass the build, program, and module caches for one invocation. Use `--no-incremental` (or `--incremental` to re-enable) to bypass only the module AST cache. `lymar cache` clears the package caches and the Lymar compiler/build caches. Set `LYMAR_TRACE_CACHE=1` for cache hit/miss diagnostics on stderr; `lymar run --profile` reports module-cache hits and misses.
+
+### Inferred Effects and Capabilities
+
+The compiler infers the side effects and required capabilities of every function and frame method. Set `LYMAR_DEBUG_PURITY=1` and run with `--no-cache` to print them:
+
+```
+PURITY: name = impure effects=[io] capabilities=[filesystem]
+```
+
+- **Effects**: `pure`, `io`, `mutates`, `concurrency`, `nondeterministic`, `unsafe`, `control`, `impure`.
+- **Capabilities** (coarser, derived from effects): `filesystem`, `network`, `concurrency`, `unsafe`.
+- The doc generator prints `// effects: ...` and `// capabilities: ...` in function signatures.
+
 ---
 
 ## 2. Standard-Library Boundary & Type Ownership

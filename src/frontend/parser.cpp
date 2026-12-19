@@ -1,6 +1,7 @@
 #include "parser.hh"
 #include <cstdio>
 #include "../error/debugger.hh"
+#include "../error/error_catalog.hh"
 #include <stdexcept>
 #include <limits>
 #include <set>
@@ -324,7 +325,9 @@ void Parser::error(const std::string &message, bool suppressException) {
         else if (!_ct.lexeme.empty()) _pspan = static_cast<int>(_ct.lexeme.size());
     }
     int _pendCol = (column > 0) ? (column + _pspan) : 0;
-    errors.push_back(ParseError{enhancedMessage, line, column, _pendCol, _pspan, codeContext, isMajor});
+    std::string errorCode = ErrorCatalog::getInstance().codeFor(
+        enhancedMessage, InterpretationStage::PARSING);
+    errors.push_back(ParseError{enhancedMessage, errorCode, line, column, _pendCol, _pspan, codeContext, isMajor});
     if (errors.size() >= MAX_ERRORS) {
         throw std::runtime_error("Too many syntax errors; aborting parse.");
     }

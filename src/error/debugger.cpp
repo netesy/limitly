@@ -1,6 +1,7 @@
 // debugger.cpp
 
 #include "debugger.hh"
+#include "error_catalog.hh"
 #include <string>
 #include <vector>
 #include <chrono>
@@ -18,11 +19,6 @@ namespace Error {
 std::vector<std::string> Debugger::sourceCodeLines;
 bool Debugger::hadError = false;
 std::set<std::string> Debugger::reportedErrors;
-bool Debugger::debugMode = false;
-size_t Debugger::errorCount = 0;
-size_t Debugger::warningCount = 0;
-bool Debugger::useModernDiagnostics = false;
-std::vector<Debugger::Diagnostic> Debugger::collectedDiagnostics;
 
 void Debugger::error(const std::string &errorMessage,
                      int line,
@@ -32,25 +28,7 @@ void Debugger::error(const std::string &errorMessage,
                      const std::string &lexeme,
                      const std::string &expectedValue)
 {
-    // Create a unique key for this error to prevent duplicates
-    std::string errorKey = errorMessage + ":" + std::to_string(line) + ":" + std::to_string(column);
-    
-    // Check if we've already reported this error
-    if (reportedErrors.find(errorKey) != reportedErrors.end()) {
-        return; // Skip duplicate error
-    }
-    
-    // Add to reported errors set
-    reportedErrors.insert(errorKey);
-    
-    hadError = true;
-    
-    // Create enhanced error message
-    Message enhancedError = createEnhancedErrorMessage(
-        errorMessage, line, column, stage, code, "", lexeme, expectedValue
-    );
-    debugConsole(enhancedError);
-    debugLog(enhancedError);
+    error(errorMessage, line, column, stage, code, std::string(), lexeme, expectedValue);
 }
 
 void Debugger::error(const std::string &errorMessage,
@@ -63,18 +41,14 @@ void Debugger::error(const std::string &errorMessage,
                      const std::string &expectedValue)
 {
     // Create a unique key for this error to prevent duplicates
-    std::string errorKey = errorMessage + ":" + std::to_string(line) + ":" + std::to_string(column) + ":" + filePath;
-    
-    // Check if we've already reported this error
-    if (reportedErrors.find(errorKey) != reportedErrors.end()) {
-        return; // Skip duplicate error
+    const std::string errorKey = errorMessage + ":" + std::to_string(line) + ":" +
+                                 std::to_string(column) + ":" + filePath;
+    if (!reportedErrors.insert(errorKey).second) {
+        return;
     }
-    
-    // Add to reported errors set
-    reportedErrors.insert(errorKey);
-    
+
     hadError = true;
-    
+
     // Create enhanced error message with file path
     Message enhancedError = createEnhancedErrorMessage(
         errorMessage, line, column, stage, code, filePath, lexeme, expectedValue
@@ -106,8 +80,16 @@ void Debugger::error(const std::string &errorMessage,
 void Debugger::error(const Message &errorMessage)
 {
     hadError = true;
-    debugConsole(errorMessage);
-    debugLog(errorMessage);
+    Message normalized = errorMessage;
+    if (normalized.errorCode.empty()) {
+        const auto& catalog = ErrorCatalog::getInstance();
+        normalized.errorCode = catalog.codeFor(normalized.description, normalized.stage);
+        if (normalized.errorType.empty()) {
+            normalized.errorType = stageToString(normalized.stage);
+        }
+    }
+    debugConsole(normalized);
+    debugLog(normalized);
 }
 
 void Debugger::debugConsole(const Message &errorMessage)
@@ -128,18 +110,22 @@ void Debugger::debugConsole(const Message &errorMessage)
         
         size_t reasonPos = mainDesc.find("\n\n= reason:");
         if (reasonPos != std::string::npos) {
-            reason = mainDesc.substr(reasonPos + 11); // Skip "\n\n= reason:"
+            reason = mainDesc.substr(reasonPos + 12); // Skip "\n\n= reason: "
             mainDesc = mainDesc.substr(0, reasonPos);
             
             size_t helpPos = reason.find("\n= help:");
             if (helpPos != std::string::npos) {
-                help = reason.substr(helpPos + 8); // Skip "\n= help:"
+                help = reason.substr(helpPos + 9); // Skip "\n= help: "
                 reason = reason.substr(0, helpPos);
             }
         }
         
-        // Format: error: `int` cannot be used as a variable name
-        std::cerr << red << bold << "error" << reset << ": " << mainDesc << "\n";
+        // Format: error[E302]: `int` cannot be used as a variable name
+        std::cerr << red << bold << "error";
+        if (!errorMessage.errorCode.empty()) {
+            std::cerr << "[" << errorMessage.errorCode << "]";
+        }
+        std::cerr << reset << ": " << mainDesc << "\n";
         
         // Location: file:line:column
         std::cerr << "  " << bold << "-->" << reset << " " << errorMessage.filePath << ":"
@@ -158,7 +144,7 @@ void Debugger::debugConsole(const Message &errorMessage)
                         std::cerr << " ";
                     }
                     {
-                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        int _span = computeSpan(errorMessage);
                         std::cerr << std::string(_span, '^') << "\n";
                     }
                 }
@@ -216,7 +202,7 @@ void Debugger::debugConsole(const Message &errorMessage)
                         std::cerr << " ";
                     }
                     {
-                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        int _span = computeSpan(errorMessage);
                         std::cerr << std::string(_span, '^') << "\n";
                     }
                 }
@@ -259,18 +245,22 @@ void Debugger::debugLog(const Message &errorMessage)
         
         size_t reasonPos = mainDesc.find("\n\n= reason:");
         if (reasonPos != std::string::npos) {
-            reason = mainDesc.substr(reasonPos + 11); // Skip "\n\n= reason:"
+            reason = mainDesc.substr(reasonPos + 12); // Skip "\n\n= reason: "
             mainDesc = mainDesc.substr(0, reasonPos);
             
             size_t helpPos = reason.find("\n= help:");
             if (helpPos != std::string::npos) {
-                help = reason.substr(helpPos + 8); // Skip "\n= help:"
+                help = reason.substr(helpPos + 9); // Skip "\n= help: "
                 reason = reason.substr(0, helpPos);
             }
         }
         
         // Modern compiler-style diagnostics (without colors for log file)
-        logfile << "error: " << mainDesc << "\n";
+        logfile << "error";
+        if (!errorMessage.errorCode.empty()) {
+            logfile << "[" << errorMessage.errorCode << "]";
+        }
+        logfile << ": " << mainDesc << "\n";
         
         // Location: file:line:column
         logfile << "  --> " << errorMessage.filePath << ":"
@@ -289,7 +279,7 @@ void Debugger::debugLog(const Message &errorMessage)
                         logfile << " ";
                     }
                     {
-                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        int _span = computeSpan(errorMessage);
                         logfile << std::string(_span, '^') << "\n";
                     }
                 }
@@ -347,7 +337,7 @@ void Debugger::debugLog(const Message &errorMessage)
                         logfile << " ";
                     }
                     {
-                        int _span = errorMessage.spanLength > 0 ? errorMessage.spanLength : (errorMessage.endColumn > errorMessage.column ? errorMessage.endColumn - errorMessage.column : (errorMessage.problematicToken.empty() ? 1 : static_cast<int>(errorMessage.problematicToken.size())));
+                        int _span = computeSpan(errorMessage);
                         logfile << std::string(_span, '^') << "\n";
                     }
                 }
@@ -373,52 +363,6 @@ void Debugger::debugLog(const Message &errorMessage)
     logfile.close();
 }
 
-void Debugger::printContextLines(std::ostream &out, int errorLine, int errorColumn)
-{
-    std::string boldOn("\033[1m");
-    std::string boldOff("\033[0m");
-    std::string colorRed("\033[31m");
-    std::string colorBlue("\033[32m");
-    std::string colorReset("\033[0m");
-
-    // Print the line before the error
-    if (errorLine > 1 && errorLine <= int(sourceCodeLines.size())) {
-        out << (errorLine - 1) << " | " << sourceCodeLines[errorLine - 2] << std::endl;
-    }
-
-    // Print the error line with the faulty token highlighted
-    if (errorLine >= 1 && errorLine <= int(sourceCodeLines.size())) {
-        std::string currentLine = sourceCodeLines[errorLine - 1];
-        out << errorLine << colorBlue << " > " << colorReset << boldOn;
-
-        // Highlight only the faulty token
-        int currentColumn = 1;
-        for (char c : currentLine) {
-            if (currentColumn == errorColumn) {
-                out << colorRed;
-            }
-            out << c;
-            if (currentColumn == errorColumn) {
-                out << colorReset;
-            }
-            if (c == '\t') {
-                currentColumn += 4; // Assuming tab width of 4
-            } else {
-                currentColumn++;
-            }
-        }
-
-        out << boldOff << std::endl;
-    }
-
-    // Print the line after the error
-    if (errorLine < int(sourceCodeLines.size())) {
-        out << (errorLine + 1) << " | " << sourceCodeLines[errorLine] << std::endl;
-    }
-
-    out << std::endl;
-}
-
 std::vector<std::string> Debugger::splitLines(const std::string &sourceCode)
 {
     std::vector<std::string> lines;
@@ -430,25 +374,14 @@ std::vector<std::string> Debugger::splitLines(const std::string &sourceCode)
     return lines;
 }
 
-std::string Debugger::getTime()
-{
-    auto current_time = std::chrono::system_clock::now();
-    std::time_t current_time_t = std::chrono::system_clock::to_time_t(current_time);
-    std::string time_str = std::ctime(&current_time_t);
-    // Remove trailing newline from ctime
-    if (!time_str.empty() && time_str.back() == '\n') {
-        time_str.pop_back();
-    }
-    return time_str;
-}
-
 std::string Debugger::getSuggestion(const std::string &errorMessage,
-                                    const std::string &expectedValue)
+                                    const std::string &expectedValue,
+                                    const std::string &errorCode)
 {
-    // Handle new format errors with reason/help sections
-    if (errorMessage.find("cannot be used as") != std::string::npos) {
-        // These errors already have built-in help in the reason/help format
-        return ""; // Return empty to avoid duplication
+    // Messages with built-in reason/help sections already carry their hint.
+    if (errorMessage.find("\n\n= reason:") != std::string::npos ||
+        errorMessage.find("\n= help:") != std::string::npos) {
+        return "";
     }
     
     // Custom hints and corrections for enhanced error handling
@@ -460,7 +393,7 @@ std::string Debugger::getSuggestion(const std::string &errorMessage,
         return "Check that the type is declared, imported, or spelled correctly.";
     } else if (errorMessage.find("cannot find module") != std::string::npos) {
         return "Check that the module is installed, exists in your import path, or spelled correctly.";
-    } else if (errorMessage.find("pattern_exhaustive: Match statement is not exhaustive") != std::string::npos ||
+    } else if (errorMessage.find("pattern_exhaustive") != std::string::npos ||
                errorMessage.find("Match statement is not exhaustive") != std::string::npos) {
         return "Match statements must be exhaustive. Add the missing patterns or a wildcard catch-all (`_ => { ... }`) case.";
     } else if (errorMessage.find("Mixed decimal and non-decimal") != std::string::npos) {
@@ -627,9 +560,60 @@ std::string Debugger::getSuggestion(const std::string &errorMessage,
         return "Check your code for syntax errors.";
     } else if (errorMessage.find("Expected") != std::string::npos) {
         return "Ensure the correct syntax is followed. " + errorMessage;
+    } else if (errorMessage.find("Ownership error") != std::string::npos) {
+        return "Fix the ownership violation: do not use or reassign moved bindings; clone or borrow instead.";
+    } else if (errorMessage.find("Frame instantiation missing required field") != std::string::npos) {
+        return "Provide a value for every required field without a default when constructing the frame.";
+    } else if (errorMessage.find("does not implement required trait method") != std::string::npos) {
+        return "Add the missing trait method to the frame with a matching signature.";
+    } else if (errorMessage.find("Cannot access private") != std::string::npos) {
+        return "The member is private; access it only within the declaring frame or mark it pub/prot.";
+    } else if (errorMessage.find("Cannot access protected") != std::string::npos) {
+        return "The member is protected; access it from the declaring frame or a subtype.";
+    } else if (errorMessage.find("Cannot concatenate string") != std::string::npos) {
+        return "Convert the non-string operand to str before concatenating.";
+    } else if (errorMessage.find("Tuple index out of bounds") != std::string::npos) {
+        return "Use an index within the tuple's valid range.";
+    } else if (errorMessage.find("Variable declaration without type") != std::string::npos) {
+        return "Add a type annotation or an initializer to the variable.";
+    } else if (errorMessage.find("cannot find staged type constructor") != std::string::npos) {
+        return "Check the staged frame name and provide the required type arguments.";
+    } else if (errorMessage.find("frame template") != std::string::npos && errorMessage.find("is not constructible") != std::string::npos) {
+        return "Request an instantiation in a type position, e.g. 'Box(int)', before constructing.";
+    } else if (errorMessage.find("parallel dispatch") != std::string::npos) {
+        return "Make the called function pure, or remove it from the parallel block.";
+    } else if (errorMessage.find("return statement not allowed at global scope") != std::string::npos) {
+        return "Move the return statement inside a function.";
+    } else if (errorMessage.find("stage 0 VM") != std::string::npos) {
+        return "Rewrite the staged code to use only compile-time-safe operations.";
+    } else if (errorMessage.find("Arithmetic overflow") != std::string::npos || errorMessage.find("underflow") != std::string::npos) {
+        return "Use a wider type or avoid the overflowing operation.";
+    } else if (errorMessage.find("Bitwise operations require integer operands") != std::string::npos) {
+        return "Cast both operands to an integer type before the bitwise operation.";
+    } else if (errorMessage.find("Negative shift") != std::string::npos || errorMessage.find("Shift amount") != std::string::npos) {
+        return "Use a non-negative shift amount within the bit width.";
+    } else if (errorMessage.find("cannot return ok()") != std::string::npos) {
+        return "Return the value or nil directly instead of ok()/err().";
+    } else if (errorMessage.find("closure_capture") != std::string::npos) {
+        return "Use a lambda instead of a nested function.";
+    } else if (errorMessage.find("Type pattern type") != std::string::npos) {
+        return "Adjust the pattern type to match the scrutinee.";
     } else {
+        const auto& catalog = ErrorCatalog::getInstance();
+        if (const auto* info = catalog.lookupByCode(errorCode)) {
+            if (!info->help.empty()) {
+                return info->help;
+            }
+        }
         return "Check your code for errors.";
     }
+}
+
+int Debugger::computeSpan(const Message &m) {
+    if (m.spanLength > 0) return m.spanLength;
+    if (m.endColumn > m.column) return m.endColumn - m.column;
+    if (!m.problematicToken.empty()) return static_cast<int>(m.problematicToken.size());
+    return 1;
 }
 
 std::string Debugger::stageToString(InterpretationStage stage)
@@ -667,27 +651,9 @@ Message Debugger::createEnhancedErrorMessage(
     const std::string &expectedValue,
     const std::optional<BlockContext> &blockContext)
 {
-    // Create error code based on stage
-    std::string errorCode = "E";
-    switch (stage) {
-    case InterpretationStage::SCANNING:
-        errorCode += "001";
-        break;
-    case InterpretationStage::PARSING:
-        errorCode += "002";
-        break;
-    case InterpretationStage::SEMANTIC:
-        errorCode += "003";
-        break;
-    case InterpretationStage::BYTECODE:
-        errorCode += "004";
-        break;
-    case InterpretationStage::INTERPRETING:
-        errorCode += "005";
-        break;
-    default:
-        errorCode += "000";
-    }
+    // Assign the stable diagnostic code from the central catalog.
+    const auto& catalog = ErrorCatalog::getInstance();
+    std::string errorCode = catalog.codeFor(errorMessage, stage);
 
     // Create error type based on stage
     std::string errorType = stageToString(stage);
@@ -696,16 +662,12 @@ Message Debugger::createEnhancedErrorMessage(
     Message msg(errorCode, errorType, errorMessage, filePath, line, column, lexeme, stage);
     
     // Add suggestion
-    msg.suggestion = getSuggestion(errorMessage, expectedValue);
+    msg.suggestion = getSuggestion(errorMessage, expectedValue, errorCode);
     
     // Set end column and span length for exact highlighted ranges
     int span = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
     msg.spanLength = span;
     msg.endColumn = (column > 0 ? column + span : 0);
-    msg.range.startLine = line;
-    msg.range.startColumn = column;
-    msg.range.endLine = line;
-    msg.range.endColumn = msg.endColumn;
     
     // Add block context if available
     if (blockContext.has_value()) {
@@ -727,87 +689,6 @@ Message Debugger::createEnhancedErrorMessage(
     }
 
     return msg;
-}
-
-std::string Debugger::stageToErrorCode(InterpretationStage stage) {
-    switch (stage) {
-        case InterpretationStage::SCANNING: return "E001";
-        case InterpretationStage::PARSING: return "E100";
-        case InterpretationStage::SYNTAX: return "E100";
-        case InterpretationStage::SEMANTIC: return "E200";
-        case InterpretationStage::MEMORY: return "E250";
-        case InterpretationStage::BYTECODE: return "E300";
-        case InterpretationStage::INTERPRETING: return "E400";
-        case InterpretationStage::COMPILING: return "E500";
-        default: return "E999";
-    }
-}
-
-void Debugger::collectDiagnostic(const std::string &code, const std::string &severity,
-                                 const std::string &message, const std::string &filePath,
-                                 int line, int column, const std::string &sourceSnippet,
-                                 const std::string &hint) {
-    Diagnostic diag;
-    diag.code = code;
-    diag.severity = severity;
-    diag.message = message;
-    diag.filePath = filePath;
-    diag.line = line;
-    diag.column = column;
-    diag.sourceSnippet = sourceSnippet;
-    diag.hint = hint;
-    
-    collectedDiagnostics.push_back(diag);
-    
-    if (severity == "error") {
-        errorCount++;
-    } else if (severity == "warning") {
-        warningCount++;
-    }
-}
-
-std::string Debugger::createCaretLine(int column) {
-    std::string line;
-    for (int i = 1; i < column; ++i) {
-        line += " ";
-    }
-    line += "^";
-    return line;
-}
-
-void Debugger::printModernDiagnostic(const Diagnostic &diag, bool useColor) {
-    std::string reset = useColor ? "\033[0m" : "";
-    std::string bold = useColor ? "\033[1m" : "";
-    std::string red = useColor ? "\033[1;31m" : "";      // Bold red for errors
-    std::string yellow = useColor ? "\033[1;33m" : "";   // Bold yellow for warnings
-    std::string cyan = useColor ? "\033[1;36m" : "";     // Bold cyan for notes
-    
-    std::string severityColor = (diag.severity == "error") ? red : 
-                                (diag.severity == "warning") ? yellow : cyan;
-    
-    // Format: error[E001]: message
-    std::cerr << severityColor << bold << diag.severity;
-    if (!diag.code.empty()) {
-        std::cerr << "[" << diag.code << "]";
-    }
-    std::cerr << ": " << diag.message << reset << "\n";
-    
-    // Location: file:line:column
-    std::cerr << "  " << bold << "-->" << reset << " " << diag.filePath << ":"
-              << diag.line << ":" << diag.column << "\n";
-    
-    // Source snippet with line number
-    if (!diag.sourceSnippet.empty()) {
-        std::cerr << "   " << std::setw(4) << diag.line << " | " << diag.sourceSnippet << "\n";
-        std::cerr << "       | " << createCaretLine(diag.column) << "\n";
-    }
-    
-    // Hint/suggestion
-    if (!diag.hint.empty()) {
-        std::cerr << "   " << bold << "help:" << reset << " " << diag.hint << "\n";
-    }
-    
-    std::cerr << "\n";
 }
 
 } // namespace Error

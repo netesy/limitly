@@ -4,6 +4,7 @@
 #include "frontend/type_checker.hh"
 #include "frontend/module_manager.hh"
 #include "error/debugger.hh"
+#include "error/error_catalog.hh"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -499,6 +500,7 @@ struct LSPDiagnostic {
     int end_line = 0;
     int end_character = 1;
     int severity = 1;
+    std::string code;
     std::string message;
     std::string source = "lymar";
 };
@@ -566,6 +568,7 @@ struct DocumentSnapshot {
                     diag.end_character = diag.character + 1;
                 }
                 diag.severity = 1;
+                diag.code = parse_err.code;
                 diag.message = parse_err.message;
                 diagnostics.push_back(diag);
             }
@@ -577,6 +580,8 @@ struct DocumentSnapshot {
             diag.end_line = 0;
             diag.end_character = 1;
             diag.severity = 1;
+            diag.code = Error::ErrorCatalog::getInstance().codeFor(
+                e.what(), InterpretationStage::PARSING);
             diag.message = e.what();
             diagnostics.push_back(diag);
         } catch (...) {
@@ -596,24 +601,21 @@ struct DocumentSnapshot {
                     if (!last_check_result->error_messages.empty()) {
                         for (const auto& em : last_check_result->error_messages) {
                             LSPDiagnostic diag;
-                            if (em.range.startLine > 0) {
-                                diag.line = em.range.startLine - 1;
-                                diag.character = em.range.startColumn > 0 ? em.range.startColumn - 1 : 0;
-                                diag.end_line = em.range.endLine > 0 ? em.range.endLine - 1 : diag.line;
-                                diag.end_character = em.range.endColumn > 0 ? em.range.endColumn - 1 : diag.character + 1;
+                            diag.line = em.line > 0 ? em.line - 1 : 0;
+                            diag.character = em.column > 0 ? em.column - 1 : 0;
+                            diag.end_line = diag.line;
+                            if (em.endColumn > 0 && em.endColumn > em.column) {
+                                diag.end_character = em.endColumn - 1;
+                            } else if (em.spanLength > 0) {
+                                diag.end_character = diag.character + em.spanLength;
                             } else {
-                                diag.line = em.line > 0 ? em.line - 1 : 0;
-                                diag.character = em.column > 0 ? em.column - 1 : 0;
-                                diag.end_line = diag.line;
-                                if (em.endColumn > 0 && em.endColumn > em.column) {
-                                    diag.end_character = em.endColumn - 1;
-                                } else if (em.spanLength > 0) {
-                                    diag.end_character = diag.character + em.spanLength;
-                                } else {
-                                    diag.end_character = diag.character + 1;
-                                }
+                                diag.end_character = diag.character + 1;
                             }
                             diag.severity = 1;
+                            diag.code = em.errorCode.empty()
+                                ? Error::ErrorCatalog::getInstance().codeFor(
+                                      em.description, em.stage)
+                                : em.errorCode;
                             diag.message = em.description;
                             diagnostics.push_back(diag);
                         }
@@ -625,6 +627,8 @@ struct DocumentSnapshot {
                             diag.end_line = 0;
                             diag.end_character = 1;
                             diag.severity = 1;
+                            diag.code = Error::ErrorCatalog::getInstance().codeFor(
+                                err_str, InterpretationStage::SEMANTIC);
                             diag.message = err_str;
 
                             size_t q1 = err_str.find('`');
@@ -664,6 +668,8 @@ struct DocumentSnapshot {
                 diag.end_line = 0;
                 diag.end_character = 1;
                 diag.severity = 1;
+                diag.code = Error::ErrorCatalog::getInstance().codeFor(
+                    e.what(), InterpretationStage::SEMANTIC);
                 diag.message = e.what();
                 diagnostics.push_back(diag);
             }
@@ -799,6 +805,9 @@ static void send_publish_diagnostics(const std::string& uri, int version, const 
 
         item["range"] = range;
         item["severity"] = d.severity;
+        if (!d.code.empty()) {
+            item["code"] = d.code;
+        }
         item["message"] = d.message;
         item["source"] = d.source;
         diag_arr.push_back(item);

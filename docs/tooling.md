@@ -141,33 +141,52 @@ The linter detects code smells, anti-patterns, and language violations before ex
 ### Diagnostic Presentation Example
 
 ```text
-warning[list-concat]: List concatenation with '+' is unsupported in Lymar
-  --> src/collections.lm:18:9
+warning[self-comparison]: Self-comparison detected: 'x' compared to itself
+  --> src/main.lm:18:9
    |
-18 |     var bad_concat = list1 + list2;
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: in Lymar, '+' is not supported for lists; use 'append(list, item)' or 'append(list, other_list)' instead (AGENTS.md)
+18 |     if (x == x) {
+   |     ^^^^^^^^^^^^^
+   = help: comparing a variable to itself always evaluates to a constant; remove or fix comparison operand
 ```
 
 ### Active Linter Rules
 
 | Rule | Severity | Description & Fix Hint |
 | :--- | :--- | :--- |
-| `list-concat` | **Warning** | Flagged when using `list1 + list2`. In Lymar, list concatenation with `+` is unsupported; use `append(list, item)` or `append(list, other_list)`. |
 | `self-comparison` | **Warning** | Flagged when comparing a variable to itself (e.g., `x == x`), which always yields a constant. |
 | `variable-shadowing` | **Warning** | Warns when a variable in an inner block shadows a variable in an outer scope. |
-| `this-forbidden` | **Warning** | In Lymar, `self` is the canonical reference; `this` is unsupported. |
-| `reserved-identifier` | **Warning** | Flags variables, functions, or fields named after language keywords (`iter`, `any`, `var`, `val`, `fn`, `contract`, etc.). |
 | `constant-condition` | **Warning** | Detects conditions that are compile-time constants (e.g. `if (true)`, `while (false)`). |
 | `unhandled-fallible` | **Warning** | Flags discarded results from fallible functions (`Type?`) invoked without `?`, `? else`, or assignment. |
 | `unused-import` | **Warning** | Identifies imported modules or symbols that are never referenced in the file. |
 | `unused-var` | **Warning** | Warns on declared variables that are never read. Prefix with `_` if intentionally unused. |
-| `prefer-val` | **Warning** | Warns when a `var` binding is never reassigned; prefer `val` for immutable locals (AGENTS.md). |
 | `dead-code` | **Warning** | Detects unreachable statements after a `return`, `break`, or `continue`. |
 | `empty-block` | **Warning** | Flags empty control flow blocks in `if`, `while`, `for`, or `iter`. |
 | `redundant-bool` | **Warning** | Flags redundant comparisons with boolean literals (e.g., `cond == true`). |
-| `any-overuse` | **Warning** | Discourages unconstrained dynamic `any` type annotations where concrete types or traits should be used. |
 | `naming-convention` | **Warning** | Enforces `snake_case` for functions/variables/methods and `PascalCase` for frames/traits/enums. |
+
+### Optional AGENTS.md Style Rules (`--style`)
+
+These convention checks are opt-in **warnings**. They are skipped by default so existing projects can adopt them gradually. Enable them with `lymar lint --style` (aliases: `--agents`, `--agents-style`, `--style-rules`, `--conventions`), and combine with `--deny-warnings` in CI if desired. `lymar fix --style` also enables the style rules that have safe fixes.
+
+| Rule | Severity | Description & Fix Hint |
+| :--- | :--- | :--- |
+| `prefer-val` | **Warning** | Warns when a `var` binding is never reassigned; prefer `val` for immutable locals (AGENTS.md). |
+| `this-forbidden` | **Warning** | In Lymar, `self` is the canonical reference; `this` is unsupported (AGENTS.md). |
+| `reserved-identifier` | **Warning** | Flags variables, functions, or fields named after language keywords (`iter`, `any`, `var`, `val`, `fn`, `contract`, etc.) (AGENTS.md). |
+| `any-overuse` | **Warning** | Discourages unconstrained dynamic `any` type annotations where concrete types or traits should be used (AGENTS.md). |
+| `module-stutter` | **Warning** | Flags frame, enum, trait, type, and mixin names that repeat the enclosing module name (e.g. `HTTPRequest` in `http`). |
+| `pub-var-constant` | **Warning** | Flags `UPPER_SNAKE_CASE` module constants declared with `var`; use `const` or `pub const`. |
+| `var-export-alias` | **Warning** | Flags `pub var X = module.Y` re-export aliases; use `pub import ... show` instead. |
+| `magic-int-enums` | **Warning** | Flags groups of integer constants used as state values; model them with `enum` and `match`. |
+| `prefer-native-iter` | **Warning** | Flags manual `while`/`for` index loops over `len(collection)`; use `iter (item in collection)`. |
+| `prefer-fallible-return` | **Warning** | Flags `return -1` sentinel failure returns in `int` functions; use a fallible return type. |
+| `untyped-domain-dict` | **Warning** | Flags `{str: any}` domain dictionaries; prefer a `frame` model. |
+| `transitive-reexport-pollution` | **Warning** | Flags `pub import ... show` re-exporting foundational types such as `Color`, `Vec2`, `Rect`, or `Duration`. |
+| `stdlib-collection-type` | **Warning** | Flags type aliases that shadow built-in `List`, `Dict`, or `Array` collection types. |
+
+### Machine-Applicable Edits
+
+Each diagnostic in `lymar lint --json` has an `edits` array. Each edit has `file`, `startLine`, `startColumn`, `endLine`, `endColumn`, and `replacement`. Lines and columns are 1-based; starts are inclusive and ends are exclusive. Edits from all diagnostics are non-overlapping, so apply them together (for example in descending offset order) to get the same result as `lymar fix`. Diagnostics without an automatic fix have an empty `edits` array. `lymar fix` applies the same patches in place; `--dry-run` reports them without writing. `lymar fix --style` includes optional AGENTS.md style fixes.
 
 ### CLI Options
 
@@ -179,11 +198,19 @@ lymar lint src/ tests/
 lymar lint --deny-warnings src/ tests/
 lymar lint -Werror src/
 
-# Emit structured JSON diagnostics (file, line, column, span, code, message, help, and an optional edits array with file/start/end/replacement for machine-applicable fixes)
+# Emit structured JSON diagnostics (file, line, column, rule, severity, message, help, and an edits array)
 lymar lint --json src/
+
+# Apply the same machine-applicable fixes directly to files
+lymar fix src/
+lymar fix --dry-run src/
 
 # Disable ANSI color escape codes
 lymar lint --no-color src/
+
+# Enable optional AGENTS.md style warnings
+lymar lint --style src/ tests/
+lymar lint --style --deny-warnings src/
 ```
 
 ---

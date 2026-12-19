@@ -44,7 +44,7 @@ pub var STATUS_OK = 200;
 
 ### `val` (Immutable Local Bindings)
 * **Rule**: Local variables that are assigned once and never reassigned must use `val`.
-* **Why**: Signals immutability to the compiler, prevents accidental reassignment (`error[E003]`), and enables register reuse without copying.
+* **Why**: Signals immutability to the compiler, prevents accidental reassignment (`error[E306]`), and enables register reuse without copying.
 ```lymar
 // GOOD
 val client = http.Client();
@@ -310,17 +310,19 @@ val btn = ui.button("Submit")
 
 ## 10. Lint Rules Summary Checklist
 
-| Rule ID | Name | Severity | Description |
+These convention rules are available as optional lint warnings. Enable them with `lymar lint --style` (alias `--agents-style`); they are opt-in warnings and are not reported by default. The actual linter rule IDs are shown alongside the checklist names.
+
+| Rule ID | Name (linter rule) | Severity | Description |
 | :--- | :--- | :--- | :--- |
-| **LM001** | `no-pub-var-constant` | Error | Module constants must use `pub const`, not `pub var`. |
-| **LM002** | `no-reassign-val` | Error | Single-assignment locals must use `val`, not `var`. |
-| **LM003** | `no-module-stutter` | Warning | Identifiers must not prefix the enclosing module name (`http.Request`, not `http.HTTPRequest`). |
-| **LM004** | `no-magic-int-enums` | Warning | Use `enum` and `match` instead of grouped flat integers and `if/elif` ladders. |
-| **LM005** | `prefer-native-iter` | Suggestion | Use `iter (x in list)` instead of manual `while (i < len)` indexing. |
+| **LM001** | `pub-var-constant` | Warning | Module constants must use `pub const`, not `pub var`. |
+| **LM002** | `prefer-val` | Warning | Single-assignment locals must use `val`, not `var`. |
+| **LM003** | `module-stutter` | Warning | Identifiers must not prefix the enclosing module name (`http.Request`, not `http.HTTPRequest`). |
+| **LM004** | `magic-int-enums` | Warning | Use `enum` and `match` instead of grouped flat integers and `if/elif` ladders. |
+| **LM005** | `prefer-native-iter` | Warning | Use `iter (x in list)` instead of manual `while (i < len)` indexing. |
 | **LM006** | `prefer-fallible-return` | Warning | Return fallible types `T?` with `ok()`/`err()`, not `-1` or `nil` sentinels. |
-| **LM007** | `no-var-export-alias` | Error | Re-export facade symbols with `pub import ... show`, not `pub var X = mod.X`. |
-| **LM008** | `no-frame-inheritance` | Error | Do not inherit frames (`frame A : B`). Use `embed`, `mixin`, or `trait`. |
-| **LM009** | `no-reserved-identifier` | Error | Language keywords (`iter`, `any`, `val`, etc.) must not be used as identifiers. |
-| **LM010** | `no-untyped-domain-dict` | Suggestion | Model structured domain entities with `frame`, not loose `{str: any}` dictionaries. |
-| **LM011** | `enums-over-grouped-constants` | Suggestion | Discrete domains (statuses, methods, types, buttons, transitions) must be modeled as `enum`s. |
-| **LM012** | `no-transitive-reexport-pollution` | Warning | Do not re-export fundamental types from other domains or recreate shadow global instances. |
+| **LM007** | `var-export-alias` | Warning | Re-export facade symbols with `pub import ... show`, not `pub var X = mod.X`. |
+| **LM008** | — | Error (language) | Do not inherit frames (`frame A : B`). Use `embed`, `mixin`, or `trait`. |
+| **LM009** | `reserved-identifier` | Warning | Language keywords (`iter`, `any`, `val`, etc.) must not be used as identifiers. |
+| **LM010** | `untyped-domain-dict` | Warning | Model structured domain entities with `frame`, not loose `{str: any}` dictionaries. |
+| **LM011** | `magic-int-enums` | Warning | Discrete domains (statuses, methods, types, buttons, transitions) must be modeled as `enum`s. |
+| **LM012** | `transitive-reexport-pollution` | Warning | Do not re-export fundamental types from other domains or recreate shadow global instances. |

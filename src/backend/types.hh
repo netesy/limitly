@@ -536,6 +536,24 @@ public:
 
     const std::map<std::string, FrameInfo>& getFrameRegistry() const { return frameRegistry; }
     const std::map<std::string, TraitInfo>& getTraitRegistry() const { return traitRegistry; }
+    const std::vector<std::map<std::string, TypePtr>>& getScopeStack() const { return scopeStack; }
+    const std::map<std::string, TypePtr>& getErrorTypes() const { return errorTypes; }
+
+    // Resets all persisted state before a serialized snapshot is restored.
+    void clearPersistentState() {
+        userDefinedTypes.clear();
+        typeAliases.clear();
+        errorTypes.clear();
+        typeCache.clear();
+        frameRegistry.clear();
+        traitRegistry.clear();
+        scopeStack.clear();
+        scopeStack.push_back({});
+    }
+    void setScopeStack(const std::vector<std::map<std::string, TypePtr>>& scopes) {
+        scopeStack = scopes;
+        if (scopeStack.empty()) scopeStack.push_back({});
+    }
 
     // --- Canonicalization ---
     TypePtr getCanonicalType(const std::string& key, std::function<TypePtr()> creator) {

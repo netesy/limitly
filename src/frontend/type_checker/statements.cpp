@@ -1257,7 +1257,8 @@ std::shared_ptr<LM::Frontend::AST::Expression> TypeChecker::fold_stage0_expr(
                     return call;
                 }
                 if (call->arguments.size() != fn->params.size()) {
-                    add_error("staged fn '" + callee_name + "' expects " + std::to_string(fn->params.size()) + " argument(s)", call->line);
+                    add_error(staged_arity_message("staged fn '" + callee_name + "'", fn->params,
+                                                   call->arguments.size(), callee_name), call->line);
                     return call;
                 }
                 bool bind_ok = true;
@@ -1283,7 +1284,9 @@ std::shared_ptr<LM::Frontend::AST::Expression> TypeChecker::fold_stage0_expr(
                         continue;
                     }
                     if (!evaluate_const_expr(fa, avi, avd, aint, this)) {
-                        add_error("staged fn '" + callee_name + "' argument " + std::to_string(i + 1) + " must be a compile-time constant", call->line);
+                        add_error(staged_constant_message(
+                            "staged fn '" + callee_name + "' argument " + std::to_string(i + 1) +
+                            " ('" + pn + "') must be a compile-time constant"), call->line);
                         bind_ok = false;
                         break;
                     }
@@ -1343,7 +1346,7 @@ bool TypeChecker::exec_staged_stmt(std::shared_ptr<LM::Frontend::AST::Statement>
         auto folded = fold_stage0_expr(ret->value, 0);
         long long vi = 0; double vd = 0.0; bool is_int = false;
         if (!evaluate_const_expr(folded, vi, vd, is_int, this)) {
-            add_error("staged fn 'return' value must be a compile-time constant", ret->line);
+            add_error(staged_constant_message("staged fn 'return' value must be a compile-time constant"), ret->line);
             failed = true; return false;
         }
         out_int = vi; out_double = vd; out_is_int = is_int; returned = true;
@@ -1362,7 +1365,7 @@ bool TypeChecker::exec_staged_stmt(std::shared_ptr<LM::Frontend::AST::Statement>
         auto cond = fold_stage0_expr(if_stmt->condition, 0);
         long long vi = 0; double vd = 0.0; bool is_int = false;
         if (!evaluate_const_expr(cond, vi, vd, is_int, this)) {
-            add_error("staged fn 'if' condition must be a compile-time constant", if_stmt->line);
+            add_error(staged_constant_message("staged fn 'if' condition must be a compile-time constant"), if_stmt->line);
             failed = true; return false;
         }
         bool cond_true = is_int ? (vi != 0) : (vd != 0.0);
@@ -1406,7 +1409,7 @@ bool TypeChecker::exec_staged_stmt(std::shared_ptr<LM::Frontend::AST::Statement>
         }
         long long vi = 0; double vd = 0.0; bool is_int = false;
         if (!evaluate_const_expr(init, vi, vd, is_int, this)) {
-            add_error("staged fn local '" + var_decl->name + "' must be a compile-time constant", var_decl->line);
+            add_error(staged_constant_message("staged fn local '" + var_decl->name + "' must be a compile-time constant"), var_decl->line);
             failed = true; return false;
         }
         constant_ints.erase(var_decl->name);
@@ -1555,7 +1558,8 @@ TypePtr TypeChecker::resolve_staged_type_expr(std::shared_ptr<LM::Frontend::AST:
         }
         auto fn = it;
         if (call->arguments.size() != fn->params.size()) {
-            add_error("staged fn '" + callee->name + "' expects " + std::to_string(fn->params.size()) + " type argument(s)", e->line);
+            add_error(staged_arity_message("staged fn '" + callee->name + "'", fn->params,
+                                           call->arguments.size(), callee->name), e->line);
             return nullptr;
         }
         // Snapshot before binding; a type fn may bind int or enum params too, so every
@@ -1586,7 +1590,9 @@ TypePtr TypeChecker::resolve_staged_type_expr(std::shared_ptr<LM::Frontend::AST:
                 }
                 long long avi = 0; double avd = 0.0; bool aint = false;
                 if (!evaluate_const_expr(fa, avi, avd, aint, this)) {
-                    add_error("staged fn '" + callee->name + "' argument " + std::to_string(i + 1) + " must be a compile-time constant", e->line);
+                    add_error(staged_constant_message(
+                        "staged fn '" + callee->name + "' argument " + std::to_string(i + 1) +
+                        " ('" + pn + "') must be a compile-time constant"), e->line);
                     bind_ok = false; break;
                 }
                 constant_types_.erase(pn);
@@ -1770,7 +1776,10 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
     }
     auto fn = it;
     if (annotation->stagedCallArgs.size() != fn->params.size()) {
-        add_error("staged type constructor '" + annotation->stagedCallName + "' expects " + std::to_string(fn->params.size()) + " argument(s)", annotation->line, annotation->stagedCallName);
+        add_error(staged_arity_message("staged type constructor '" + annotation->stagedCallName + "'",
+                                       fn->params, annotation->stagedCallArgs.size(),
+                                       annotation->stagedCallName),
+                  annotation->line, annotation->stagedCallName);
         return type_system.NIL_TYPE;
     }
     // Resolve each argument: type arguments become TypePtrs, literal or const-identifier
@@ -1829,7 +1838,8 @@ TypePtr TypeChecker::resolve_staged_call_annotation(std::shared_ptr<LM::Frontend
             }
             long long avi = 0; double avd = 0.0; bool aint = false;
             if (!evaluate_const_expr(fa, avi, avd, aint, this)) {
-                add_error("staged type constructor '" + annotation->stagedCallName + "' value argument '" + pn + "' must be a compile-time constant");
+                add_error(staged_constant_message(
+                    "staged type constructor '" + annotation->stagedCallName + "' value argument '" + pn + "' must be a compile-time constant"));
                 bind_ok = false;
                 break;
             }
@@ -2117,8 +2127,10 @@ TypePtr TypeChecker::instantiate_staged_frame(const std::shared_ptr<LM::Frontend
         return type_system.NIL_TYPE;
     }
     if (annotation->stagedCallArgs.size() != tmpl->templateParams.size()) {
-        add_error("staged frame '" + template_key + "' expects " + std::to_string(tmpl->templateParams.size()) +
-                  " type argument(s), got " + std::to_string(annotation->stagedCallArgs.size()), line);
+        std::vector<std::string> param_names;
+        for (const auto& p : tmpl->templateParams) param_names.push_back(p.name);
+        add_error(staged_arity_message("staged frame '" + template_key + "'", param_names,
+                                       annotation->stagedCallArgs.size(), template_key, "type argument"), line);
         return type_system.NIL_TYPE;
     }
     if (++staged_frame_depth_ > STAGED_FRAME_MAX_DEPTH) {
@@ -2303,8 +2315,10 @@ TypePtr TypeChecker::instantiate_staged_trait(const std::shared_ptr<LM::Frontend
     auto tmpl = tmpl_it->second;
     if (!stage0_charge(line, 1, sizeof(LM::Frontend::AST::TraitDeclaration))) return type_system.NIL_TYPE;
     if (annotation->stagedCallArgs.size() != tmpl->templateParams.size()) {
-        add_error("staged trait '" + template_key + "' expects " + std::to_string(tmpl->templateParams.size()) +
-                  " type argument(s), got " + std::to_string(annotation->stagedCallArgs.size()), line);
+        std::vector<std::string> param_names;
+        for (const auto& p : tmpl->templateParams) param_names.push_back(p.name);
+        add_error(staged_arity_message("staged trait '" + template_key + "'", param_names,
+                                       annotation->stagedCallArgs.size(), template_key, "type argument"), line);
         return type_system.NIL_TYPE;
     }
     if (++staged_frame_depth_ > STAGED_FRAME_MAX_DEPTH) {
@@ -2704,7 +2718,11 @@ bool TypeChecker::resolve_or_deduce_generic_args(
         (void)staged_kind_bound(params[i].second, is_bound);
         if (is_bound) {
             if (i >= call_args.size()) {
-                add_error("'" + display_name + "' missing type argument for '" + params[i].first + "'", line);
+                add_error(with_reason_help(
+                    "'" + display_name + "' missing type argument for '" + params[i].first + "'",
+                    "each type parameter must be supplied explicitly or inferred from the call arguments",
+                    "pass the type argument explicitly, e.g. `" + display_name + "(" + params[i].first + ", ...)`"),
+                    line);
                 return false;
             }
             auto ann = expr_to_type_annotation(call_args[i]);
