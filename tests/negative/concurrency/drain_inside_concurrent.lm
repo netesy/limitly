@@ -1,0 +1,9 @@
+// @error:type_error
+// Channel batches are consumed only after all concurrent producers join.
+
+val output = channel();
+concurrent(ch=output) {
+    task(i in 0..2) {
+        val batch = output.drain_batch(1);
+    }
+}

@@ -1,0 +1,6 @@
+val output = channel(Bounded(1), Reject);
+concurrent(ch=output, cores=1, order=Window(0)) {
+    task(i in 0..1) {
+        output.send(i);
+    }
+}

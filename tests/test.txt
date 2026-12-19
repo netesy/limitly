@@ -67,6 +67,12 @@ tests/oop/prot_visibility_test.lm
 tests/concurrency/parallel_blocks.lm
 tests/concurrency/concurrent_blocks.lm
 tests/concurrency/channel_blocking.lm
+tests/concurrency/bounded_channels.lm
+tests/concurrency/partial_task_failure.lm
+tests/concurrency/order_modes.lm
+# Network leases
+tests/net/network_lease_test.lm
+tests/net/lease_unwind_test.lm
 # FFI ABI and callback ownership
 tests/ffi/test_trampoline.lm
 tests/ffi/test_hardening.lm

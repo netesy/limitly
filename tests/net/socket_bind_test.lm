@@ -1,40 +1,28 @@
 // tests/net/socket_bind_test.lm
-// Regression test for socket bind parity and SO_EXCLUSIVEADDRUSE on Windows
+// Regression test for ephemeral TCP port binding.
 
 import std.net as net;
 
 fn test_ephemeral_port_bind(): bool {
-    var server = net.Server();
-    var result = server.bind("127.0.0.1", 0);
-    if (result != nil) {
+    val server = net.Server();
+    if (server.bind("127.0.0.1", 0)) {
         server.close();
         return true;
     }
     return false;
 }
 
-fn test_duplicate_port_rejection(): bool {
-    var server1 = net.Server();
-    var result1 = server1.bind("127.0.0.1", 0);
-    if (result1 == nil) {
-        return false;
-    }
-    
-    var server2 = net.Server();
-    var result2 = server2.bind("127.0.0.1", 0);
-    if (result2 != nil) {
-        server2.close();
-    }
-    
+fn test_multiple_ephemeral_binds(): bool {
+    val server1 = net.Server();
+    val server2 = net.Server();
+    val first_bound = server1.bind("127.0.0.1", 0);
+    val second_bound = server2.bind("127.0.0.1", 0);
     server1.close();
-    
-    // On Windows with SO_EXCLUSIVEADDRUSE, binding to the same port should fail
-    // On POSIX, ephemeral port 0 means the OS assigns a free port, so both may succeed
-    // For this test, we verify that at least one bind succeeded
-    return true;
+    server2.close();
+    return first_bound and second_bound;
 }
 
 print("=== Socket Bind Tests ===");
 assert(test_ephemeral_port_bind(), "Ephemeral port bind should succeed");
-assert(test_duplicate_port_rejection(), "Socket bind tests passed");
+assert(test_multiple_ephemeral_binds(), "Independent ephemeral binds should succeed");
 print("Socket bind tests passed!");

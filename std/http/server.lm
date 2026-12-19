@@ -101,6 +101,69 @@ frame ServerRequest {
     }
 }
 
+frame ClientSocketLease {
+    var resource: res.Resource | nil;
+
+    init(r: res.Resource) {
+        self.resource = r;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn borrow(): res.Resource | nil {
+        return self.resource;
+    }
+
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+        }
+    }
+}
+
+frame ClientSocketSetLease {
+    var handles: [int];
+
+    init() {
+        self.handles = [] as [int];
+    }
+
+    pub deinit() {
+        self.close_all();
+    }
+
+    pub fn track(handle: int): nil {
+        if (handle >= 0) {
+            self.handles.append(handle);
+        }
+    }
+
+    pub fn close(handle: int): nil {
+        if (handle < 0) { return; }
+        val client = res.Resource(h=handle, k=res.KIND_SOCKET);
+        client.close();
+        var remaining: [int] = [] as [int];
+        iter (tracked in self.handles) {
+            if (tracked != handle) {
+                remaining.append(tracked);
+            }
+        }
+        self.handles = remaining;
+    }
+
+    pub fn close_all(): nil {
+        iter (handle in self.handles) {
+            val client = res.Resource(h=handle, k=res.KIND_SOCKET);
+            client.close();
+        }
+        self.handles = [] as [int];
+    }
+}
+
 // ResponseMetadata mixin - shared response tracking
 mixin ResponseMetadata {
     pub var status: int;
@@ -837,8 +900,17 @@ frame Server {
         if (self.resource != nil) {
             val r = self.resource as res.Resource;
             r.close();
+            self.resource = nil;
         }
+        self.binder = nil;
+        self.listener = nil;
+        self.accepter = nil;
+        self.handle = -1;
         self.is_running = false;
+    }
+
+    pub deinit() {
+        self.close();
     }
 
     pub fn accept_client(): res.Resource | nil {
@@ -1104,16 +1176,18 @@ frame Server {
 
         match (self.accept_client()) {
             nil => return false,
-            val client => {
+            val accepted => {
+                val client_lease = ClientSocketLease(r=accepted);
+                val client = client_lease.borrow() as res.Resource;
                 match (self.read_request(client)) {
                     nil => {
-                        client.close();
+                        client_lease.close();
                         return false;
                     },
                     val req => {
                         var resp = handler(req as any) as ServerResponse;
                         self.send_response(client, resp);
-                        client.close();
+                        client_lease.close();
                         return true;
                     }
                 }
@@ -1130,6 +1204,7 @@ frame Server {
             val not_running = core.Error(code="ServerNotRunning", message="server is not listening");
             return err(not_running);
         }
+        val client_leases = ClientSocketSetLease();
         var handles: [int] = [] as [int];
         var buffers: [str] = [] as [str];
         while (self.is_running) {
@@ -1137,6 +1212,7 @@ frame Server {
             while (self.poll_listen() and len(handles) < self.max_connections) {
                 val fd = self.try_accept_handle();
                 if (fd < 0) { break; }
+                client_leases.track(fd);
                 handles.append(fd);
                 buffers.append("");
                 accepted = accepted + 1;
@@ -1175,7 +1251,7 @@ frame Server {
                     alive_h.append(ch);
                     alive_b.append(buf);
                 } else {
-                    self.close_handle(ch);
+                    client_leases.close(ch);
                 }
             }
             handles = alive_h;
@@ -1184,9 +1260,7 @@ frame Server {
                 time.sleep_ms(1);
             }
         }
-        iter (ch in handles) {
-            self.close_handle(ch);
-        }
+        client_leases.close_all();
         return ok(nil);
     }
 }

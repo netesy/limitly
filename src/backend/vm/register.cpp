@@ -487,6 +487,9 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
             case LIR::LIR_Op::ChannelAlloc: case LIR::LIR_Op::ChannelSend: case LIR::LIR_Op::ChannelOffer:
             case LIR::LIR_Op::ChannelRecv: case LIR::LIR_Op::ChannelPoll: case LIR::LIR_Op::ChannelClose:
             case LIR::LIR_Op::ChannelHasData: case LIR::LIR_Op::ChannelPush: case LIR::LIR_Op::ChannelPop:
+            case LIR::LIR_Op::ChanInit: case LIR::LIR_Op::ChanDrain: case LIR::LIR_Op::ChanCount:
+            case LIR::LIR_Op::StripAcquire: case LIR::LIR_Op::StripRelease:
+            case LIR::LIR_Op::OrderBarrier: case LIR::LIR_Op::LeaseClose:
             case LIR::LIR_Op::SchedulerInit: case LIR::LIR_Op::SchedulerRun:
             case LIR::LIR_Op::SchedulerTick: case LIR::LIR_Op::SchedulerAddTask:
             case LIR::LIR_Op::GetTickCount: case LIR::LIR_Op::DelayUntil:

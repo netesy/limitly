@@ -1,0 +1,148 @@
+import std.net as net;
+import std.net.udp as udp;
+import std.resource as res;
+import std.http.server as http;
+
+var scoped_tcp_handle = -1;
+var scoped_tcp_server_handle = -1;
+var scoped_udp_handle = -1;
+var scoped_udp_socket_handle = -1;
+var scoped_udp_server_handle = -1;
+var scoped_http_handle = -1;
+var closed_http_handle = -1;
+
+fn create_scoped_tcp_lease(): nil {
+    var server = net.Server();
+    if (not server.bind("127.0.0.1", 0)) { return nil; }
+    scoped_tcp_handle = server._handle();
+    val lease = server.into_lease();
+}
+
+fn create_scoped_tcp_server(): nil {
+    var server = net.Server();
+    if (not server.bind("127.0.0.1", 0)) { return nil; }
+    scoped_tcp_server_handle = server._handle();
+}
+
+fn create_scoped_udp_lease(): nil {
+    var socket = udp.Socket();
+    if (not socket.bind("127.0.0.1", 0)) { return nil; }
+    scoped_udp_handle = socket._handle();
+    val lease = socket.into_lease();
+}
+
+fn create_scoped_udp_socket(): nil {
+    var socket = udp.Socket();
+    if (not socket.bind("127.0.0.1", 0)) { return nil; }
+    scoped_udp_socket_handle = socket._handle();
+}
+
+fn create_scoped_udp_server(): nil {
+    var server = udp.Server();
+    if (not server.bind("127.0.0.1", 0)) { return nil; }
+    scoped_udp_server_handle = server._handle();
+}
+
+fn create_scoped_http_server(): nil {
+    var server = http.Server(port_=0);
+    match (server.listen()) {
+        val handle => { scoped_http_handle = handle; },
+        err _e => { return nil; }
+    }
+}
+
+fn create_explicitly_closed_http_server(): nil {
+    var server = http.Server(port_=0);
+    match (server.listen()) {
+        val handle => {
+            closed_http_handle = handle;
+            server.close();
+        },
+        err _e => { return nil; }
+    }
+}
+
+fn test_listener_lease_transfer(): bool {
+    var server = net.Server();
+    if (not server.bind("127.0.0.1", 0)) { return false; }
+    val lease = server.into_lease();
+    if (server.is_open() or not lease.is_open()) {
+        lease.close();
+        return false;
+    }
+    if (lease.bind("127.0.0.1", 0)) {
+        lease.close();
+        return false;
+    }
+    lease.close();
+    return not lease.is_open();
+}
+
+fn test_socket_lease_closed_state(): bool {
+    var socket = net.Socket(addr="127.0.0.1", port=8080);
+    socket.bytes_read = 3;
+    socket.bytes_written = 5;
+    val lease = socket.into_lease();
+    if (lease.is_open()) { return false; }
+    if (lease.remote_addr != "127.0.0.1" or lease.remote_port != 8080 or
+        lease.bytes_read != 3 or lease.bytes_written != 5) { return false; }
+    lease.close();
+    return not lease.is_open();
+}
+
+fn test_udp_lease_closed_state(): bool {
+    var socket = udp.Socket();
+    if (not socket.bind("127.0.0.1", 0)) { return false; }
+    socket.packets_sent = 2;
+    socket.bytes_sent = 16;
+    val socket_lease = socket.into_lease();
+    if (socket.is_open() or not socket_lease.is_open()) {
+        socket_lease.close();
+        return false;
+    }
+    if (socket_lease.packets_sent != 2 or socket_lease.bytes_sent != 16) {
+        socket_lease.close();
+        return false;
+    }
+    if (socket_lease.bind("127.0.0.1", 0)) {
+        socket_lease.close();
+        return false;
+    }
+    socket_lease.close();
+
+    var server = udp.Server();
+    if (not server.bind("127.0.0.1", 0)) { return false; }
+    val server_lease = server.into_lease();
+    if (server.is_open() or not server_lease.is_open()) {
+        server_lease.close();
+        return false;
+    }
+    server_lease.close();
+    return not server.is_open() and not server_lease.is_open();
+}
+
+assert(test_listener_lease_transfer(), "Listener lease should own and close the bound socket");
+assert(test_socket_lease_closed_state(), "Empty TCP socket lease should remain closed");
+assert(test_udp_lease_closed_state(), "UDP leases should transfer and close bound sockets");
+create_scoped_tcp_lease();
+assert(res._call(h=scoped_tcp_handle, op=res.OP_POLL, args=[]) == nil,
+       "TCP lease should close its resource at scope exit");
+create_scoped_tcp_server();
+assert(res._call(h=scoped_tcp_server_handle, op=res.OP_POLL, args=[]) == nil,
+       "TCP server should close its resource at scope exit");
+create_scoped_udp_lease();
+assert(res._call(h=scoped_udp_handle, op=res.OP_POLL, args=[]) == nil,
+       "UDP lease should close its resource at scope exit");
+create_scoped_udp_socket();
+assert(res._call(h=scoped_udp_socket_handle, op=res.OP_POLL, args=[]) == nil,
+       "UDP socket should close its resource at scope exit");
+create_scoped_udp_server();
+assert(res._call(h=scoped_udp_server_handle, op=res.OP_POLL, args=[]) == nil,
+       "UDP server should close its resource at scope exit");
+create_scoped_http_server();
+assert(res._call(h=scoped_http_handle, op=res.OP_POLL, args=[]) == nil,
+       "HTTP server should close its listener at scope exit");
+create_explicitly_closed_http_server();
+assert(res._call(h=closed_http_handle, op=res.OP_POLL, args=[]) == nil,
+       "Explicit HTTP close followed by deinit should remain safe");
+print("Network lease API tests passed");

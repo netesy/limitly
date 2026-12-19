@@ -803,7 +803,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::returnStatement() {
     return stmt;
 }
 
-void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std::string& cores, std::string& onError, std::string& timeout, std::string& grace, std::string& onTimeout) {
+void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std::string& cores, std::string& onError, std::string& timeout, std::string& grace, std::string& onTimeout, std::string& order) {
     bool has_parens = match({TokenType::LEFT_PAREN});
     if (!has_parens && check(TokenType::IDENTIFIER)) {
         std::string paramName = consume(TokenType::IDENTIFIER, "Expected parameter name").lexeme;
@@ -811,6 +811,11 @@ void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std
             std::string paramValue;
             if (check(TokenType::IDENTIFIER)) {
                 paramValue = consume(TokenType::IDENTIFIER, "Expected identifier").lexeme;
+                if (paramName == "order" && match({TokenType::LEFT_PAREN})) {
+                    if (!check(TokenType::INT_LITERAL)) error("Window order requires an integer window size");
+                    else paramValue += "(" + advance().lexeme + ")";
+                    consume(TokenType::RIGHT_PAREN, "Expected ')' after Window size");
+                }
                 if (paramName == "ch") channel = paramValue;
                 else if (paramName == "mode") mode = paramValue;
                 else if (paramName == "cores") cores = paramValue;
@@ -818,6 +823,7 @@ void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std
                 else if (paramName == "timeout") timeout = paramValue;
                 else if (paramName == "grace") grace = paramValue;
                 else if (paramName == "on_timeout") onTimeout = paramValue;
+                else if (paramName == "order") order = paramValue;
                 else error("Unknown parameter: " + paramName);
                 return;
             }
@@ -842,7 +848,14 @@ void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std
                     std::string unit = peek().lexeme;
                     if (unit == "s" || unit == "ms" || unit == "us" || unit == "ns") { advance(); paramValue += unit; }
                 }
-            } else if (check(TokenType::IDENTIFIER)) paramValue = consume(TokenType::IDENTIFIER, "Expected identifier").lexeme;
+            } else if (check(TokenType::IDENTIFIER)) {
+                paramValue = consume(TokenType::IDENTIFIER, "Expected identifier").lexeme;
+                if (paramName == "order" && match({TokenType::LEFT_PAREN})) {
+                    if (!check(TokenType::INT_LITERAL)) error("Window order requires an integer window size");
+                    else paramValue += "(" + advance().lexeme + ")";
+                    consume(TokenType::RIGHT_PAREN, "Expected ')' after Window size");
+                }
+            }
             else { error("Expected string, number, or identifier as parameter value"); break; }
             if (paramName == "ch") channel = paramValue;
             else if (paramName == "mode") mode = paramValue;
@@ -851,6 +864,7 @@ void Parser::parseConcurrencyParams(std::string& channel, std::string& mode, std
             else if (paramName == "timeout") timeout = paramValue;
             else if (paramName == "grace") grace = paramValue;
             else if (paramName == "on_timeout") onTimeout = paramValue;
+            else if (paramName == "order") order = paramValue;
             else error("Unknown parameter: " + paramName);
             if (!match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)) { error("Expected ',' or ')' after parameter"); break; }
         }
@@ -1226,8 +1240,8 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::parallelStatement() {
     auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
     stmt->cores = "auto"; stmt->timeout = "0"; stmt->grace = "0"; stmt->on_error = "stop";
-    std::string dummy_channel, dummy_mode, dummy_onError, dummy_onTimeout;
-    parseConcurrencyParams(dummy_channel, dummy_mode, stmt->cores, stmt->on_error, stmt->timeout, stmt->grace, dummy_onTimeout);
+    std::string dummy_channel, dummy_mode, dummy_onError, dummy_onTimeout, dummy_order;
+    parseConcurrencyParams(dummy_channel, dummy_mode, stmt->cores, stmt->on_error, stmt->timeout, stmt->grace, dummy_onTimeout, dummy_order);
     consume(TokenType::LEFT_BRACE, "Expected '{' after 'parallel'.");
     in_concurrent_block = true; stmt->body = block(); in_concurrent_block = false;
     return stmt;
@@ -1237,8 +1251,8 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::concurrentStatement() {
     auto stmt = createNodeWithContext<LM::Frontend::AST::ConcurrentStatement>();
     auto cstGuard = CSTContextGuard(this, lastContainerCSTNode);
     stmt->line = previous().line;
-    stmt->channel = ""; stmt->channelParam = ""; stmt->mode = "batch"; stmt->cores = "auto"; stmt->onError = "stop"; stmt->timeout = "0"; stmt->grace = "0"; stmt->onTimeout = "partial";
-    parseConcurrencyParams(stmt->channel, stmt->mode, stmt->cores, stmt->onError, stmt->timeout, stmt->grace, stmt->onTimeout);
+    stmt->channel = ""; stmt->channelParam = ""; stmt->mode = "batch"; stmt->cores = "auto"; stmt->onError = "stop"; stmt->timeout = "0"; stmt->grace = "0"; stmt->onTimeout = "partial"; stmt->order = "Strict";
+    parseConcurrencyParams(stmt->channel, stmt->mode, stmt->cores, stmt->onError, stmt->timeout, stmt->grace, stmt->onTimeout, stmt->order);
     if (!stmt->channel.empty()) stmt->channelParam = "ch";
     consume(TokenType::LEFT_BRACE, "Expected '{' after 'concurrent'.");
     in_concurrent_block = true; stmt->body = block(); in_concurrent_block = false;

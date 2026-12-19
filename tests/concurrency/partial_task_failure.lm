@@ -1,0 +1,16 @@
+val output = channel(Bounded(4), Reject);
+
+concurrent(ch=output, cores=1, on_error=Partial) {
+    task(i in 0..4) {
+        output.send(i);
+        if (i == 1) {
+            assert(false, "force partial task failure");
+        }
+    }
+}
+
+val completed = output.drain_batch(4);
+assert(len(completed) == 2, "Partial must retain results completed before failure");
+assert(completed[0] == 0, "Partial results must keep source order");
+assert(completed[1] == 1, "The failing task's earlier sends must remain visible");
+print("partial_task_failure OK");

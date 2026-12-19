@@ -1,10 +1,10 @@
 var counter: atomic = 0;
-val ch = channel();
+val ch = channel(Bounded(10), Block);
 
 assert(counter == 0, "Initial int counter should be 0");
 
 concurrent(ch=ch) {
-    task(i in 1..10) {
+    task(i in 1..11) {
         counter += 1;
         ch.send(counter);
     }

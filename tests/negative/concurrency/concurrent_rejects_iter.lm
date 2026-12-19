@@ -1,0 +1,9 @@
+// @error:type_error
+// Concurrent blocks do not accept parallel-style iter statements.
+
+val output = channel();
+concurrent(ch=output) {
+    iter(i in 0..2) {
+        output.send(i);
+    }
+}

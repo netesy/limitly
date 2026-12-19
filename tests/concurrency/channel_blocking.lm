@@ -4,8 +4,8 @@
 // closed+drained channel must yield nil — on both VM and AOT backends.
 
 fn main() {
-    val jobs = channel();
-    val results = channel();
+    val jobs = channel(Unbounded);
+    val results = channel(Unbounded);
 
     // 2000 messages exceeds the historical 1024 capacity; pre-seeding also
     // exercises send-before-any-receiver.

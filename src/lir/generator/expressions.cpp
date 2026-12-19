@@ -1841,6 +1841,37 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                 is_variable = true;
             }
         }
+        if (func_name == "channel" && !is_variable) {
+            Reg capacity_reg = UINT32_MAX;
+            uint32_t policy = 0;
+            if (!expr.arguments.empty()) {
+                if (auto bounded = dynamic_cast<LM::Frontend::AST::CallExpr*>(expr.arguments[0].get())) {
+                    if (bounded->arguments.size() == 1) {
+                        capacity_reg = emit_expr(*bounded->arguments.front());
+                    }
+                    if (expr.arguments.size() > 1) {
+                        if (auto policy_expr = dynamic_cast<LM::Frontend::AST::VariableExpr*>(expr.arguments[1].get())) {
+                            if (policy_expr->name == "Reject") policy = 1;
+                            else if (policy_expr->name == "DropOldest") policy = 2;
+                        }
+                    }
+                }
+            }
+            Reg result = allocate_register();
+            LIR_Inst inst;
+            inst.op = LIR_Op::ChanInit;
+            inst.dst = result;
+            inst.a = capacity_reg;
+            if (capacity_reg != UINT32_MAX) inst.type_a = Type::I64;
+            inst.imm = (capacity_reg != UINT32_MAX ? 1u : 0u) | (policy << 1);
+            inst.result_type = Type::Ptr;
+            emit_instruction(inst);
+            if (expr.inferred_type) {
+                set_register_type(result, expr.inferred_type);
+                set_register_language_type(result, expr.inferred_type);
+            }
+            return result;
+        }
         if (is_variable) {
             Reg closure_reg = emit_variable_expr(*var_expr);
             std::vector<Reg> arg_regs;
@@ -2461,6 +2492,8 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
             else if (method_name == "recv" || method_name == "pop") op = LIR_Op::ChannelRecv;
             else if (method_name == "close") op = LIR_Op::ChannelClose;
             else if (method_name == "offer") op = LIR_Op::ChannelOffer;
+            else if (method_name == "drain_batch") op = LIR_Op::ChanDrain;
+            else if (method_name == "rejected_count" || method_name == "dropped_count") op = LIR_Op::ChanCount;
             else if (method_name == "poll") op = LIR_Op::ChannelPoll;
             else if (method_name == "has_data") op = LIR_Op::ChannelHasData;
             
@@ -2476,7 +2509,16 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                 }
                 call_inst.call_args = arg_regs;
                 call_inst.result_type = (expr.inferred_type ? language_type_to_abi_type(expr.inferred_type) : Type::I64);
+                if (op == LIR_Op::ChanDrain) {
+                    call_inst.imm = 0;
+                } else if (op == LIR_Op::ChanCount) {
+                    call_inst.imm = method_name == "dropped_count" ? 1 : 0;
+                }
                 emit_instruction(call_inst);
+                if (expr.inferred_type) {
+                    set_register_language_type(result, expr.inferred_type);
+                    set_register_abi_type(result, call_inst.result_type);
+                }
                 // recv/poll return tagged LmValue words whose representation
                 // is governed by the register's language type, not
                 // result_type. Without this the AOT backend untags them as

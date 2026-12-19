@@ -6,10 +6,10 @@ parallel(cores=Auto, timeout=2s, grace=10ms, on_error=Partial) {
     }
 }
 
-val output = channel();
+val output = channel(Bounded(2), Block);
 concurrent(ch=output, mode=batch, cores=2, timeout=500ms,
 grace=20ms, on_error=Continue, on_timeout=Partial) {
-    task(i in 1..2) {
+    task(i in 1..3) {
         output.send(i);
     }
 }

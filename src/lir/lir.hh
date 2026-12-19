@@ -31,6 +31,20 @@ std::string type_to_string(Type type);
 
 namespace Metadata {
     enum class ErrorPolicy : uint8_t { Stop = 0, Continue = 1, Partial = 2 };
+    enum class OrderMode : uint8_t { Strict = 0, Window = 1, Unordered = 2 };
+
+    // OrderBarrier: bits 0-1 carry OrderMode; bits 2-3 carry ErrorPolicy.
+    // Operand a is the scheduler, b is the optional Window width.
+    inline uint32_t make_order_imm(OrderMode mode, ErrorPolicy policy) {
+        return static_cast<uint32_t>(mode) |
+               (static_cast<uint32_t>(policy) << 2);
+    }
+    inline OrderMode order_mode(uint32_t imm) {
+        return static_cast<OrderMode>(imm & 0x3u);
+    }
+    inline ErrorPolicy order_error_policy(uint32_t imm) {
+        return static_cast<ErrorPolicy>((imm >> 2) & 0x3u);
+    }
 
     // Concurrency configuration stored in imm: 24-bit grace milliseconds,
     // then two bits each for error and timeout policies. Cores and timeout are
@@ -213,6 +227,14 @@ enum class LIR_Op : uint8_t {
     RefRelease,         // End capability a; a second release is an error
     OwnershipConsume,   // Invalidate old capabilities for a; refuse live borrows
     RefMove,            // dst = moved capability a in ancestor lexical region imm (0 caller)
+
+    // Appended to preserve serialized opcode values.
+    // ChanInit: dst=channel, a=capacity register (or UINT32_MAX),
+    // imm bit 0=bounded, bits 1..=full policy.
+    // ChanDrain: dst=list, a=channel, b=max-items register, imm=blocking mode.
+    // OrderBarrier: a=scheduler, b=Window(k) width (otherwise unset),
+    // imm=OrderMode and task error policy.
+    ChanInit, ChanDrain, StripAcquire, StripRelease, OrderBarrier, LeaseClose, ChanCount,
 };
 
 // ============================================================================
@@ -288,6 +310,7 @@ enum class LIR_Op : uint8_t {
     X(RegionEnter) X(RegionExit) X(RegionMove) \
     /* === Algebraic Effects === */ \
     X(RefCreate) X(RefResolve) X(RefRelease) X(OwnershipConsume) X(RefMove) \
+    X(ChanInit) X(ChanDrain) X(StripAcquire) X(StripRelease) X(OrderBarrier) X(LeaseClose) X(ChanCount)
 
 struct LIR_SourceLoc {
     std::string file;

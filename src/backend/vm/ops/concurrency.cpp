@@ -6,6 +6,7 @@
 #include "../../../lir/function_registry.hh"
 #include "../resource_manager.hh"
 #include <string>
+#include <string_view>
 #include <iostream>
 #include <vector>
 #include <memory>
@@ -25,6 +26,52 @@ static std::mutex g_capability_mutex;
 void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
     auto& rm = ResourceManager::getInstance();
     switch (pc->op) {
+        case LIR::LIR_Op::ChanInit: {
+            const bool bounded = (pc->imm & 1u) != 0;
+            const size_t capacity = bounded
+                ? static_cast<size_t>(to_int(registers[pc->a]))
+                : 0;
+            if (bounded && capacity == 0) {
+                throw std::runtime_error("bounded channel capacity must be positive");
+            }
+            auto policy = static_cast<LM::Backend::Channel::FullPolicy>(pc->imm >> 1);
+            channels.push_back(std::make_unique<LM::Backend::Channel>(capacity, policy, bounded));
+            registers[pc->dst] = BOX_PTR(channels.back().get());
+            opaque_runtime_pointers.insert(reinterpret_cast<uintptr_t>(channels.back().get()));
+            break;
+        }
+        case LIR::LIR_Op::ChanDrain: {
+            auto* channel = IS_PTR(registers[pc->a])
+                ? reinterpret_cast<LM::Backend::Channel*>(UNBOX_PTR(registers[pc->a]))
+                : nullptr;
+            const auto max_items = pc->b == UINT32_MAX
+                ? 0
+                : std::max<int64_t>(0, to_int(registers[pc->b]));
+            LmList* items = lm_list_new_with_capacity(static_cast<uint64_t>(max_items));
+            if (channel) {
+                RegisterValue item = VAL_NIL;
+                if (max_items > 0 && pc->imm != 0 && !sequential_scheduler_) {
+                    item = channel->recv(get_current_fiber());
+                    if (item != VAL_NIL) lm_list_append(items, item);
+                }
+                while (static_cast<int64_t>(lm_list_len(items)) < max_items &&
+                       channel->poll(item)) {
+                    lm_list_append(items, item);
+                }
+            }
+            registers[pc->dst] = BOX_PTR(items);
+            break;
+        }
+        case LIR::LIR_Op::ChanCount: {
+            auto* channel = IS_PTR(registers[pc->a])
+                ? reinterpret_cast<LM::Backend::Channel*>(UNBOX_PTR(registers[pc->a]))
+                : nullptr;
+            const auto count = channel
+                ? (pc->imm == 0 ? channel->rejected_count() : channel->dropped_count())
+                : 0;
+            registers[pc->dst] = BOX_INT(static_cast<int64_t>(count));
+            break;
+        }
         case LIR::LIR_Op::ChannelAlloc: {
             size_t capacity = pc->a == 0 ? 1024 : static_cast<size_t>(pc->a);
             auto channel = std::make_unique<LM::Backend::Channel>(capacity);
@@ -96,12 +143,21 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             untrack_resource(id);
             break;
         }
-        case LIR::LIR_Op::ChannelSend:
-        case LIR::LIR_Op::ChannelPush: {
+        case LIR::LIR_Op::ChannelSend: {
             RegisterValue value = (pc->b != UINT32_MAX) ? registers[pc->b] : VAL_NIL;
             if (IS_PTR(registers[pc->a])) {
                 auto* channel = (LM::Backend::Channel*)UNBOX_PTR(registers[pc->a]);
                 // Cross-thread handoff duplicates the pointer: drop exclusivity.
+                share_value(value);
+                export_graph(value);
+                channel->send(value, get_current_fiber());
+            }
+            break;
+        }
+        case LIR::LIR_Op::ChannelPush: {
+            RegisterValue value = (pc->b != UINT32_MAX) ? registers[pc->b] : VAL_NIL;
+            if (IS_PTR(registers[pc->a])) {
+                auto* channel = (LM::Backend::Channel*)UNBOX_PTR(registers[pc->a]);
                 share_value(value);
                 export_graph(value);
                 channel->send(value, get_current_fiber());
@@ -153,6 +209,31 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 channel->close();
             }
             registers[pc->dst] = VAL_NIL;
+            break;
+        }
+        case LIR::LIR_Op::StripAcquire:
+        case LIR::LIR_Op::StripRelease:
+        case LIR::LIR_Op::LeaseClose:
+            throw std::runtime_error("Structured concurrency v2 operation is not implemented by the VM");
+        case LIR::LIR_Op::OrderBarrier: {
+            const auto mode = LIR::Metadata::order_mode(pc->imm);
+            const auto policy = LIR::Metadata::order_error_policy(pc->imm);
+            if (static_cast<uint32_t>(mode) >
+                    static_cast<uint32_t>(LIR::Metadata::OrderMode::Unordered) ||
+                static_cast<uint32_t>(policy) >
+                    static_cast<uint32_t>(LIR::Metadata::ErrorPolicy::Partial)) {
+                throw std::runtime_error("invalid concurrent order barrier");
+            }
+            const uint64_t window = mode == LIR::Metadata::OrderMode::Window
+                ? static_cast<uint64_t>(to_int(registers[pc->b])) : 1;
+            if (mode == LIR::Metadata::OrderMode::Window && window == 0) {
+                throw std::runtime_error("concurrent order window must be positive");
+            }
+            if (policy != scheduler_config.error_policy) {
+                throw std::runtime_error("concurrent order policy does not match scheduler policy");
+            }
+            scheduler_config.order_mode = mode;
+            scheduler_config.order_window = window;
             break;
         }
         case LIR::LIR_Op::ChannelHasData: {
@@ -288,6 +369,8 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             scheduler_config.grace_ms = LIR::Metadata::concurrency_grace_ms(pc->imm);
             scheduler_config.error_policy = LIR::Metadata::concurrency_error_policy(pc->imm);
             scheduler_config.timeout_policy = LIR::Metadata::concurrency_timeout_policy(pc->imm);
+            scheduler_config.order_mode = LIR::Metadata::OrderMode::Strict;
+            scheduler_config.order_window = 1;
             scheduler_config.started = std::chrono::steady_clock::now();
             task_contexts.clear();
             registers[pc->dst] = make_i64(1);
@@ -313,7 +396,31 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             const LIR::LIR_Function* saved_func = current_function_;
             auto& registry = LIR::FunctionRegistry::getInstance();
 
+            bool has_worker_context = false;
+            for (const auto& context_ptr : task_contexts) {
+                if (!context_ptr) continue;
+                auto name_it = context_ptr->fields.find(4);
+                if (name_it == context_ptr->fields.end() || !IS_PTR(name_it->second)) continue;
+                auto* header = reinterpret_cast<ObjHeader*>(UNBOX_PTR(name_it->second));
+                if (header->type_id != TYPE_BOX ||
+                    reinterpret_cast<LmBox*>(header)->type != LM_BOX_STRING) continue;
+                const auto* name = reinterpret_cast<const char*>(
+                    reinterpret_cast<LmBox*>(header)->value.as_ptr);
+                if (name && std::string_view(name).rfind("worker_", 0) == 0) {
+                    has_worker_context = true;
+                    break;
+                }
+            }
             uint32_t num_cores = std::max<uint32_t>(1, scheduler_config.cores);
+            if (!has_worker_context &&
+                scheduler_config.order_mode == LIR::Metadata::OrderMode::Strict) {
+                num_cores = 1;
+            } else if (!has_worker_context &&
+                       scheduler_config.order_mode == LIR::Metadata::OrderMode::Window) {
+                num_cores = std::min<uint32_t>(num_cores,
+                    static_cast<uint32_t>(std::min<uint64_t>(
+                        scheduler_config.order_window, UINT32_MAX)));
+            }
             if (num_cores > 1 && task_contexts.size() > 1) {
                 std::mutex task_mutex;
                 size_t task_index = 0;

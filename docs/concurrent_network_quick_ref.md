@@ -1,147 +1,62 @@
-# Concurrent Network API - Quick Reference
+# Concurrent Network Quick Reference
 
-## Import
-
-```lymar
-import std.net.concurrent as concurrent;
-import std.net.tcp as tcp;
-```
-
-## Core Types
-
-| Type | Purpose |
-|------|---------|
-| `ConnectionEnvelope` | Wraps accepted TCP connection |
-| `DatagramEnvelope` | Wraps UDP datagram |
-| `DNSRequest` | DNS query |
-| `DNSResponse` | DNS response |
-
-## Handler Traits
-
-| Trait | Method |
-|-------|--------|
-| `ConnectionHandler` | `fn handle(envelope: ConnectionEnvelope): nil` |
-| `DatagramHandler` | `fn handle(envelope: DatagramEnvelope): nil` |
-| `DNSHandler` | `fn handle(request: DNSRequest): DNSResponse` |
-
-## ConcurrentTCPServer (In Development)
-
-```lymar
-// Create server
-var server = concurrent.ConcurrentTCPServer();
-
-// Bind to address/port
-server.bind("0.0.0.0", 8080)?;
-server.listen(128)?;
-
-// Define handler
-fn handle_conn(socket: tcp.Socket, addr: str, port: int): nil {
-    print("Connected: {addr}:{port}");
-    socket.close();
-}
-
-// Start concurrent listening
-server.listen_concurrent(handle_conn, 4);  // 4 worker cores
-
-// Shutdown
-server.shutdown_async();
-```
-
-## Concurrent Handler Pattern
-
-```lymar
-concurrent(cores=4, on_error=Continue) {
-    iter (item in items) {
-        // Process in parallel
-        handler(item);
-    }
-}
-```
-
-## Common Parameters
-
-| Parameter | Type | Purpose |
-|-----------|------|---------|
-| `cores` | `int` | Number of worker threads (default 4) |
-| `timeout_ms` | `int` | Auto-shutdown after delay (0 = no timeout) |
-| `on_error` | enum | Error handling (Continue = skip, Stop = halt) |
-
-## Performance Tips
-
-1. **Set cores to CPU count**
-   ```lymar
-   concurrent(cores=4)  // For 4-core system
-   ```
-
-2. **Use on_error=Continue for resilience**
-   ```lymar
-   concurrent(cores=4, on_error=Continue)
-   ```
-
-3. **Handler must close resources**
-   ```lymar
-   socket.close();
-   ```
-
-4. **No shared mutable state in concurrent block**
-   ```lymar
-   // ❌ WRONG: counter = counter + 1;
-   // ✓ RIGHT: Use channels for data passing
-   ```
-
-## Example: Echo Server Pattern
+## Imports
 
 ```lymar
 import std.net.tcp as tcp;
-import std.net.concurrent as concurrent;
-
-fn echo_handler(socket: tcp.Socket, addr: str, port: int): nil {
-    print("Echo client: {addr}:{port}");
-    
-    // Read data
-    match (socket.recv()) {
-        err e => print("Error: {e}"),
-        val data => {
-            // Echo back
-            socket.send(data)?;
-        }
-    }
-    
-    socket.close();
-}
-
-fn main(): int {
-    var server = tcp.Server();
-    server.bind("0.0.0.0", 9999)?;
-    server.listen(128)?;
-    
-    // Listen concurrently with 4 workers
-    concurrent(cores=4) {
-        while (server.poll_listen()) {
-            match (server.try_accept()?) {
-                nil => {},
-                val socket => {
-                    echo_handler(socket, socket.peer_addr, socket.peer_port);
-                }
-            }
-        }
-    }
-    
-    return 0;
-}
+import std.net.udp as udp;
 ```
 
-## Troubleshooting Quick Links
+There is no `std.net.concurrent` module. Use the TCP and UDP primitives
+directly; socket-owning HTTP code is in `std.http.server`.
 
-- **Connection refused** → Check bind/listen
-- **Slow performance** → Profile handler, check I/O-bound vs CPU-bound
-- **Data race error** → Use channels, not outer variable mutation
-- **Handler timeout** → Implement timeout_ms parameter
-- **Memory leak** → Ensure resources closed in handlers
+## Current transport frames
 
-## See Also
+| Module | Frames | Typical operations |
+|---|---|---|
+| `std.net.tcp` | `Socket`, `Server`, `SocketLease`, `ListenerLease` | Non-blocking I/O, `into_lease`, lease `accept`/`close` |
+| `std.net.udp` | `Socket`, `Server`, `DatagramSocketLease` | Non-blocking `recv`, `send_to`, `into_lease`, `close` |
+| `std.http.server` | `Server`, `ServerRequest`, `ServerResponse` | Listen, accept resources, process requests, close resources |
 
-- Full documentation: `docs/concurrent_network_api.md`
-- Examples: `examples/concurrent_handler_pattern.lm`
-- TCP API: `std/net/tcp`
-- Concurrency guide: `docs/concurrency.md`
+These APIs use `std.resource.Resource` internally. TCP's `Server` keeps its
+listener private; both `Socket` and `Server` close owned resources at scope
+exit, and `Server.accept()` returns `SocketLease`. `Socket.into_lease()` and
+`Server.into_lease()` transfer ownership; lease constructors are internal and
+leases expose `close()`. Normal lexical-scope cleanup for bound resources
+passes on VM and AOT; panic/timeout cleanup and backend-enforced linear
+ownership remain unverified. UDP's `Socket` and `Server` also keep resources
+private and close them at scope exit; `into_lease()` transfers ownership into
+`DatagramSocketLease` wrappers with `deinit()` delegating to `close()`. The
+HTTP server listener closes at normal scope exit, and `serve()` uses an
+internal client lease. `concurrent_serve()` tracks accepted handles in a
+scoped client-set lease, which closes active clients on scope exit; its I/O
+helpers are still handle-based.
+
+## Bounded channels
+
+```lymar
+val incoming = channel(Bounded(64), Reject);
+
+if (not incoming.offer(item)) {
+    // Rejected because the queue is full.
+}
+val rejected = incoming.rejected_count();
+val dropped = incoming.dropped_count();
+val batch = incoming.drain_batch(16);
+```
+
+Policies are `Block`, `Reject`, and `DropOldest`. `drain_batch(max)` is a
+non-blocking FIFO drain and must be called after the concurrent block joins.
+Close channels explicitly when workers should stop.
+
+## Limits
+
+The `concurrent` construct accepts tasks/workers, but not `iter` loops.
+`parallel` is for statically bounded `iter` loops and compiler-proven
+disjoint indexed mutation. The `order` option is parsed and validated but
+does not yet impose ordering semantics. HTTP lease migration, reactor strips,
+backend-enforced lease cleanup, and generation checks remain
+outstanding work.
+
+See [Concurrency](concurrency.md) and
+[Concurrent Network API Status](concurrent_network_api.md).

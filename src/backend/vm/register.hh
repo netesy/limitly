@@ -421,6 +421,8 @@ private:
         uint64_t grace_ms = 0;
         LIR::Metadata::ErrorPolicy error_policy = LIR::Metadata::ErrorPolicy::Stop;
         LIR::Metadata::ErrorPolicy timeout_policy = LIR::Metadata::ErrorPolicy::Stop;
+        LIR::Metadata::OrderMode order_mode = LIR::Metadata::OrderMode::Strict;
+        uint64_t order_window = 1;
         std::chrono::steady_clock::time_point started{};
     } parallel_config, scheduler_config;
     struct RuntimeSliceCapability {

@@ -1,0 +1,14 @@
+// @error:race_condition
+// Parallel workers must not mutate through self.
+
+frame Counter {
+    pub var value: int;
+
+    pub fn run(): nil {
+        parallel(cores=2) {
+            iter(i in 0..2) {
+                self.value = i;
+            }
+        }
+    }
+}

@@ -340,6 +340,33 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
         Metadata::make_concurrency_imm(
             static_cast<uint32_t>(std::min<uint64_t>(grace_ms, 0x00FFFFFFu)),
             parse_error_policy(on_error), parse_error_policy(on_timeout))));
+    const std::string order = normalized_option(stmt.order);
+    Metadata::OrderMode order_mode = Metadata::OrderMode::Strict;
+    Reg order_window_reg = UINT32_MAX;
+    if (order == "unordered") {
+        order_mode = Metadata::OrderMode::Unordered;
+    } else if (order.rfind("window(", 0) == 0 && order.back() == ')') {
+        try {
+            const auto width = std::stoll(order.substr(7, order.size() - 8));
+            if (width <= 0) throw std::invalid_argument("window width must be positive");
+            order_mode = Metadata::OrderMode::Window;
+            order_window_reg = allocate_register();
+            emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64,
+                                      order_window_reg, make_i64(width)));
+        } catch (const std::exception&) {
+            report_error("Invalid concurrent order window.");
+            return;
+        }
+    } else if (order != "strict") {
+        report_error("concurrent order must be Strict, Window(k), or Unordered.");
+        return;
+    }
+    LIR_Inst order_barrier(LIR_Op::OrderBarrier, Type::Void, UINT32_MAX,
+                           scheduler_reg, order_window_reg,
+                           Metadata::make_order_imm(order_mode, parse_error_policy(on_error)),
+                           Type::Ptr,
+                           order_window_reg == UINT32_MAX ? Type::Void : Type::I64);
+    emit_instruction(order_barrier);
     scheduler_initialized_ = true;
     if (stmt.body) {
         // Look for TaskStatement in the body
@@ -360,8 +387,8 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
                                 int64_t start = std::stoll((*start_val)->data);
                                 int64_t end = std::stoll((*end_val)->data);
                                 
-                                // Create task for each value in range
-                                for (int64_t i = start; i <= end; ++i) {
+                                // Ranges are half-open throughout Lymar.
+                                for (int64_t i = start; i < end; ++i) {
                                     std::string task_name = "task_" + std::to_string(task_counter_++);
                                     
                                     // Create task function
@@ -475,36 +502,6 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
                         // Add worker to scheduler
                         emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, worker_context_reg, 0));
                        // std::cout << "[DEBUG] Worker added to scheduler" << std::endl;
-                    } else {
-                       // std::cout << "[DEBUG] Worker has no iterable, creating single worker" << std::endl;
-                        // Handle worker without iterable (single execution)
-                        std::string worker_name = "worker_" + std::to_string(worker_counter_++);
-                        create_and_register_worker_function(worker_name, worker_stmt);
-                        
-                        // Add to scheduler similar to above but without iterable
-                        Reg worker_context_reg = allocate_register();
-                        Reg context_id_reg = allocate_register();
-                        emit_instruction(LIR_Inst(LIR_Op::TaskContextAlloc, worker_context_reg, 0, 0));
-                        emit_instruction(LIR_Inst(LIR_Op::Mov, context_id_reg, worker_context_reg, 0));
-                        
-                        Reg worker_id_reg = allocate_register();
-                        auto int_type = std::make_shared<::Type>(::TypeTag::Int64);
-                        Backend::Value worker_id_val = make_i64(0);
-                        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, worker_id_reg, worker_id_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_id_reg, 0));
-                        
-                        Reg channel_copy_reg = allocate_register();
-                        emit_instruction(LIR_Inst(LIR_Op::Mov, channel_copy_reg, channel_reg, 0));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, channel_copy_reg, 2));
-                        
-                        Reg worker_name_reg = allocate_register();
-                        auto string_type = std::make_shared<::Type>(::TypeTag::String);
-                        Backend::Value worker_name_val = BOX_PTR(lm_box_string(worker_name.c_str()));
-                        emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Ptr, worker_name_reg, worker_name_val));
-                        emit_instruction(LIR_Inst(LIR_Op::TaskSetField, Type::Void, UINT32_MAX, context_id_reg, worker_name_reg, 4));
-                        
-                        emit_instruction(LIR_Inst(LIR_Op::SchedulerAddTask, Type::Void, UINT32_MAX, scheduler_reg, worker_context_reg, 0));
-                       // std::cout << "[DEBUG] Single worker added to scheduler" << std::endl;
                     }
                    // std::cout << "[DEBUG] Worker processing completed" << std::endl;
                 } else {

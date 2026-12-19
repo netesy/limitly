@@ -1,0 +1,8 @@
+// @error:race_condition
+// Parallel blocks accept bounded iter statements, not tasks.
+
+parallel(cores=2) {
+    task(i in 0..2) {
+        print(i);
+    }
+}

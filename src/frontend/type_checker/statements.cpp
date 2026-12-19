@@ -2,6 +2,8 @@
 #include "../parser.hh"
 #include "../module_manager.hh"
 #include "../value.hh"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 using namespace LM::Frontend;
@@ -891,6 +893,25 @@ TypePtr TypeChecker::check_parallel_statement(std::shared_ptr<LM::Frontend::AST:
 TypePtr TypeChecker::check_concurrent_statement(std::shared_ptr<LM::Frontend::AST::ConcurrentStatement> concurrent_stmt) {
     if (!concurrent_stmt) return nullptr;
     
+    std::string order = concurrent_stmt->order;
+    std::transform(order.begin(), order.end(), order.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    bool valid_order = order == "strict" || order == "unordered";
+    if (order.rfind("window(", 0) == 0 && order.back() == ')') {
+        const std::string width = order.substr(7, order.size() - 8);
+        try {
+            size_t parsed = 0;
+            const long long value = std::stoll(width, &parsed);
+            valid_order = parsed == width.size() && value > 0;
+        } catch (const std::exception&) {
+            valid_order = false;
+        }
+    }
+    if (!valid_order) {
+        add_error("concurrent order must be Strict, Window(k) with k > 0, or Unordered",
+                  concurrent_stmt->line);
+    }
+
     enter_scope();
     
     // Declare channel if present
@@ -900,7 +921,9 @@ TypePtr TypeChecker::check_concurrent_statement(std::shared_ptr<LM::Frontend::AS
     
     // Check body
     if (concurrent_stmt->body) {
+        ++concurrent_scope_depth_;
         check_statement(concurrent_stmt->body);
+        --concurrent_scope_depth_;
     }
     
     exit_scope();

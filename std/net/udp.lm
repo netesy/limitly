@@ -24,9 +24,101 @@ mixin DatagramStats {
     pub var bytes_received: int;
 }
 
+frame DatagramSocketLease {
+    var resource: res.Resource | nil;
+    pub var local_addr: str;
+    pub var local_port: int;
+    pub var last_send_addr: str;
+    pub var last_send_port: int;
+    pub var packets_sent: int;
+    pub var packets_received: int;
+    pub var bytes_sent: int;
+    pub var bytes_received: int;
+
+    init(r: res.Resource | nil = nil, addr: str = "", port: int = 0,
+         sent: int = 0, received: int = 0, sent_bytes: int = 0,
+         received_bytes: int = 0, last_addr: str = "", last_port: int = 0) {
+        self.resource = r;
+        self.local_addr = addr;
+        self.local_port = port;
+        self.last_send_addr = last_addr;
+        self.last_send_port = last_port;
+        self.packets_sent = sent;
+        self.packets_received = received;
+        self.bytes_sent = sent_bytes;
+        self.bytes_received = received_bytes;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn bind(address: str, port: int): bool {
+        if (self.resource != nil) { return false; }
+        match (res.create_udp_socket()) {
+            val r => {
+                if (res._call(h=r.handle, op=res.OP_BIND, args=[address, port]) == true) {
+                    self.resource = r;
+                    self.local_addr = address;
+                    self.local_port = port;
+                    return true;
+                }
+                r.close();
+                return false;
+            },
+            err _e => { return false; }
+        }
+    }
+
+    pub fn has_data(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+    }
+
+    pub fn recv(): str | nil {
+        if (not self.has_data()) { return nil; }
+        val r = self.resource as res.Resource;
+        val packet = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
+        if (packet == nil or len(packet as str) == 0) { return nil; }
+        self.packets_received = self.packets_received + 1;
+        self.bytes_received = self.bytes_received + len(packet as str);
+        return packet as str;
+    }
+
+    pub fn send_to(remote_addr: str, remote_port: int, data: str): int | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        val result = res._call(h=r.handle, op=res.OP_SEND_TO,
+                               args=[remote_addr, remote_port, data]);
+        if (result != nil and result != false) {
+            self.last_send_addr = remote_addr;
+            self.last_send_port = remote_port;
+            self.packets_sent = self.packets_sent + 1;
+            self.bytes_sent = self.bytes_sent + len(data);
+            return len(data);
+        }
+        return nil;
+    }
+
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+        }
+    }
+
+    pub fn is_open(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
+    }
+}
+
 // Socket - non-blocking UDP datagram socket
 frame Socket {
-    pub var resource: res.Resource | nil;
+    var resource: res.Resource | nil;
     
     mixin DatagramMetadata;
     mixin DatagramStats;
@@ -41,6 +133,16 @@ frame Socket {
         self.packets_received = 0;
         self.bytes_sent = 0;
         self.bytes_received = 0;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn _handle(): int {
+        if (self.resource == nil) { return -1; }
+        val r = self.resource as res.Resource;
+        return r._handle();
     }
     
     // Bind to a local address and port
@@ -111,6 +213,17 @@ frame Socket {
             self.resource = nil;
         }
     }
+
+    pub fn into_lease(): DatagramSocketLease {
+        val lease = DatagramSocketLease(r=self.resource, addr=self.local_addr,
+                                        port=self.local_port, sent=self.packets_sent,
+                                        received=self.packets_received, sent_bytes=self.bytes_sent,
+                                        received_bytes=self.bytes_received,
+                                        last_addr=self.last_send_addr,
+                                        last_port=self.last_send_port);
+        self.resource = nil;
+        return lease;
+    }
     
     pub fn is_open(): bool {
         if (self.resource == nil) { return false; }
@@ -121,7 +234,7 @@ frame Socket {
 
 // Server - non-blocking UDP server for concurrent datagram handling
 frame Server {
-    pub var socket: Socket | nil;
+    var socket: Socket | nil;
     pub var address: str;
     pub var port: int;
     pub var created_at: time.Instant;
@@ -131,6 +244,10 @@ frame Server {
         self.address = "";
         self.port = 0;
         self.created_at = time.Instant.now();
+    }
+
+    pub deinit() {
+        self.close();
     }
     
     // Bind to an address and port
@@ -173,10 +290,26 @@ frame Server {
             self.socket = nil;
         }
     }
+
+    pub fn into_lease(): DatagramSocketLease {
+        if (self.socket == nil) {
+            return DatagramSocketLease(addr=self.address, port=self.port);
+        }
+        val socket = self.socket as Socket;
+        val lease = socket.into_lease();
+        self.socket = nil;
+        return lease;
+    }
     
     pub fn is_open(): bool {
         if (self.socket == nil) { return false; }
         val s = self.socket as Socket;
         return s.is_open();
+    }
+
+    pub fn _handle(): int {
+        if (self.socket == nil) { return -1; }
+        val s = self.socket as Socket;
+        return s._handle();
     }
 }

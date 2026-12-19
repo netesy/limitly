@@ -15,9 +15,10 @@
 //       if (server.has_pending()) {
 //         match (server.accept()) {
 //           nil => {},
-//           val conn => {
+//           val socket_lease => {
 //             task(id in 0..1) {
-//               handle_connection(conn);
+//               handle_connection(socket_lease);
+//               socket_lease.close();
 //             }
 //           }
 //         }
@@ -31,7 +32,7 @@ pub import std.net.conn show
     ConnectionPool, TimeoutMonitor;
 
 // TCP non-blocking primitives (work in concurrent blocks)
-pub import std.net.tcp show Socket, Server, SocketKind;
+pub import std.net.tcp show Socket, Server, SocketKind, SocketLease, ListenerLease;
 
 // Socket options configuration (TCP_NODELAY, SO_REUSEADDR, keep-alive, buffer tuning)
 pub import std.net.socket_options as socket_options show 

@@ -25,16 +25,53 @@ Lymar employs a **deterministic, region-based memory model** where allocations a
 Function-level `async` tasks return handle objects (`Promise`/`Future`) that can escape their enclosing lexical scope. If an escaping `async` task outlives its spawning region, it retains dangling pointers to destroyed scope variables. This directly violates Lymar's region safety invariants.
 
 ### 3. Redundancy with the Channel Architecture
-Concurrent tasks execute on real OS threads (one worker thread per task when
-`cores > 1`), not on a fiber substrate. Channel operations are the
-synchronization primitive: `ch.send()`/`ch.push()` never block (channels are
-unbounded on both the VM and AOT backends), `ch.recv()`/`ch.pop()` block the
-calling thread on a condition variable until a message arrives or the channel
-is closed and drained (returning `nil`), `ch.poll()` and `iter (x in ch)` are
-non-blocking drains that exit on the first empty read, and `ch.close()` wakes
-all blocked receivers. A `worker(item from ch)` therefore requires `ch` to be
-closed for the worker to terminate — closing is the join signal, exactly like
-ranging over a closed Go channel.
+Concurrent tasks execute on a real OS-thread pool sized by `cores`, not on a
+fiber substrate. Legacy `channel()` and explicit
+`channel(Unbounded)` create unbounded queues. Bounded queues use
+`channel(Bounded(n), Block | Reject | DropOldest)` and require a positive
+compile-time capacity.
+Prefer bounded channels for new code so queue growth is an explicit resource
+decision. Keep unbounded channels only when an unbounded queue is intentional;
+`channel()` remains unbounded for compatibility.
+
+`send` waits for space only for a full bounded `Block` channel. `offer` is
+non-blocking and returns `false` when a bounded queue cannot accept the item;
+`rejected_count()` and `dropped_count()` expose policy accounting.
+`drain_batch(max)` is restricted to code after the enclosing `concurrent`
+block joins; it non-blockingly removes up to `max` queued items in FIFO order.
+`recv` blocks until a message arrives or the channel is closed and
+drained (returning `nil`), while `poll` and `iter (x in ch)` are non-blocking.
+`close()` wakes blocked receivers. A `worker(item from ch)` therefore
+requires `ch` to be closed for the worker to terminate.
+
+`Reject` on a full channel does not block; use `offer` when the caller must
+observe acceptance. `send` has a `nil` return type, so a rejected `send` is
+observable through `rejected_count()`, not its return value.
+
+Choose capacity and policy together. A bounded `Block` channel can deadlock if
+producers fill it while the parent waits for the concurrent block to join
+before draining it. For post-join drains, size the channel for the maximum
+number of produced items. For streaming pipelines, run a consumer concurrently
+or use `offer` with an explicit reject/drop policy and account for its counters.
+
+### Structured-concurrency implementation status
+
+Bounded-channel policies, counters, FIFO `drain_batch`, and exclusive task-range
+bounds are covered by VM and AOT tests. `Strict` runs finite task bodies in
+source order in both backends, so their channel sends are deterministic and
+`Stop`/`Partial` failures retain a source-order prefix. `Window(k)` limits the number of concurrently running finite
+tasks to `k`; items within a window are not ordered. `Unordered` uses the
+configured core count. Blocks containing streaming `worker` tasks keep workers
+and producers concurrent regardless of order mode, to avoid starving a worker
+behind a producer. Use `Unordered` for tasks whose progress depends on another
+task in the same block; a `Strict` task that blocks waiting for a later task
+cannot make progress.
+
+The `StripAcquire`, `StripRelease`, and `LeaseClose` LIR operations do not yet
+have VM behavior. Panic/timeout cleanup and backend-enforced lease semantics
+remain unverified. Do not rely on strip-generation checks or lease cleanup
+until those runtime semantics are implemented and covered by backend-conformance
+tests.
 
 ### Conclusion: Rejection of Unstructured `async`/`await`
 Lymar rejects function-level `async`/`await`. Asynchronous execution remains strictly **structured, scope-bound, and block-based** via `concurrent` and `parallel` blocks communicating through typed `channel` instances.
@@ -225,17 +262,22 @@ parallel(cores=2) {
 ### Concurrent channel pipeline
 
 ```lm
-var output = channel();
+val output = channel(Bounded(10), Block);
 concurrent(ch=output, cores=4, on_error=Continue) {
-    task(i in 1..10) {
+    task(i in 0..10) {
         output.send(process(i));
     }
 }
 
-iter (value in output) {
+val processed = output.drain_batch(10);
+iter (value in processed) {
     consume(value);
 }
 ```
+
+The task range is half-open, so this creates ten jobs. The bounded capacity
+matches their maximum output count, allowing the parent to drain after the
+structured join without blocking producers.
 
 ## Backend contract
 
@@ -254,16 +296,10 @@ backend-only capability instruction.
 
 ## Determinism
 
-Capability tokens are acquired in lexical order and released in reverse order
-at the structured join. Concurrent tasks commit channel messages and failures
-in source iteration order. `Stop` reports the earliest failing task,
-`Continue` skips failed tasks while running later tasks in that same order, and
-`Partial` retains only the ordered prefix completed before cancellation.
-
-Parallel mutation is deterministic only through disjoint element capabilities.
-Cross-worker scalar accumulation is deliberately not an implicit reduction.
-The supported deterministic reduction is: publish one value per source
-iteration to a channel, join the structured block, then fold that channel in
-source iteration order. This fixes both the reduction tree (a left fold) and
-failure prefix, so results never depend on worker completion order. Atomic
-scalars remain synchronization primitives, not deterministic reductions.
+Parallel mutation is restricted to compiler-proven disjoint indexed writes.
+With `order=Strict`, finite task bodies run one at a time in source iteration
+order. `Window(k)` bounds how many finite task bodies run concurrently but does
+not order arrivals within a window. `Unordered` leaves arrival order to runtime
+scheduling. Streaming `worker` blocks remain concurrent to their producers;
+their channel arrival order is therefore scheduler-dependent. Atomic scalars
+remain synchronization primitives, not deterministic reductions.

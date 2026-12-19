@@ -1,408 +1,72 @@
-# Concurrent Network API
+# Concurrent Network API Status
 
-## Overview
+This document describes the current networking surface and distinguishes it
+from the structured-concurrency transport design that is still in progress.
+There is no `std.net.concurrent` module or `ConcurrentTCPServer` facade.
 
-The concurrent network API provides high-performance, concurrent connection handling for network servers using Lymar's structured concurrency model. It enables processing multiple connections or datagrams in parallel using the `concurrent` block with multi-worker shared accept pattern.
+## Current modules
 
-## Design Philosophy
+`std.net.tcp` provides `Socket` and `Server` frames backed by
+`std.resource.Resource`, plus opt-in `SocketLease` and `ListenerLease` wrappers.
+`Socket.into_lease()` and `Server.into_lease()` transfer the resource into a
+lease wrapper; `ListenerLease.accept()` returns a `SocketLease`. The wrappers
+provide explicit `close()` methods and `deinit()` delegates to `close()`.
+Backend-enforced linear ownership and automatic region-exit cleanup for real
+socket resources are partially verified: normal lexical-scope exit closes
+bound resources on the VM and AOT backends. Panic/timeout cleanup and compiler-
+enforced linear ownership remain unverified.
+`std.net.udp` provides `Socket` and `Server` frames for datagram operations,
+also backed by resources. Their resource fields are private and they close
+owned resources at scope exit. `Socket.into_lease()` and `Server.into_lease()`
+provide `DatagramSocketLease` values with `deinit()` cleanup methods. As with
+TCP, normal lexical-scope cleanup is tested on VM and AOT; panic/timeout cleanup
+and compiler-enforced linear ownership remain unverified.
 
-Traditional sequential servers process one connection at a time:
-```
-Accept → Pump → Parse → Dispatch → Send → Close
-```
+`std.http.server` owns accepted client resources in its request-processing
+paths and closes them explicitly. Its listener and HTTP/3 endpoint are closed
+by `deinit()` at normal scope exit. The single-request `serve()` path holds
+its accepted client in an internal deinitializing lease. The multiplexed
+`concurrent_serve()` path uses a scoped client-set lease to close tracked
+handles on scope exit and removes handles from that owner when clients close.
+Its I/O helpers remain handle-based; compiler-enforced linear socket leases
+are still pending.
 
-For I/O-bound workloads (waiting for network data, database queries), this blocks other connections from being serviced.
+## Using the existing APIs
 
-The concurrent network API uses **multi-worker shared accept pattern**:
-```
-Main Loop (Accept Only)
-├─ Accept connection 1 → Worker pool
-├─ Accept connection 2 → Worker pool
-└─ ...
-
-concurrent(cores=4) {
-  ├─ Worker 1: pump → parse → dispatch
-  ├─ Worker 2: pump → parse → dispatch
-  ├─ Worker 3: pump → parse → dispatch
-  └─ Worker 4: pump → parse → dispatch
-}
-```
-
-Each worker independently accepts and processes connections, enabling **4x throughput improvement** with 4 worker cores.
-
-## Foundational Types
-
-### ConnectionEnvelope
-
-Wraps an accepted TCP connection with peer information.
-
-```lymar
-frame ConnectionEnvelope {
-    pub socket: Socket;        // The accepted socket
-    pub peer_addr: str;        // Peer IP address
-    pub peer_port: int;        // Peer port number
-}
-```
-
-**Usage:**
-```lymar
-val envelope = ConnectionEnvelope(socket, "192.168.1.1", 54321);
-print("Connected from {envelope.peer_addr}:{envelope.peer_port}");
-```
-
-### DatagramEnvelope
-
-Wraps a received UDP datagram with peer information.
+Import the transport modules directly:
 
 ```lymar
-frame DatagramEnvelope {
-    pub data: [u8];            // Datagram payload bytes
-    pub peer_addr: str;        // Sender IP address
-    pub peer_port: int;        // Sender port number
-}
+import std.net.tcp as tcp;
+import std.net.udp as udp;
+
+val server = tcp.Server();
 ```
 
-### DNSRequest & DNSResponse
-
-For DNS query handling.
-
-```lymar
-frame DNSRequest {
-    pub query: str;            // Domain name to resolve
-    pub record_type: str;      // Query type: "A", "AAAA", "MX", etc.
-}
-
-frame DNSResponse {
-    pub answers: [str];        // List of resolved addresses or records
-}
-```
-
-## Handler Traits
-
-### ConnectionHandler
-
-Trait for handling accepted TCP connections.
-
-```lymar
-trait ConnectionHandler {
-    fn handle(envelope: ConnectionEnvelope): nil;
-}
-```
-
-Implementers receive complete connection envelope and manage socket operations. The handler owns the socket and is responsible for closing it.
-
-**Example:**
-```lymar
-frame MyHandler: ConnectionHandler {
-    pub fn handle(envelope: ConnectionEnvelope): nil {
-        print("Handling {envelope.peer_addr}:{envelope.peer_port}");
-        // Read from socket, process, send response
-        envelope.socket.close();
-    }
-}
-```
-
-### DatagramHandler
-
-Trait for handling received UDP datagrams.
-
-```lymar
-trait DatagramHandler {
-    fn handle(envelope: DatagramEnvelope): nil;
-}
-```
-
-### DNSHandler
-
-Trait for handling DNS resolution requests.
-
-```lymar
-trait DNSHandler {
-    fn handle(request: DNSRequest): DNSResponse;
-}
-```
-
-## ConcurrentTCPServer
-
-(In development - awaiting tcp module fixes)
-
-Will provide concurrent TCP server with:
-
-```lymar
-frame ConcurrentTCPServer {
-    // Listen concurrently with multi-worker shared accept
-    pub fn listen_concurrent(
-        handler: fn(Socket, str, int): nil,
-        cores: int = 4,
-        timeout_ms: int = 0
-    ): nil
-    
-    // Idempotent shutdown (safe to call multiple times)
-    pub fn shutdown_async(): nil
-}
-```
-
-## Concurrent Handler Pattern
-
-The concurrent handler pattern uses `concurrent` blocks with `worker` or `iter` to process multiple items in parallel:
-
-```lymar
-concurrent(cores=4, on_error=Continue) {
-    iter (item in items) {
-        // Process item independently in parallel
-        // Up to 4 workers process items simultaneously
-    }
-}
-```
-
-This pattern is used by:
-- TCP servers: multi-worker shared accept
-- UDP servers: parallel datagram processing
-- Job queues: concurrent work item processing
-- Load balancers: parallel request routing
-
-## Usage Examples
-
-### Basic Concurrent Pattern
-
-```lymar
-import std.net.concurrent as concurrent;
-import std.time as time;
-
-// Handler function
-fn process_item(id: int): nil {
-    print("Processing item {id}");
-    time.sleep_ms(100);
-    print("Done with item {id}");
-}
-
-fn main(): int {
-    var items: [int] = [1, 2, 3, 4, 5];
-    
-    // Process 5 items with 2 concurrent workers
-    concurrent(cores=2, on_error=Continue) {
-        iter (idx in 0..len(items)) {
-            process_item(items[idx]);
-        }
-    }
-    
-    return 0;
-}
-```
-
-### Error Handling in Concurrent Blocks
-
-```lymar
-concurrent(cores=4, on_error=Continue) {
-    iter (item in work_queue) {
-        // If handler panics, on_error=Continue keeps other workers running
-        process_work(item);
-    }
-}
-```
-
-## Performance Characteristics
-
-| Scenario | Sequential | Concurrent | Improvement |
-|----------|-----------|-----------|-------------|
-| 1 connection | 1.0x | 1.0x | Same |
-| 2 connections | 2.0x | 1.1x | **1.8x faster** |
-| 4 connections | 4.0x | 1.0x | **4.0x faster** |
-| 10 connections | 10.0x | 2.5x (4 cores) | **4.0x faster** |
-| Latency p50 | Baseline | Baseline | Same |
-| Latency p99 | High (10s) | Low (3s) | **3.3x better** |
-
-## Migration Path
-
-### For Existing Sequential Code
-
-```lymar
-// Before: Sequential
-val envelope = accept_connection();
-process_connection(envelope);
-envelope.socket.close();
-
-// After: Concurrent
-concurrent(cores=4) {
-    iter (envelope in connection_queue) {
-        process_connection(envelope);
-        envelope.socket.close();
-    }
-}
-```
-
-### For New Code
-
-Start with concurrent from day one:
-
-```lymar
-concurrent(cores=4) {
-    // Naturally handle multiple connections
-}
-```
-
-## Best Practices
-
-### 1. Use Appropriate Core Count
-
-```lymar
-// For 4-core system
-concurrent(cores=4)
-
-// For 8-core system (high I/O wait)
-concurrent(cores=8)
-
-// Auto-detect (not yet available)
-val cores = std.os.num_cpu();
-concurrent(cores=cores)
-```
-
-### 2. Handle Errors with on_error=Continue
-
-```lymar
-// Catch handler errors without crashing other workers
-concurrent(cores=4, on_error=Continue) {
-    iter (item in items) {
-        // If this panics, other workers continue
-        potentially_failing_operation(item);
-    }
-}
-```
-
-### 3. No Shared Mutable State in Concurrent Blocks
-
-```lymar
-// ❌ WRONG: Data race
-var counter = 0;
-concurrent(cores=4) {
-    iter (item in items) {
-        counter = counter + 1;  // Race condition!
-    }
-}
-
-// ✓ RIGHT: Use channels or task-local state
-var results = channel();
-concurrent(ch=results) {
-    task(item in items) {
-        results.send(process(item));
-    }
-}
-```
-
-### 4. Handler Must Close Resources
-
-```lymar
-fn handle_connection(socket: Socket): nil {
-    // Process socket
-    
-    // Always close when done
-    socket.close();  // Not optional!
-}
-```
-
-## Architecture Diagram
-
-```
-┌─────────────────────────────────────────────────────────┐
-│ ConcurrentTCPServer                                     │
-│                                                          │
-│  Main Loop (Single-threaded)                            │
-│  ├─ poll_listen() ──→ Accept new connections             │
-│  └─ Dispatch to concurrent block                         │
-│                                                          │
-│  concurrent(cores=4, on_error=Continue) {               │
-│    ├─ Worker 1: Pump → Parse → Dispatch → Close         │
-│    ├─ Worker 2: Pump → Parse → Dispatch → Close         │
-│    ├─ Worker 3: Pump → Parse → Dispatch → Close         │
-│    └─ Worker 4: Pump → Parse → Dispatch → Close         │
-│  }                                                        │
-│                                                          │
-│  Graceful Shutdown:                                      │
-│  ├─ shutdown_async() sets is_listening = false          │
-│  ├─ Workers see flag, exit loops gracefully              │
-│  └─ Concurrent block exits                              │
-└─────────────────────────────────────────────────────────┘
-```
-
-## Future Enhancements
-
-### Phase 2: UDP Support
-- ConcurrentUDPServer with parallel datagram processing
-- DatagramHandler trait for custom UDP handlers
-
-### Phase 3: DNS Support
-- ConcurrentDNSResolver
-- Parallel domain resolution
-
-### Phase 4: Advanced Features
-- TLS/SSL support with concurrent handshakes
-- HTTP/2 multi-stream processing
-- Load balancing across worker threads
-- Metrics and monitoring (throughput, latency)
-
-## Troubleshooting
-
-### "Failed to accept connections"
-
-**Problem**: Server crashes when accepting connections
-
-**Solution**: Ensure Server is properly bound and listening before calling listen_concurrent()
-
-```lymar
-match (server.bind("0.0.0.0", 8080)) {
-    err e => print("Bind failed: {e}"),
-    val _ => {
-        server.listen(128)?;
-        server.listen_concurrent(handler, 4);
-    }
-}
-```
-
-### "Latency not improving with more cores"
-
-**Problem**: 4x cores doesn't give 4x improvement
-
-**Likely causes**:
-1. Handler is CPU-bound (not I/O-bound) - consider offloading work
-2. Insufficient connections to saturate cores
-3. I/O wait times are very short - overhead dominates
-
-**Solution**:
-- Profile handler function
-- Increase load (more concurrent connections)
-- Consider reducing core count
-
-### "Data race: Concurrent task mutates outer variable"
-
-**Problem**: Compiler rejects code with mutable outer variable access
-
-**Solution**: Use channels or task-local state
-
-```lymar
-// ❌ WRONG
-var total = 0;
-concurrent(cores=4) {
-    iter (item in items) {
-        total = total + item.value;  // Error!
-    }
-}
-
-// ✓ RIGHT
-var sum_channel = channel();
-concurrent(ch=sum_channel) {
-    task(item in items) {
-        sum_channel.send(item.value);
-    }
-}
-var total = 0;
-while (val result = sum_channel.pop()) {
-    total = total + result;
-}
-```
-
-## See Also
-
-- [std.time](stdlib.md#time) - Time module for sleep/delays
-- [std.resource](stdlib.md#resource) - Resource management for sockets
-- [std.net.tcp](stdlib.md#net-tcp) - TCP socket API
-- [Concurrency Guide](concurrency.md) - Concurrent block semantics
+The TCP `Server` API includes `bind`, `listen`, `has_pending`, `accept`,
+`close`, `is_open`, and `into_lease`; `accept()` returns `SocketLease | nil`.
+The TCP `Server` resource field is private; its listener is closed at scope
+exit. `Socket` also closes at scope exit, while its resource field remains
+available to existing protocol adapters. `ListenerLease` exposes `bind`,
+`listen`, `has_pending`, `accept`, `close`, and `is_open`. Lease constructors
+are internal so callers obtain leases through ownership transfer or accept.
+The UDP `Socket` and `Server` APIs include non-blocking receive/send methods
+and explicit `close`; their lease wrappers expose the same operations.
+
+These are low-level non-blocking primitives, not a concurrent server
+abstraction. A caller that dispatches accepted connections to tasks must
+manage channel bounds, shutdown, and resource closure itself. Do not infer
+automatic socket cleanup from `concurrent` block scope.
+
+## Structured-concurrency transport work still in progress
+
+The planned migration requires bounded channels, reactor-fed strip descriptors,
+backend-enforced scoped socket leases, and deterministic cleanup when
+a worker fails or times out. The LIR names `StripAcquire`, `StripRelease`,
+`OrderBarrier`, and `LeaseClose` exist, but the VM does not implement these
+operations and network modules do not yet use them. VM/AOT conformance for
+generation checks, ordering/failure prefixes, and zero-leak cleanup is also
+outstanding.
+
+Do not treat examples from earlier drafts of this document as working APIs:
+they referenced a nonexistent `std.net.concurrent` module, used `iter` inside
+`concurrent`, and claimed throughput improvements that were not measured.

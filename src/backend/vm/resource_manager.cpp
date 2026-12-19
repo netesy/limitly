@@ -449,7 +449,7 @@ public:
             case ResourceOperation::BIND: {
                 const char* host = args.size() > 0 ? register_value_to_cstr(args[0]) : "0.0.0.0";
                 int64_t port = args.size() > 1 ? register_value_to_i64(args[1]) : 0;
-                if (port <= 0 || fd_ < 0) return VAL_FALSE;
+                if (port < 0 || port > 65535 || fd_ < 0) return VAL_FALSE;
                 struct sockaddr_in addr;
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
@@ -511,7 +511,8 @@ public:
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
                 addr.sin_port = htons((uint16_t)port);
-                if (port <= 0 || fd_ < 0 || ::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
+                if (port < 0 || port > 65535 || fd_ < 0 ||
+                    ::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
                 return (::bind(fd_, (struct sockaddr*)&addr, sizeof(addr)) == 0) ? VAL_TRUE : VAL_FALSE;
             }
             case ResourceOperation::SEND_TO: {
