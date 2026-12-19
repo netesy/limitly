@@ -118,7 +118,8 @@ void Generator::emit_parallel_stmt(LM::Frontend::AST::ParallelStatement& stmt) {
         static_cast<Reg>(std::min<uint64_t>(timeout_ms, UINT32_MAX)),
         Metadata::make_concurrency_imm(
             static_cast<uint32_t>(std::min<uint64_t>(grace_ms, 0x00FFFFFFu)),
-            parse_error_policy(error_strategy))));
+            parse_error_policy(error_strategy)) |
+            Metadata::CONCURRENCY_PARALLEL_FLAG));
     
    // std::cout << "[DEBUG] Initialized parallel execution for " << num_cores << " cores" << std::endl;
     
@@ -299,6 +300,7 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
    // std::cout << "[DEBUG] Channel param: '" << stmt.channelParam << "'" << std::endl;
    // std::cout << "[DEBUG] Channel name: '" << stmt.channel << "'" << std::endl;
     Reg channel_reg;
+    auto channel_type = std::make_shared<::Type>(::TypeTag::Channel);
     if (!stmt.channelParam.empty()) {
        // std::cout << "[DEBUG] Channel param is not empty: " << stmt.channelParam << std::endl;
         // We have a parameter assignment: param_name = channel_name
@@ -317,7 +319,7 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
        // std::cout << "[DEBUG] Binding parameter name to channel: " << param_name << std::endl;
         // Bind the parameter name to the existing channel
         bind_variable(param_name, channel_reg);
-        set_register_type(channel_reg, int_type);
+        set_register_type(channel_reg, channel_type);
     } else {
        // std::cout << "[DEBUG] No channel param, allocating new channel" << std::endl;
         // Original behavior: allocate new channel
@@ -325,7 +327,7 @@ void Generator::emit_concurrent_stmt(LM::Frontend::AST::ConcurrentStatement& stm
         LIR_Inst ch_inst(LIR_Op::ResourceCreate, Type::Ptr, channel_reg, UINT32_MAX, UINT32_MAX, (uint32_t)ResourceType::CHANNEL);
         emit_instruction(ch_inst);
         bind_variable(stmt.channel, channel_reg);
-        set_register_type(channel_reg, int_type);
+        set_register_type(channel_reg, channel_type);
     }
     // Set current concurrent block ID for this statement
     enter_concurrency_context();

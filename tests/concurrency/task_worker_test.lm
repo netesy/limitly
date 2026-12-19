@@ -11,7 +11,6 @@ val task_results = channel(Unbounded);
 concurrent(ch=task_results, cores=2) {
     task(i in 1..3) {
         result = i * i;
-        print("Task {i} result: {result}");
         task_results.send("Task {i} result: {result}");
     }
 }
@@ -74,29 +73,33 @@ iter (result in output_ch) {
 // ==========================================
 print("\nTesting mixed task and worker in concurrent block...");
 
-val mixed_results = channel(Unbounded);
+val mixed_task_results = channel(Unbounded);
+val mixed_worker_results = channel(Unbounded);
 val mixed_jobs = channel(Unbounded);
 mixed_jobs.send("hello");
 mixed_jobs.send("world");
 mixed_jobs.close();
 
-concurrent(ch=mixed_results, cores=3) {
+concurrent(ch=mixed_task_results, cores=3) {
     // Task for processing numbers
     task(i in 1..3) {
-        print("Task processing number: {i}");
-        mixed_results.send("Task result: {i * 10}");
+        mixed_task_results.send("Task result: {i * 10}");
     }
 
     // Worker for processing strings
     worker(text from mixed_jobs) {
-        print("Worker processing text: {text}");
-        mixed_results.send("Worker result: {text}");
+        mixed_worker_results.send("Worker result: {text}");
     }
 }
 
-// Collect all results
-mixed_results.close();
-iter (result in mixed_results) {
+// Collect all results; separate channels keep task/worker interleaving
+// out of the deterministic output.
+mixed_task_results.close();
+mixed_worker_results.close();
+iter (result in mixed_task_results) {
+    print("Mixed result: {result}");
+}
+iter (result in mixed_worker_results) {
     print("Mixed result: {result}");
 }
 

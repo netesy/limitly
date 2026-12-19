@@ -51,13 +51,18 @@ namespace Metadata {
     }
 
     // Concurrency configuration stored in imm: 24-bit grace milliseconds,
-    // then two bits each for error and timeout policies. Cores and timeout are
-    // carried by operands a and b on ParallelInit/SchedulerInit.
+    // then two bits each for error and timeout policies. Bit 28 marks
+    // ParallelInit blocks, which always take the unordered scheduler path.
+    // Cores and timeout are carried by operands a and b.
+    inline constexpr uint32_t CONCURRENCY_PARALLEL_FLAG = 1u << 28;
     inline uint32_t make_concurrency_imm(uint32_t grace_ms, ErrorPolicy error,
                                          ErrorPolicy timeout = ErrorPolicy::Stop) {
         return (grace_ms & 0x00FFFFFFu) |
                (static_cast<uint32_t>(error) << 24) |
                (static_cast<uint32_t>(timeout) << 26);
+    }
+    inline bool concurrency_is_parallel(uint32_t imm) {
+        return (imm & CONCURRENCY_PARALLEL_FLAG) != 0;
     }
     inline uint32_t concurrency_grace_ms(uint32_t imm) { return imm & 0x00FFFFFFu; }
     inline ErrorPolicy concurrency_error_policy(uint32_t imm) {

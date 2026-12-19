@@ -72,6 +72,7 @@ capabilities. `concurrent` accepts `task` and `worker`, not parallel-style
 `Unordered` affect task effect ordering as documented in
 [Concurrency](concurrency.md).
 
-These networking paths are VM-only. AOT parity is deferred; do not infer AOT
-support from VM results. See
+`concurrent`/`parallel` scheduling has AOT parity, but these networking
+paths are VM-only: AOT worker threads cannot host managed frame/resource
+lifecycles. Do not infer AOT support from VM results. See
 [Concurrent Network API](concurrent_network_api.md).

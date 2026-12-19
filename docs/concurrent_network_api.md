@@ -1,8 +1,11 @@
 # Concurrent Network API
 
 The VM networking path shares reactor readiness, generation-checked strips,
-leases, and bounded admission. AOT networking support is not implemented or
-claimed. There is no `std.net.concurrent` module.
+leases, and bounded admission. `concurrent`/`parallel` scheduling itself now
+has AOT parity (ordered channel effects, failure policies), but networking
+inside AOT worker threads is not implemented: managed frame/resource
+lifecycles crash on worker threads, so all networking tests remain VM-only.
+There is no `std.net.concurrent` module.
 
 ## Shared I/O
 
@@ -115,5 +118,6 @@ concurrent accept path, and listener release while unwinding a failed task.
 serve-forever smoke programs with real socket/WebSocket clients and assert
 that trickling clients cannot head-of-line block concurrent requests or that
 per-connection message handlers run in parallel. A complete leaked-FD audit
-across every panic path is still outstanding. AOT parity is deferred; do not
+across every panic path is still outstanding. AOT worker threads cannot host
+managed frame/resource lifecycles, so networking remains VM-only; do not
 infer AOT support from VM results.

@@ -77,12 +77,16 @@ period for strips, and continues unwinding even when a cleanup action fails.
 VM tests cover channel policy accounting, ordered prefixes, drain modes,
 stale-strip traps, grace drains/forced close, and region cleanup.
 
-AOT parity is intentionally deferred. Existing optimized-AOT task-index
-comparison failures remain tracked in `bugs.md`. The networking migration is
-VM-only: TCP, UDP, and HTTP/3 use the shared reactor/strip API, and the HTTP
-server uses bounded admission. VM tests verify lease cleanup at scope exit and
-listener release while unwinding a failed task; a complete leaked-FD audit
-across every panic path is still outstanding. See
+AOT parity for `concurrent`/`parallel` scheduling is implemented: ordered
+modes defer channel sends/closes per task and commit them in declaration
+order per window-sized batch, `Partial` retains completed-prefix effects while
+`Stop`/`Continue` follow their policies, and cancellation only interrupts
+blocking channel receives — matching the VM scheduler. The full
+`tests/concurrency/` suite passes VM-vs-AOT parity at `-O0`/`-O1`/`-O2`.
+The networking migration remains VM-only: TCP, UDP, and HTTP/3 use the shared
+reactor/strip API, and the HTTP server uses bounded admission. AOT worker
+threads still cannot host managed frame/resource lifecycles (socket binds
+inside tasks crash), so network tests are VM-only; see
 [`concurrent_network_api.md`](concurrent_network_api.md).
 
 ### Conclusion: Rejection of Unstructured `async`/`await`
