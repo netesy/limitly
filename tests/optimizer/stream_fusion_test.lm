@@ -7,10 +7,8 @@ import std.io.file as file;
 fn host_is_windows(): bool {
     unsafe {
         var h = ffi.library_load("msvcrt.dll");
-        if (h != nil and h != 0) {
-            ffi.library_unload(h);
-            return true;
-        }
+        if (h != nil and h != 0) {ffi.library_unload(h);
+            return true;}
     }
     return false;
 }
@@ -20,17 +18,13 @@ fn execute_sys_cmd(cmd: str): int {
         var candidates: [str] = ["libc.so.6", "libc.so", "msvcrt.dll", "libSystem.dylib"];
         for (var i = 0; i < len(candidates); i = i + 1) {
             var h = ffi.library_load(candidates[i]);
-            if (h == nil or h == 0) {
-                continue;
-            }
+            if (h == nil or h == 0) {continue;}
             var sys_ptr = ffi.library_get_symbol(h, "system");
-            if (sys_ptr != nil and sys_ptr != 0) {
-                var cs = ffi.string_to_cstring(cmd);
+            if (sys_ptr != nil and sys_ptr != 0) {var cs = ffi.string_to_cstring(cmd);
                 var res = ffi.call_i64_1(sys_ptr, cs.ptr);
                 ffi.cstring_free(cs);
                 ffi.library_unload(h);
-                return res;
-            }
+                return res;}
             ffi.library_unload(h);
         }
     }
@@ -40,11 +34,11 @@ fn execute_sys_cmd(cmd: str): int {
 fn main(): int {
     // Pipeline 1: Fused map / filter / fold
     var list1 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    var sum1 = list1.iter().map(fn(x) { x * 2 }).filter(fn(x) { x > 10 }).fold(0, fn(acc, x) { acc + x });
+    var sum1 = list1.iter().map(fn(x) {x * 2;}).filter(fn(x) {x > 10;}).fold(0, fn(acc, x) {acc + x;});
     assert(sum1 == 80, "Fused map/filter/fold sum should equal 80");
 
     // Pipeline 2: Fused range / map / take / collect
-    var collected = (1..20).map(fn(x) { x * x }).take(4).collect();
+    var collected = (1..20).map(fn(x) {x * x;}).take(4).collect();
     assert(len(collected) == 4, "Collected length should equal 4");
     assert(collected[0] == 1, "collected[0] should be 1");
     assert(collected[1] == 4, "collected[1] should be 4");
@@ -52,45 +46,45 @@ fn main(): int {
     assert(collected[3] == 16, "collected[3] should be 16");
 
     // Pipeline 3: Fused range / filter / skip / count
-    var count1 = (1..100).filter(fn(x) { x % 2 == 0 }).skip(10).count();
+    var count1 = (1..100).filter(fn(x) {x % 2 == 0;}).skip(10).count();
     assert(count1 == 39, "Fused count should equal 39");
 
     // Pipeline 4: Empty list pipeline
     var empty_list: [int] = [];
-    var empty_res = empty_list.iter().map(fn(x) { x * 2 }).filter(fn(x) { x > 0 }).collect();
+    var empty_res = empty_list.iter().map(fn(x) {x * 2;}).filter(fn(x) {x > 0;}).collect();
     assert(len(empty_res) == 0, "Empty list fusion should produce empty list");
 
     // Pipeline 5: Singleton list pipeline
     var single_list = [42];
-    var single_res = single_list.iter().map(fn(x) { x + 1 }).collect();
+    var single_res = single_list.iter().map(fn(x) {x + 1;}).collect();
     assert(len(single_res) == 1 and single_res[0] == 43, "Singleton list fusion mismatch");
 
     // Pipeline 6: Filter-all (matches no elements)
     var list_none = [1, 2, 3, 4, 5];
-    var filter_none = list_none.iter().filter(fn(x) { x > 1000 }).collect();
+    var filter_none = list_none.iter().filter(fn(x) {x > 1000;}).collect();
     assert(len(filter_none) == 0, "Filter-none should produce empty list");
 
     // Pipeline 7: Filter-all (matches all elements)
     var list_all = [1, 2, 3, 4, 5];
-    var filter_all = list_all.iter().filter(fn(x) { x > 0 }).collect();
+    var filter_all = list_all.iter().filter(fn(x) {x > 0;}).collect();
     assert(len(filter_all) == 5, "Filter-all should match all 5 elements");
 
     // Pipeline 8: Fused dictionary comprehension (to_dict with key and val funcs)
     var names = ["alice", "bob", "charlie"];
-    var name_lengths = names.iter().to_dict(fn(n) { n }, fn(n) { len(n) });
+    var name_lengths = names.iter().to_dict(fn(n) {n;}, fn(n) {len(n);});
     assert(name_lengths["alice"] == 5, "name_lengths['alice'] should be 5");
     assert(name_lengths["bob"] == 3, "name_lengths['bob'] should be 3");
     assert(name_lengths["charlie"] == 7, "name_lengths['charlie'] should be 7");
 
     // Pipeline 9: Fused dictionary comprehension via collect_dict
-    var pairs = (1..4).map(fn(x) { (x * 10, x * 100) }).collect_dict();
+    var pairs = (1..4).map(fn(x) {(x * 10, x * 100);}).collect_dict();
     assert(pairs[10] == 100, "pairs[10] should be 100");
     assert(pairs[20] == 200, "pairs[20] should be 200");
     assert(pairs[30] == 300, "pairs[30] should be 300");
 
     // Pipeline 10: Fused nested iterators via flat_map
     var outer_list = [1, 2, 3];
-    var nested_flat = outer_list.iter().flat_map(fn(x) { (1..(x + 1)) }).collect();
+    var nested_flat = outer_list.iter().flat_map(fn(x) {(1..(x + 1));}).collect();
     // 1 -> [1], 2 -> [1, 2], 3 -> [1, 2, 3] => [1, 1, 2, 1, 2, 3]
     assert(len(nested_flat) == 6, "nested_flat length should be 6");
     assert(nested_flat[0] == 1 and nested_flat[1] == 1 and nested_flat[2] == 2, "nested_flat prefix mismatch");
@@ -98,16 +92,14 @@ fn main(): int {
 
     // Pipeline 11: Fused nested iterators via flatten
     var matrix = [[10, 20], [30, 40], [50]];
-    var flattened = matrix.iter().flatten().map(fn(x) { x + 1 }).collect();
+    var flattened = matrix.iter().flatten().map(fn(x) {x + 1;}).collect();
     assert(len(flattened) == 5, "flattened length should be 5");
     assert(flattened[0] == 11 and flattened[1] == 21 and flattened[2] == 31, "flattened content mismatch");
 
     // LIR Output Inspection
     var tmp_file = "stream_fusion_lir.tmp";
     var lymar_bin = "./bin/lymar";
-    if (host_is_windows()) {
-        lymar_bin = "bin\\lymar.exe";
-    }
+    if (host_is_windows()) {lymar_bin = "bin\\lymar.exe";}
     var cmd = lymar_bin + " -lir tests/optimizer/stream_fusion_test.lm > " + tmp_file + " 2>&1";
     var res = execute_sys_cmd(cmd);
     assert(res == 0, "LIR compilation execution failed");
@@ -120,22 +112,16 @@ fn main(): int {
             var f_concrete = f_obj as file.File;
             var content_res = f_concrete.read();
             match (content_res) {
-                val text => {
-                    content = text;
-                    nil;
-                },
-                err e => {
-                    assert(false, "Failed to read LIR output file");
-                    nil;
-                }
+                val text => {content = text;
+                    nil;},
+                err e => {assert(false, "Failed to read LIR output file");
+                    nil;}
             }
             f_concrete.close();
             nil;
         },
-        err e => {
-            assert(false, "Failed to open LIR output file");
-            nil;
-        }
+        err e => {assert(false, "Failed to open LIR output file");
+            nil;}
     }
 
     // Clean up temporary test artifacts

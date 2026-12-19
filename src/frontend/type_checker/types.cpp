@@ -394,7 +394,24 @@ bool TypeChecker::check_function_call(const std::string& func_name,
         } else {
             msg += "\n= help: check that the function is declared and spelled correctly";
         }
-        add_error(msg, line);
+        std::vector<LM::Error::Edit> _fn_edits;
+        if (!suggestion.empty()) {
+            std::string _ctx = get_code_context(line);
+            size_t _pos = _ctx.find(func_name);
+            if (_pos != std::string::npos) {
+                LM::Error::Edit _e;
+                _e.file = current_file_path;
+                _e.startLine = line;
+                _e.startColumn = static_cast<int>(_pos) + 1;
+                _e.endLine = line;
+                _e.endColumn = _e.startColumn + static_cast<int>(func_name.size());
+                _e.replacement = suggestion;
+                _e.safe = true;
+                _e.confidence = 90;
+                _fn_edits.push_back(_e);
+            }
+        }
+        add_error(msg, line, "", _fn_edits);
         return false;
     }
     
@@ -408,6 +425,89 @@ bool TypeChecker::check_function_call(const std::string& func_name,
     return true;
 }
 
+static std::vector<LM::Error::Edit> make_call_arg_type_edit_tc(const std::string& file, int line,
+                                                              const std::string& source,
+                                                              size_t arg_index,
+                                                              const std::string& type_name) {
+    std::vector<LM::Error::Edit> out;
+    size_t open = source.find('(');
+    size_t close = source.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close <= open) return out;
+    std::vector<std::pair<size_t, size_t>> segs;
+    size_t depth = 0;
+    size_t seg_start = open + 1;
+    for (size_t i = open + 1; i <= close; ++i) {
+        char c = (i < close) ? source[i] : ',';
+        if (i < close && (c == '(' || c == '[' || c == '{')) depth++;
+        else if (i < close && (c == ')' || c == ']' || c == '}')) { if (depth > 0) depth--; }
+        if (depth == 0 && (i == close || c == ',')) {
+            size_t s = seg_start;
+            size_t e = i;
+            while (s < e && std::isspace((unsigned char)source[s])) s++;
+            while (e > s && std::isspace((unsigned char)source[e - 1])) e--;
+            if (s < e) segs.push_back({s, e});
+            seg_start = i + 1;
+        }
+    }
+    if (arg_index >= segs.size()) return out;
+    size_t s = segs[arg_index].first;
+    size_t e = segs[arg_index].second;
+    std::string arg_text = source.substr(s, e - s);
+    LM::Error::Edit ed;
+    ed.file = file;
+    ed.startLine = line;
+    ed.startColumn = static_cast<int>(s) + 1;
+    ed.endLine = line;
+    ed.endColumn = static_cast<int>(e) + 1;
+    ed.replacement = arg_text + " as " + type_name;
+    ed.safe = false;
+    ed.confidence = 50;
+    out.push_back(ed);
+    return out;
+}
+
+static std::vector<LM::Error::Edit> make_remove_extra_args_edit(const std::string& file,
+                                                          int line,
+                                                          const std::string& line_source,
+                                                          size_t keep_count) {
+    std::vector<LM::Error::Edit> out;
+    size_t open = line_source.find('(');
+    size_t close = line_source.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close <= open) return out;
+    std::vector<std::pair<size_t, size_t>> segs;
+    size_t depth = 0;
+    size_t seg_start = open + 1;
+    for (size_t i = open + 1; i <= close; ++i) {
+        char c = (i < close) ? line_source[i] : ',';
+        if (i < close && (c == '(' || c == '[' || c == '{')) depth++;
+        else if (i < close && (c == ')' || c == ']' || c == '}')) { if (depth > 0) depth--; }
+        if (depth == 0 && (i == close || c == ',')) {
+            size_t s = seg_start;
+            size_t e = i;
+            while (s < e && std::isspace((unsigned char)line_source[s])) s++;
+            while (e > s && std::isspace((unsigned char)line_source[e - 1])) e--;
+            if (s < e) segs.push_back({s, e});
+            seg_start = i + 1;
+        }
+    }
+    if (keep_count >= segs.size()) return out;
+    size_t remove_start = segs[keep_count].first;
+    size_t comma_pos = line_source.rfind(',', remove_start);
+    if (comma_pos != std::string::npos && comma_pos > open) remove_start = comma_pos;
+    size_t remove_end = segs.back().second;
+    LM::Error::Edit ed;
+    ed.file = file;
+    ed.startLine = line;
+    ed.startColumn = static_cast<int>(remove_start) + 1;
+    ed.endLine = line;
+    ed.endColumn = static_cast<int>(remove_end) + 1;
+    ed.replacement = "";
+    ed.safe = false;
+    ed.confidence = 60;
+    out.push_back(ed);
+    return out;
+}
+
 bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
                                          const std::vector<TypePtr>& actual,
                                          const std::string& func_name,
@@ -417,7 +517,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
         std::string msg = "wrong number of arguments for `" + func_name + "`";
         msg += "\n\n= reason: expected at most " + std::to_string(expected.size()) + " arguments, but found " + std::to_string(actual.size()) + " arguments";
         msg += "\n= help: remove extra arguments from the call";
-        add_error(msg, line);
+        std::vector<LM::Error::Edit> _extra_edits = make_remove_extra_args_edit(current_file_path, line, get_code_context(line), expected.size());
+        add_error(msg, line, "", _extra_edits);
         return false;
     }
 
@@ -429,7 +530,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
             std::string msg = "wrong number of arguments for `" + func_name + "`";
             msg += "\n\n= reason: expected exactly " + std::to_string(expected.size()) + " arguments, but found " + std::to_string(actual.size()) + " arguments";
             msg += "\n= help: check the function arguments and call signature";
-            add_error(msg, line);
+            std::vector<LM::Error::Edit> _extra_edits = make_remove_extra_args_edit(current_file_path, line, get_code_context(line), expected.size());
+            add_error(msg, line, "", _extra_edits);
             return false;
         }
         for (size_t i = 0; i < actual.size(); ++i) {
@@ -437,7 +539,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
                 std::string msg = "type mismatch for argument " + std::to_string(i + 1) + " of function `" + func_name + "`";
                 msg += "\n\n= reason: expected `" + expected[i]->toString() + "`, but found `" + actual[i]->toString() + "`";
                 msg += "\n= help: check argument type compatibility";
-                add_error(msg, line);
+                std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit_tc(current_file_path, line, get_code_context(line), i, TypeChecker::source_type_name(expected[i]));
+                add_error(msg, line, "", _arg_edits);
                 return false;
             }
         }
@@ -453,7 +556,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
             std::string msg = "wrong number of arguments for `" + func_name + "`";
             msg += "\n\n= reason: expected " + std::to_string(expected.size()) + " arguments, but found " + std::to_string(actual.size()) + " arguments";
             msg += "\n= help: check the function arguments and call signature";
-            add_error(msg, line);
+            std::vector<LM::Error::Edit> _extra_edits = make_remove_extra_args_edit(current_file_path, line, get_code_context(line), expected.size());
+            add_error(msg, line, "", _extra_edits);
             return false;
         }
     } else {
@@ -477,7 +581,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
             } else {
                 msg += "\n= help: check the function arguments and call signature";
             }
-            add_error(msg, line);
+            std::vector<LM::Error::Edit> _extra_edits = make_remove_extra_args_edit(current_file_path, line, get_code_context(line), max_args);
+            add_error(msg, line, "", _extra_edits);
             return false;
         }
     }
@@ -488,7 +593,8 @@ bool TypeChecker::validate_argument_types(const std::vector<TypePtr>& expected,
             std::string msg = "type mismatch for argument " + std::to_string(i + 1) + " of function `" + func_name + "`";
             msg += "\n\n= reason: expected `" + expected[i]->toString() + "`, but found `" + actual[i]->toString() + "`";
             msg += "\n= help: check argument type compatibility";
-            add_error(msg, line);
+            std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit_tc(current_file_path, line, get_code_context(line), i, TypeChecker::source_type_name(expected[i]));
+            add_error(msg, line, "", _arg_edits);
             return false;
         }
     }

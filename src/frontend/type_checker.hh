@@ -185,6 +185,7 @@ public:
     // constants); it is compiled as an ordinary call and resolved through the LIR
     // FunctionRegistry, which stage0_prepare_fn() keeps populated for the whole evaluation.
     bool checking_staged_body_ = false;
+    bool checking_call_callee_ = false;
     // Names stage 0 lowered and registered, and the nesting depth of compile-time runs. The
     // entries must not outlive the fold, or a compile-time-only function would leak into code
     // generation, the cache, or an export list.
@@ -267,10 +268,14 @@ public:
 
 private:
     // Enhanced error reporting
-    void add_error(const std::string& message, int line = 0, const std::string& lexeme = "");
+    void add_error(const std::string& message, int line = 0, const std::string& lexeme = "",
+                 const std::vector<LM::Error::Edit>& edits = {});
     void add_error(const std::string& message, int line, int column, const std::string& context, 
-                 const std::string& lexeme = "", const std::string& expected_value = "");
-    void add_type_error(const std::string& expected, const std::string& found, int line = 0);
+                 const std::string& lexeme = "", const std::string& expected_value = "",
+                 const std::vector<LM::Error::Edit>& edits = {});
+    void add_type_error(const std::string& expected, const std::string& found, int line = 0,
+                        const std::vector<LM::Error::Edit>& edits = {});
+    static std::string source_type_name(const TypePtr& t);
     std::string get_code_context(int line);
     void check_assert_call(const std::shared_ptr<LM::Frontend::AST::CallExpr>& expr);
     

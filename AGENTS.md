@@ -231,11 +231,11 @@ c.rpm = 3000;             // promoted field, same storage the method reads
 Lymar does not use generic `Result` types. Instead, it uses fallible annotations like `int?` (generic/unnamed error) or `int?DivisionByZero` (specific error). For plain absence without an error, use the optional union `int | nil` instead — it rejects `ok()`/`err()` and is constructed with the value or `nil` directly.
 
 - **Success/Error constructors**: Values must be returned using `ok(value)` or `err(...)`.
-- **Error construction syntax** — four shapes parse:
+- **Error construction syntax** — prefer one constructor: `err(ErrorType(payload))`:
  - Generic error: `return err();`
- - Typed error without a payload: `return err(DivisionByZero);` (a bare identifier; it feeds only the static error set named in `int?DivisionByZero` and carries nothing at runtime)
- - Typed error with a positional payload: `return err(ValidationError("Value cannot be negative"));` (arguments are **positional**; the first is the runtime error value)
+ - Typed error with a payload: `return err(ErrorType(payload));` (arguments are **positional**; the first is the runtime error value)
  - Frame constructor with named arguments: `return err(Error(code="DivByZero", message="divisor is zero"));` (the inner `Error(...)` is a standard frame constructor call; named arguments are valid at that level)
+ - Avoid bare error names (`err(DivisionByZero)`) and string literals as error type names.
 - **Never write these** — they do not parse:
  - `return err("ValidationError", "msg");` — a string literal cannot name an error type (`Expected error type name.`)
  - `return err(UnknownError { message = "msg" });` — error constructors take parentheses, not braces
@@ -257,13 +257,13 @@ Lymar does not use generic `Result` types. Instead, it uses fallible annotations
 ### **5. Module & Import Behavior**
 
 - **Import Module**: `import std.collections as collections;`
-- **Import Specific Symbols**: `import std.collections { List, Map };` (utilizes show filters under the hood).
+- **Import Specific Symbols**: `import std.collections show List, Map;` (preferred form).
 - **Import Alias**: Imports can be aliased with `as`. Qualified names are referenced as `alias.Symbol`.
 - **Import Visibility**: `import std.collections show Iterator;`
 - **Cross-Module `pub var` Access**: Module-level `pub var` bindings are writable across module boundaries: `mod.state = x` is allowed when `state` is declared `pub var` in the owning module. Direct writes are valid but bypass encapsulation; prefer a `pub fn` setter/mutator when module state should change only through a controlled API (e.g. `tree.request_repaint()` instead of `tree.dirty = 1`). Module-level `val`/`const` bindings remain immutable everywhere.
 - **Declarative C Header Import** (`c:` scheme): triggers the header→binding pipeline at compile time, no CLI flag required.
  - Full header bound to a shared library: `import "c:math_ops.h" from "libmath_ops" as math;`
- - Cherry-pick symbols (brace-select is sugar for `show`): `import "c:math_ops.h" from "libmath_ops" as math { add_points, sub_points };`
+   - Cherry-pick symbols: `import "c:math_ops.h" from "libmath_ops" as math show add_points, sub_points;`
  - `show` filter: `import "c:math_ops.h" from "libmath_ops" as math show safe_divide;`
  - System header (empty library path — resolves CRT symbols via the process handle): `import "c:stdio.h" as cstdio;`
  The binding is cached at `.cache/bindings/<ns>.lm` and reused when the header mtime is unchanged and the stamped source path matches. Enum bodies are extracted as `pub const` declarations (literals, hex, negatives, constant refs, shifts/expressions); calling-convention macros (`VKAPI_CALL`, `APIENTRY`, …) are tolerated, and `typedef enum` names marshal as `int32`. Struct-by-value arguments use `ffi.struct_alloc`/`ffi.struct_param` (`[TYPE_STRUCT, ...]` descriptors) on both VM and AOT. See [docs/ffi.md](docs/ffi.md#declarative-c-imports-recommended) for the full grammar and lookup rules.

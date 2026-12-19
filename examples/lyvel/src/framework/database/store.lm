@@ -615,7 +615,7 @@ frame Database {
     }
 
     pub fn insert_row(table_name: str, attrs: {str: str}): ({str: str})?InsertFailed {
-        if (self.tables[table_name] == nil) { return err(InsertFailed); }
+        if (self.tables[table_name] == nil) { return err(InsertFailed("table not found")); }
         val tbl = self.tables[table_name] as TableData;
         var row: {str: str} = {} as {str: str};
         iter (k, v in attrs) {

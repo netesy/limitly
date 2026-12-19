@@ -32,6 +32,20 @@ struct BlockContext {
  * This is the main data structure that contains all the information needed
  * for generating both human-readable and machine-readable error output
  */
+/**
+ * @brief A machine-applicable edit for a diagnostic.
+ */
+struct Edit {
+    std::string file;
+    int startLine = 0;
+    int startColumn = 1;
+    int endLine = 0;
+    int endColumn = 1;
+    std::string replacement;
+    bool safe = false;
+    int confidence = 0;
+};
+
 struct Message {
     std::string errorCode;                          // Unique error code (e.g., "E102")
     std::string errorType;                          // Error type (e.g., "SyntaxError")
@@ -46,6 +60,7 @@ struct Message {
     std::string suggestion;                         // Actionable suggestion for fixing
     std::string causedBy;                           // Root cause information (for block errors)
     std::vector<std::string> contextLines;          // Source code context lines
+    std::vector<Edit> edits;                       // Machine-applicable edits, if any
     InterpretationStage stage;                      // Stage where error occurred
     
     // Constructor with all required fields

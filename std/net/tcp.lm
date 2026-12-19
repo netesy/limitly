@@ -8,9 +8,9 @@ import std.core as core;
 import std.core show Error;
 import std.time as time;
 import std.resource as res;
-import std.resource { Reader, Writer, Pollable };
+import std.resource show Reader, Writer, Pollable;
 import std.net.conn as conn;
-import std.net.conn { ConnectionMetadata, ConnectionStats };
+import std.net.conn show ConnectionMetadata, ConnectionStats;
 import std.net.socket_options as socket_opts;
 
 // SocketKind - public transport kind so callers never touch std.resource directly

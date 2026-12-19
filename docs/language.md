@@ -326,9 +326,9 @@ A function declared `T?Error` must produce that error from its own body: propaga
 - `import module_name as alias;`
 - `import module_name show symbol1, symbol2;`
 - `import module_name hide symbol3;`
-- `import module_name { symbol1, symbol2 };` (brace-select sugar for `show`)
+- `import module_name show symbol1, symbol2;` (preferred selective import)
 - `from module_name import symbol;` (Python-style)
-- `import "c:<header>" [from "<lib>"] [as <ns>] [ { idents } | show idents ];` — declarative
+- `import "c:<header>" [from "<lib>"] [as <ns>] [show idents];` — declarative
  C header binding, generates the FFI module at compile time (see [FFI](ffi.md#declarative-c-imports-recommended)).
 
 ### 5.2 Module Blocks

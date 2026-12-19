@@ -72,7 +72,15 @@ static LIR::BuildCacheOptions makeBuildCacheOptions(const CompileOptions& option
     return bc;
 }
 
+std::vector<Error::Message> Compiler::last_diagnostics;
+const std::vector<Error::Message>& Compiler::getLastDiagnostics() {
+    return Compiler::last_diagnostics;
+}
+
 int Compiler::executeFile(const std::string& filename, const CompileOptions& options) {
+    Compiler::last_diagnostics.clear();
+    LM::Error::Debugger::resetError();
+
     // Hand the script's own arguments to the PROCESS resource so
     // std.process.args()/command_name() report them. A standalone AOT
     // executable never reaches here and reads its native argv instead.
@@ -192,7 +200,15 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
             LM::Frontend::Parser parser(scanner, options.print_cst);
             std::shared_ptr<LM::Frontend::AST::Program> ast = parser.parse();
             if (LM::Error::Debugger::hasError()) {
-                std::cerr << "Parser hasError is true! reportedErrors size: " << LM::Error::Debugger::hasError() << std::endl;
+                const std::string& _fp = scanner.getFilePath();
+                for (const auto& _pe : parser.getErrors()) {
+                    LM::Error::Message _msg(_pe.code, "Syntax Error", _pe.message, _fp, _pe.line, _pe.column, "", InterpretationStage::PARSING);
+                    _msg.endColumn = _pe.endColumn;
+                    _msg.spanLength = _pe.spanLength;
+                    _msg.edits = _pe.edits;
+                    for (auto& _e : _msg.edits) if (_e.file.empty()) _e.file = _fp;
+                    Compiler::last_diagnostics.push_back(_msg);
+                }
                 return 1;
             }
             auto t_parse = std::chrono::steady_clock::now();
@@ -233,6 +249,7 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                 : LM::Frontend::VerificationPolicy::Hybrid;
             auto type_check_result = LM::Frontend::TypeCheckerFactory::check_program(ast, source, filename, verification_policy);
             if (!type_check_result.success || !type_check_result.errors.empty()) {
+                Compiler::last_diagnostics = type_check_result.error_messages;
                 // Errors were already reported through the debugger with full context.
                 return 1;
             }
@@ -246,6 +263,9 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                     std::cerr << "error["
                               << catalog.codeFor(err, InterpretationStage::MEMORY)
                               << "]: " << err << std::endl;
+                    LM::Error::Message msg(catalog.codeFor(err, InterpretationStage::MEMORY),
+                                          "Memory Error", err, filename, 0, 0, "", InterpretationStage::MEMORY);
+                    Compiler::last_diagnostics.push_back(msg);
                 }
                 return 1;
             }

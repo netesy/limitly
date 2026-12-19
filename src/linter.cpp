@@ -1,4 +1,9 @@
 #include "linter.hh"
+#include <functional>
+#include "dap/dap_types.hh"
+#include "config_parser.hh"
+#include "lyra_api.hh"
+#include "lymar.hh"
 #include "frontend/scanner.hh"
 #include "frontend/parser.hh"
 #include <windows.h>
@@ -16,6 +21,10 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
+#include <set>
+#include <map>
+#include <thread>
+#include <chrono>
 
 #ifdef _WIN32
 
@@ -2335,6 +2344,89 @@ int Linter::run(int argc, char** argv) {
     return 0;
 }
 
+namespace {
+struct FixPassResult {
+    size_t total_fixes = 0;
+    size_t files_modified = 0;
+};
+
+FixPassResult applyLintFixPass(const std::vector<std::string>& files,
+                              Linter::FixOptions& opts,
+                              const Linter::Options& lint_opts,
+                              bool dry_run) {
+    FixPassResult result;
+    std::string green = !opts.no_color ? "\033[1;32m" : "";
+    std::string yellow = !opts.no_color ? "\033[1;33m" : "";
+    std::string reset = !opts.no_color ? "\033[0m" : "";
+
+    for (const auto& file : files) {
+        std::ifstream in(file);
+        if (!in.is_open()) continue;
+        std::vector<std::string> lines;
+        std::string l;
+        while (std::getline(in, l)) lines.push_back(l);
+        in.close();
+
+        bool trailing_newline = false;
+        {
+            std::ifstream probe(file, std::ios::binary | std::ios::ate);
+            if (probe.is_open()) {
+                std::streamoff sz = probe.tellg();
+                if (sz > 0) {
+                    probe.seekg(-1, std::ios::end);
+                    char last = 0;
+                    if (probe.get(last) && last == '\n') trailing_newline = true;
+                }
+            }
+        }
+
+        auto diags = Linter::lintFile(file, lint_opts);
+        if (diags.empty()) continue;
+
+        AstDeclarations decls;
+        std::string initial_content;
+        for (const auto& line_str : lines) initial_content += line_str + "\n";
+        try {
+            Frontend::Scanner scanner(initial_content, file);
+            scanner.scanTokens();
+            Frontend::Parser parser(scanner);
+            auto file_ast = parser.parse();
+            if (file_ast) {
+                for (const auto& s : file_ast->statements) collect_declarations(s, decls);
+            }
+        } catch (...) {}
+
+        int file_fixes = Linter::applyFixes(lines, diags, decls, opts, dry_run, nullptr);
+        if (file_fixes <= 0) continue;
+
+        result.total_fixes += static_cast<size_t>(file_fixes);
+        result.files_modified++;
+
+        std::vector<std::string> final_lines;
+        for (const auto& line_str : lines) {
+            if (line_str == "__LYMAR_REMOVED_LINE__") continue;
+            final_lines.push_back(line_str);
+        }
+        std::string new_content;
+        for (size_t li = 0; li < final_lines.size(); ++li) {
+            new_content += final_lines[li];
+            if (li + 1 < final_lines.size() || trailing_newline) new_content += "\n";
+        }
+
+        if (!dry_run) {
+            std::ofstream out(file);
+            if (out.is_open()) out << new_content;
+            std::cout << green << "Fixed " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
+                      << " in " << file << reset << "\n";
+        } else {
+            std::cout << yellow << "[dry-run] Would fix " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
+                      << " in " << file << reset << "\n";
+        }
+    }
+    return result;
+}
+} // namespace
+
 int Linter::runFix(int argc, char** argv) {
     enable_ansi_colors();
 
@@ -2386,83 +2478,12 @@ int Linter::runFix(int argc, char** argv) {
     std::string yellow = !opts.no_color ? "\033[1;33m" : "";
     std::string reset = !opts.no_color ? "\033[0m" : "";
 
-    size_t total_fixes = 0;
-    size_t files_modified = 0;
-
     Options lint_opts;
     lint_opts.style_rules = style_rules;
-    for (const auto& file : files_to_fix) {
-        std::ifstream in(file);
-        if (!in.is_open()) continue;
-        std::vector<std::string> lines;
-        std::string l;
-        while (std::getline(in, l)) {
-            lines.push_back(l);
-        }
-        in.close();
-        bool trailing_newline = false;
-        {
-            std::ifstream probe(file, std::ios::binary | std::ios::ate);
-            if (probe.is_open()) {
-                std::streamoff sz = probe.tellg();
-                if (sz > 0) {
-                    probe.seekg(-1, std::ios::end);
-                    char last = 0;
-                    if (probe.get(last) && last == '\n') trailing_newline = true;
-                }
-            }
-        }
 
-        auto diags = lintFile(file, lint_opts);
-        if (diags.empty()) continue;
-
-        AstDeclarations decls;
-        std::string initial_content;
-        for (const auto& line_str : lines) {
-            initial_content += line_str + "\n";
-        }
-        try {
-            Frontend::Scanner scanner(initial_content, file);
-            scanner.scanTokens();
-            Frontend::Parser parser(scanner);
-            auto file_ast = parser.parse();
-            if (file_ast) {
-                for (const auto& s : file_ast->statements) {
-                    collect_declarations(s, decls);
-                }
-            }
-        } catch (...) {}
-
-        int file_fixes = Linter::applyFixes(lines, diags, decls, opts, opts.dry_run, nullptr);
-
-        if (file_fixes > 0) {
-            total_fixes += file_fixes;
-            files_modified++;
-
-            std::vector<std::string> final_lines;
-            for (const auto& line_str : lines) {
-                if (line_str == "__LYMAR_REMOVED_LINE__") continue;
-                final_lines.push_back(line_str);
-            }
-            std::string new_content;
-            for (size_t li = 0; li < final_lines.size(); ++li) {
-                new_content += final_lines[li];
-                if (li + 1 < final_lines.size() || trailing_newline) new_content += "\n";
-            }
-
-            if (!opts.dry_run) {
-                std::ofstream out(file);
-                if (out.is_open()) {
-                    out << new_content;
-                }
-                std::cout << green << "Fixed " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
-                          << " in " << file << reset << "\n";
-            } else {
-                std::cout << yellow << "[dry-run] Would fix " << file_fixes << " issue" << (file_fixes == 1 ? "" : "s")
-                          << " in " << file << reset << "\n";
-            }
-        }
-    }
+    auto pass_result = applyLintFixPass(files_to_fix, opts, lint_opts, opts.dry_run);
+    size_t total_fixes = pass_result.total_fixes;
+    size_t files_modified = pass_result.files_modified;
 
     if (total_fixes == 0) {
         std::cout << green << "✨ No fixable lint issues found." << reset << "\n";
@@ -2474,6 +2495,530 @@ int Linter::runFix(int argc, char** argv) {
                   << (opts.dry_run ? ". Run 'lymar fix' to apply." : ".") << reset << "\n";
     }
 
+    return 0;
+}
+
+int Linter::runBrute(int argc, char** argv) {
+    enable_ansi_colors();
+
+    FixOptions opts;
+    bool style_rules = false;
+    std::string entry_file;
+    int max_iterations = 8;
+    bool dry_run = false;
+    bool verbose = false;
+    bool no_color = false;
+    bool no_run = false;
+    std::vector<std::string> package_features;
+    std::vector<std::string> brute_include_dirs;
+    std::vector<std::string> brute_native_sources;
+    std::vector<std::string> brute_native_include_dirs;
+    std::vector<std::string> brute_native_cflags;
+    std::vector<std::string> brute_native_link_libs;
+    std::vector<std::string> brute_bind_headers;
+    std::vector<std::string> brute_bind_lib_paths;
+    std::vector<std::string> brute_bind_namespaces;
+    bool json_mode = false;
+    bool watch_mode = false;
+    bool idempotent_check = false;
+    bool changed_only = false;
+    bool ai_repair = false;
+    bool ai_apply = false;
+    bool ai_dry_run = false;
+    bool ai_verify = true;
+    bool ai_backup = true;
+    bool ai_attempted = false;
+    std::string ai_command;
+    std::string ai_privacy = "snippets";
+    double ai_budget = 0.0;
+    size_t ai_max_tokens = 4000;
+    double ai_cost_per_1k = 0.002;
+    int ai_rounds = 1;
+    size_t ai_max_edits = 100;
+
+    for (int i = 2; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--style" || arg == "--agents" || arg == "--agents-style" ||
+            arg == "--style-rules" || arg == "--conventions") {
+            style_rules = true;
+        } else if (arg == "--dry-run") {
+            dry_run = true;
+        } else if (arg == "-v" || arg == "--verbose") {
+            verbose = true;
+        } else if (arg == "--no-color") {
+            no_color = true;
+        } else if (arg == "--no-run") {
+            no_run = true;
+        } else if (arg == "--json") {
+            json_mode = true;
+        } else if (arg == "--watch") {
+            watch_mode = true;
+        } else if (arg == "--idempotent-check") {
+            idempotent_check = true;
+        } else if (arg == "--changed") {
+            changed_only = true;
+        } else if (arg == "--ai-repair") {
+            ai_repair = true;
+            ai_apply = true;
+        } else if (arg == "--ai-command" && i + 1 < argc) {
+            ai_command = argv[++i];
+            ai_repair = true;
+        } else if (arg == "--ai-privacy" && i + 1 < argc) {
+            ai_privacy = argv[++i];
+            ai_repair = true;
+        } else if (arg == "--ai-budget" && i + 1 < argc) {
+            ai_budget = std::stod(argv[++i]);
+            ai_repair = true;
+        } else if (arg == "--ai-max-tokens" && i + 1 < argc) {
+            ai_max_tokens = std::stoull(argv[++i]);
+        } else if (arg == "--ai-cost-per-1k" && i + 1 < argc) {
+            ai_cost_per_1k = std::stod(argv[++i]);
+        } else if (arg == "--ai-dry-run") {
+            ai_dry_run = true;
+            ai_apply = false;
+        } else if (arg == "--ai-no-verify") {
+            ai_verify = false;
+        } else if (arg == "--ai-no-backup") {
+            ai_backup = false;
+        } else if (arg == "--ai-rounds" && i + 1 < argc) {
+            ai_rounds = std::stoi(argv[++i]);
+        } else if (arg == "--ai-max-edits" && i + 1 < argc) {
+            ai_max_edits = std::stoull(argv[++i]);
+        } else if (arg == "--features" && i + 1 < argc) {
+            std::stringstream input(argv[++i]);
+            std::string feature;
+            while (std::getline(input, feature, ',')) package_features.push_back(feature);
+        } else if (arg == "-I" && i + 1 < argc) {
+            brute_include_dirs.push_back(argv[++i]);
+        } else if ((arg == "--entry" || arg == "--build") && i + 1 < argc) {
+            entry_file = argv[++i];
+        } else if (arg.rfind("--entry=", 0) == 0) {
+            entry_file = arg.substr(8);
+        } else if (arg == "--max-iterations" && i + 1 < argc) {
+            try { max_iterations = std::stoi(argv[++i]); } catch (...) { max_iterations = 8; }
+        } else if (arg[0] != '-') {
+            opts.target_paths.push_back(arg);
+        }
+    }
+    opts.dry_run = dry_run;
+    opts.verbose = verbose;
+    opts.no_color = no_color;
+
+    if (max_iterations < 1) max_iterations = 1;
+
+    if (changed_only) {
+        // Limit scope to git changed .lm files.
+        auto collect = [&](const char* cmd) {
+            std::vector<std::string> out;
+            FILE* f = popen(cmd, "r");
+            if (!f) return out;
+            char buf[4096];
+            while (fgets(buf, sizeof(buf), f)) {
+                std::string line = buf;
+                // strip newline
+                while (!line.empty() && (line.back() == (char)10 || line.back() == (char)13)) line.pop_back();
+                if (line.empty()) continue;
+                std::string path = line;
+                // git status --porcelain: first 3 chars status
+                if (path.size() > 3 && (path[0] == ' ' || path[0] == '?' || path[0] == 'M' || path[0] == 'A' || path[0] == 'D' || path[0] == 'R')) {
+                    // handle rename arrow
+                    size_t arrow = path.find(" -> ");
+                    if (arrow != std::string::npos) path = path.substr(arrow + 4);
+                    else path = path.substr(3);
+                }
+                // trim
+                while (!path.empty() && path.front() == ' ') path.erase(path.begin());
+                while (!path.empty() && path.back() == ' ') path.pop_back();
+                if (path.size() >= 3 && path.rfind(".lm") == path.size() - 3) {
+                    out.push_back(path);
+                }
+            }
+            pclose(f);
+            return out;
+        };
+        auto changed = collect("git status --porcelain");
+        for (const auto& f : changed) opts.target_paths.push_back(f);
+    }
+    if (opts.target_paths.empty()) {
+        if (fs::exists("std")) opts.target_paths.push_back("std");
+        if (fs::exists("tests")) opts.target_paths.push_back("tests");
+        if (fs::exists("src")) opts.target_paths.push_back("src");
+    }
+
+    std::vector<std::string> files_to_fix;
+    for (const auto& path_str : opts.target_paths) {
+        if (fs::is_regular_file(path_str)) {
+            files_to_fix.push_back(path_str);
+        } else if (fs::is_directory(path_str)) {
+            for (const auto& entry : fs::recursive_directory_iterator(path_str)) {
+                if (entry.is_regular_file() && entry.path().extension() == ".lm") {
+                    std::string gen_path = entry.path().generic_string();
+                    if (gen_path.find("tests/errors/") != std::string::npos ||
+                        gen_path.find("tests/negative/") != std::string::npos) continue;
+                    files_to_fix.push_back(gen_path);
+                }
+            }
+        }
+    }
+    std::sort(files_to_fix.begin(), files_to_fix.end());
+
+    std::function<int()> attempt_ai_repair;
+    auto run_once = [&]() -> int {
+        Options lint_opts;
+        lint_opts.style_rules = style_rules;
+        std::string bold = !no_color ? "\033[1m" : "";
+        std::string green = !no_color ? "\033[1;32m" : "";
+        std::string yellow = !no_color ? "\033[1;33m" : "";
+        std::string red = !no_color ? "\033[1;31m" : "";
+        std::string reset = !no_color ? "\033[0m" : "";
+
+        if (!entry_file.empty()) {
+            if (!fs::exists(entry_file)) {
+            std::cerr << "Entry file does not exist: " << entry_file << "\n";
+            return 2;
+        }
+
+        // Resolve manifest native sources and Lyra package include dirs, like build/run.
+        if (fs::exists("lymar.nol")) {
+            auto native_meta = ConfigParser::parse("lymar.nol");
+            brute_native_sources.insert(brute_native_sources.end(),
+                native_meta.native_sources.begin(), native_meta.native_sources.end());
+            brute_native_include_dirs.insert(brute_native_include_dirs.end(),
+                native_meta.native_include_dirs.begin(), native_meta.native_include_dirs.end());
+            brute_native_cflags.insert(brute_native_cflags.end(),
+                native_meta.native_cflags.begin(), native_meta.native_cflags.end());
+            brute_native_link_libs.insert(brute_native_link_libs.end(),
+                native_meta.native_link_libs.begin(), native_meta.native_link_libs.end());
+            brute_bind_headers.insert(brute_bind_headers.end(),
+                native_meta.bind_headers.begin(), native_meta.bind_headers.end());
+            brute_bind_lib_paths.insert(brute_bind_lib_paths.end(),
+                native_meta.bind_lib_paths.begin(), native_meta.bind_lib_paths.end());
+        }
+        try {
+            auto pkg_dirs = Lyra::resolve_package_include_dirs(".", package_features);
+            brute_include_dirs.insert(brute_include_dirs.end(), pkg_dirs.begin(), pkg_dirs.end());
+        } catch (const std::exception& error) {
+            std::cerr << "Package resolution failed: " << error.what() << "\n";
+            return 1;
+        }
+
+        std::cout << "[brute] compiler check: " << entry_file << std::endl;
+        LM::CompileOptions options;
+        options.use_aot = true;
+        options.artifact_type = LM::ArtifactType::Object;
+        options.output_file = (fs::temp_directory_path() / "lymar_brute_check.obj").string();
+        options.include_dirs = brute_include_dirs;
+        options.native_sources = brute_native_sources;
+        options.native_include_dirs = brute_native_include_dirs;
+        options.native_cflags = brute_native_cflags;
+        options.native_link_libs = brute_native_link_libs;
+        options.bind_headers = brute_bind_headers;
+        options.bind_lib_paths = brute_bind_lib_paths;
+        options.bind_namespaces = brute_bind_namespaces;
+
+#include "ai_repair.inc"
+        auto compiler_phase = [&](bool syntax_only, size_t &prev_count, bool &prev_applied) -> int {
+            for (int round = 1; round <= max_iterations; ++round) {
+                int build_rc = LM::Compiler::executeFile(entry_file, options);
+                if (build_rc == 0) {
+                    std::cout << green << "Build clean" << reset << std::endl;
+                    return 0;
+                }
+                auto msgs = LM::Compiler::getLastDiagnostics();
+                if (prev_applied &&
+                    msgs.size() >= prev_count) {
+                    std::cerr << red << "No progress: diagnostics did not decrease after edits." << reset << std::endl;
+                    return 1;
+                }
+                std::vector<LM::Error::Message> phase_msgs;
+                for (const auto &m : msgs) {
+                    bool is_syntax = (m.stage == ::InterpretationStage::PARSING);
+                    if (syntax_only ? is_syntax : !is_syntax) phase_msgs.push_back(m);
+                }
+                std::vector<LintDiagnostic> compiler_diags;
+                for (const auto &m : phase_msgs) {
+                    if (m.edits.empty()) continue;
+                    LintDiagnostic d;
+                    d.file = m.filePath.empty() ? entry_file : m.filePath;
+                    d.line = m.line > 0 ? m.line : 1;
+                    d.column = m.column > 0 ? m.column : 1;
+                    d.severity = "error";
+                    d.rule = m.errorCode;
+                    d.message = m.description;
+                    d.help = m.suggestion.empty() ? m.hint : m.suggestion;
+                    d.edits = m.edits;
+                    for (auto &e : d.edits) if (e.file.empty()) e.file = d.file;
+                    compiler_diags.push_back(d);
+                }
+                if (compiler_diags.empty()) {
+                    if (syntax_only) return 0;
+                    for (const auto &m : msgs) {
+                        std::cerr << m.description << std::endl;
+                    }
+                    return 1;
+                }
+                std::set<std::string> files;
+                for (const auto &d : compiler_diags) files.insert(d.file);
+                size_t total = 0;
+                for (const auto &file : files) {
+                    std::vector<LintDiagnostic> file_diags;
+                    for (const auto &d : compiler_diags) if (d.file == file) file_diags.push_back(d);
+                    std::ifstream in(file);
+                    if (!in.is_open()) continue;
+                    std::vector<std::string> lines;
+                    std::string l;
+                    while (std::getline(in, l)) lines.push_back(l);
+                    in.close();
+                    bool trailing_newline = false;
+                    {
+                        std::ifstream probe(file, std::ios::binary | std::ios::ate);
+                        if (probe.is_open()) {
+                            std::streamoff sz = probe.tellg();
+                            if (sz > 0) {
+                                probe.seekg(-1, std::ios::end);
+                                char last = 0;
+                                if (probe.get(last) && last == (char)10) trailing_newline = true;
+                            }
+                        }
+                    }
+                    std::vector<LM::Error::Edit> file_edits;
+                    for (const auto &d : file_diags) for (const auto &e : d.edits) file_edits.push_back(e);
+                    auto original_copy = lines;
+                    std::string edit_error;
+                    int fixes = Linter::applyEdits(lines, file_edits, &edit_error);
+                    if (fixes < 0) {
+                        std::cerr << "Failed to apply compiler edits: " << edit_error << std::endl;
+                        continue;
+                    }
+                    if (fixes <= 0) continue;
+                    bool changed = (original_copy != lines);
+                    if (!changed) continue;
+                    total += (size_t)fixes;
+                    std::vector<std::string> final_lines;
+                    for (const auto &line_str : lines) {
+                        if (line_str == "__LYMAR_REMOVED_LINE__") continue;
+                        final_lines.push_back(line_str);
+                    }
+                    std::string new_content;
+                    for (size_t li = 0; li < final_lines.size(); ++li) {
+                        new_content += final_lines[li];
+                        if (li + 1 < final_lines.size() || trailing_newline) new_content += (char)10;
+                    }
+                    if (!opts.dry_run) {
+                        std::ofstream out(file);
+                        if (out.is_open()) out << new_content;
+                        std::cout << green << "Fixed " << fixes << " compiler issue"
+                                  << (fixes == 1 ? "" : "s")
+                                  << " in " << file << reset << std::endl;
+                    }
+                }
+                if (total == 0) {
+                    if (syntax_only) return 0;
+                    std::cout << red << "No compiler fixes applied." << reset << std::endl;
+                    return 1;
+                }
+                std::cout << bold << "[brute] compiler round " << round << "/" << max_iterations
+                          << ": applied " << total << " fix(es)." << reset << std::endl;
+                if (syntax_only) {
+                    std::cout << "[brute] syntax phase" << std::endl;
+                } else {
+                    std::cout << "[brute] semantic phase" << std::endl;
+                }
+                prev_count = msgs.size();
+                prev_applied = true;
+                if (opts.dry_run) return 0;
+            }
+            return 0;
+        };
+                size_t prev_syntax_count = 0;
+        bool prev_syntax_applied = false;
+        int _phase_rc = compiler_phase(true, prev_syntax_count, prev_syntax_applied);
+        if (_phase_rc != 0) return _phase_rc;
+        size_t prev_semantic_count = 0;
+        bool prev_semantic_applied = false;
+        _phase_rc = compiler_phase(false, prev_semantic_count, prev_semantic_applied);
+                if (_phase_rc != 0) return _phase_rc;
+        }
+        for (int round = 1; round <= max_iterations; ++round) {
+            auto pass_result = applyLintFixPass(files_to_fix, opts, lint_opts, dry_run);
+            size_t round_fixes = pass_result.total_fixes;
+            size_t files_modified = pass_result.files_modified;
+
+            if (round_fixes == 0) {
+                std::cout << green << "No more automatic lint fixes.\n";
+                break;
+            }
+            std::cout << bold << "[brute] round " << round << "/" << max_iterations
+                      << ": applied " << round_fixes << " fix(es) across " << files_modified << " file(s)."
+                      << reset << "\n";
+            if (dry_run) break;
+        }
+
+        size_t remaining_errors = 0;
+        size_t remaining_warnings = 0;
+        for (const auto& file : files_to_fix) {
+            auto diags = lintFile(file, lint_opts);
+            for (const auto& d : diags) {
+                if (d.severity == "error") remaining_errors++;
+                else remaining_warnings++;
+            }
+        }
+
+        if (remaining_errors == 0 && remaining_warnings == 0) {
+            std::cout << green << bold << "Lint clean after brute-force fixes.\n" << reset;
+        } else {
+            std::cout << (remaining_errors > 0 ? red : yellow) << bold
+                      << "Lint not clean: " << remaining_warnings << " warning(s), "
+                      << remaining_errors << " error(s) remain." << reset << "\n";
+        }
+
+        if (dry_run) {
+            std::cout << yellow << "[dry-run] complete" << reset << "\n";
+            return 0;
+        }
+
+        if (entry_file.empty()) {
+            return (remaining_errors > 0 || remaining_warnings > 0) ? 1 : 0;
+        }
+
+        if (!no_run) {
+            std::cout << "[brute] run check: " << entry_file << std::endl;
+            LM::CompileOptions run_options;
+            run_options.include_dirs = brute_include_dirs;
+            run_options.native_sources = brute_native_sources;
+            run_options.native_include_dirs = brute_native_include_dirs;
+            run_options.native_cflags = brute_native_cflags;
+            run_options.native_link_libs = brute_native_link_libs;
+            run_options.bind_headers = brute_bind_headers;
+            run_options.bind_lib_paths = brute_bind_lib_paths;
+            run_options.bind_namespaces = brute_bind_namespaces;
+            int run_rc = LM::Compiler::executeFile(entry_file, run_options);
+            if (run_rc != 0) {
+                std::cout << red << "Run failed" << reset << std::endl;
+                return 1;
+            }
+            std::cout << green << "Run clean" << reset << std::endl;
+        }
+        return (remaining_errors > 0 || remaining_warnings > 0) ? 1 : 0;
+    };
+    std::streambuf* _old_cout = nullptr;
+    if (json_mode) {
+        _old_cout = std::cout.rdbuf(std::cerr.rdbuf());
+    }
+    auto _snapshot = [&]() {
+        std::map<std::string,std::string> m;
+        for (const auto& f : files_to_fix) {
+            std::ifstream in(f);
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            m[f] = ss.str();
+        }
+        return m;
+    };
+    int _rc = 0;
+    if (!watch_mode) {
+        _rc = run_once();
+        if (_rc != 0 && ai_repair && !ai_attempted) {
+            ai_attempted = true;
+            int _air = attempt_ai_repair();
+            if (_air == 0) _rc = run_once();
+        }
+        if (idempotent_check) {
+            if (_rc != 0) {
+                std::cerr << "Idempotency check skipped: first run was not clean." << std::endl;
+            } else {
+                auto before = _snapshot();
+                int rc2 = run_once();
+                auto after = _snapshot();
+                if (rc2 != 0 || before != after) {
+                    std::cerr << "Idempotency check failed: second run changed files or was not clean." << std::endl;
+                    _rc = 1;
+                } else {
+                    std::cerr << "Idempotency check passed." << std::endl;
+                }
+            }
+        }
+        if (json_mode) {
+            if (_old_cout) std::cout.rdbuf(_old_cout);
+            std::cout << "{\"exitCode\":" << _rc << "}" << std::endl;
+        }
+        return _rc;
+    }
+    // watch mode
+    const std::vector<std::string> watched_files = files_to_fix;
+    auto snapshot_all = [&watched_files]() {
+        std::map<std::string, std::string> m;
+        for (const auto& f : watched_files) {
+            std::ifstream in(f);
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            m[f] = ss.str();
+        }
+        return m;
+    };
+
+    int no_progress_rounds = 0;
+    const int max_no_progress_rounds = 3;
+    bool first_run = true;
+    std::vector<std::string> changed_files = watched_files;
+    while (true) {
+        auto before = snapshot_all();
+        auto saved_files = files_to_fix;
+        files_to_fix = changed_files.empty() ? watched_files : changed_files;
+        _rc = run_once();
+        if (_rc != 0 && ai_repair && !ai_attempted) {
+            ai_attempted = true;
+            int _air = attempt_ai_repair();
+            if (_air == 0) _rc = run_once();
+        }
+        files_to_fix = saved_files;
+        if (json_mode) {
+            if (_old_cout) { std::cout.rdbuf(_old_cout); }
+            std::cout << "{\"exitCode\":" << _rc << "}" << std::endl;
+            if (_old_cout) { _old_cout = std::cout.rdbuf(std::cerr.rdbuf()); }
+        }
+        auto after = snapshot_all();
+        if (before == after) {
+            no_progress_rounds++;
+        } else {
+            no_progress_rounds = 0;
+        }
+        if (no_progress_rounds >= max_no_progress_rounds) {
+            std::cerr << "Watch mode stopped after " << max_no_progress_rounds
+                      << " round(s) with no progress." << std::endl;
+            break;
+        }
+
+        // Wait for a file to change, with a short debounce window.
+        auto last = snapshot_all();
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            auto cur = snapshot_all();
+            if (cur != last) {
+                auto stable = cur;
+                for (int debounce = 0; debounce < 2; ++debounce) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    auto next = snapshot_all();
+                    if (next != stable) {
+                        stable = next;
+                        debounce = -1;
+                    }
+                }
+                changed_files.clear();
+                for (const auto& pair : stable) {
+                    auto it = last.find(pair.first);
+                    if (it == last.end() || it->second != pair.second) {
+                        changed_files.push_back(pair.first);
+                    }
+                }
+                if (changed_files.empty()) changed_files = watched_files;
+                last = stable;
+                break;
+            }
+        }
+        first_run = false;
+        (void)first_run;
+    }
     return 0;
 }
 
@@ -3386,6 +3931,147 @@ int Linter::applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnost
     }
 
     return count;
+}
+
+int Linter::applyEdits(std::vector<std::string>& lines,
+                       const std::vector<LM::Error::Edit>& edits_in,
+                       std::string* error_out) {
+    // Safety policy: only machine-applicable edits marked safe are auto-applied.
+    std::vector<LM::Error::Edit> safe_edits;
+    for (const auto& ed : edits_in) {
+        if (ed.safe) safe_edits.push_back(ed);
+    }
+    if (safe_edits.empty()) return 0;
+    if (edits_in.empty()) return 0;
+    if (lines.empty()) {
+        if (error_out) *error_out = "no lines to edit";
+        return -1;
+    }
+
+    // Validate every edit before changing anything.
+    struct NormalizedEdit {
+        LM::Error::Edit edit;
+        int startLine;
+        int startColumn;
+        int endLine;
+        int endColumn;
+    };
+    std::vector<NormalizedEdit> normalized;
+    normalized.reserve(safe_edits.size());
+    for (const auto& ed : safe_edits) {
+        int sl = ed.startLine - 1;
+        int el = ed.endLine - 1;
+        if (sl < 0) sl = 0;
+        if (el < sl) el = sl;
+        if (sl >= (int)lines.size()) {
+            if (error_out) *error_out = "start line out of range";
+            return -1;
+        }
+        if (el >= (int)lines.size()) el = (int)lines.size() - 1;
+        int sc = ed.startColumn - 1;
+        int ec = ed.endColumn - 1;
+        if (sc < 0) sc = 0;
+        if (ec < sc) ec = sc;
+        if (sc > (int)lines[sl].size()) sc = (int)lines[sl].size();
+        if (ec > (int)lines[el].size()) ec = (int)lines[el].size();
+        if (sl == el && sc > ec) {
+            if (error_out) *error_out = "invalid edit range";
+            return -1;
+        }
+        if (sl > el) {
+            if (error_out) *error_out = "invalid edit range";
+            return -1;
+        }
+        NormalizedEdit ne;
+        ne.edit = ed;
+        ne.startLine = sl;
+        ne.startColumn = sc;
+        ne.endLine = el;
+        ne.endColumn = ec;
+        normalized.push_back(ne);
+    }
+
+    // Detect overlapping edits in the original text.
+    auto posLess = [](int lineA, int colA, int lineB, int colB) {
+        if (lineA != lineB) return lineA < lineB;
+        return colA < colB;
+    };
+    std::vector<NormalizedEdit> ascending = normalized;
+    std::sort(ascending.begin(), ascending.end(), [](const NormalizedEdit& a, const NormalizedEdit& b) {
+        if (a.startLine != b.startLine) return a.startLine < b.startLine;
+        if (a.startColumn != b.startColumn) return a.startColumn < b.startColumn;
+        if (a.endLine != b.endLine) return a.endLine < b.endLine;
+        return a.endColumn < b.endColumn;
+    });
+    for (size_t i = 1; i < ascending.size(); ++i) {
+        const NormalizedEdit& prev = ascending[i - 1];
+        const NormalizedEdit& curr = ascending[i];
+        bool sameStart = (prev.startLine == curr.startLine && prev.startColumn == curr.startColumn);
+        bool overlaps = sameStart ||
+            (posLess(curr.startLine, curr.startColumn, prev.endLine, prev.endColumn) &&
+             posLess(prev.startLine, prev.startColumn, curr.endLine, curr.endColumn));
+        if (overlaps) {
+            if (error_out) *error_out = "overlapping edits";
+            return -1;
+        }
+    }
+
+    // Apply edits to a copy, from bottom to top, so earlier positions stay valid.
+    std::vector<LM::Error::Edit> edits = safe_edits;
+    std::sort(edits.begin(), edits.end(), [](const LM::Error::Edit& a, const LM::Error::Edit& b) {
+        if (a.startLine != b.startLine) return a.startLine > b.startLine;
+        return a.startColumn > b.startColumn;
+    });
+    // Keep normalized ranges aligned with the sorted edits.
+    std::vector<NormalizedEdit> sortedNormalized = normalized;
+    std::sort(sortedNormalized.begin(), sortedNormalized.end(), [](const NormalizedEdit& a, const NormalizedEdit& b) {
+        if (a.startLine != b.startLine) return a.startLine > b.startLine;
+        return a.startColumn > b.startColumn;
+    });
+
+    std::vector<std::string> working = lines;
+    int applied = 0;
+    for (size_t idx = 0; idx < sortedNormalized.size(); ++idx) {
+        const NormalizedEdit& ne = sortedNormalized[idx];
+        int sl = ne.startLine;
+        int el = ne.endLine;
+        int sc = ne.startColumn;
+        int ec = ne.endColumn;
+        if (working.empty()) {
+            if (error_out) *error_out = "no lines to edit";
+            return -1;
+        }
+        if (sl >= (int)working.size() || el >= (int)working.size()) {
+            if (error_out) *error_out = "edit range out of range";
+            return -1;
+        }
+        if (sc > (int)working[sl].size() || ec > (int)working[el].size()) {
+            if (error_out) *error_out = "edit column out of range";
+            return -1;
+        }
+        std::string before = working[sl].substr(0, sc);
+        std::string after = working[el].substr(ec);
+        std::vector<std::string> repl;
+        std::string cur;
+        for (char c : ne.edit.replacement) {
+            if (c == (char)10) { repl.push_back(cur); cur.clear(); }
+            else cur.push_back(c);
+        }
+        repl.push_back(cur);
+        std::vector<std::string> seg;
+        if (repl.size() == 1) {
+            seg.push_back(before + repl[0] + after);
+        } else {
+            seg.push_back(before + repl[0]);
+            for (size_t k = 1; k + 1 < repl.size(); ++k) seg.push_back(repl[k]);
+            seg.push_back(repl.back() + after);
+        }
+        working.erase(working.begin() + sl, working.begin() + el + 1);
+        working.insert(working.begin() + sl, seg.begin(), seg.end());
+        applied++;
+    }
+    lines.swap(working);
+    return applied;
 }
 
 } // namespace LM

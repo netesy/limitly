@@ -19,7 +19,7 @@ fn test_staged() {
     }
     print("Staged branch tag: " + (branch_tag as str));
 
-    val expr_val = staged { 100 + 200 };
+    val expr_val = staged { 100 + 200; };
     print("Staged expr val: " + (expr_val as str));
 }
 

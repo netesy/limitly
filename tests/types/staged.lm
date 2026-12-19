@@ -15,7 +15,7 @@ fn test_staged_block() {
 }
 
 fn test_staged_expr() {
-    val result = staged { 10 + 20 };
+    val result = staged { 10 + 20; };
     print("Staged expr result: " + (result as str));
 }
 

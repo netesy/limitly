@@ -130,8 +130,8 @@ loaded through the ordinary module machinery. No CLI flags are needed.
 // Full header, linked against a shared library
 import "c:math_ops.h" from "libmath_ops" as math;
 
-// Cherry-pick individual symbols (brace-select is sugar for `show`)
-import "c:math_ops.h" from "libmath_ops" as math { Point2D, add_points };
+// Cherry-pick individual symbols with `show`
+import "c:math_ops.h" from "libmath_ops" as math show Point2D, add_points;
 
 // Selective filter with the `show` clause
 import "c:math_ops.h" from "libmath_ops" as math show safe_divide;

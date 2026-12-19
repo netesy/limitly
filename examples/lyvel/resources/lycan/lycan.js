@@ -230,6 +230,14 @@
     return "";
   }
   function collectModels(root) {
+    // Flush CodeMirror editors into their backing textareas first so the
+    // AJAX path round-trips the same value as a native submit.
+    document.querySelectorAll("textarea.lyv-code-input").forEach(function (ta) {
+      if (ta.__cm && typeof ta.__cm.getValue === "function") {
+        ta.value = ta.__cm.getValue();
+        if (typeof ta.__cm.save === "function") ta.__cm.save();
+      }
+    });
     var u = {};
     var groups = {};
     root.querySelectorAll("[lycan\\:model],[lycan\\:model\\.live],[lycan\\:model\\.lazy],[lycan\\:model\\.blur],[lycan\\:model\\.change],[lycan\\:model\\.defer]").forEach(function (el) {
@@ -552,9 +560,16 @@
     render();
   });
 
-  // Sync rich editors and tags fields to their hidden inputs before any form submit.
-  // Capture phase so this runs before the Lycan submit handler collects models.
+  // Sync rich editors, code editors, and tags fields to their backing inputs
+  // before any form submit. Capture phase so this runs before the Lycan
+  // submit handler collects models (and before a native browser submit).
   document.addEventListener("submit", function () {
+    document.querySelectorAll("textarea.lyv-code-input").forEach(function (ta) {
+      if (ta.__cm && typeof ta.__cm.getValue === "function") {
+        ta.value = ta.__cm.getValue();
+        if (typeof ta.__cm.save === "function") ta.__cm.save();
+      }
+    });
     document.querySelectorAll("[data-rich-editor]").forEach(function (editor) {
       var content = editor.querySelector("[data-rich-content]");
       var hidden = editor.querySelector(".lyv-rich-hidden");

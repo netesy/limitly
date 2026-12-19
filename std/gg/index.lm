@@ -335,7 +335,7 @@ pub fn setup(): bool {
 
 pub fn setup_checked(): nil?GraphicsInitError {
     if (not setup()) {
-        return err(GraphicsInitError);
+        return err(GraphicsInitError("graphics init failed"));
     }
     return ok(nil);
 }

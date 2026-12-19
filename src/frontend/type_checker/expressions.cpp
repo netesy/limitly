@@ -7,6 +7,128 @@ using namespace LM::Frontend;
 namespace LM {
 namespace Frontend {
 
+static std::vector<LM::Error::Edit> make_assignment_type_edit(const std::string& file,
+                                                          const std::string& full_source,
+                                                          size_t valueStart,
+                                                          size_t valueEnd,
+                                                          int line,
+                                                          const std::string& line_source,
+                                                          const std::string& type_name) {
+    std::vector<LM::Error::Edit> out;
+    size_t s = valueStart;
+    size_t e = valueEnd;
+    if (s == 0 || e == 0 || s >= e || e > full_source.size()) {
+        // Fall back to the source line.
+        const std::string& source = line_source;
+        size_t eq = source.find('=');
+        if (eq == std::string::npos) return out;
+        s = eq + 1;
+        while (s < source.size() && std::isspace((unsigned char)source[s])) s++;
+        e = source.size();
+        while (e > s && std::isspace((unsigned char)source[e - 1])) e--;
+        if (e > s && source[e - 1] == ';') e--;
+        while (e > s && std::isspace((unsigned char)source[e - 1])) e--;
+        if (s >= e) return out;
+        std::string val = source.substr(s, e - s);
+        LM::Error::Edit ed;
+        ed.file = file;
+        ed.startLine = line;
+        ed.startColumn = static_cast<int>(s) + 1;
+        ed.endLine = line;
+        ed.endColumn = static_cast<int>(e) + 1;
+        ed.replacement = val + " as " + type_name;
+        ed.safe = false;
+        ed.confidence = 50;
+        out.push_back(ed);
+        return out;
+    }
+    std::string val = full_source.substr(s, e - s);
+    LM::Error::Edit ed;
+    ed.file = file;
+    ed.startLine = line;
+    // Column is 1-based within the line; convert offset to line column by finding line start.
+    size_t line_start = full_source.rfind('\n', s == 0 ? 0 : s - 1);
+    line_start = (line_start == std::string::npos) ? 0 : line_start + 1;
+    ed.startColumn = static_cast<int>(s - line_start) + 1;
+    size_t end_line_start = full_source.rfind('\n', e == 0 ? 0 : e - 1);
+    end_line_start = (end_line_start == std::string::npos) ? 0 : end_line_start + 1;
+    ed.endLine = line;
+    ed.endColumn = static_cast<int>(e - end_line_start) + 1;
+    ed.replacement = val + " as " + type_name;
+    ed.safe = false;
+    ed.confidence = 50;
+    out.push_back(ed);
+    return out;
+}
+
+static std::vector<LM::Error::Edit> make_call_arg_type_edit(const std::string& file,
+                                                           const std::string& full_source,
+                                                           const std::vector<std::pair<size_t, size_t>>& spans,
+                                                           size_t arg_index,
+                                                           int line,
+                                                           const std::string& line_source,
+                                                           const std::string& type_name) {
+    std::vector<LM::Error::Edit> out;
+    if (arg_index < spans.size()) {
+        size_t s = spans[arg_index].first;
+        size_t e = spans[arg_index].second;
+        if (s != 0 && e != 0 && s < e && e <= full_source.size()) {
+            std::string arg_text = full_source.substr(s, e - s);
+            LM::Error::Edit ed;
+            ed.file = file;
+            ed.startLine = line;
+            size_t line_start = full_source.rfind('\n', s == 0 ? 0 : s - 1);
+            line_start = (line_start == std::string::npos) ? 0 : line_start + 1;
+            ed.startColumn = static_cast<int>(s - line_start) + 1;
+            size_t end_line_start = full_source.rfind('\n', e == 0 ? 0 : e - 1);
+            end_line_start = (end_line_start == std::string::npos) ? 0 : end_line_start + 1;
+            ed.endLine = line;
+            ed.endColumn = static_cast<int>(e - end_line_start) + 1;
+            ed.replacement = arg_text + " as " + type_name;
+            ed.safe = false;
+            ed.confidence = 50;
+            out.push_back(ed);
+            return out;
+        }
+    }
+    // Fall back to the source line.
+    const std::string& source = line_source;
+    size_t open = source.find('(');
+    size_t close = source.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close <= open) return out;
+    std::vector<std::pair<size_t, size_t>> segs;
+    size_t depth = 0;
+    size_t seg_start = open + 1;
+    for (size_t i = open + 1; i <= close; ++i) {
+        char c = (i < close) ? source[i] : ',';
+        if (i < close && (c == '(' || c == '[' || c == '{')) depth++;
+        else if (i < close && (c == ')' || c == ']' || c == '}')) { if (depth > 0) depth--; }
+        if (depth == 0 && (i == close || c == ',')) {
+            size_t s = seg_start;
+            size_t e = i;
+            while (s < e && std::isspace((unsigned char)source[s])) s++;
+            while (e > s && std::isspace((unsigned char)source[e - 1])) e--;
+            if (s < e) segs.push_back({s, e});
+            seg_start = i + 1;
+        }
+    }
+    if (arg_index >= segs.size()) return out;
+    size_t s = segs[arg_index].first;
+    size_t e = segs[arg_index].second;
+    std::string arg_text = source.substr(s, e - s);
+    LM::Error::Edit ed;
+    ed.file = file;
+    ed.startLine = line;
+    ed.startColumn = static_cast<int>(s) + 1;
+    ed.endLine = line;
+    ed.endColumn = static_cast<int>(e) + 1;
+    ed.replacement = arg_text + " as " + type_name;
+    ed.safe = false;
+    ed.confidence = 50;
+    out.push_back(ed);
+    return out;
+}
+
 TypePtr TypeChecker::check_expression(std::shared_ptr<LM::Frontend::AST::Expression> expr, TypePtr expected_type) {
     if (!expr) return nullptr;
     
@@ -420,7 +542,23 @@ TypePtr TypeChecker::check_variable_expr(std::shared_ptr<LM::Frontend::AST::Vari
         } else {
             msg += "\n= help: make sure `" + expr->name + "` is declared before it is used";
         }
-        add_error(msg, expr->line);
+        std::vector<LM::Error::Edit> _edits;
+        if (!suggestion.empty() && checking_call_callee_) {
+            std::string _ctx = get_code_context(expr->line);
+            size_t _pos = _ctx.find(expr->name);
+            if (_pos == std::string::npos) _pos = 0;
+            LM::Error::Edit _e;
+            _e.file = current_file_path;
+            _e.startLine = expr->line;
+            _e.startColumn = static_cast<int>(_pos) + 1;
+            _e.endLine = expr->line;
+            _e.endColumn = _e.startColumn + static_cast<int>(expr->name.size());
+            _e.replacement = suggestion;
+            _e.safe = true;
+            _e.confidence = 90;
+            _edits.push_back(_e);
+        }
+        add_error(msg, expr->line, 0, get_code_context(expr->line), expr->name, "", _edits);
         return nullptr;
     }
     
@@ -1901,6 +2039,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         if (check_function_call(target_name, arg_types, result_type, expr->line)) {
             expr->inferred_type = result_type;
             return result_type;
+        } else {
+            return type_system.NIL_TYPE;
         }
     }
     
@@ -2218,7 +2358,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                             } else {
                                 for (size_t i = 0; i < arg_types.size(); ++i) {
                                     if (!is_type_compatible(func_type->paramTypes[i], arg_types[i])) {
-                                        add_type_error(func_type->paramTypes[i]->toString(), arg_types[i]->toString(), expr->line);
+                                        std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit(current_file_path, current_source, expr->argumentSpans, i, expr->line, get_code_context(expr->line), TypeChecker::source_type_name(func_type->paramTypes[i]));
+                                        add_type_error(func_type->paramTypes[i]->toString(), arg_types[i]->toString(), expr->line, _arg_edits);
                                     }
                                 }
                             }
@@ -2312,7 +2453,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 }
                 
                 if (!is_type_compatible(expected_type, arg_types[i])) {
-                    add_type_error(expected_type->toString(), arg_types[i]->toString(), expr->line);
+                    std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit(current_file_path, current_source, expr->argumentSpans, i, expr->line, get_code_context(expr->line), TypeChecker::source_type_name(expected_type));
+                    add_type_error(expected_type->toString(), arg_types[i]->toString(), expr->line, _arg_edits);
                 }
             }
             
@@ -2361,7 +2503,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                             } else {
                                 for (size_t i = 0; i < expected_params.size(); ++i) {
                                     if (!is_type_compatible(expected_params[i], arg_types[i])) {
-                                        add_type_error(expected_params[i]->toString(), arg_types[i]->toString(), expr->line);
+                                        std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit(current_file_path, current_source, expr->argumentSpans, i, expr->line, get_code_context(expr->line), TypeChecker::source_type_name(expected_params[i]));
+                                        add_type_error(expected_params[i]->toString(), arg_types[i]->toString(), expr->line, _arg_edits);
                                     }
                                 }
                             }
@@ -2416,7 +2559,9 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         }
     }
     
+    checking_call_callee_ = true;
     TypePtr callee_type = check_expression(expr->callee);
+    checking_call_callee_ = false;
     if (!callee_type) return type_system.NIL_TYPE;
 
     if (callee_type->tag == TypeTag::Function) {
@@ -2439,7 +2584,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             } else {
                 for (size_t i = 0; i < arg_types.size(); ++i) {
                     if (!is_type_compatible(func_type->paramTypes[i], arg_types[i])) {
-                        add_type_error(func_type->paramTypes[i]->toString(), arg_types[i]->toString(), expr->line);
+                        std::vector<LM::Error::Edit> _arg_edits = make_call_arg_type_edit(current_file_path, current_source, expr->argumentSpans, i, expr->line, get_code_context(expr->line), TypeChecker::source_type_name(func_type->paramTypes[i]));
+                        add_type_error(func_type->paramTypes[i]->toString(), arg_types[i]->toString(), expr->line, _arg_edits);
                     }
                 }
             }
@@ -2628,7 +2774,10 @@ TypePtr TypeChecker::check_assign_expr(std::shared_ptr<LM::Frontend::AST::Assign
             TypePtr value_type = check_expression(expr->value, expected_type);
             if (!is_type_compatible(var_type, value_type) && 
                 !(is_string_type(var_type) && is_string_type(value_type))) {
-                add_type_error(var_type->toString(), value_type->toString(), expr->line);
+                std::vector<LM::Error::Edit> _assign_edits = make_assignment_type_edit(
+                    current_file_path, current_source, expr->valueStart, expr->valueEnd,
+                    expr->line, get_code_context(expr->line), TypeChecker::source_type_name(var_type));
+                add_type_error(var_type->toString(), value_type->toString(), expr->line, _assign_edits);
             }
             
             // Assigned variable is mutable, so it cannot be a compile-time constant. Erase it.

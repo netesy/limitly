@@ -944,8 +944,8 @@ flag is required.
 // Full header bound against a shared library
 import "c:math_ops.h" from "libmath_ops" as math;
 
-// Cherry-pick only the symbols you use (brace-select is sugar for `show`)
-import "c:math_ops.h" from "libmath_ops" as math { add_points, sub_points };
+// Cherry-pick only the symbols you use with `show`
+import "c:math_ops.h" from "libmath_ops" as math show add_points, sub_points;
 
 // Explicit `show` filter
 import "c:math_ops.h" from "libmath_ops" as math show safe_divide;

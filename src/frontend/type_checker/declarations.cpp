@@ -1180,6 +1180,7 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
         std::replace(dir_path.begin(), dir_path.end(), '.', '/');
 
         std::string msg;
+        std::vector<LM::Error::Edit> _module_edits;
         if (fs::exists(dir_path) && fs::is_directory(dir_path)) {
             msg = "module `" + mod_path + "` was found, but its entry module could not be loaded";
             msg += "\n\n= reason: expected `" + dir_path + "/index.lm`";
@@ -1195,8 +1196,24 @@ TypePtr TypeChecker::check_import_statement(std::shared_ptr<LM::Frontend::AST::I
             } else {
                 msg += "\n= help: check that the module exists and that the import path is correct";
             }
+            if (!suggestion.empty()) {
+            const std::string& src = get_code_context(import_stmt->line);
+            size_t pos = src.find(mod_path);
+            if (pos != std::string::npos) {
+                LM::Error::Edit e;
+                e.file = current_file_path;
+                e.startLine = import_stmt->line;
+                e.startColumn = static_cast<int>(pos) + 1;
+                e.endLine = import_stmt->line;
+                e.endColumn = static_cast<int>(pos + mod_path.size()) + 1;
+                e.replacement = suggestion;
+                e.safe = true;
+                e.confidence = 90;
+                _module_edits.push_back(e);
+            }
         }
-        add_error(msg, import_stmt->line);
+        }
+        add_error(msg, import_stmt->line, "", _module_edits);
         return nullptr;
     }
 

@@ -94,136 +94,7 @@ void Debugger::error(const Message &errorMessage)
 
 void Debugger::debugConsole(const Message &errorMessage)
 {
-    // Modern compiler-style diagnostics output
-    std::string reset = "\033[0m";
-    std::string bold = "\033[1m";
-    std::string red = "\033[1;31m";      // Bold red for errors
-    
-    // Check if the description contains the new multi-line format with reason/help
-    bool hasMultiLineFormat = errorMessage.description.find("\n\n= reason:") != std::string::npos;
-    
-    if (hasMultiLineFormat) {
-        // Parse the multi-line format
-        std::string mainDesc = errorMessage.description;
-        std::string reason;
-        std::string help;
-        
-        size_t reasonPos = mainDesc.find("\n\n= reason:");
-        if (reasonPos != std::string::npos) {
-            reason = mainDesc.substr(reasonPos + 12); // Skip "\n\n= reason: "
-            mainDesc = mainDesc.substr(0, reasonPos);
-            
-            size_t helpPos = reason.find("\n= help:");
-            if (helpPos != std::string::npos) {
-                help = reason.substr(helpPos + 9); // Skip "\n= help: "
-                reason = reason.substr(0, helpPos);
-            }
-        }
-        
-        // Format: error[E302]: `int` cannot be used as a variable name
-        std::cerr << red << bold << "error";
-        if (!errorMessage.errorCode.empty()) {
-            std::cerr << "[" << errorMessage.errorCode << "]";
-        }
-        std::cerr << reset << ": " << mainDesc << "\n";
-        
-        // Location: file:line:column
-        std::cerr << "  " << bold << "-->" << reset << " " << errorMessage.filePath << ":"
-                  << errorMessage.line << ":" << errorMessage.column << "\n";
-        
-        // Source code snippet with line number and caret
-        if (!errorMessage.contextLines.empty()) {
-            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
-            for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (int)error_index + (int)i;
-                std::cerr << "   " << std::setw(4) << lineNum
-                          << " | " << errorMessage.contextLines[i] << "\n";
-                if (i == error_index) {
-                    std::cerr << "       | ";
-                    for (int c = 1; c < errorMessage.column; ++c) {
-                        std::cerr << " ";
-                    }
-                    {
-                        int _span = computeSpan(errorMessage);
-                        std::cerr << std::string(_span, '^') << "\n";
-                    }
-                }
-            }
-        }
-        
-        // Reason section
-        if (!reason.empty()) {
-            std::cerr << "   |\n";
-            std::cerr << "   " << bold << "= reason:" << reset << " " << reason << "\n";
-        }
-        
-        // Help section
-        if (!help.empty()) {
-            std::cerr << "   " << bold << "= help:" << reset << " " << help << "\n";
-        }
-        
-        // Additional hint/suggestion from the message structure
-        if (!errorMessage.suggestion.empty()) {
-            std::cerr << "   " << bold << "help:" << reset << " " << errorMessage.suggestion << "\n";
-        }
-        
-        if (!errorMessage.hint.empty()) {
-            std::cerr << "   " << bold << "note:" << reset << " " << errorMessage.hint << "\n";
-        }
-        
-        if (!errorMessage.causedBy.empty()) {
-            std::cerr << "   " << bold << "caused by:" << reset << " " << errorMessage.causedBy << "\n";
-        }
-        
-        std::cerr << "\n";
-    } else {
-        // Original format for backward compatibility
-        // Format: error[E002]: Expected expression.
-        std::cerr << red << bold << "error";
-        if (!errorMessage.errorCode.empty()) {
-            std::cerr << "[" << errorMessage.errorCode << "]";
-        }
-        std::cerr << ": " << errorMessage.description << reset << "\n";
-        
-        // Location: file:line:column
-        std::cerr << "  " << bold << "-->" << reset << " " << errorMessage.filePath << ":"
-                  << errorMessage.line << ":" << errorMessage.column << "\n";
-        
-        // Source code snippet with line number and caret
-        if (!errorMessage.contextLines.empty()) {
-            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
-            for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (int)error_index + (int)i;
-                std::cerr << "   " << std::setw(4) << lineNum
-                          << " | " << errorMessage.contextLines[i] << "\n";
-                if (i == error_index) {
-                    std::cerr << "       | ";
-                    for (int c = 1; c < errorMessage.column; ++c) {
-                        std::cerr << " ";
-                    }
-                    {
-                        int _span = computeSpan(errorMessage);
-                        std::cerr << std::string(_span, '^') << "\n";
-                    }
-                }
-            }
-        }
-        
-        // Hint/suggestion
-        if (!errorMessage.suggestion.empty()) {
-            std::cerr << "   " << bold << "help:" << reset << " " << errorMessage.suggestion << "\n";
-        }
-        
-        if (!errorMessage.hint.empty()) {
-            std::cerr << "   " << bold << "note:" << reset << " " << errorMessage.hint << "\n";
-        }
-        
-        if (!errorMessage.causedBy.empty()) {
-            std::cerr << "   " << bold << "caused by:" << reset << " " << errorMessage.causedBy << "\n";
-        }
-        
-        std::cerr << "\n";
-    }
+    writeDiagnostic(std::cerr, errorMessage, true);
 }
 
 void Debugger::debugLog(const Message &errorMessage)
@@ -233,134 +104,88 @@ void Debugger::debugLog(const Message &errorMessage)
         std::cerr << "Failed to open log file." << std::endl;
         return;
     }
-
-    // Check if the description contains the new multi-line format with reason/help
-    bool hasMultiLineFormat = errorMessage.description.find("\n\n= reason:") != std::string::npos;
-    
-    if (hasMultiLineFormat) {
-        // Parse the multi-line format
-        std::string mainDesc = errorMessage.description;
-        std::string reason;
-        std::string help;
-        
-        size_t reasonPos = mainDesc.find("\n\n= reason:");
-        if (reasonPos != std::string::npos) {
-            reason = mainDesc.substr(reasonPos + 12); // Skip "\n\n= reason: "
-            mainDesc = mainDesc.substr(0, reasonPos);
-            
-            size_t helpPos = reason.find("\n= help:");
-            if (helpPos != std::string::npos) {
-                help = reason.substr(helpPos + 9); // Skip "\n= help: "
-                reason = reason.substr(0, helpPos);
-            }
-        }
-        
-        // Modern compiler-style diagnostics (without colors for log file)
-        logfile << "error";
-        if (!errorMessage.errorCode.empty()) {
-            logfile << "[" << errorMessage.errorCode << "]";
-        }
-        logfile << ": " << mainDesc << "\n";
-        
-        // Location: file:line:column
-        logfile << "  --> " << errorMessage.filePath << ":"
-                << errorMessage.line << ":" << errorMessage.column << "\n";
-        
-        // Source code snippet with line number and caret
-        if (!errorMessage.contextLines.empty()) {
-            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
-            for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (int)error_index + (int)i;
-                logfile << "   " << std::setw(4) << lineNum
-                        << " | " << errorMessage.contextLines[i] << "\n";
-                if (i == error_index) {
-                    logfile << "       | ";
-                    for (int c = 1; c < errorMessage.column; ++c) {
-                        logfile << " ";
-                    }
-                    {
-                        int _span = computeSpan(errorMessage);
-                        logfile << std::string(_span, '^') << "\n";
-                    }
-                }
-            }
-        }
-        
-        // Reason section
-        if (!reason.empty()) {
-            logfile << "   |\n";
-            logfile << "   = reason: " << reason << "\n";
-        }
-        
-        // Help section
-        if (!help.empty()) {
-            logfile << "   = help: " << help << "\n";
-        }
-        
-        // Additional hint/suggestion from the message structure
-        if (!errorMessage.suggestion.empty()) {
-            logfile << "   help: " << errorMessage.suggestion << "\n";
-        }
-        
-        if (!errorMessage.hint.empty()) {
-            logfile << "   note: " << errorMessage.hint << "\n";
-        }
-        
-        if (!errorMessage.causedBy.empty()) {
-            logfile << "   caused by: " << errorMessage.causedBy << "\n";
-        }
-        
-        logfile << "\n";
-    } else {
-        // Original format for backward compatibility
-        // Modern compiler-style diagnostics (without colors for log file)
-        logfile << "error";
-        if (!errorMessage.errorCode.empty()) {
-            logfile << "[" << errorMessage.errorCode << "]";
-        }
-        logfile << ": " << errorMessage.description << "\n";
-        
-        // Location: file:line:column
-        logfile << "  --> " << errorMessage.filePath << ":"
-                << errorMessage.line << ":" << errorMessage.column << "\n";
-        
-        // Source code snippet with line number and caret
-        if (!errorMessage.contextLines.empty()) {
-            size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
-            for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
-                int lineNum = errorMessage.line - (int)error_index + (int)i;
-                logfile << "   " << std::setw(4) << lineNum
-                        << " | " << errorMessage.contextLines[i] << "\n";
-                if (i == error_index) {
-                    logfile << "       | ";
-                    for (int c = 1; c < errorMessage.column; ++c) {
-                        logfile << " ";
-                    }
-                    {
-                        int _span = computeSpan(errorMessage);
-                        logfile << std::string(_span, '^') << "\n";
-                    }
-                }
-            }
-        }
-        
-        // Hint/suggestion
-        if (!errorMessage.suggestion.empty()) {
-            logfile << "   help: " << errorMessage.suggestion << "\n";
-        }
-        
-        if (!errorMessage.hint.empty()) {
-            logfile << "   note: " << errorMessage.hint << "\n";
-        }
-        
-        if (!errorMessage.causedBy.empty()) {
-            logfile << "   caused by: " << errorMessage.causedBy << "\n";
-        }
-        
-        logfile << "\n";
-    }
-    
+    writeDiagnostic(logfile, errorMessage, false);
     logfile.close();
+}
+
+void Debugger::writeDiagnostic(std::ostream &out, const Message &errorMessage, bool useColor)
+{
+    std::string reset = useColor ? "\033[0m" : "";
+    std::string bold = useColor ? "\033[1m" : "";
+    std::string red = useColor ? "\033[1;31m" : "";
+
+    std::string mainDesc = errorMessage.description;
+    std::string reason;
+    std::string help;
+
+    size_t reasonPos = mainDesc.find("\n\n= reason:");
+    if (reasonPos != std::string::npos) {
+        reason = mainDesc.substr(reasonPos + 12);
+        mainDesc = mainDesc.substr(0, reasonPos);
+
+        size_t helpPos = reason.find("\n= help:");
+        if (helpPos != std::string::npos) {
+            help = reason.substr(helpPos + 9);
+            reason = reason.substr(0, helpPos);
+        }
+    } else {
+        size_t helpPos = mainDesc.find("\n\n= help:");
+        if (helpPos != std::string::npos) {
+            help = mainDesc.substr(helpPos + 10);
+            mainDesc = mainDesc.substr(0, helpPos);
+        }
+    }
+
+    out << red << bold << "error";
+    if (!errorMessage.errorCode.empty()) {
+        out << "[" << errorMessage.errorCode << "]";
+    }
+    out << reset << ": " << mainDesc << "\n";
+
+    out << "  " << bold << "-->" << reset << " " << errorMessage.filePath << ":"
+        << errorMessage.line << ":" << errorMessage.column << "\n";
+
+    if (!errorMessage.contextLines.empty()) {
+        size_t error_index = (errorMessage.line > 1 && errorMessage.contextLines.size() >= 2) ? 1 : 0;
+        for (size_t i = 0; i < errorMessage.contextLines.size(); ++i) {
+            int lineNum = errorMessage.line - (int)error_index + (int)i;
+            out << "   " << std::setw(4) << lineNum
+                << " | " << errorMessage.contextLines[i] << "\n";
+            if (i == error_index) {
+                out << "       | ";
+                for (int c = 1; c < errorMessage.column; ++c) {
+                    out << " ";
+                }
+                {
+                    int _span = computeSpan(errorMessage);
+                    out << std::string(_span, '^') << "\n";
+                }
+            }
+        }
+    }
+
+    if (!reason.empty()) {
+        out << "   |\n";
+        out << "   " << bold << "= reason:" << reset << " " << reason << "\n";
+    }
+
+    if (!help.empty()) {
+        out << "   " << bold << "= help:" << reset << " " << help << "\n";
+    }
+
+    if (!errorMessage.suggestion.empty() && help.empty()) {
+        out << "   " << bold << "= help:" << reset << " " << errorMessage.suggestion << "\n";
+    }
+
+    if (!errorMessage.hint.empty()) {
+        out << "   " << bold << "note:" << reset << " " << errorMessage.hint << "\n";
+    }
+
+    if (!errorMessage.causedBy.empty()) {
+        out << "   " << bold << "caused by:" << reset << " " << errorMessage.causedBy << "\n";
+    }
+
+    out << "\n";
 }
 
 std::vector<std::string> Debugger::splitLines(const std::string &sourceCode)
@@ -444,7 +269,7 @@ std::string Debugger::getSuggestion(const std::string &errorMessage,
     } else if (errorMessage.find("Expected '[' or '{' for container type") != std::string::npos) {
         return "Container types use brackets: [elementType] for lists or {keyType: valueType} for dicts.";
     } else if (errorMessage.find("Expected identifier after 'err'") != std::string::npos) {
-        return "Error types need an identifier. Example: err(ErrorType) or err()";
+        return "Error types need an identifier with a payload. Example: err(ErrorType(payload)) or err()";
     } else if (errorMessage.find("Expected expression") != std::string::npos) {
         return "An expression is required here. Provide a value, variable, function call, or operation.";
     } else if (errorMessage.find("Invalid tuple index") != std::string::npos) {

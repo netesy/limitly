@@ -88,8 +88,8 @@ are required.
 // Bind a full header against a shared library
 import "c:math_ops.h" from "libmath_ops" as math;
 
-// Cherry-pick individual symbols (brace-select sugar = `show` filter)
-import "c:math_ops.h" from "libmath_ops" as math { Point2D, add_points };
+// Cherry-pick individual symbols with `show` filter
+import "c:math_ops.h" from "libmath_ops" as math show Point2D, add_points;
 
 // Explicit `show` filter
 import "c:math_ops.h" from "libmath_ops" as math show safe_divide;
@@ -104,7 +104,7 @@ Grammar additions relative to the plain module import:
 - Bare `"<path>"` string literal is accepted as the module path (in addition to the
  existing `IDENT ("." IDENT)*` and `("<path>")` forms).
 - Optional `from "<library>"` clause (stored on the AST as `ImportStatement::fromLibrary`).
-- Optional brace-select `{ IDENT, ... }` filter (mapped to a `Show` filter).
+- Optional `show IDENT, ...` filter.
 
 The generated binding is written to `.cache/bindings/<ns>.lm`, which is
 automatically added to the module search path. Cache invalidation compares the

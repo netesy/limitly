@@ -347,7 +347,7 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::expressionStatement() {
         stmt->line = peek().line;
         auto expr = expression();
         stmt->expression = expr;
-        match({TokenType::SEMICOLON});
+        consume(TokenType::SEMICOLON, "Expected ';' after expression statement.");
         return stmt;
     } catch (const std::runtime_error &e) {
         if (std::string(e.what()).find("Too many syntax errors") != std::string::npos) {
@@ -798,8 +798,8 @@ std::shared_ptr<LM::Frontend::AST::FunctionDeclaration> Parser::function(const s
 std::shared_ptr<LM::Frontend::AST::Statement> Parser::returnStatement() {
     auto stmt = std::make_shared<LM::Frontend::AST::ReturnStatement>();
     stmt->line = previous().line;
-    if (!check(TokenType::SEMICOLON) && !check(TokenType::RIGHT_BRACE)) stmt->value = expression();
-    match({TokenType::SEMICOLON});
+    if (!check(TokenType::SEMICOLON)) stmt->value = expression();
+    consume(TokenType::SEMICOLON, "Expected ';' after return statement.");
     return stmt;
 }
 
@@ -1341,31 +1341,13 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::importStatement() {
         if (isIdentifierLike(peek())) stmt->alias = advance().lexeme;
         else { error("Expected alias name."); return nullptr; }
     }
-    // Filter: show/hide keyword form, or brace-select sugar { IDENT, ... }
-    if (match({TokenType::LEFT_BRACE})) {
-        // Brace-select: import std.collections { List, Map };
-        LM::Frontend::AST::ImportFilter filter;
-        filter.type = LM::Frontend::AST::ImportFilterType::Show;
-        if (!check(TokenType::RIGHT_BRACE)) {
-            do {
-                if (isIdentifierLike(peek())) {
-                    std::string id_name = advance().lexeme;
-                    filter.identifiers.push_back(id_name);
-                    if (match({TokenType::AS})) {
-                        if (isIdentifierLike(peek())) {
-                            filter.renames[id_name] = advance().lexeme;
-                        } else {
-                            error("Expected alias identifier after 'as' in import selection list.");
-                            return nullptr;
-                        }
-                    }
-                }
-                else { error("Expected identifier in import selection list."); return nullptr; }
-            } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_BRACE));
-        }
-        consume(TokenType::RIGHT_BRACE, "Expected '}' after import selection list.");
-        stmt->filter = filter;
-    } else if (match({TokenType::SHOW, TokenType::HIDE})) {
+    // Filter: show/hide keyword form.
+    // Brace-select sugar `{ IDENT, ... }` has been removed; use `show`.
+    if (check(TokenType::LEFT_BRACE)) {
+        error("Brace-select import filters are no longer supported; use 'show' instead.");
+        return nullptr;
+    }
+    if (match({TokenType::SHOW, TokenType::HIDE})) {
         LM::Frontend::AST::ImportFilter filter;
         filter.type = previous().type == TokenType::SHOW ? LM::Frontend::AST::ImportFilterType::Show : LM::Frontend::AST::ImportFilterType::Hide;
         do {

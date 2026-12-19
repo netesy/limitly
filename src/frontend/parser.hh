@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <stack>
 #include "scanner.hh"
+#include "error/message.hh"
 #include "ast.hh"
 #include "cst.hh"
 #include "../error/message.hh"
@@ -57,6 +58,7 @@ private:
         int spanLength = 0;
         std::string codeContext;
         bool isMajorError = false;  // Track if this is a major structural error
+        std::vector<LM::Error::Edit> edits;
     };
     std::vector<ParseError> errors;
     static constexpr size_t MAX_ERRORS = 20;

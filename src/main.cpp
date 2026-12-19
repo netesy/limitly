@@ -164,6 +164,7 @@ void printUsage(const char* programName) {
     std::cout << "    " << programName << " test [options] [filter] Run project tests (parallel, filtered)\n";
     std::cout << "    " << programName << " lint [options] [files]  Run linter & static analysis\n";
     std::cout << "    " << programName << " fix [options] [files]   Automatically fix linter issues (alias: lint --fix)\n";
+    std::cout << "    " << programName << " brute [options] [files]  Bruteforce fix lint issues, repeat until clean, and verify build\n";
     std::cout << "    " << programName << " fmt [options] [files]   Format source files (alias: format)\n";
     std::cout << "    " << programName << " doc [options] [files]   Generate documentation from docstrings\n";
     std::cout << "    " << programName << " bench [options] [files] Run performance benchmarks\n";
@@ -227,6 +228,7 @@ int main(int argc, char* argv[]) {
 
     if (command == "test") return Lyra::handle_test(argc, argv);
     if (command == "fix" || command == "-fix") return LM::Linter::runFix(argc, argv);
+    if (command == "brute" || command == "-brute") return LM::Linter::runBrute(argc, argv);
     if (command == "lint" || command == "-lint") return LM::Linter::run(argc, argv);
     if (command == "doc" || command == "-doc") return LM::DocGenerator::run(argc, argv);
     if (command == "bench" || command == "-bench") return LM::BenchmarkRunner::run(argc, argv);

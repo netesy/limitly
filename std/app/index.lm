@@ -185,7 +185,7 @@ frame App {
         global_app_state.frame_count = global_app_state.frame_count + 1;
         val shot_path = osenv.getenv_or("LYMAR_SCREENSHOT_EXIT", "");
         val shot_frame = osenv.getenv_or("LYMAR_SCREENSHOT_FRAME", "5");
-        var shot_at = parse_num.parse_int(shot_frame)? else { 5 };
+        var shot_at = parse_num.parse_int(shot_frame)? else { 5 ;};
         if (shot_at < 1) { shot_at = 1; }
         if (shot_path != "" and global_app_state.frame_count >= shot_at) {
             gg.save_screenshot(shot_path);
@@ -195,7 +195,7 @@ frame App {
 
     // Event phase only: pump raw events, dispatch to UI tree, tick
     // motion, measure frame delta. Safe to call from custom loops.
-    pub fn pump(): nil {
+    ;pub fn pump(): nil {
         _pump();
     }
 

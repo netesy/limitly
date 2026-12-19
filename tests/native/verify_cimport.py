@@ -3,7 +3,7 @@
 #
 # Checks:
 #   1. Full import with alias: `import "c:..." from "..." as cfix;` -> all functions callable
-#   2. Brace-select filter:    `import "c:..." from "..." { fixture_answer };` -> only filtered symbol
+#   2. `show` filter:         `import "c:..." from "..." show fixture_answer;` -> only filtered symbol
 #   3. `show` filter:          `import "c:..." from "..." show fixture_add;`  -> only shown symbol
 #   4. System header:          `import "c:stdio.h" as cstdio;` -> binding generated (runtime call optional)
 #   5. Cache reuse: rerun does not regenerate the .lm module
@@ -113,10 +113,10 @@ fn main() {{
             return 1
     print("PASS: generated cfix.lm contains all three wrappers")
 
-    # ---- Test 2: brace-select filter (only fixture_answer) ----
+    # ---- Test 2: show filter (only fixture_answer) ----
     prog2 = SCRATCH / "cimport_filter.lm"
     write_lm(prog2, f'''import std.ffi as ffi;
-import "c:{header_rel}" from "./{rel}" as cfixo {{ fixture_answer }};
+import "c:{header_rel}" from "./{rel}" as cfixo show fixture_answer;
 
 fn main() {{
     print("=== 2c brace-filter test ===");
@@ -142,7 +142,7 @@ fn main() {{
     if "pub fn fixture_add" in body2 or "pub fn fixture_sqrt" in body2:
         print("FAIL: filtered module still contains excluded functions")
         return 1
-    print("PASS: `{ fixture_answer }` filter excluded the other symbols")
+    print("PASS: `show fixture_answer` filter excluded the other symbols")
 
     # ---- Test 3: `show` filter (only fixture_add) ----
     prog3 = SCRATCH / "cimport_show.lm"

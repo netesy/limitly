@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include "error/message.hh"
 
 namespace LM {
     enum class ArtifactType {
@@ -64,6 +65,8 @@ namespace LM {
     public:
         static int executeFile(const std::string& filename, const CompileOptions& options);
         static void clearCaches();
+        static const std::vector<LM::Error::Message>& getLastDiagnostics();
+        static std::vector<LM::Error::Message> last_diagnostics;
     };
 
     class Formatter {

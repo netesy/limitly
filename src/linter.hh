@@ -6,17 +6,11 @@
 #include <memory>
 #include <unordered_map>
 #include "frontend/ast.hh"
+#include "error/message.hh"
 
 namespace LM {
 
-struct Edit {
-    std::string file;
-    int startLine = 0;
-    int startColumn = 1;
-    int endLine = 0;
-    int endColumn = 1;
-    std::string replacement;
-};
+using Edit = LM::Error::Edit;
 
 struct AstDeclarations {
     std::unordered_map<int, std::vector<std::shared_ptr<LM::Frontend::AST::VarDeclaration>>> vars_by_line;
@@ -55,10 +49,16 @@ public:
 
     static int run(int argc, char** argv);
     static int runFix(int argc, char** argv);
+    static int runBrute(int argc, char** argv);
     // Applies fix mutations to `lines` in place. Returns number of fixes. Records edits if edits_out != nullptr.
     static int applyFixes(std::vector<std::string>& lines, std::vector<LintDiagnostic>& diags,
                          struct AstDeclarations& decls, const FixOptions& opts,
                          bool dry_run, std::vector<Edit>* edits_out);
+    // Apply machine-applicable range edits to in-memory lines.
+    // Returns the number of edits applied, or -1 on failure (error_out set).
+    static int applyEdits(std::vector<std::string>& lines,
+                          const std::vector<LM::Error::Edit>& edits,
+                          std::string* error_out = nullptr);
     static std::vector<LintDiagnostic> lintFile(const std::string& filepath, const Options& opts);
     static std::vector<LintDiagnostic> lintSource(const std::string& filename, const std::string& source, const Options& opts);
 };

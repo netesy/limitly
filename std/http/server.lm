@@ -783,8 +783,7 @@ frame Server {
                 self.h3_endpoint = ep;
             } elif (self.policy.is_locked() and self.policy.version == common.HttpVersion.Http3) {
                 val bind_msg = "failed to bind UDP socket for HTTP/3 on " + self.host + ":" + (self.port as str);
-                val bind_err = core.Error(code="BindError", message=bind_msg);
-                return err(bind_err);
+                return err(BindError(bind_msg));
             }
         }
 
@@ -800,16 +799,14 @@ frame Server {
                 if (not binder.bind(args=[self.host, self.port])) {
                     r.close();
                     var msg = "failed to bind to " + self.host + ":" + (self.port as str);
-                    var error = core.Error(code="BindError", message=msg);
-                    return err(error);
+                    return err(BindError(msg));
                 }
 
                 var listener = res.Listener(r=r);
                 if (not listener.listen(args=[backlog])) {
                     r.close();
                     var msg2 = "listen failed on port " + (self.port as str);
-                    var error2 = core.Error(code="ListenError", message=msg2);
-                    return err(error2);
+                    return err(ListenError(msg2));
                 }
 
                 self.resource = r;
@@ -821,8 +818,7 @@ frame Server {
                 return ok(self.handle);
             },
             err e => {
-                var error_obj = core.Error(code="SocketError", message="failed to create socket");
-                return err(error_obj);
+                return err(SocketError("failed to create socket"));
             }
         }
     }
@@ -1127,8 +1123,7 @@ frame Server {
     // in order per connection and keep-alive/pipelining are preserved.
     pub fn concurrent_serve(cores: int = 4): nil?ServerError {
         if (not self.is_running) {
-            val not_running = core.Error(code="ServerNotRunning", message="server is not listening");
-            return err(not_running);
+            return err(ServerNotRunning("server is not listening"));
         }
         var handles: [int] = [] as [int];
         var buffers: [str] = [] as [str];

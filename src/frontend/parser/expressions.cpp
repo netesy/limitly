@@ -20,7 +20,9 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::assignment() {
                TokenType::AMPERSAND_EQUAL, TokenType::PIPE_EQUAL, TokenType::CARET_EQUAL,
                TokenType::LESS_LESS_EQUAL, TokenType::GREATER_GREATER_EQUAL})) {
         Token op = previous();
+        size_t valueStart = peek().start;
         auto value = assignment();
+        size_t valueEnd = previous().end;
 
         if (auto varExpr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr)) {
             auto assignExpr = std::make_shared<LM::Frontend::AST::AssignExpr>();
@@ -28,6 +30,8 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::assignment() {
             assignExpr->name = varExpr->name;
             assignExpr->op = op.type;
             assignExpr->value = value;
+            assignExpr->valueStart = valueStart;
+            assignExpr->valueEnd = valueEnd;
             return assignExpr;
         } else if (auto memberExpr = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(expr)) {
             auto setExpr = std::make_shared<LM::Frontend::AST::AssignExpr>();
@@ -36,6 +40,8 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::assignment() {
             setExpr->member = memberExpr->name;
             setExpr->op = op.type;
             setExpr->value = value;
+            setExpr->valueStart = valueStart;
+            setExpr->valueEnd = valueEnd;
             return setExpr;
         } else if (auto indexExpr = std::dynamic_pointer_cast<LM::Frontend::AST::IndexExpr>(expr)) {
             auto subscriptSetExpr = std::make_shared<LM::Frontend::AST::AssignExpr>();
@@ -44,6 +50,8 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::assignment() {
             subscriptSetExpr->index = indexExpr->index;
             subscriptSetExpr->op = op.type;
             subscriptSetExpr->value = value;
+            subscriptSetExpr->valueStart = valueStart;
+            subscriptSetExpr->valueEnd = valueEnd;
             return subscriptSetExpr;
         }
 
@@ -460,25 +468,35 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::call() {
 std::shared_ptr<LM::Frontend::AST::Expression> Parser::finishCall(std::shared_ptr<LM::Frontend::AST::Expression> callee) {
     std::vector<std::shared_ptr<LM::Frontend::AST::Expression>> arguments;
     std::unordered_map<std::string, std::shared_ptr<LM::Frontend::AST::Expression>> namedArgs;
+    std::vector<std::pair<size_t, size_t>> argumentSpans;
+    std::unordered_map<std::string, std::pair<size_t, size_t>> namedArgumentSpans;
     std::vector<Token> callTokens;
     Token leftParen = previous();
     if (cstMode && config.detailedExpressionNodes) callTokens.push_back(leftParen);
     if (!check(TokenType::RIGHT_PAREN)) {
         do {
             if (isPrimitiveType(peek().type) || peek().type == TokenType::ANY_TYPE) {
+                size_t spanStart = peek().start;
                 auto tlit = std::make_shared<LM::Frontend::AST::TypeLiteralExpr>();
                 tlit->line = peek().line;
                 tlit->annotation = parseTypeAnnotation();
                 if (!tlit->annotation) return nullptr;
                 arguments.push_back(tlit);
+                argumentSpans.push_back({spanStart, previous().end});
             } else if (check(TokenType::IDENTIFIER) && peek().lexeme.length() > 0) {
                 Token nameToken = peek(); advance();
                 if (match({TokenType::EQUAL})) {
                     Token equalToken = previous();
                     if (cstMode && config.detailedExpressionNodes) { callTokens.push_back(nameToken); callTokens.push_back(equalToken); }
+                    size_t spanStart = peek().start;
                     namedArgs[nameToken.lexeme] = expression();
-                } else { current--; arguments.push_back(expression()); }
-            } else arguments.push_back(expression());
+                    namedArgumentSpans[nameToken.lexeme] = {spanStart, previous().end};
+                } else { current--; size_t spanStart = peek().start; arguments.push_back(expression()); argumentSpans.push_back({spanStart, previous().end}); }
+            } else {
+                size_t spanStart = peek().start;
+                arguments.push_back(expression());
+                argumentSpans.push_back({spanStart, previous().end});
+            }
             // If we hit an error, skip to next comma or closing paren
             if (hadError() && !check(TokenType::COMMA) && !check(TokenType::RIGHT_PAREN)) {
                 while (!isAtEnd() && peek().type != TokenType::COMMA && peek().type != TokenType::RIGHT_PAREN && peek().type != TokenType::SEMICOLON) {
@@ -494,6 +512,8 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::finishCall(std::shared_pt
     if (cstMode && config.detailedExpressionNodes) callTokens.push_back(paren);
     auto callExpr = std::make_shared<LM::Frontend::AST::CallExpr>();
     callExpr->line = paren.line; callExpr->callee = callee; callExpr->arguments = arguments; callExpr->namedArgs = namedArgs;
+    callExpr->argumentSpans = argumentSpans;
+    callExpr->namedArgumentSpans = namedArgumentSpans;
     if (cstMode && config.detailedExpressionNodes) {
         auto callCSTNode = std::make_unique<CST::Node>(CST::NodeKind::CALL_EXPR);
         callCSTNode->setDescription("function call expression");
@@ -667,7 +687,15 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
         auto errorExpr = std::make_shared<LM::Frontend::AST::ErrorConstructExpr>();
         errorExpr->line = previous().line; consume(TokenType::LEFT_PAREN, "Expected '(' after 'err'.");
         if (check(TokenType::RIGHT_PAREN)) { errorExpr->errorType = "DefaultError"; consume(TokenType::RIGHT_PAREN, "Expected ')' after 'err()'."); return errorExpr; }
-        errorExpr->errorType = consume(TokenType::IDENTIFIER, "Expected error type name.").lexeme;
+        if (!check(TokenType::IDENTIFIER)) { error("Expected error type name."); return nullptr; }
+        // Reject bare error names and string literals: require `err(ErrorType(payload))`.
+        TokenType nextType = TokenType::EOF_TOKEN;
+        if (current + 1 < (int)scanner.getTokens().size()) nextType = scanner.getTokens()[current + 1].type;
+        if (nextType != TokenType::LEFT_PAREN) {
+            error("Bare error names are not allowed; use 'err(ErrorType(payload))'.");
+            return nullptr;
+        }
+        errorExpr->errorType = advance().lexeme;
         if (match({TokenType::LEFT_PAREN})) {
             if (!check(TokenType::RIGHT_PAREN)) { do { errorExpr->arguments.push_back(expression()); } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)); }
             consume(TokenType::RIGHT_PAREN, "Expected ')' after error constructor arguments.");

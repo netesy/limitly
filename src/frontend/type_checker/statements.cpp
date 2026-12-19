@@ -9,6 +9,34 @@ using namespace LM::Frontend;
 namespace LM {
 namespace Frontend {
 
+std::string TypeChecker::source_type_name(const TypePtr& t) {
+    if (!t) return "";
+    switch (t->tag) {
+        case TypeTag::Nil: return "nil";
+        case TypeTag::Bool: return "bool";
+        case TypeTag::Int: case TypeTag::Int64: return "int";
+        case TypeTag::Int8: return "i8";
+        case TypeTag::Int16: return "i16";
+        case TypeTag::Int32: return "i32";
+        case TypeTag::Int128: return "i128";
+        case TypeTag::UInt: case TypeTag::UInt64: return "uint";
+        case TypeTag::UInt8: return "u8";
+        case TypeTag::UInt16: return "u16";
+        case TypeTag::UInt32: return "u32";
+        case TypeTag::UInt128: return "u128";
+        case TypeTag::Float32: return "f32";
+        case TypeTag::Float64: return "float";
+        case TypeTag::String: return "str";
+        default: {
+            if (auto* ft = std::get_if<FrameType>(&t->extra)) return ft->name;
+            if (auto* ut = std::get_if<UserDefinedType>(&t->extra)) return ut->name;
+            if (auto* tr = std::get_if<TraitType>(&t->extra)) return tr->name;
+            if (auto* en = std::get_if<EnumType>(&t->extra)) return en->name;
+            return t->toString();
+        }
+    }
+}
+
 TypePtr TypeChecker::check_statement(std::shared_ptr<LM::Frontend::AST::Statement> stmt) {
     if (!stmt) return nullptr;
     
@@ -370,7 +398,26 @@ TypePtr TypeChecker::check_var_declaration(std::shared_ptr<LM::Frontend::AST::Va
             // String type identity fix
             final_type = declared_type;
         } else {
-            add_type_error(declared_type->toString(), init_type->toString(), var_decl->line);
+            std::vector<LM::Error::Edit> _type_edits;
+            if (var_decl->type && var_decl->type.value()) {
+                std::shared_ptr<LM::Frontend::AST::TypeAnnotation> _ann = var_decl->type.value();
+                int _ann_line = _ann->line > 0 ? _ann->line : var_decl->line;
+                std::string _ctx = get_code_context(_ann_line);
+                size_t _pos = _ctx.find(_ann->typeName);
+                if (_pos != std::string::npos) {
+                    LM::Error::Edit _e;
+                    _e.file = current_file_path;
+                    _e.startLine = _ann_line;
+                    _e.startColumn = static_cast<int>(_pos) + 1;
+                    _e.endLine = _ann_line;
+                    _e.endColumn = _e.startColumn + static_cast<int>(_ann->typeName.size());
+                    _e.replacement = source_type_name(init_type);
+                    _e.safe = false;
+                    _e.confidence = 50;
+                    _type_edits.push_back(_e);
+                }
+            }
+            add_type_error(declared_type->toString(), init_type->toString(), var_decl->line, _type_edits);
             final_type = declared_type; // Use declared type anyway
         }
 
@@ -1039,7 +1086,26 @@ TypePtr TypeChecker::check_return_statement(std::shared_ptr<LM::Frontend::AST::R
 
     // Check if return type matches function return type
     if (current_return_type && !is_type_compatible(current_return_type, return_type)) {
-        add_type_error(current_return_type->toString(), return_type->toString(), return_stmt->line);
+        std::vector<LM::Error::Edit> _ret_edits;
+        if (current_function && current_function->returnType && current_function->returnType.value()) {
+            std::shared_ptr<LM::Frontend::AST::TypeAnnotation> _ann = current_function->returnType.value();
+            int _ann_line = _ann->line > 0 ? _ann->line : current_function->line;
+            std::string _ctx = get_code_context(_ann_line);
+            size_t _pos = _ctx.find(_ann->typeName);
+            if (_pos != std::string::npos) {
+                LM::Error::Edit _e;
+                _e.file = current_file_path;
+                _e.startLine = _ann_line;
+                _e.startColumn = static_cast<int>(_pos) + 1;
+                _e.endLine = _ann_line;
+                _e.endColumn = _e.startColumn + static_cast<int>(_ann->typeName.size());
+                _e.replacement = source_type_name(return_type);
+                _e.safe = false;
+                _e.confidence = 50;
+                _ret_edits.push_back(_e);
+            }
+        }
+        add_type_error(current_return_type->toString(), return_type->toString(), return_stmt->line, _ret_edits);
     }
     
     // Set the inferred type on the return statement

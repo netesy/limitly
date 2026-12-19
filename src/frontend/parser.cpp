@@ -327,7 +327,69 @@ void Parser::error(const std::string &message, bool suppressException) {
     int _pendCol = (column > 0) ? (column + _pspan) : 0;
     std::string errorCode = ErrorCatalog::getInstance().codeFor(
         enhancedMessage, InterpretationStage::PARSING);
-    errors.push_back(ParseError{enhancedMessage, errorCode, line, column, _pendCol, _pspan, codeContext, isMajor});
+    std::vector<LM::Error::Edit> _pedits;
+    if (message.find("expected `;`") != std::string::npos) {
+        int stmt_line = line;
+        if (current > 0 && current - 1 < (int)scanner.getTokens().size()) {
+            int pl = static_cast<int>(scanner.getTokens()[current - 1].line);
+            if (pl > 0) stmt_line = pl;
+        }
+        if (stmt_line < 1) stmt_line = 1;
+        const std::string& src = scanner.getSource();
+        int target_line = stmt_line;
+        size_t srcLen = src.length();
+        size_t lineStartPos = 0, lineEnd = srcLen;
+        int curLine = 1;
+        for (size_t i = 0; i < srcLen; ++i) {
+            if (curLine == target_line) {
+                lineStartPos = i;
+                while (lineStartPos > 0 && src[lineStartPos - 1] != (char)10) --lineStartPos;
+                lineEnd = i;
+                while (lineEnd < srcLen && src[lineEnd] != (char)10) ++lineEnd;
+                break;
+            }
+            if (src[i] == (char)10) ++curLine;
+        }
+        std::string prev_text = src.substr(lineStartPos, lineEnd - lineStartPos);
+        LM::Error::Edit e;
+        e.file = scanner.getFilePath();
+        e.startLine = target_line;
+        e.startColumn = static_cast<int>(prev_text.size()) + 1;
+        e.endLine = target_line;
+        e.endColumn = e.startColumn;
+        e.replacement = ";";
+        e.safe = true;
+        e.confidence = 100;
+        _pedits.push_back(e);
+    } else if (message.find("Expected '}'") != std::string::npos ||
+               message.find("expected `}`") != std::string::npos ||
+               message.find("Unclosed") != std::string::npos) {
+        const std::string& src = scanner.getSource();
+        std::vector<std::string> _ls;
+        size_t _pos = 0;
+        while (true) {
+            size_t _nl = src.find('\n', _pos);
+            if (_nl == std::string::npos) { _ls.push_back(src.substr(_pos)); break; }
+            _ls.push_back(src.substr(_pos, _nl - _pos));
+            _pos = _nl + 1;
+            if (_pos == src.size()) break;
+        }
+        if (_ls.empty()) _ls.push_back("");
+        int last_line = static_cast<int>(_ls.size());
+        std::string last_line_text = _ls.back();
+        if (last_line < 1) last_line = 1;
+        LM::Error::Edit e;
+        e.file = scanner.getFilePath();
+        e.startLine = last_line;
+        e.startColumn = static_cast<int>(last_line_text.size()) + 1;
+        e.endLine = last_line;
+        e.endColumn = e.startColumn;
+        e.replacement = "}";
+        e.safe = true;
+        e.confidence = 90;
+        _pedits.push_back(e);
+    }
+    errors.push_back(ParseError{enhancedMessage, errorCode, line, column, _pendCol, _pspan, codeContext, isMajor, _pedits});
     if (errors.size() >= MAX_ERRORS) {
         throw std::runtime_error("Too many syntax errors; aborting parse.");
     }

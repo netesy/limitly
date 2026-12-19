@@ -1308,7 +1308,7 @@ static const std::vector<KeywordDoc> kKeywords = {
 
     // Error Handling
     { "ok", "Fallible success constructor", "return ok(result);", "Constructs a success value for a fallible function return (`T?`)." },
-    { "err", "Fallible error constructor", "return err(DivisionByZero);", "Constructs an error value for a fallible function return (`T?Error`)." },
+    { "err", "Fallible error constructor", "return err(ErrorType(payload));", "Constructs an error value for a fallible function return (`T?Error`)." },
 
     // Special
     { "self", "Current instance reference", "self.width = w;", "Canonical self-reference inside frame methods (`this` is unsupported)." },
@@ -1413,7 +1413,7 @@ static const std::vector<BuiltinFuncDoc> kBuiltinFunctions = {
     { "reduce", "fn reduce(items: [any], fn: (any, any) -> any, init: any): any", "reduce(${1:items}, ${2:fn}, ${3:init})", "Reduces a collection to a single value using an accumulator.", {{"items: [any]", "Input collection"}, {"fn: (any, any) -> any", "Accumulator lambda"}, {"init: any", "Initial seed value"}}, "any" },
     { "contract", "fn contract(condition: bool, message: str): void", "contract(${1:condition}, \"${2:contract failed}\")", "Enforces a contract invariant at runtime or statically verifies it.", {{"condition: bool", "Contract invariant condition"}, {"message: str", "Error message"}}, "void" },
     { "ok", "fn ok(value: any): any?", "ok(${1:value})", "Constructs a fallible success value.", {{"value: any", "Success payload"}}, "any?" },
-    { "err", "fn err(error: any): any?", "err(${1:Error})", "Constructs a fallible error value.", {{"error: any", "Error type or object"}}, "any?" },
+    { "err", "fn err(error: any): any?", "err(${1:ErrorType}(${2:payload}))", "Constructs a fallible error value.", {{"error: any", "Error type or object"}}, "any?" },
     { "is_error", "fn is_error(value: any): bool", "is_error(${1:value})", "Returns true if a fallible value contains an error.", {{"value: any", "Fallible value"}}, "bool" },
     { "is_success", "fn is_success(value: any): bool", "is_success(${1:value})", "Returns true if a fallible value contains a success result.", {{"value: any", "Fallible value"}}, "bool" }
 };

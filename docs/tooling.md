@@ -188,6 +188,39 @@ These convention checks are opt-in **warnings**. They are skipped by default so 
 
 Each diagnostic in `lymar lint --json` has an `edits` array. Each edit has `file`, `startLine`, `startColumn`, `endLine`, `endColumn`, and `replacement`. Lines and columns are 1-based; starts are inclusive and ends are exclusive. Edits from all diagnostics are non-overlapping, so apply them together (for example in descending offset order) to get the same result as `lymar fix`. Diagnostics without an automatic fix have an empty `edits` array. `lymar fix` applies the same patches in place; `--dry-run` reports them without writing. `lymar fix --style` includes optional AGENTS.md style fixes.
 
+### Brute-Force Fix Command (`lymar brute`)
+
+`lymar brute` is the built-in repeatable fix loop. It runs `lymar fix` passes in a loop, applies every machine-applicable edit, then lints again until clean or until no further automatic edits remain. With `--entry FILE` (alias `--build FILE`), it also runs compiler diagnostics on the entry file, applies machine-applicable compiler edits, build-checks the entry file, and (unless `--no-run`) runs it.
+
+```bash
+# Fix all automatic lint issues in the current directory
+lymar brute --style .
+
+# Fix, then verify the entry file still builds
+lymar brute --style --entry src/main.lm src/ tests/
+
+# Preview the edits without writing files
+lymar brute --style --dry-run src/
+```
+
+Useful options: `--max-iterations N` limits the number of fix rounds (default 8), `--dry-run` previews edits, `--no-run` skips the runtime run check, and `--verbose` prints each edit. The command exits with `0` when lint and the optional build are clean, `1` when non-fixable diagnostics or build errors remain, and `2` on setup or tool errors.
+
+### Optional AI Repair Step
+
+After the built-in fixers finish, `lymar brute` can invoke an external AI repair command for remaining errors. The command receives a JSON request on stdin and must print a JSON response on stdout. The request contains the task, privacy level, entry file, budget, and (subject to `--ai-privacy`) file contents and diagnostics. The response must contain an `edits` array; each edit has `file`, `startLine`, `startColumn`, `endLine`, `endColumn`, and `replacement`. An optional `cost_usd` field is checked against `--ai-budget`.
+
+```bash
+# Use an external repair command (or set LYMAR_AI_REPAIR_CMD)
+lymar brute --entry src/main.lm --ai-repair --ai-command "python repair.py" --ai-budget 0.50 --ai-apply
+
+# Preview proposed AI edits without writing files
+lymar brute --entry src/main.lm --ai-repair --ai-budget 0.50
+```
+
+Flags: `--ai-repair` enables the step; `--ai-command CMD` (or `LYMAR_AI_REPAIR_CMD`) sets the external command; `--ai-budget USD` sets the maximum cost (required, must be > 0); `--ai-privacy LEVEL` controls file content sent (`none`, `diagnostics`, `snippets` (default), or `full`); `--ai-max-tokens N` and `--ai-cost-per-1k USD` tune cost estimates; `--ai-max-edits N` limits edits applied (default 20); `--ai-apply` writes edits (default is dry run); `--ai-dry-run` forces dry run; `--ai-backup` keeps `.ai-backup` files (default on); `--ai-verify` re-runs lint, build, and run checks after applying (default on); `--ai-no-verify` disables verification.
+
+Safety controls: edits are applied only to files already in the brute scope; the estimated request cost must fit the budget; provider-reported `cost_usd` is checked; backups are restored on verification failure; and no repair runs unless `--ai-repair` is given.
+
 ### CLI Options
 
 ```bash

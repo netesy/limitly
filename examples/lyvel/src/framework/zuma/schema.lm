@@ -188,6 +188,8 @@ frame Filter {
     pub var label: str;
     pub var kind: str;
     pub var options: {str: str};
+    pub var relation: str;
+    pub var relation_key: str;
 
     pub init(key: str, label: str = "", kind: str = "select") {
         self.key = key;
@@ -195,10 +197,18 @@ frame Filter {
         if (len(self.label) == 0) { self.label = key; }
         self.kind = kind;
         self.options = {} as {str: str};
+        self.relation = "";
+        self.relation_key = "";
     }
 
     pub fn choices(opts: {str: str}): Filter { self.options = opts; return self; }
     pub fn ternary(): Filter { self.kind = "ternary"; return self; }
+    pub fn relationship_to(related_slug: str, display_key: str = "name"): Filter {
+        self.kind = "relationship";
+        self.relation = related_slug;
+        self.relation_key = display_key;
+        return self;
+    }
 }
 
 /// A read-only infolist entry for the resource View page.

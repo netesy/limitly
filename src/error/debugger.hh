@@ -118,6 +118,12 @@ private:
     static void debugConsole(const Message &errorMessage);
     static void debugLog(const Message &errorMessage);
 
+    // Shared diagnostic writer. useColor keeps ANSI escapes for the console;
+    // the log file passes false so it stays plain text.
+    static void writeDiagnostic(std::ostream &out,
+                               const Message &errorMessage,
+                               bool useColor);
+
     // Helper methods
     static std::string getSuggestion(const std::string &errorMessage,
                                      const std::string &expectedValue,

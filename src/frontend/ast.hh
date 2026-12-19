@@ -371,6 +371,8 @@ namespace AST {
         std::shared_ptr<Expression> callee;
         std::vector<std::shared_ptr<Expression>> arguments;
         std::unordered_map<std::string, std::shared_ptr<Expression>> namedArgs;
+        std::vector<std::pair<size_t, size_t>> argumentSpans;
+        std::unordered_map<std::string, std::pair<size_t, size_t>> namedArgumentSpans;
         // When set, the call was folded to a compile-time constant (e.g. a staged fn
         // call). The generator emits this literal instead of a runtime call.
         std::shared_ptr<Expression> foldedConst = nullptr;
@@ -399,6 +401,9 @@ namespace AST {
 
 
         std::shared_ptr<Expression> value;
+        // Source span (character offsets) for the assigned value, when available.
+        size_t valueStart = 0;
+        size_t valueEnd = 0;
         LM::Frontend::TokenType op = LM::Frontend::TokenType::EQUAL; // Default is simple assignment, but can be +=, -=, etc.
     };
 

@@ -1164,9 +1164,54 @@ std::string TypeChecker::staged_constant_message(const std::string& subject) {
         "use a literal, a `const` binding, or an expression made only of compile-time constants");
 }
 
-void TypeChecker::add_error(const std::string& message, int line, const std::string& lexeme_hint) {
+void TypeChecker::add_error(const std::string& message, int line, const std::string& lexeme_hint,
+                          const std::vector<LM::Error::Edit>& edits) {
     if (suppress_errors_ > 0) return;
-    errors.push_back(message);
+    std::string normalized_message = message;
+    if (normalized_message.find("\n\n= reason:") == std::string::npos) {
+        std::string reason;
+        std::string help;
+        if (normalized_message.rfind("staged evaluation error:", 0) == 0) {
+            reason = "staged code runs at compile time, so this operation must stay finite and compile-time safe";
+            help = "use only compile-time-safe values and constructs in staged code";
+            if (normalized_message.find("maximum recursion depth") != std::string::npos) {
+                reason = "staged evaluation is bounded to prevent infinite compile-time recursion";
+                help = "reduce recursion depth or rewrite the staged function without unbounded recursion";
+            } else if (normalized_message.find("instruction limit") != std::string::npos) {
+                reason = "staged evaluation is bounded to keep compile times finite";
+                help = "reduce compile-time work in the staged code";
+            } else if (normalized_message.find("allocation limit") != std::string::npos) {
+                reason = "staged evaluation is bounded to keep compile-time memory finite";
+                help = "reduce compile-time allocations in the staged code";
+            } else if (normalized_message.find("cannot call") != std::string::npos) {
+                reason = "stage 0 has no host access";
+                help = "use a staged-compatible operation or compute the value at runtime";
+            }
+        } else if (normalized_message.rfind("stage 0 VM:", 0) == 0) {
+            reason = "stage 0 evaluates staged code at compile time without host access";
+            help = "rewrite the staged code to use only compile-time-safe operations";
+            if (normalized_message.find("has no body") != std::string::npos) {
+                reason = "a staged function must have a body to evaluate at compile time";
+                help = "add a body to the staged function";
+            } else if (normalized_message.find("is not available") != std::string::npos) {
+                reason = "the operation is not available during stage-0 evaluation";
+                help = "rewrite the staged code to avoid the unavailable operation";
+            } else if (normalized_message.find("cannot call") != std::string::npos) {
+                reason = "stage 0 cannot call the requested function at compile time";
+                help = "use a staged-compatible function or compute the value at runtime";
+            }
+        } else if (normalized_message.find("could not be evaluated at compile time") != std::string::npos) {
+            reason = "staged code must evaluate at compile time";
+            help = "rewrite it using only compile-time-safe constructs";
+        } else if (normalized_message.find("Ownership error") != std::string::npos) {
+            reason = "ownership is verified at compile time to prevent use-after-move and related errors";
+            help = "do not use or reassign moved bindings; clone or borrow instead";
+        }
+        if (!reason.empty()) {
+            normalized_message += "\n\n= reason: " + reason + "\n= help: " + help;
+        }
+    }
+    errors.push_back(normalized_message);
 
     int column = 1;
     std::string lexeme = lexeme_hint;
@@ -1215,22 +1260,24 @@ void TypeChecker::add_error(const std::string& message, int line, const std::str
     }
     
     if (line > 0 && !current_source.empty()) {
-        Debugger::error(message, line, column, InterpretationStage::SEMANTIC, current_source, current_file_path, lexeme, "");
+        Debugger::error(normalized_message, line, column, InterpretationStage::SEMANTIC, current_source, current_file_path, lexeme, "");
     } else {
-        Debugger::error(message, line, column, InterpretationStage::SEMANTIC, "(in REPL)", "(in REPL)", lexeme, "");
+        Debugger::error(normalized_message, line, column, InterpretationStage::SEMANTIC, "(in REPL)", "(in REPL)", lexeme, "");
     }
 
     LM::Error::Message _tcmsg(
-        LM::Error::ErrorCatalog::getInstance().codeFor(message, InterpretationStage::SEMANTIC),
-        "Semantic Error", message, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
+        LM::Error::ErrorCatalog::getInstance().codeFor(normalized_message, InterpretationStage::SEMANTIC),
+        "Semantic Error", normalized_message, current_file_path, line, column, lexeme, InterpretationStage::SEMANTIC);
     int _tcspan = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
     _tcmsg.spanLength = _tcspan;
     _tcmsg.endColumn = (column > 0 ? column + _tcspan : 0);
+    _tcmsg.edits = edits;
     error_messages.push_back(_tcmsg);
 }
 
 void TypeChecker::add_error(const std::string& message, int line, int column, const std::string& context, 
-                         const std::string& lexeme, const std::string& expected_value) {
+                         const std::string& lexeme, const std::string& expected_value,
+                         const std::vector<LM::Error::Edit>& edits) {
     if (suppress_errors_ > 0) return;
     // Enhanced error with lexeme and expected value information
     std::string enhancedMessage = message;
@@ -1254,10 +1301,12 @@ void TypeChecker::add_error(const std::string& message, int line, int column, co
     int _tcspan2 = lexeme.empty() ? 1 : static_cast<int>(lexeme.size());
     _tcmsg2.spanLength = _tcspan2;
     _tcmsg2.endColumn = (column > 0 ? column + _tcspan2 : 0);
+    _tcmsg2.edits = edits;
     error_messages.push_back(_tcmsg2);
 }
 
-void TypeChecker::add_type_error(const std::string& expected, const std::string& found, int line) {
+void TypeChecker::add_type_error(const std::string& expected, const std::string& found, int line,
+                                const std::vector<LM::Error::Edit>& edits) {
     // Generate more specific type error messages
     std::string enhancedMessage = "type mismatch\n\n= expected: `" + expected + "`\n= found: `" + found + "`";
     
@@ -1282,7 +1331,7 @@ void TypeChecker::add_type_error(const std::string& expected, const std::string&
         enhancedMessage += "\n= help: provide a boolean literal (true or false) or a boolean expression";
     }
     
-    add_error(enhancedMessage, line);
+    add_error(enhancedMessage, line, "", edits);
 }
 
 // =============================================================================
