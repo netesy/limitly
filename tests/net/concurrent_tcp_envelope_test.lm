@@ -1,0 +1,56 @@
+import std.net.tcp as tcp;
+import std.net.io as net_io;
+import std.resource as res;
+
+// Accepted sockets created inside concurrent tasks must remain usable after
+// the worker VM exits: resource ownership has to escape with the envelope,
+// and flight strips reclaimed at worker exit must not crash teardown.
+
+var server = tcp.Server();
+assert(server.bind("127.0.0.1", 0), "server should bind");
+val port = server.port;
+assert(server.listen(4), "server should listen");
+
+var client = tcp.Socket();
+assert(client.connect("127.0.0.1", port), "client should connect");
+client.send_all("GET / HTTP/1.1\r\n\r\n");
+
+val arena = net_io.new_strip_arena();
+assert(arena != nil, "strip arena should allocate");
+val a = arena as net_io.StripArena;
+
+val conns = channel(Bounded(4), Block);
+val listener_handle = server._handle();
+val arena_handle = a._handle();
+var accepted = 0;
+concurrent(ch = conns, cores = 2, order = Window(2)) {
+    task(i in 0..2) {
+        val env = tcp.accept_envelope_handle(listener_handle, arena_handle,
+                                            "127.0.0.1", port);
+        match (env) {
+            nil => {},
+            val envelope => {
+                conns.send(envelope);
+            }
+        }
+    }
+}
+conns.close();
+
+iter (connection in conns) {
+    val envelope = connection as tcp.ConnectionEnvelope;
+    val h = envelope.borrow_handle();
+    assert(h > 0, "envelope should carry a live socket handle");
+    val poll = res._call(h = h, op = res.OP_POLL, args = []);
+    assert(poll == true, "accepted socket should still be open after join");
+    val raw = res._call(h = h, op = res.OP_RECEIVE, args = []);
+    assert(raw != nil, "accepted socket should still be readable");
+    accepted = accepted + 1;
+    envelope.close();
+}
+assert(accepted == 1, "exactly one connection should be accepted");
+
+a.close();
+server.close();
+client.close();
+print("Concurrent TCP envelope test passed");

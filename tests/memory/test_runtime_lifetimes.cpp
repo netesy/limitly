@@ -7,10 +7,12 @@
 #include "runtime/lymarrt/lymarrt.h"
 #include "lir/functions.hh"
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <thread>
 #include "backend/vm/vm_runtime.hh"
+#include "memory/structured_concurrency.hh"
 
 using LM::Backend::VM::Register::RegisterVM;
 using namespace LM::LIR;
@@ -20,6 +22,185 @@ static_assert(offsetof(LmList, data) == 8 && offsetof(LmList, size) == 16 && off
 static_assert(sizeof(LmTuple) == 32);
 
 int main() {
+    {
+        LM::Memory::StructuredConcurrencyState state;
+        const auto token = state.acquire(100, 16, 0, 1);
+        bool mismatch = false;
+        try { state.release(101, token); }
+        catch (const std::runtime_error&) { mismatch = true; }
+        assert(mismatch);
+        state.release(100, token);
+        bool stale = false;
+        try { state.release(100, token); }
+        catch (const std::runtime_error&) { stale = true; }
+        assert(stale);
+
+        std::vector<int> close_order;
+        state.register_lease(200, 0, 2, [&] { close_order.push_back(1); });
+        state.register_lease(201, 0, 2, [&] { close_order.push_back(2); });
+        state.release_region(2);
+        assert((close_order == std::vector<int>{2, 1}));
+    }
+    {
+        LM::Memory::StructuredConcurrencyState state;
+        const auto first = state.acquire(150, 16, 0, 1);
+        const auto first_view = state.describe(150, first);
+        assert(first_view.length == 16);
+        auto* first_bytes = state.resolve(150, first, 0, 16);
+        first_bytes[0] = std::byte{0x2a};
+        const auto second = state.acquire(150, 8, 0, 1);
+        const auto second_view = state.describe(150, second);
+        assert(first_view.slab_id == second_view.slab_id);
+        assert(second_view.offset >= first_view.offset + first_view.length);
+        state.release(150, first);
+        const auto reused = state.acquire(150, 16, 0, 1);
+        const auto reused_view = state.describe(150, reused);
+        assert(reused_view.offset == first_view.offset);
+        assert(reused_view.generation > first_view.generation);
+        bool stale_access_rejected = false;
+        try { (void)state.resolve(150, first, 0, 1); }
+        catch (const std::runtime_error&) { stale_access_rejected = true; }
+        assert(stale_access_rejected);
+        state.release(150, second);
+        state.release(150, reused);
+    }
+    {
+        LM::Memory::StructuredConcurrencyState state;
+        const auto token = state.acquire(300, 8, 0, 4);
+        bool closed = false;
+        state.register_lease(300, 500000000, 3, [&] { closed = true; });
+        std::thread worker([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            state.release(300, token);
+        });
+        state.release_region(3);
+        worker.join();
+        assert(closed);
+    }
+    {
+        LM::Memory::StructuredConcurrencyState state;
+        const auto token = state.acquire(400, 8, 0, 5);
+        bool closed = false;
+        state.register_lease(400, 1000000, 6, [&] { closed = true; });
+        state.release_region(6);
+        assert(closed);
+        bool force_closed = false;
+        try { state.release(400, token); }
+        catch (const std::runtime_error&) { force_closed = true; }
+        assert(force_closed);
+    }
+    {
+        const auto lease_handle = static_cast<int64_t>(0x7F000044);
+        LIR_Function cleanup("lease_region_cleanup", 0);
+        cleanup.instructions = {
+            LIR_Inst(LIR_Op::RegionEnter, LM::LIR::Type::Void, 0, 0, 0, 71),
+            LIR_Inst(LIR_Op::LoadConst, LM::LIR::Type::I64, 0, make_i64(lease_handle)),
+            LIR_Inst(LIR_Op::LeaseClose, LM::LIR::Type::Void, UINT32_MAX, 0,
+                     UINT32_MAX, 0),
+            LIR_Inst(LIR_Op::RegionExit, LM::LIR::Type::Void, 0, 0, 0, 71)};
+        RegisterVM vm;
+        vm.execute(cleanup);
+
+        LIR_Function closed_again("lease_reuse_rejected", 0);
+        closed_again.instructions = {
+            LIR_Inst(LIR_Op::RegionEnter, LM::LIR::Type::Void, 0, 0, 0, 72),
+            LIR_Inst(LIR_Op::LoadConst, LM::LIR::Type::I64, 0, make_i64(lease_handle)),
+            LIR_Inst(LIR_Op::LeaseClose, LM::LIR::Type::Void, UINT32_MAX, 0,
+                     UINT32_MAX, 0),
+            LIR_Inst(LIR_Op::RegionExit, LM::LIR::Type::Void, 0, 0, 0, 72)};
+        bool already_closed = false;
+        try { vm.execute(closed_again); }
+        catch (const std::runtime_error&) { already_closed = true; }
+        assert(already_closed);
+    }
+    {
+        const auto arena = static_cast<int64_t>(0x7F000055);
+        LIR_Function acquire("vm_strip_acquire", 0);
+        acquire.register_count = 3;
+        acquire.instructions.emplace_back(LIR_Op::LoadConst,
+            LM::LIR::Type::I64, 0, make_i64(arena));
+        acquire.instructions.emplace_back(LIR_Op::LoadConst,
+            LM::LIR::Type::I64, 1, make_i64(16));
+        acquire.instructions.emplace_back(LIR_Op::StripAcquire,
+            LM::LIR::Type::U64, 2, 0, 1, 0);
+        RegisterVM vm;
+        vm.execute(acquire);
+        const auto token = static_cast<uint64_t>(as_i64(vm.get_registers()[2]));
+        auto descriptor = LM::Memory::structured_concurrency_state().describe(
+            static_cast<uint64_t>(arena), token);
+        assert(descriptor.length == 16);
+        auto* bytes = LM::Memory::structured_concurrency_state().resolve(
+            static_cast<uint64_t>(arena), token, 0, 16);
+        bytes[0] = std::byte{0x3c};
+
+        LIR_Function release("vm_strip_release", 0);
+        release.register_count = 2;
+        release.instructions.emplace_back(LIR_Op::LoadConst,
+            LM::LIR::Type::I64, 0, make_i64(arena));
+        release.instructions.emplace_back(LIR_Op::LoadConst,
+            LM::LIR::Type::U64, 1, make_u64(token));
+        release.instructions.emplace_back(LIR_Op::StripRelease,
+            LM::LIR::Type::Void, UINT32_MAX, 0, 1);
+        vm.execute(release);
+
+        bool stale_release_rejected = false;
+        try { vm.execute(release); }
+        catch (const std::runtime_error&) { stale_release_rejected = true; }
+        assert(stale_release_rejected);
+    }
+    {
+        RegisterVM vm;
+        LIR_Function create_channel("channel_for_drain_modes", 0);
+        create_channel.register_count = 1;
+        LIR_Inst init;
+        init.op = LIR_Op::ChanInit;
+        init.result_type = LM::LIR::Type::Ptr;
+        init.dst = 0;
+        init.a = UINT32_MAX;
+        create_channel.instructions.push_back(init);
+        vm.execute(create_channel);
+        auto* channel = reinterpret_cast<LM::Backend::Channel*>(
+            UNBOX_PTR(vm.get_registers()[0]));
+
+        auto drain_function = [&](const char* name, uint32_t mode, int64_t limit) {
+            LIR_Function function(name, 0);
+            function.register_count = 4;
+            function.instructions.emplace_back(LIR_Op::LoadConst,
+                LM::LIR::Type::I64, 1, make_i64(limit));
+            LIR_Inst drain;
+            drain.op = LIR_Op::ChanDrain;
+            drain.result_type = LM::LIR::Type::Ptr;
+            drain.dst = 2;
+            drain.a = 0;
+            drain.b = 1;
+            drain.imm = mode;
+            function.instructions.push_back(drain);
+            LIR_Inst length;
+            length.op = LIR_Op::ListLen;
+            length.result_type = LM::LIR::Type::I64;
+            length.dst = 3;
+            length.a = 2;
+            function.instructions.push_back(length);
+            return function;
+        };
+
+        auto batch = drain_function("channel_batch_drain",
+            static_cast<uint32_t>(Metadata::ChannelDrainMode::BatchNonBlock), 4);
+        vm.execute(batch);
+        assert(as_i64(vm.get_registers()[3]) == 0);
+
+        auto blocking = drain_function("channel_blocking_drain",
+            static_cast<uint32_t>(Metadata::ChannelDrainMode::BlockingUntilClose), 0);
+        std::thread producer([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            channel->send(make_i64(42), nullptr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            channel->close();
+        });
+        vm.execute(blocking);
+        producer.join();
+        assert(as_i64(vm.get_registers()[3]) == 1);
+    }
     {
         // Registers are mutable in canonical LIR. Cached addresses belong to
         // establishing instructions, not to a register that can be rebound.
@@ -243,6 +424,9 @@ int main() {
         RegisterVM vm;
         vm.execute(raw);
         auto* base = static_cast<ObjForeignPtr*>(UNBOX_PTR(vm.get_global("base")));
+        auto* raw_base = static_cast<uint8_t*>(base->ptr);
+        vm.set_global("interior", lm_alloc_foreign_ptr(raw_base + 32));
+        vm.set_global("one_past", lm_alloc_foreign_ptr(raw_base + 64));
         vm.native_region(LIR_Op::RegionEnter, 41);
         auto temporary = lm_alloc_foreign_ptr(base->ptr);
         vm.register_native_allocation(temporary);

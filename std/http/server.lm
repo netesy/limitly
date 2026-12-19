@@ -11,6 +11,8 @@ import std.http.h2 as h2;
 import std.http.h3 as h3;
 import std.http.security show SecurityHeadersMiddleware;
 import std.core as core;
+import std.net.tcp as tcp;
+import std.net.io as io;
 
 // Type alias for core.Error to simplify fallible type syntax
 type ServerError = core.Error;
@@ -670,6 +672,10 @@ frame ResponseWriter {
         
         return 0;  // Send failed or partial
     }
+
+    pub fn serialize(response: ServerResponse): str {
+        return self.build_response(response);
+    }
     
     // Write response in chunks (for streaming/large responses)
     pub fn write_response_chunked(response: ServerResponse, chunk_size: int = 4096): int {
@@ -763,6 +769,22 @@ pub fn request_wants_close(req: ServerRequest): bool {
     return false;
 }
 
+// One live connection in the concurrent_serve reactor loop.
+frame LiveConn {
+    pub var handle: int;
+    pub var envelope: tcp.ConnectionEnvelope;
+    pub var shed: bool;
+    pub var deadline: time.Instant;
+
+    pub init(handle: int, envelope: tcp.ConnectionEnvelope,
+             shed: bool, deadline: time.Instant) {
+        self.handle = handle;
+        self.envelope = envelope;
+        self.shed = shed;
+        self.deadline = deadline;
+    }
+}
+
 // Staged function for compile-time route table construction
 pub fn build_routes(): {str: fn(ServerRequest): ServerResponse} {
     return {} as {str: fn(ServerRequest): ServerResponse};
@@ -780,6 +802,9 @@ frame Server {
     pub var binder: res.Binder | nil;
     pub var listener: res.Listener | nil;
     pub var accepter: res.Accepter | nil;
+    pub var tcp_listener: tcp.Server | nil;
+    pub var strip_arena: io.StripArena | nil;
+    pub var serving_concurrently: bool;
     pub var created_at: time.Instant;
     pub var middleware_chain: MiddlewareChain;
     pub var policy: common.VersionPolicy;
@@ -802,6 +827,9 @@ frame Server {
         self.binder = nil;
         self.listener = nil;
         self.accepter = nil;
+        self.tcp_listener = nil;
+        self.strip_arena = nil;
+        self.serving_concurrently = false;
         self.created_at = time.Instant.now();
         self.middleware_chain = MiddlewareChain();
         var ver = common.HttpVersion.Auto;
@@ -843,6 +871,7 @@ frame Server {
                     val hr = ep.resource as res.Resource;
                     self.h3_handle = hr.handle;
                 }
+                self.port = ep.port;
                 self.h3_endpoint = ep;
             } elif (self.policy.is_locked() and self.policy.version == common.HttpVersion.Http3) {
                 val bind_msg = "failed to bind UDP socket for HTTP/3 on " + self.host + ":" + (self.port as str);
@@ -856,46 +885,59 @@ frame Server {
             return ok(0);
         }
 
-        val socket_result = res.create_socket();
-        match (socket_result) {
-            val r => {
-                var binder = res.Binder(r=r);
-                if (not binder.bind(args=[self.host, self.port])) {
-                    r.close();
-                    var msg = "failed to bind to " + self.host + ":" + (self.port as str);
-                    var error = core.Error(code="BindError", message=msg);
-                    return err(error);
-                }
-
-                var listener = res.Listener(r=r);
-                if (not listener.listen(args=[backlog])) {
-                    r.close();
-                    var msg2 = "listen failed on port " + (self.port as str);
-                    var error2 = core.Error(code="ListenError", message=msg2);
-                    return err(error2);
-                }
-
-                self.resource = r;
-                self.binder = binder;
-                self.listener = listener;
-                self.accepter = res.Accepter(r=r);
-                self.handle = r._handle();
+        val listener = tcp.Server();
+        if (not listener.bind(self.host, self.port)) {
+            val msg = "failed to bind to " + self.host + ":" + (self.port as str);
+            val bind_error = core.Error(code="BindError", message=msg);
+            return err(bind_error);
+        }
+        if (not listener.listen(backlog)) {
+            listener.close();
+            val msg = "listen failed on port " + (self.port as str);
+            val listen_error = core.Error(code="ListenError", message=msg);
+            return err(listen_error);
+        }
+        match (io.new_strip_arena()) {
+            err _e => {
+                listener.close();
+                val arena_error = core.Error(
+                    code="StripArenaError",
+                    message="failed to create HTTP connection arena"
+                );
+                return err(arena_error);
+            },
+            val arena => {
+                self.tcp_listener = listener;
+                self.strip_arena = arena;
+                self.resource = nil;
+                self.binder = nil;
+                self.listener = nil;
+                self.accepter = nil;
+                self.handle = listener._handle();
+                self.port = listener.port;
                 self.is_running = true;
                 return ok(self.handle);
-            },
-            err e => {
-                var error_obj = core.Error(code="SocketError", message="failed to create socket");
-                return err(error_obj);
             }
         }
     }
 
     pub fn close(): nil {
+        self.is_running = false;
         if (self.h3_endpoint != nil) {
             val ep = self.h3_endpoint as h3.H3Endpoint;
             ep.close();
             self.h3_endpoint = nil;
             self.h3_handle = -1;
+        }
+        if (self.tcp_listener != nil) {
+            val listener = self.tcp_listener as tcp.Server;
+            listener.close();
+            self.tcp_listener = nil;
+        }
+        if (self.strip_arena != nil and not self.serving_concurrently) {
+            val arena = self.strip_arena as io.StripArena;
+            arena.close();
+            self.strip_arena = nil;
         }
         if (self.resource != nil) {
             val r = self.resource as res.Resource;
@@ -906,7 +948,6 @@ frame Server {
         self.listener = nil;
         self.accepter = nil;
         self.handle = -1;
-        self.is_running = false;
     }
 
     pub deinit() {
@@ -914,23 +955,24 @@ frame Server {
     }
 
     pub fn accept_client(): res.Resource | nil {
-        if (not self.is_running or self.accepter == nil) return nil;
-        val accepter = self.accepter as res.Accepter;
-        val fd = accepter.accept();
-        if (fd < 0) return nil;
-        return res.adopt_socket(fd);
+        if (not self.is_running or self.tcp_listener == nil) return nil;
+        val listener = self.tcp_listener as tcp.Server;
+        val accepted = listener.accept();
+        if (accepted == nil) { return nil; }
+        val lease = accepted as tcp.SocketLease;
+        return lease.into_resource();
     }
 
     pub fn poll_h3(): bool {
-        if (self.h3_handle < 0) return false;
-        return res._call(h=self.h3_handle, op=res.OP_POLL, args=[]) == true;
+        if (self.h3_endpoint == nil) { return false; }
+        val endpoint = self.h3_endpoint as h3.H3Endpoint;
+        return endpoint.has_pending();
     }
 
     pub fn read_h3_request(): ServerRequest | nil {
-        if (self.h3_handle < 0 or not self.policy.allows_h3()) return nil;
-        val raw = res._call(h=self.h3_handle, op=res.OP_RECV_FROM, args=[]);
-        if (raw == nil) return nil;
-        val h3_opt = h3.decode_quic_h3_request(raw as str);
+        if (self.h3_endpoint == nil or not self.policy.allows_h3()) return nil;
+        val endpoint = self.h3_endpoint as h3.H3Endpoint;
+        val h3_opt = endpoint.recv_request();
         if (h3_opt == nil) return nil;
         val h3_req = h3_opt as h3.H3Request;
         var path_only = h3_req.path;
@@ -958,14 +1000,17 @@ frame Server {
     }
 
     pub fn send_h3_response(req: ServerRequest, resp: ServerResponse): bool {
-        if (self.h3_handle < 0 or req.h3_reply_port <= 0) return false;
-        val pkt = h3.encode_server_response(req.h3_conn_id, req.h2_stream_id, resp.status, resp.headers, resp.body);
-        val sent = res._call(h=self.h3_handle, op=res.OP_SEND_TO, args=[req.h3_reply_host, req.h3_reply_port, pkt]);
-        return sent != nil and sent != false;
+        if (self.h3_endpoint == nil or req.h3_reply_port <= 0) { return false; }
+        val endpoint = self.h3_endpoint as h3.H3Endpoint;
+        return endpoint.send_response(req.h3_conn_id, req.h3_reply_host,
+            req.h3_reply_port, req.h2_stream_id, resp.status, resp.headers,
+            resp.body);
     }
 
-    pub fn read_request(client: res.Resource): ServerRequest | nil {
-        val raw = res._call(client.handle, res.OP_RECEIVE, []);
+    pub fn read_request(client: res.Resource, initial: str = ""): ServerRequest | nil {
+        var raw: str | nil = nil;
+        if (len(initial) > 0) { raw = initial; }
+        else { raw = res._call(client.handle, res.OP_RECEIVE, []); }
         if (raw == nil) return nil;
         val raw_str = raw as str;
         if (len(raw_str) == 0) return nil;
@@ -1039,9 +1084,37 @@ frame Server {
         return nil;
     }
 
+    pub fn read_envelope_request(envelope: tcp.ConnectionEnvelope): ServerRequest | nil {
+        var elapsed = 0;
+        while (elapsed < self.request_timeout_ms) {
+            val received = envelope.receive();
+            if (received != nil) { print("HTTP_RECEIVED", received); }
+            val buffered = envelope.data();
+            if (buffered != nil) {
+                val raw = buffered as str;
+                if (len(raw) > 0) {
+                    val client = res.Resource(h=envelope.borrow_handle(),
+                                              k=res.KIND_SOCKET);
+                    if (h2.is_h2_preface(raw)) {
+                        return self.read_request(client, raw);
+                    }
+                    val request_size = http1_request_length(raw);
+                    if (request_size < 0) { return nil; }
+                    if (request_size > 0) {
+                        return self.read_request(client, raw);
+                    }
+                }
+            }
+            time.sleep_ms(2);
+            elapsed = elapsed + 2;
+        }
+        return nil;
+    }
+
     pub fn poll_listen(): bool {
-        if (self.handle < 0) return false;
-        return res._call(self.handle, res.OP_POLL, []) == true;
+        if (self.tcp_listener == nil) { return false; }
+        val listener = self.tcp_listener as tcp.Server;
+        return listener.has_pending();
     }
 
     pub fn try_accept(): res.Resource | nil {
@@ -1074,6 +1147,25 @@ frame Server {
         val bytes_sent = writer.write_response(resp);
         
         return bytes_sent > 0;
+    }
+
+    pub fn send_envelope_response(envelope: tcp.ConnectionEnvelope,
+                                  req: ServerRequest,
+                                  resp: ServerResponse): bool {
+        if (req.h2_stream_id > 0) {
+            val client = res.Resource(h=envelope.borrow_handle(),
+                                      k=res.KIND_SOCKET);
+            return self.send_response(client, resp, false, req.h2_stream_id);
+        }
+        if (self.advertise_alt_svc and self.policy.allows_h3() and
+            resp.headers["alt-svc"] == nil) {
+            resp.set_header("alt-svc", "h3=\":" + (self.port as str) + "\"; ma=86400");
+        }
+        if (resp.headers["connection"] == nil) {
+            resp.set_header("connection", "close");
+        }
+        val writer = ResponseWriter();
+        return envelope.send(writer.serialize(resp));
     }
 
     pub fn send_request_response(req: ServerRequest, resp: ServerResponse, keep_alive: bool = false): bool {
@@ -1195,72 +1287,155 @@ frame Server {
         }
     }
 
-    // Multiplexed event loop: accepts many clients and advances every
-    // connection without blocking on any single socket. A slow or partial
-    // client cannot stall other clients; complete requests are dispatched
-    // in order per connection and keep-alive/pipelining are preserved.
-    pub fn concurrent_serve(cores: int = 4): nil?ServerError {
-        if (not self.is_running) {
+    // Per-connection request handling run on a concurrent worker. The
+    // envelope arrives through a channel, so the worker owns its socket
+    // lease and input strip for the duration of the exchange.
+    // NOTE: handle_request() runs on worker threads; overrides must be
+    // safe for concurrent use (no unsynchronized mutation of shared state).
+    pub fn _serve_envelope(envelope: tcp.ConnectionEnvelope, shed: bool): nil {
+        print("HTTP_DRAIN", envelope.borrow_handle());
+        if (shed) {
+            val overloaded = ServerResponse(
+                status=503,
+                status_text="Service Unavailable",
+                body="Service Unavailable"
+            );
+            overloaded.set_header("retry-after", "1");
+            val writer = ResponseWriter();
+            envelope.send(writer.serialize(overloaded));
+            envelope.close();
+            return;
+        }
+        match (self.read_envelope_request(envelope)) {
+            nil => { print("HTTP_PARSE_TIMEOUT"); envelope.close(); },
+            val req => {
+                val response = self.handle_request(req);
+                self.send_envelope_response(envelope, req, response);
+                envelope.close();
+            }
+        }
+    }
+
+    // Serve-thread half of the concurrent pipeline: `raw` is the request
+    // bytes already gathered by a read worker. Parsing, routing, and
+    // handle_request run here because they need `self`; only the
+    // (parallel) socket reads happen on workers.
+    pub fn _serve_raw_request(envelope: tcp.ConnectionEnvelope,
+                              raw: str, shed: bool): nil {
+        if (shed) {
+            val overloaded = ServerResponse(
+                status=503,
+                status_text="Service Unavailable",
+                body="Service Unavailable"
+            );
+            overloaded.set_header("retry-after", "1");
+            val writer = ResponseWriter();
+            envelope.send(writer.serialize(overloaded));
+            envelope.close();
+            return;
+        }
+        if (len(raw) == 0) {
+            print("HTTP_PARSE_TIMEOUT");
+            envelope.close();
+            return;
+        }
+        val client = res.Resource(h=envelope.borrow_handle(),
+                                  k=res.KIND_SOCKET);
+        val req_opt = self.read_request(client, raw);
+        if (req_opt == nil) {
+            envelope.close();
+            return;
+        }
+        val req = req_opt as ServerRequest;
+        val response = self.handle_request(req);
+        self.send_envelope_response(envelope, req, response);
+        envelope.close();
+    }
+
+    // Reactor-fed concurrent server. Accept+lease runs on concurrent
+    // tasks; established connections are then multiplexed on this thread
+    // with non-blocking envelope reads, so a slow or trickling client
+    // cannot head-of-line block later requests. Parsing, routing, and
+    // handle_request stay on this thread because they need `self`;
+    // concurrent task workers own only the accept+strip acquisition.
+    pub fn concurrent_serve(): nil?ServerError {
+        if (not self.is_running or self.tcp_listener == nil or
+            self.strip_arena == nil) {
             val not_running = core.Error(code="ServerNotRunning", message="server is not listening");
             return err(not_running);
         }
-        val client_leases = ClientSocketSetLease();
-        var handles: [int] = [] as [int];
-        var buffers: [str] = [] as [str];
-        while (self.is_running) {
-            var accepted = 0;
-            while (self.poll_listen() and len(handles) < self.max_connections) {
-                val fd = self.try_accept_handle();
-                if (fd < 0) { break; }
-                client_leases.track(fd);
-                handles.append(fd);
-                buffers.append("");
-                accepted = accepted + 1;
+        val listener_handle = self.handle;
+        val arena_handle = (self.strip_arena as io.StripArena)._handle();
+        val listener_address = self.host;
+        val listener_port = self.port;
+        val max_connections = self.max_connections;
+        // Live connections. Envelopes never cross into worker bodies
+        // (the runtime cannot materialize managed frames there), so all
+        // ConnectionEnvelopes stay on this thread.
+        var live = [] as [LiveConn];
+        self.serving_concurrently = true;
+        while (true) {
+            var did_work = false;
+            // Accept phase: up to four tasks race the non-blocking
+            // listener; each accepted socket gets its lease+strip.
+            if (res._call(h=listener_handle, op=res.OP_POLL,
+                          args=[]) == true) {
+                val connections = channel(Bounded(4), Block);
+                concurrent(ch=connections, cores=4, order=Window(4)) {
+                    task(i in 0..4) {
+                        val accepted = tcp.accept_envelope_handle(
+                            listener_handle, arena_handle,
+                            listener_address, listener_port
+                        );
+                        match (accepted) {
+                            nil => {},
+                            val envelope => { connections.send(envelope); }
+                        }
+                    }
+                }
+                connections.close();
+                iter (env in connections) {
+                    val e = env as tcp.ConnectionEnvelope;
+                    val is_shed = len(live) >= max_connections;
+                    live.append(LiveConn(
+                        handle=e.borrow_handle(), envelope=e,
+                        shed=is_shed, deadline=time.Instant.now()));
+                    did_work = true;
+                }
             }
-            val alive_h: [int] = [] as [int];
-            val alive_b: [str] = [] as [str];
-            iter (idx in 0..len(handles)) {
-                val ch = handles[idx];
-                var buf = buffers[idx];
-                var open = true;
-                while (open and self.poll_handle(ch)) {
-                    val chunk = self.receive_handle(ch);
-                    if (chunk == nil) {
-                        open = false;
-                    } else {
-                        buf = buf + (chunk as str);
+            // Service phase: one non-blocking drain per live connection.
+            var next = [] as [LiveConn];
+            iter (lc in live) {
+                val received = lc.envelope.receive();
+                var complete = false;
+                if (received != nil) {
+                    did_work = true;
+                    val raw = lc.envelope.data();
+                    if (raw != nil) {
+                        val text = raw as str;
+                        if (h2.is_h2_preface(text) or
+                            http1_request_length(text) != 0) {
+                            complete = true;
+                        }
                     }
                 }
-                while (open) {
-                    val total = http1_request_length(buf);
-                    if (total == 0) { break; }
-                    if (total < 0) {
-                        self.send_handle(ch, ServerResponse(status=400, status_text="Bad Request", body="Bad Request"), false, false, 0);
-                        open = false;
-                        break;
-                    }
-                    val raw = _builtin_substring(buf, 0, total);
-                    buf = _builtin_substring(buf, total, len(buf));
-                    val req = parse_server_request(raw);
-                    val keep = not request_wants_close(req);
-                    val resp = self.handle_request(req);
-                    self.send_handle(ch, resp, keep, false, 0);
-                    if (not keep) { open = false; }
-                }
-                if (open) {
-                    alive_h.append(ch);
-                    alive_b.append(buf);
+                if (complete) {
+                    self._serve_raw_request(lc.envelope,
+                                            lc.envelope.data() as str,
+                                            lc.shed);
+                } elif (lc.deadline.elapsed().to_milliseconds() >
+                        self.request_timeout_ms) {
+                    print("HTTP_PARSE_TIMEOUT");
+                    lc.envelope.close();
                 } else {
-                    client_leases.close(ch);
+                    next.append(lc);
                 }
             }
-            handles = alive_h;
-            buffers = alive_b;
-            if (accepted == 0) {
-                time.sleep_ms(1);
-            }
+            live = next;
+            if (not did_work) { time.sleep_ms(2); }
         }
-        client_leases.close_all();
+        self.serving_concurrently = false;
+        self.close();
         return ok(nil);
     }
 }

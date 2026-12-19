@@ -169,6 +169,9 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_channel_recv",1,i64);
     declare("lymar_aot_channel_has_data",1,i64);
     declare("lymar_aot_channel_close",1,void_type);
+    declare("lymar_aot_strip_acquire",3,i64);
+    declare("lymar_aot_strip_release",2,void_type);
+    declare("lymar_aot_lease_close",2,void_type);
     declare("lymar_aot_scheduler_new",3,i64);
     declare("lymar_aot_scheduler_order",4,void_type);
     declare("lymar_aot_scheduler_run",1,void_type);

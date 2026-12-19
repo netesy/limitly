@@ -40,7 +40,9 @@ non-blocking and returns `false` when a bounded queue cannot accept the item;
 `drain_batch(max)` is restricted to code after the enclosing `concurrent`
 block joins; it non-blockingly removes up to `max` queued items in FIFO order.
 `recv` blocks until a message arrives or the channel is closed and
-drained (returning `nil`), while `poll` and `iter (x in ch)` are non-blocking.
+drained (returning `nil`), and `iter (x in ch)` blocks until close and drain;
+`poll` and `drain_batch(max)` are non-blocking. Close a channel to let a
+blocking iterator finish.
 `close()` wakes blocked receivers. A `worker(item from ch)` therefore
 requires `ch` to be closed for the worker to terminate.
 
@@ -56,22 +58,32 @@ or use `offer` with an explicit reject/drop policy and account for its counters.
 
 ### Structured-concurrency implementation status
 
-Bounded-channel policies, counters, FIFO `drain_batch`, and exclusive task-range
-bounds are covered by VM and AOT tests. `Strict` runs finite task bodies in
-source order in both backends, so their channel sends are deterministic and
-`Stop`/`Partial` failures retain a source-order prefix. `Window(k)` limits the number of concurrently running finite
-tasks to `k`; items within a window are not ordered. `Unordered` uses the
-configured core count. Blocks containing streaming `worker` tasks keep workers
-and producers concurrent regardless of order mode, to avoid starving a worker
-behind a producer. Use `Unordered` for tasks whose progress depends on another
-task in the same block; a `Strict` task that blocks waiting for a later task
-cannot make progress.
+The VM path supports bounded and unbounded channels, the three overflow
+policies, non-blocking `drain_batch(max)`, and blocking channel iteration until
+close and drain. `Strict` runs finite task bodies sequentially; `Window(k)`
+runs bounded batches and commits task `send`/`close` effects in source order;
+`Unordered` publishes effects immediately. A task's effects before a failure
+are part of the committed prefix. `offer` remains an immediate admission
+operation because its return value must report acceptance at the call site.
+Streaming workers drain until their input closes, and VM cancellation or
+timeout wakes channel waiters before joining.
 
-The `StripAcquire`, `StripRelease`, and `LeaseClose` LIR operations do not yet
-have VM behavior. Panic/timeout cleanup and backend-enforced lease semantics
-remain unverified. Do not rely on strip-generation checks or lease cleanup
-until those runtime semantics are implemented and covered by backend-conformance
-tests.
+The VM structured-concurrency runtime now allocates reusable slab ranges for
+strips, validates descriptor generation and bounds on resolution, and recycles
+released ranges. `LeaseClose` registers region-exit cleanup; region teardown
+closes leases in reverse acquisition order, waits up to the configured grace
+period for strips, and continues unwinding even when a cleanup action fails.
+`ParallelSync` is reached only after scheduler workers have joined. The focused
+VM tests cover channel policy accounting, ordered prefixes, drain modes,
+stale-strip traps, grace drains/forced close, and region cleanup.
+
+AOT parity is intentionally deferred. Existing optimized-AOT task-index
+comparison failures remain tracked in `bugs.md`. The networking migration is
+VM-only: TCP, UDP, and HTTP/3 use the shared reactor/strip API, and the HTTP
+server uses bounded admission. VM tests verify lease cleanup at scope exit and
+listener release while unwinding a failed task; a complete leaked-FD audit
+across every panic path is still outstanding. See
+[`concurrent_network_api.md`](concurrent_network_api.md).
 
 ### Conclusion: Rejection of Unstructured `async`/`await`
 Lymar rejects function-level `async`/`await`. Asynchronous execution remains strictly **structured, scope-bound, and block-based** via `concurrent` and `parallel` blocks communicating through typed `channel` instances.
@@ -179,12 +191,13 @@ var results = channel();
 concurrent(
     ch = events,
     cores = Auto,
+    order = Window(4),
     timeout = 30s,
     grace = 250ms,
     on_error = Stop,
     on_timeout = Partial
 ) {
-    worker(event in events) {
+    worker(event from events) {
         results.send(handle(event));
     }
 }
@@ -208,6 +221,18 @@ communication:
   tasks; the ownership checker rejects these writes at compile time;
 - a value sent through a channel crosses the task boundary explicitly.
 
+**Managed-frame receive limitation (VM):** a `task`/`worker` body cannot
+materialize a managed `frame` received through a channel — receiving one
+hangs the worker. Tasks and workers may *send* frames into channels, and
+the thread that spawned the `concurrent` block may receive them back.
+Design pipelines so worker bodies exchange scalars, strings, tuples, and
+resource handles (`int`) only, and keep frame materialization on the
+spawning thread. Captured frames may be read (read-only method calls,
+immutable field access) but not have managed fields extracted or
+mutating methods invoked — the ownership checker rejects writes at
+compile time and the runtime borrow check (`RefCreate`) rejects managed
+field extraction.
+
 Use `parallel` for finite indexed mutation and `concurrent` for asynchronous
 message processing. The guarantees are complementary rather than weaker and
 stronger versions of one mechanism.
@@ -215,7 +240,7 @@ stronger versions of one mechanism.
 ### Tasks and workers
 
 - `task(i in 1..10)` creates discrete scheduled jobs.
-- `worker(item in source)` drains a channel or iterable.
+- `worker(item from source)` drains a channel or iterable.
 - A worker with no input source does not receive a synthetic `nil` item.
 - The structured block joins its scheduled work before the enclosing scope
   continues.

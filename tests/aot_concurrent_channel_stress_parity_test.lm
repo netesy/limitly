@@ -63,6 +63,7 @@ fn run_round(round: int): int {
     }
 
     // Drain results: 3 messages per job.
+    results.close();
     iter (m in results) {
         total = total + consume(m);
     }
@@ -81,6 +82,7 @@ fn run_tasks(round: int): int {
         }
     }
 
+    results.close();
     iter (m in results) {
         acc = acc + consume(m);
     }

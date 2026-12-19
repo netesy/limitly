@@ -1,7 +1,13 @@
 val output = channel(Bounded(4), Reject);
 
-concurrent(ch=output, cores=1, on_error=Partial) {
+concurrent(ch=output, cores=2, order=Window(2), on_error=Partial) {
     task(i in 0..4) {
+        if (i == 0) {
+            var delay = 0;
+            while (delay < 100000) {
+                delay += 1;
+            }
+        }
         output.send(i);
         if (i == 1) {
             assert(false, "force partial task failure");

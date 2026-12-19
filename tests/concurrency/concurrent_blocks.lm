@@ -13,7 +13,8 @@ concurrent(ch = output_results, cores = 2) {
 }
 
 var result_count = 0;
-iter (result in output_results) {
+val output_items = output_results.drain_batch(3);
+iter (result in output_items) {
     print("Received result: {result}");
     result_count = result_count + 1;
 }
@@ -40,7 +41,8 @@ concurrent(ch = results, cores = 2) {
 }
 
 var final_result_count = 0;
-iter (result in results) {
+val result_items = results.drain_batch(3);
+iter (result in result_items) {
     print("Final result: {result}");
     final_result_count = final_result_count + 1;
 }
@@ -68,7 +70,8 @@ concurrent(ch = seeded_results) {
 }
 
 var seeded_result_count = 0;
-iter (msg in seeded_results) {
+val first_seeded_items = seeded_results.drain_batch(2);
+iter (msg in first_seeded_items) {
     print("Seeded result: {msg}");
     seeded_result_count = seeded_result_count + 1;
 }
@@ -95,7 +98,8 @@ concurrent(ch = seeded_results) {
 }
 
 var seeded_result_count2 = 0;
-iter (msg in seeded_results) {
+val second_seeded_items = seeded_results.drain_batch(2);
+iter (msg in second_seeded_items) {
     print("Seeded result: {msg}");
     seeded_result_count2 = seeded_result_count2 + 1;
 }

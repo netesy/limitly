@@ -3,9 +3,11 @@
 #include "../../runtime/os_info.hh"
 #include "register.hh"
 #include "vm_list.hh"
+#include "vm_tuple.hh"
 #include "vm_runtime.hh"
 #include "vm_value.hh"
 #include "vm_string.hh"
+#include "../../memory/structured_concurrency.hh"
 #include <iostream>
 #include "../channel.hh"
 #include "../fiber.hh"
@@ -20,10 +22,12 @@
 #include <algorithm>
 #include <sstream>
 #include <cmath>
+#include <atomic>
 #include <mutex>
 #include <filesystem>
 #include <random>
 #include <stdexcept>
+#include <unordered_set>
 
 
 #include "../../runtime/software_graphics.hh"
@@ -47,6 +51,8 @@
         #define MSG_WAITALL 0x8
     #endif
     typedef int socklen_t;
+    using NativeSocket = SOCKET;
+    static constexpr NativeSocket INVALID_NATIVE_SOCKET = INVALID_SOCKET;
     #ifndef _SSIZE_T_DEFINED
         #define _SSIZE_T_DEFINED
         #ifdef _WIN64
@@ -76,7 +82,13 @@
     #ifndef MSG_NOSIGNAL
         #define MSG_NOSIGNAL 0
     #endif
+        using NativeSocket = int;
+        static constexpr NativeSocket INVALID_NATIVE_SOCKET = -1;
 #endif
+
+static bool native_socket_valid(NativeSocket socket) {
+        return socket != INVALID_NATIVE_SOCKET;
+}
 
 namespace LM {
 namespace Backend {
@@ -188,6 +200,12 @@ RegisterValue make_string_value(const char* s) {
     if (!s) return VAL_NIL;
     LmBox* box = lm_box_string(s);
     return box ? BOX_PTR(box) : VAL_NIL;
+}
+
+RegisterValue make_string_bytes(const char* data, size_t length) {
+    if (!data && length) return VAL_NIL;
+    auto* value = lm_str_from_bytes(data ? data : "", static_cast<uint64_t>(length));
+    return value ? BOX_PTR(value) : VAL_NIL;
 }
 
 RegisterValue make_i64(int64_t v) {
@@ -401,8 +419,8 @@ public:
 class SocketResource : public Resource {
 public:
     SocketResource() {
-        fd_ = (int)::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd_ >= 0) {
+        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (native_socket_valid(fd_)) {
             // On Windows, use SO_EXCLUSIVEADDRUSE to prevent port hijacking
             // On POSIX, SO_REUSEADDR allows TIME_WAIT reuse without active port hijacking
 #ifdef _WIN32
@@ -411,9 +429,9 @@ public:
 #endif
         }
     }
-    explicit SocketResource(int fd) : fd_(fd) {}
+    explicit SocketResource(int64_t fd) : fd_(static_cast<NativeSocket>(fd)) {}
     ~SocketResource() override {
-        if (fd_ >= 0) SOCKET_CLOSE(fd_);
+        if (native_socket_valid(fd_)) SOCKET_CLOSE(fd_);
     }
 
     ResourceType getType() const override { return ResourceType::SOCKET; }
@@ -423,33 +441,42 @@ public:
             case ResourceOperation::CONNECT: {
                 const char* host = args.size() > 0 ? register_value_to_cstr(args[0]) : nullptr;
                 int64_t port = args.size() > 1 ? register_value_to_i64(args[1]) : 0;
-                if (!host || port <= 0 || fd_ < 0) return VAL_FALSE;
+                if (!host || port <= 0 || !native_socket_valid(fd_)) return VAL_FALSE;
                 struct sockaddr_in addr;
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
                 addr.sin_port = htons((uint16_t)port);
                 if (::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
-                return (::connect(fd_, (struct sockaddr*)&addr, sizeof(addr)) == 0) ? VAL_TRUE : VAL_FALSE;
+                if (::connect(fd_, (struct sockaddr*)&addr, sizeof(addr)) != 0) return VAL_FALSE;
+                set_nonblocking(fd_);
+                return VAL_TRUE;
             }
-            case ResourceOperation::SEND: {
-                const char* data = args.size() > 0 ? register_value_to_cstr(args[0]) : nullptr;
-                if (!data || fd_ < 0) return VAL_FALSE;
-                size_t len = std::strlen(data);
-                ssize_t s = ::send(fd_, data, (int)len, MSG_NOSIGNAL);
-                return (s >= 0 && (size_t)s == len) ? VAL_TRUE : VAL_FALSE;
+            case ResourceOperation::SEND:
+            case ResourceOperation::WRITE: {
+                if (args.empty() || !native_socket_valid(fd_)) return VAL_FALSE;
+                auto* data = lm_value_to_string(args[0]);
+                if (!data) return VAL_FALSE;
+                const auto sent = ::send(fd_, data->data,
+                    static_cast<int>(data->len), MSG_NOSIGNAL);
+                if (op == ResourceOperation::SEND) {
+                    return (sent >= 0 && static_cast<uint64_t>(sent) == data->len)
+                        ? VAL_TRUE : VAL_FALSE;
+                }
+                return sent >= 0 ? make_i64(sent) : VAL_NIL;
             }
-            case ResourceOperation::RECEIVE: {
-                if (fd_ < 0) return VAL_NIL;
+            case ResourceOperation::RECEIVE:
+            case ResourceOperation::READ: {
+                if (!native_socket_valid(fd_)) return VAL_NIL;
                 char buf[65536];
-                ssize_t r = ::recv(fd_, buf, sizeof(buf) - 1, 0);
-                if (r <= 0) return VAL_NIL;
-                buf[r] = 0;
-                return make_string_value(buf);
+                ssize_t r = ::recv(fd_, buf, sizeof(buf), 0);
+                if (r == 0) return make_string_bytes("", 0);
+                if (r < 0) return VAL_NIL;
+                return make_string_bytes(buf, static_cast<size_t>(r));
             }
             case ResourceOperation::BIND: {
                 const char* host = args.size() > 0 ? register_value_to_cstr(args[0]) : "0.0.0.0";
                 int64_t port = args.size() > 1 ? register_value_to_i64(args[1]) : 0;
-                if (port < 0 || port > 65535 || fd_ < 0) return VAL_FALSE;
+                if (port < 0 || port > 65535 || !native_socket_valid(fd_)) return VAL_FALSE;
                 struct sockaddr_in addr;
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
@@ -459,45 +486,74 @@ public:
             }
             case ResourceOperation::LISTEN: {
                 int64_t backlog = args.size() > 0 ? register_value_to_i64(args[0]) : 128;
-                return (fd_ >= 0 && ::listen(fd_, (int)backlog) == 0) ? VAL_TRUE : VAL_FALSE;
+                if (!native_socket_valid(fd_) || ::listen(fd_, static_cast<int>(backlog)) != 0) return VAL_FALSE;
+                set_nonblocking(fd_);
+                return VAL_TRUE;
             }
             case ResourceOperation::ACCEPT: {
-                if (fd_ < 0) return VAL_NIL;
+                if (!native_socket_valid(fd_)) return VAL_NIL;
                 struct sockaddr_in client_addr;
                 socklen_t client_len = sizeof(client_addr);
-                int client_fd = (int)::accept(fd_, (struct sockaddr*)&client_addr, &client_len);
-                return (client_fd >= 0) ? make_i64((int64_t)client_fd) : VAL_NIL;
+                NativeSocket client_fd = ::accept(fd_, (struct sockaddr*)&client_addr, &client_len);
+                if (native_socket_valid(client_fd)) set_nonblocking(client_fd);
+                return native_socket_valid(client_fd)
+                    ? make_i64(static_cast<int64_t>(client_fd)) : VAL_NIL;
             }
             case ResourceOperation::CLOSE: {
-                if (fd_ >= 0) { SOCKET_CLOSE(fd_); fd_ = -1; }
+                if (native_socket_valid(fd_)) {
+                    SOCKET_CLOSE(fd_);
+                    fd_ = INVALID_NATIVE_SOCKET;
+                }
                 return VAL_TRUE;
             }
             case ResourceOperation::POLL: {
-                if (fd_ < 0) return VAL_FALSE;
+                if (!native_socket_valid(fd_)) return VAL_FALSE;
                 struct pollfd p;
                 p.fd = fd_;
                 p.events = POLLIN;
                 return (POLL_FUNC(&p, 1, 0) > 0) ? VAL_TRUE : VAL_FALSE;
+            }
+            case ResourceOperation::NATIVE_HANDLE:
+                return native_socket_valid(fd_)
+                    ? make_i64(static_cast<int64_t>(fd_)) : VAL_NIL;
+            case ResourceOperation::LOCAL_PORT: {
+                if (!native_socket_valid(fd_)) return VAL_NIL;
+                sockaddr_in address{};
+                socklen_t length = sizeof(address);
+                if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&address), &length) != 0)
+                    return VAL_NIL;
+                return make_i64(ntohs(address.sin_port));
             }
             default:
                 return VAL_NIL;
         }
     }
 private:
-    int fd_ = -1;
+    NativeSocket fd_ = INVALID_NATIVE_SOCKET;
+
+    static void set_nonblocking(NativeSocket fd) {
+#ifdef _WIN32
+        u_long enabled = 1;
+        ::ioctlsocket(fd, FIONBIO, &enabled);
+#else
+        const int flags = ::fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#endif
+    }
 };
 
 class UdpSocketResource : public Resource {
 public:
     UdpSocketResource() {
-        fd_ = (int)::socket(AF_INET, SOCK_DGRAM, 0);
-        if (fd_ >= 0) {
+        fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (native_socket_valid(fd_)) {
             int opt = 1;
             ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+            set_nonblocking(fd_);
         }
     }
     ~UdpSocketResource() override {
-        if (fd_ >= 0) SOCKET_CLOSE(fd_);
+        if (native_socket_valid(fd_)) SOCKET_CLOSE(fd_);
     }
 
     ResourceType getType() const override { return ResourceType::UDP_SOCKET; }
@@ -511,54 +567,288 @@ public:
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
                 addr.sin_port = htons((uint16_t)port);
-                if (port < 0 || port > 65535 || fd_ < 0 ||
+                if (port < 0 || port > 65535 || !native_socket_valid(fd_) ||
                     ::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
                 return (::bind(fd_, (struct sockaddr*)&addr, sizeof(addr)) == 0) ? VAL_TRUE : VAL_FALSE;
             }
             case ResourceOperation::SEND_TO: {
                 const char* host = args.size() > 0 ? register_value_to_cstr(args[0]) : nullptr;
                 int64_t port = args.size() > 1 ? register_value_to_i64(args[1]) : 0;
-                const char* data = args.size() > 2 ? register_value_to_cstr(args[2]) : nullptr;
-                if (!host || port <= 0 || !data || fd_ < 0) return VAL_FALSE;
+                LmStringHeader* data = args.size() > 2 ? lm_value_to_string(args[2]) : nullptr;
+                if (!host || port <= 0 || port > 65535 || !data ||
+                    !native_socket_valid(fd_)) return VAL_FALSE;
                 struct sockaddr_in addr;
                 std::memset(&addr, 0, sizeof(addr));
                 addr.sin_family = AF_INET;
                 addr.sin_port = htons((uint16_t)port);
                 if (::inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return VAL_FALSE;
-                ssize_t s = ::sendto(fd_, data, (int)std::strlen(data), 0, (struct sockaddr*)&addr, sizeof(addr));
+                ssize_t s = ::sendto(fd_, data->data, static_cast<int>(data->len), 0,
+                    (struct sockaddr*)&addr, sizeof(addr));
                 return (s >= 0) ? make_i64((int64_t)s) : VAL_NIL;
             }
-            case ResourceOperation::RECV_FROM: {
-                if (fd_ < 0) return VAL_NIL;
+            case ResourceOperation::RECV_FROM:
+            case ResourceOperation::RECV_ENVELOPE: {
+                if (!native_socket_valid(fd_)) return VAL_NIL;
                 char buf[65536];
                 struct sockaddr_in from;
                 socklen_t flen = sizeof(from);
                 ssize_t r = ::recvfrom(fd_, buf, sizeof(buf) - 1, 0, (struct sockaddr*)&from, &flen);
-                if (r <= 0) return VAL_NIL;
-                buf[r] = 0;
+                if (r < 0) return VAL_NIL;
                 char ip[INET_ADDRSTRLEN];
                 ::inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
-                std::string res = std::string(ip) + ":" + std::to_string(ntohs(from.sin_port)) + "\n" + buf;
-                return make_string_value(res.c_str());
+                if (op == ResourceOperation::RECV_ENVELOPE) {
+                    auto* packet = lm_tuple_new(3);
+                    if (!packet) return VAL_NIL;
+                    lm_tuple_set(packet, 0, make_string_value(ip));
+                    lm_tuple_set(packet, 1, make_i64(ntohs(from.sin_port)));
+                    lm_tuple_set(packet, 2, make_string_bytes(buf, static_cast<size_t>(r)));
+                    return BOX_PTR(packet);
+                }
+                std::string prefix = std::string(ip) + ":" +
+                    std::to_string(ntohs(from.sin_port)) + "\n";
+                std::string res = prefix;
+                res.append(buf, static_cast<size_t>(r));
+                return make_string_bytes(res.data(), res.size());
             }
             case ResourceOperation::CLOSE: {
-                if (fd_ >= 0) { SOCKET_CLOSE(fd_); fd_ = -1; }
+                if (native_socket_valid(fd_)) {
+                    SOCKET_CLOSE(fd_);
+                    fd_ = INVALID_NATIVE_SOCKET;
+                }
                 return VAL_TRUE;
             }
             case ResourceOperation::POLL: {
-                if (fd_ < 0) return VAL_FALSE;
+                if (!native_socket_valid(fd_)) return VAL_FALSE;
                 struct pollfd p;
                 p.fd = fd_;
                 p.events = POLLIN;
                 return (POLL_FUNC(&p, 1, 0) > 0) ? VAL_TRUE : VAL_FALSE;
+            }
+            case ResourceOperation::NATIVE_HANDLE:
+                return native_socket_valid(fd_)
+                    ? make_i64(static_cast<int64_t>(fd_)) : VAL_NIL;
+            case ResourceOperation::LOCAL_PORT: {
+                if (!native_socket_valid(fd_)) return VAL_NIL;
+                sockaddr_in address{};
+                socklen_t length = sizeof(address);
+                if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&address), &length) != 0)
+                    return VAL_NIL;
+                return make_i64(ntohs(address.sin_port));
             }
             default:
                 return VAL_NIL;
         }
     }
 private:
-    int fd_ = -1;
+    NativeSocket fd_ = INVALID_NATIVE_SOCKET;
+
+    static void set_nonblocking(NativeSocket fd) {
+#ifdef _WIN32
+        u_long enabled = 1;
+        ::ioctlsocket(fd, FIONBIO, &enabled);
+#else
+        const int flags = ::fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#endif
+    }
 };
+
+class ReactorResource : public Resource {
+    struct Registration {
+        int64_t resource_id;
+        int fd;
+        int mask;
+    };
+
+    std::unordered_map<int64_t, Registration> registrations_;
+
+public:
+    ResourceType getType() const override { return ResourceType::REACTOR; }
+
+    RegisterValue call(ResourceOperation op, const std::vector<RegisterValue>& args, void*) override {
+        if (op == ResourceOperation::REACTOR_REGISTER) {
+            if (args.size() < 3) return VAL_FALSE;
+            const auto resource_id = register_value_to_i64(args[0]);
+            const auto fd = register_value_to_i64(args[1]);
+            const auto mask = register_value_to_i64(args[2]);
+            if (resource_id <= 0 || fd < 0 || mask <= 0 || (mask & ~3) != 0)
+                return VAL_FALSE;
+            registrations_[resource_id] = {
+                resource_id, static_cast<int>(fd), static_cast<int>(mask)};
+            return VAL_TRUE;
+        }
+        if (op == ResourceOperation::REACTOR_UNREGISTER) {
+            if (args.empty()) return VAL_FALSE;
+            return registrations_.erase(register_value_to_i64(args[0])) != 0
+                ? VAL_TRUE : VAL_FALSE;
+        }
+        if (op == ResourceOperation::REACTOR_WAIT) {
+            std::vector<pollfd> descriptors;
+            std::vector<int64_t> owners;
+            descriptors.reserve(registrations_.size());
+            owners.reserve(registrations_.size());
+            for (const auto& [resource_id, registration] : registrations_) {
+                pollfd descriptor{};
+                descriptor.fd = registration.fd;
+                descriptor.events = 0;
+                if (registration.mask & 1) descriptor.events |= POLLIN;
+                if (registration.mask & 2) descriptor.events |= POLLOUT;
+                descriptors.push_back(descriptor);
+                owners.push_back(resource_id);
+            }
+#ifdef _WIN32
+            const auto ready = descriptors.empty() ? 0
+                : POLL_FUNC(descriptors.data(), static_cast<ULONG>(descriptors.size()), 0);
+#else
+            const auto ready = descriptors.empty() ? 0
+                : POLL_FUNC(descriptors.data(), static_cast<nfds_t>(descriptors.size()), 0);
+#endif
+            auto* events = lm_list_new_with_capacity(
+                static_cast<uint64_t>(std::max(ready, 0)));
+            if (!events) return VAL_NIL;
+            for (size_t i = 0; i < descriptors.size(); ++i) {
+                const auto returned = descriptors[i].revents;
+                if (!returned) continue;
+                int flags = 0;
+                if (returned & POLLIN) flags |= 1;
+                if (returned & POLLOUT) flags |= 2;
+                if (returned & (POLLERR | POLLNVAL)) flags |= 4;
+                if (returned & POLLHUP) flags |= 8;
+                auto* item = lm_tuple_new(2);
+                if (!item) return VAL_NIL;
+                lm_tuple_set(item, 0, make_i64(owners[i]));
+                lm_tuple_set(item, 1, make_i64(flags));
+                lm_list_append(events, BOX_PTR(item));
+            }
+            return BOX_PTR(events);
+        }
+        return op == ResourceOperation::CLOSE ? VAL_TRUE : VAL_NIL;
+    }
+};
+
+class StripArenaResource : public Resource {
+    static std::atomic<uint64_t> next_arena_id_;
+    const uint64_t arena_id_;
+    // Strip tokens are acquired and released on different threads (worker
+    // tasks vs. the draining thread), so the active set needs its own lock.
+    std::mutex tokens_mutex_;
+    std::unordered_set<uint64_t> active_tokens_;
+
+    void release_all() {
+        auto& state = LM::Memory::structured_concurrency_state();
+        std::vector<uint64_t> tokens;
+        {
+            std::lock_guard<std::mutex> lock(tokens_mutex_);
+            tokens.assign(active_tokens_.begin(), active_tokens_.end());
+            active_tokens_.clear();
+        }
+        for (const auto token : tokens) {
+            // Tokens already reclaimed by region/lease teardown are skipped.
+            try {
+                state.release(arena_id_, token);
+            } catch (...) {
+            }
+        }
+    }
+
+public:
+    StripArenaResource()
+        : arena_id_(next_arena_id_.fetch_add(1, std::memory_order_relaxed)) {}
+
+    ~StripArenaResource() override { release_all(); }
+
+    ResourceType getType() const override { return ResourceType::STRIP_ARENA; }
+
+    RegisterValue call(ResourceOperation op, const std::vector<RegisterValue>& args, void*) override {
+        auto& state = LM::Memory::structured_concurrency_state();
+        if (op == ResourceOperation::CLOSE) {
+            release_all();
+            return VAL_TRUE;
+        }
+        if (op == ResourceOperation::STRIP_ACQUIRE) {
+            if (args.empty()) return VAL_NIL;
+            const auto length = register_value_to_i64(args[0]);
+            const auto deadline = args.size() > 1 ? register_value_to_i64(args[1]) : 0;
+            if (length <= 0 || deadline < 0) return VAL_NIL;
+            uint64_t token;
+            try {
+                token = state.acquire(arena_id_, static_cast<uint64_t>(length),
+                    static_cast<uint64_t>(deadline), 0);
+            } catch (...) {
+                return VAL_NIL;
+            }
+            {
+                std::lock_guard<std::mutex> lock(tokens_mutex_);
+                active_tokens_.insert(token);
+            }
+            return make_i64(static_cast<int64_t>(token));
+        }
+        if (args.empty()) return VAL_NIL;
+        const auto token = static_cast<uint64_t>(register_value_to_i64(args[0]));
+        if (op == ResourceOperation::STRIP_DESCRIBE) {
+            LM::Memory::StructuredConcurrencyState::StripDescriptor descriptor;
+            try {
+                descriptor = state.describe(arena_id_, token);
+            } catch (...) {
+                return VAL_NIL;
+            }
+            auto* result = lm_list_new_with_capacity(4);
+            if (!result) return VAL_NIL;
+            lm_list_append(result, make_i64(static_cast<int64_t>(descriptor.slab_id)));
+            lm_list_append(result, make_i64(static_cast<int64_t>(descriptor.offset)));
+            lm_list_append(result, make_i64(static_cast<int64_t>(descriptor.length)));
+            lm_list_append(result, make_i64(static_cast<int64_t>(descriptor.generation)));
+            return BOX_PTR(result);
+        }
+        if (op == ResourceOperation::STRIP_RELEASE) {
+            // Region/lease teardown may already have reclaimed the token;
+            // releasing is idempotent from the caller's perspective.
+            try {
+                state.release(arena_id_, token);
+            } catch (...) {
+            }
+            {
+                std::lock_guard<std::mutex> lock(tokens_mutex_);
+                active_tokens_.erase(token);
+            }
+            return VAL_TRUE;
+        }
+        if (op == ResourceOperation::STRIP_READ) {
+            if (args.size() < 3) return VAL_NIL;
+            const auto offset = register_value_to_i64(args[1]);
+            const auto length = register_value_to_i64(args[2]);
+            if (offset < 0 || length < 0) return VAL_NIL;
+            std::byte* bytes;
+            try {
+                bytes = state.resolve(arena_id_, token,
+                    static_cast<uint64_t>(offset), static_cast<uint64_t>(length));
+            } catch (...) {
+                return VAL_NIL;
+            }
+            return make_string_bytes(reinterpret_cast<const char*>(bytes),
+                static_cast<size_t>(length));
+        }
+        if (op == ResourceOperation::STRIP_WRITE) {
+            if (args.size() < 3) return VAL_FALSE;
+            const auto offset = register_value_to_i64(args[1]);
+            auto* source = lm_value_to_string(args[2]);
+            if (offset < 0 || !source) return VAL_FALSE;
+            std::byte* destination;
+            try {
+                destination = state.resolve(arena_id_, token,
+                    static_cast<uint64_t>(offset), source->len);
+            } catch (...) {
+                return VAL_FALSE;
+            }
+            if (source->len) std::memcpy(destination, source->data,
+                static_cast<size_t>(source->len));
+            return VAL_TRUE;
+        }
+        return VAL_NIL;
+    }
+};
+
+std::atomic<uint64_t> StripArenaResource::next_arena_id_{1};
 
 class DnsResolverResource : public Resource {
 public:
@@ -637,13 +927,58 @@ static std::string ws_sha1_base64(const std::string& input) {
     return ws_base64_encode(digest, 20);
 }
 
+static bool ws_socket_would_block() {
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+#endif
+}
+
+static void ws_set_nonblocking(NativeSocket fd) {
+#ifdef _WIN32
+    u_long enabled = 1;
+    ::ioctlsocket(fd, FIONBIO, &enabled);
+#else
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#endif
+}
+
+// Bounded send used by the handshake path and frame writer. Returns false
+// when the peer stops draining within timeout_ms.
+static bool ws_send_all(NativeSocket fd, const std::string& data, int timeout_ms) {
+    size_t offset = 0;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(timeout_ms);
+    while (offset < data.size()) {
+        const ssize_t sent = ::send(fd, data.data() + offset,
+            static_cast<int>(data.size() - offset), MSG_NOSIGNAL);
+        if (sent > 0) {
+            offset += static_cast<size_t>(sent);
+            continue;
+        }
+        if (sent == 0 || !ws_socket_would_block()) return false;
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (remaining <= 0) return false;
+        struct pollfd p;
+        p.fd = fd;
+        p.events = POLLOUT;
+        p.revents = 0;
+        POLL_FUNC(&p, 1, static_cast<int>(std::min<int64_t>(remaining, 100)));
+    }
+    return true;
+}
+
 class WebSocketResource : public Resource {
 public:
-    WebSocketResource() : state_(WS_CLOSED), fd_(-1), is_client_(true) {}
+    WebSocketResource() : state_(WS_CLOSED), fd_(INVALID_NATIVE_SOCKET), is_client_(true) {}
     ~WebSocketResource() override {
-        if (fd_ >= 0) {
+        if (native_socket_valid(fd_)) {
             if (state_ == WS_CONNECTED) send_close();
             SOCKET_CLOSE(fd_);
+            fd_ = INVALID_NATIVE_SOCKET;
         }
     }
 
@@ -675,8 +1010,8 @@ public:
                     host = hp;
                 }
 
-                fd_ = (int)::socket(AF_INET, SOCK_STREAM, 0);
-                if (fd_ < 0) return VAL_FALSE;
+                fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+                if (!native_socket_valid(fd_)) return VAL_FALSE;
 
                 struct sockaddr_in addr;
                 std::memset(&addr, 0, sizeof(addr));
@@ -687,14 +1022,14 @@ public:
                     std::memset(&hints, 0, sizeof(hints));
                     hints.ai_family = AF_INET;
                     if (::getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0) {
-                        SOCKET_CLOSE(fd_); fd_ = -1; return VAL_FALSE;
+                        SOCKET_CLOSE(fd_); fd_ = INVALID_NATIVE_SOCKET; return VAL_FALSE;
                     }
                     addr.sin_addr = ((struct sockaddr_in*)res->ai_addr)->sin_addr;
                     ::freeaddrinfo(res);
                 }
 
                 if (::connect(fd_, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-                    SOCKET_CLOSE(fd_); fd_ = -1; return VAL_FALSE;
+                    SOCKET_CLOSE(fd_); fd_ = INVALID_NATIVE_SOCKET; return VAL_FALSE;
                 }
 
                 std::string key = gen_key();
@@ -704,7 +1039,9 @@ public:
                                   "Connection: Upgrade\r\n"
                                   "Sec-WebSocket-Key: " + key + "\r\n"
                                   "Sec-WebSocket-Version: 13\r\n\r\n";
-                ::send(fd_, req.c_str(), (int)req.size(), 0);
+                if (!ws_send_all(fd_, req, 5000)) {
+                    SOCKET_CLOSE(fd_); fd_ = INVALID_NATIVE_SOCKET; return VAL_FALSE;
+                }
 
                 std::string resp_str;
                 char resp[1024];
@@ -714,27 +1051,59 @@ public:
                     resp_str.append(resp, (size_t)rd);
                 }
                 if (resp_str.find(" 101 ") == std::string::npos) {
-                    SOCKET_CLOSE(fd_); fd_ = -1; return VAL_FALSE;
+                    SOCKET_CLOSE(fd_); fd_ = INVALID_NATIVE_SOCKET; return VAL_FALSE;
                 }
                 is_client_ = true;
                 state_ = WS_CONNECTED;
+                rxbuf_.clear();
+                rx_off_ = 0;
+                // Frame I/O runs non-blocking with an internal reassembly
+                // buffer so a partially arrived frame reports WouldBlock
+                // instead of stalling the calling worker.
+                ws_set_nonblocking(fd_);
                 return VAL_TRUE;
             }
             case ResourceOperation::ACCEPT: {
                 int64_t client_fd = args.size() > 0 ? register_value_to_i64(args[0]) : -1;
                 if (client_fd < 0) return VAL_FALSE;
+                const NativeSocket peer = static_cast<NativeSocket>(client_fd);
+                ws_set_nonblocking(peer);
                 std::string req_str;
                 char buf[1024];
+                // The accepted socket is non-blocking; bound the upgrade
+                // handshake so a stalled client cannot park a worker.
+                const auto deadline = std::chrono::steady_clock::now() +
+                    std::chrono::seconds(10);
                 while (req_str.find("\r\n\r\n") == std::string::npos && req_str.size() < 16384) {
-                    ssize_t rd = ::recv((int)client_fd, buf, sizeof(buf), 0);
-                    if (rd <= 0) break;
-                    req_str.append(buf, (size_t)rd);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now >= deadline) break;
+                    const auto remaining_ms = std::chrono::duration_cast<
+                        std::chrono::milliseconds>(deadline - now).count();
+                    struct pollfd p;
+                    p.fd = peer;
+                    p.events = POLLIN;
+                    p.revents = 0;
+                    const int pr = POLL_FUNC(&p, 1,
+                        static_cast<int>(std::min<int64_t>(remaining_ms, 1000)));
+                    if (pr < 0) break;
+                    if (pr == 0) continue;
+                    const ssize_t rd = ::recv(peer, buf, sizeof(buf), 0);
+                    if (rd == 0) break;
+                    if (rd < 0) {
+                        if (ws_socket_would_block()) continue;
+                        break;
+                    }
+                    req_str.append(buf, static_cast<size_t>(rd));
+                }
+                if (req_str.find("\r\n\r\n") == std::string::npos) {
+                    SOCKET_CLOSE(peer);
+                    return VAL_FALSE;
                 }
                 std::string lower = req_str;
                 for (char& ch : lower) ch = (char)std::tolower((unsigned char)ch);
                 size_t kpos = lower.find("sec-websocket-key:");
                 if (kpos == std::string::npos) {
-                    SOCKET_CLOSE((int)client_fd);
+                    SOCKET_CLOSE(peer);
                     return VAL_FALSE;
                 }
                 size_t vstart = kpos + 18;
@@ -748,11 +1117,16 @@ public:
                                        "Upgrade: websocket\r\n"
                                        "Connection: Upgrade\r\n"
                                        "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
-                ::send((int)client_fd, resp_hdr.c_str(), (int)resp_hdr.size(), 0);
-                if (fd_ >= 0) SOCKET_CLOSE(fd_);
-                fd_ = (int)client_fd;
+                if (!ws_send_all(peer, resp_hdr, 2000)) {
+                    SOCKET_CLOSE(peer);
+                    return VAL_FALSE;
+                }
+                if (native_socket_valid(fd_)) SOCKET_CLOSE(fd_);
+                fd_ = peer;
                 is_client_ = false;
                 state_ = WS_CONNECTED;
+                rxbuf_.clear();
+                rx_off_ = 0;
                 return VAL_TRUE;
             }
             case ResourceOperation::WRITE:
@@ -766,16 +1140,19 @@ public:
                 return (state_ == WS_CONNECTED) ? recv_frame() : VAL_NIL;
             }
             case ResourceOperation::CLOSE: {
-                if (fd_ >= 0) {
+                if (native_socket_valid(fd_)) {
                     if (state_ == WS_CONNECTED) send_close();
                     SOCKET_CLOSE(fd_);
-                    fd_ = -1;
+                    fd_ = INVALID_NATIVE_SOCKET;
                     state_ = WS_CLOSED;
                 }
                 return VAL_TRUE;
             }
             case ResourceOperation::POLL: {
-                if (fd_ < 0) return VAL_FALSE;
+                if (!native_socket_valid(fd_)) return VAL_FALSE;
+                // Bytes already reassembled into the frame buffer count as
+                // readable even when the socket itself has no pending data.
+                if (rx_off_ < rxbuf_.size()) return VAL_TRUE;
                 struct pollfd p;
                 p.fd = fd_;
                 p.events = POLLIN;
@@ -788,8 +1165,12 @@ public:
 
 private:
     enum WsState { WS_CLOSED, WS_CONNECTED } state_;
-    int fd_;
+    NativeSocket fd_ = INVALID_NATIVE_SOCKET;
     bool is_client_;
+    // Reassembly buffer for the non-blocking frame reader. rx_off_ is the
+    // parse cursor; bytes before it have been consumed.
+    std::string rxbuf_;
+    size_t rx_off_ = 0;
 
     std::string gen_key() {
         char buf[16];
@@ -797,7 +1178,7 @@ private:
         return ws_base64_encode((const uint8_t*)buf, 16);
     }
 
-    bool send_frame(const std::string& d, uint8_t opcode = 0x81) {
+    bool send_frame(const std::string& d, uint8_t opcode = 0x81, int timeout_ms = 2000) {
         std::vector<uint8_t> frame = { opcode };
         size_t len = d.size();
         uint8_t mask_bit = is_client_ ? 0x80 : 0x00;
@@ -821,64 +1202,110 @@ private:
         } else {
             frame.insert(frame.end(), d.begin(), d.end());
         }
-        return ::send(fd_, (const char*)frame.data(), (int)frame.size(), 0) == (ssize_t)frame.size();
+        return ws_send_all(fd_,
+            std::string(reinterpret_cast<const char*>(frame.data()), frame.size()),
+            timeout_ms);
     }
 
     void send_close() {
-        send_frame("", 0x88);
+        send_frame("", 0x88, 500);
+    }
+
+    // Total on-wire size of the frame at rx_off_, or 0 when the buffer does
+    // not yet hold a complete frame. SIZE_MAX marks a protocol violation.
+    size_t buffered_frame_size() const {
+        const size_t avail = rxbuf_.size() - rx_off_;
+        if (avail < 2) return 0;
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(rxbuf_.data()) + rx_off_;
+        uint64_t len = b[1] & 0x7F;
+        size_t header = 2;
+        if (len == 126) {
+            if (avail < 4) return 0;
+            len = ((uint64_t)b[2] << 8) | b[3];
+            header = 4;
+        } else if (len == 127) {
+            if (avail < 10) return 0;
+            len = 0;
+            for (int i = 0; i < 8; i++) len = (len << 8) | b[2 + i];
+            header = 10;
+        }
+        // Bounds check: 10 MB maximum payload to prevent OOM
+        if (len > 10 * 1024 * 1024) return SIZE_MAX;
+        const size_t mask_len = (b[1] & 0x80) ? 4 : 0;
+        const size_t total = header + mask_len + static_cast<size_t>(len);
+        return avail >= total ? total : 0;
     }
 
     RegisterValue recv_frame() {
-        uint8_t head[2];
-        if (::recv(fd_, (char*)head, 2, MSG_WAITALL) < 2) return VAL_NIL;
+        if (state_ != WS_CONNECTED || !native_socket_valid(fd_)) return VAL_NIL;
+        for (;;) {
+            if (rx_off_ > 65536 && rx_off_ * 2 > rxbuf_.size()) {
+                rxbuf_.erase(0, rx_off_);
+                rx_off_ = 0;
+            }
+            const size_t frame_size = buffered_frame_size();
+            if (frame_size == SIZE_MAX) {
+                state_ = WS_CLOSED;
+                return VAL_NIL;
+            }
+            if (frame_size == 0) {
+                char buf[65536];
+                const ssize_t n = ::recv(fd_, buf, sizeof(buf), 0);
+                if (n == 0) {
+                    state_ = WS_CLOSED;
+                    return VAL_NIL;
+                }
+                if (n < 0) {
+                    if (ws_socket_would_block()) return VAL_FALSE;
+                    state_ = WS_CLOSED;
+                    return VAL_NIL;
+                }
+                rxbuf_.append(buf, static_cast<size_t>(n));
+                continue;
+            }
 
-        uint8_t opcode = head[0] & 0x0F;
-        bool masked = (head[1] & 0x80) != 0;
-        uint64_t len = head[1] & 0x7F;
+            const size_t base = rx_off_;
+            const uint8_t* b = reinterpret_cast<const uint8_t*>(rxbuf_.data()) + base;
+            const uint8_t opcode = b[0] & 0x0F;
+            const bool masked = (b[1] & 0x80) != 0;
+            uint64_t len = b[1] & 0x7F;
+            size_t header = 2;
+            if (len == 126) {
+                len = ((uint64_t)b[2] << 8) | b[3];
+                header = 4;
+            } else if (len == 127) {
+                len = 0;
+                for (int i = 0; i < 8; i++) len = (len << 8) | b[2 + i];
+                header = 10;
+            }
+            const size_t mask_len = masked ? 4 : 0;
+            const size_t payload_off = base + header + mask_len;
+            std::string payload(rxbuf_.data() + payload_off,
+                                static_cast<size_t>(len));
+            if (masked) {
+                const uint8_t* mask = reinterpret_cast<const uint8_t*>(
+                    rxbuf_.data()) + base + header;
+                for (size_t i = 0; i < payload.size(); i++)
+                    payload[i] = static_cast<char>(payload[i] ^ mask[i % 4]);
+            }
+            rx_off_ += frame_size;
 
-        if (len == 126) {
-            uint8_t ext[2];
-            if (::recv(fd_, (char*)ext, 2, MSG_WAITALL) < 2) return VAL_NIL;
-            len = ((uint64_t)ext[0] << 8) | ext[1];
-        } else if (len == 127) {
-            uint8_t ext[8];
-            if (::recv(fd_, (char*)ext, 8, MSG_WAITALL) < 8) return VAL_NIL;
-            len = 0;
-            for (int i = 0; i < 8; i++) len = (len << 8) | ext[i];
+            if (opcode == 0x8) { // CLOSE
+                state_ = WS_CLOSED;
+                send_close();
+                return VAL_NIL;
+            }
+            if (opcode == 0x9) { // PING -> PONG
+                send_frame(payload, 0x8A);
+                continue;
+            }
+            if (opcode == 0xA) { // PONG: consume and keep scanning
+                continue;
+            }
+
+            payload.push_back(0); // Ensure null termination for make_string_value
+            return make_string_value(payload.data());
         }
-
-        // Bounds check: 10 MB maximum payload to prevent OOM
-        if (len > 10 * 1024 * 1024) return VAL_NIL;
-
-        uint8_t mask[4] = { 0 };
-        if (masked) {
-            if (::recv(fd_, (char*)mask, 4, MSG_WAITALL) < 4) return VAL_NIL;
-        }
-
-        std::vector<char> payload(len);
-        size_t total = 0;
-        while (total < len) {
-            ssize_t n = ::recv(fd_, payload.data() + total, (int)(len - total), 0);
-            if (n <= 0) return VAL_NIL;
-            total += n;
-        }
-
-        if (masked) {
-            for (size_t i = 0; i < len; i++) payload[i] ^= mask[i % 4];
-        }
-
-        if (opcode == 0x8) { // CLOSE
-            state_ = WS_CLOSED;
-            send_close();
-            return VAL_NIL;
-        }
-        if (opcode == 0x9) { // PING -> PONG
-            send_frame(std::string(payload.begin(), payload.end()), 0x8A);
-            return recv_frame();
-        }
-
-        payload.push_back(0); // Ensure null termination for make_string_value
-        return make_string_value(payload.data());
     }
 };
 
@@ -1177,7 +1604,7 @@ int64_t ResourceManager::create(ResourceType type, const std::vector<RegisterVal
         case ResourceType::STDOUT:        res = std::make_unique<StdoutResource>(); break;
         case ResourceType::STDERR:        res = std::make_unique<StderrResource>(); break;
         case ResourceType::SOCKET: {
-            int fd = !args.empty() ? (int)register_value_to_i64(args[0]) : -1;
+            const int64_t fd = !args.empty() ? register_value_to_i64(args[0]) : -1;
             res = (fd >= 0) ? std::make_unique<SocketResource>(fd) : std::make_unique<SocketResource>();
             break;
         }
@@ -1186,6 +1613,8 @@ int64_t ResourceManager::create(ResourceType type, const std::vector<RegisterVal
         case ResourceType::ENTROPY:       res = std::make_unique<EntropyResource>(); break;
         case ResourceType::DNS_RESOLVER:  res = std::make_unique<DnsResolverResource>(); break;
         case ResourceType::UDP_SOCKET:    res = std::make_unique<UdpSocketResource>(); break;
+        case ResourceType::REACTOR:      res = std::make_unique<ReactorResource>(); break;
+        case ResourceType::STRIP_ARENA:  res = std::make_unique<StripArenaResource>(); break;
         case ResourceType::WEBSOCKET:     res = std::make_unique<WebSocketResource>(); break;
         case ResourceType::HASH_ENGINE:   res = std::make_unique<HashEngineResource>(); break;
         case ResourceType::GRAPHICS:      res = std::make_unique<SoftwareGraphicsResource>(); break;

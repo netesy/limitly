@@ -18,11 +18,20 @@ assert(strict_sum == 3, "Strict must retain each task value");
 val window_output = channel(Bounded(3), Block);
 concurrent(ch=window_output, cores=4, order=Window(2)) {
     task(i in 0..3) {
+        if (i == 0) {
+            var delay = 0;
+            while (delay < 100000) {
+                delay += 1;
+            }
+        }
         window_output.send(i);
     }
 }
 val window_items = window_output.drain_batch(3);
 assert(len(window_items) == 3, "Window must retain each task result");
+assert(window_items[0] == 0, "Window commits the first source task first");
+assert(window_items[1] == 1, "Window commits results in source order");
+assert(window_items[2] == 2, "Window commits results in source order");
 var window_sum = 0;
 iter (item in window_items) {
     window_sum += item;

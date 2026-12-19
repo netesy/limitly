@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <chrono>
+#include <thread>
 #include <vector>
 extern "C" {
 uint64_t lymar_aot_call_enter();
@@ -33,6 +35,10 @@ double lymar_aot_to_float(uint64_t, uint64_t);
 uint64_t lymar_aot_arg_kind(uint64_t, uint64_t);
 void lymar_aot_arg_set(uint64_t, uint64_t);
 uint64_t lymar_aot_resource_call(uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t lymar_aot_resource_create(uint64_t, uint64_t);
+void lymar_aot_lease_close(uint64_t, uint64_t);
+uint64_t lymar_aot_strip_acquire(uint64_t, uint64_t, uint64_t);
+void lymar_aot_strip_release(uint64_t, uint64_t);
 uint64_t lymar_aot_ref_resolve(uint64_t, uint64_t);
 void lymar_aot_ref_release(uint64_t);
 void lymar_aot_ref_release_nullable(uint64_t);
@@ -45,6 +51,21 @@ static void store(uint64_t address, uint64_t value, bool pointer) {
     lymar_aot_edge(address, value, pointer);
 }
 int main() {
+    lymar_aot_region_enter(88);
+    const auto lease = lymar_aot_resource_create(0, 0);
+    assert(lease != 0);
+    const auto strip = lymar_aot_strip_acquire(lease, 16, 0);
+    assert(strip != 0);
+    lymar_aot_lease_close(lease, 500000000);
+    std::thread strip_owner([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        lymar_aot_strip_release(lease, strip);
+    });
+    lymar_aot_region_exit(88);
+    strip_owner.join();
+    assert(lymar_aot_resource_call(lease, 10, 0, 0) == lymar_aot_nil());
+    lymar_aot_reset();
+
     lymar_aot_region_enter(7);
     auto outer_object = lymar_aot_alloc(64);
     auto outer_reference = lymar_aot_ref_create(outer_object, 0);

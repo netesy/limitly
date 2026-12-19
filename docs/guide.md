@@ -1419,109 +1419,96 @@ This syntax is particularly useful for providing default values while maintainin
 
 ## Concurrency
 
-Lymar has powerful, high-level features for managing concurrent and parallel tasks.
+Lymar has two structured-concurrency models. Both are scope-bound: when the block finishes, all tasks spawned within it are guaranteed to be completed.
 
-### Structured Concurrency
+* `parallel` is for CPU-bound work. It runs `iter` loops over statically bounded ranges on real OS threads and requires compiler-proven disjoint slice capabilities for mutable collections.
+* `concurrent` is for I/O-bound and message-driven work. `task` and `worker` bodies communicate through channels; shared mutable state is rejected at compile time.
 
-Lymar's concurrency model is "structured," which means that the lifetime of concurrent tasks is tied to a specific block of code. When the block finishes, all the tasks spawned within it are guaranteed to be completed. This eliminates many common concurrency bugs, such as leaked threads.
+Details and guarantees are in [Concurrency](concurrency.md).
 
-### `parallel` Blocks for CPU-Bound Tasks
-
-`parallel` blocks are designed for CPU-bound workloads, where you want to take full advantage of multiple CPU cores.
+### `parallel` Blocks
 
 ```
-// Create a channel to receive messages from the tasks
-var messages = channel();
+var output = [0, 0, 0, 0];
 
-// This block will run tasks on multiple cores
-parallel(ch=messages, mode=batch, cores="auto", timeout=10s, onError="stop") {
+parallel(cores=2) {
+ iter(i in 0..4) {
+ output[i] = i * i;
+ }
+}
+```
+
+A `parallel` block contains `iter` statements over static bounds. Each iteration may write only through its own index into a collection whose capabilities the compiler proves disjoint — `output[i] = ...` is accepted, `output[0] = ...` inside the loop is a compile error. `task` and `worker` are not allowed inside `parallel`.
+
+**Parameters:**
+
+* `cores`: `Auto` (default) or an integer from 1 to 256.
+* `timeout`: Maximum duration for the block (e.g., `5s`, `100ms`). Zero disables the deadline.
+* `grace`: Cleanup window after cancellation.
+* `on_error`: `Stop` (default) cancels remaining work, `Continue` keeps independent work going, `Partial` stops scheduling but joins completed work.
+
+### `concurrent` Blocks
+
+`concurrent` blocks schedule `task` and `worker` bodies that communicate through channels.
+
+```
+val jobs = channel(Unbounded);
+jobs.send(1); jobs.send(2); jobs.send(3);
+jobs.close(); // workers drain until the source closes
+
+var results = channel(Bounded(8), Block);
+
+concurrent(ch=results, cores=2, order=Window(4)) {
  task(i in 1..4) {
- print("Running task {i}...");
- // Perform some CPU-intensive work here
- messages.send("Task {i} is done.");
+ results.send(fetch(i));
  }
-}
-
-// The block will wait for all tasks to finish
-print("All parallel tasks are complete.");
-
-// Process the results
-iter (message in messages) {
- print("Received: {message}");
+ worker(item from jobs) {
+ handle(item);
+ }
 }
 ```
 
-**Parameters for `parallel` and `concurrent` blocks:**
+* `task(i in range)` creates one scheduled job per item in a statically bounded range.
+* `worker(item from source)` drains a channel or iterable until it closes; close the channel for the worker to terminate.
+* `iter (x in ch)` after the block joins drains remaining items; inside the block it is the blocking receive form.
 
-* `ch`: The channel to be used for communication between tasks.
-* `mode`: The execution mode. `"batch"` (default for `concurrent`) waits for all tasks to be submitted before execution, while `"fork-join"` (default for `parallel`) executes tasks as they are submitted.
-* `cores`: (parallel only) The number of CPU cores to use. Can be an integer or `"auto"` (default) to use all available cores.
-* `onError`: Behavior upon task failure.
- * `"stop"` (default): Stop all tasks immediately.
- * `"continue"`: Allow other tasks to continue.
- * A function reference to a custom error handler.
-* `timeout`: A duration for the entire block (e.g., `5s`, `100ms`).
-* `grace`: A grace period for tasks to complete after a timeout is reached.
-* `onTimeout`: Behavior upon timeout.
- * `"partial"` (default): Return results from completed tasks.
- * `"stop"`: Stop all tasks.
- * A function reference to a custom timeout handler.
+**Parameters:**
 
-### `concurrent` Blocks for I/O-Bound Tasks
-
-`concurrent` blocks are designed for I/O-bound workloads, such as waiting for network requests or reading from files. These tasks can be run efficiently on a smaller number of threads because they spend most of their time waiting.
-
-```
-var results = channel();
-
-concurrent(ch=results, mode=batch) {
- task() {
- var data = "Fetched network data";
- results.send(data);
- }
- task() {
- var file_content = "File content data";
- results.send(file_content);
- }
-}
-
-print("All concurrent tasks have completed.");
-```
+* `ch`: The channel tasks use for communication (optional).
+* `cores`: `Auto` (default) or an integer.
+* `mode`: `batch` (default) submits all tasks before execution.
+* `order`: `Strict`, `Window(k)`, or `Unordered` — controls commit visibility and failure prefixes.
+* `timeout`, `grace`, `on_error`, `on_timeout`: same meanings as `parallel`.
 
 ### Channels
 
-Channels are the primary way for concurrent tasks to communicate. One or more tasks can send messages to a channel, and another task can receive them.
+Channels are the only way concurrent tasks exchange values. Capacity and overflow policy are explicit:
+
+```
+var events = channel(); // unbounded, for compatibility
+var results = channel(Unbounded);
+var bounded = channel(Bounded(16), Block); // also Reject | DropOldest
+```
+
+* `send` blocks only on a full bounded `Block` channel; `offer` never blocks and returns `false` on rejection.
+* `recv` blocks until an item arrives or the channel closes and drains; `poll` and `drain_batch(max)` are non-blocking.
+* `rejected_count()` and `dropped_count()` expose `Reject`/`DropOldest` accounting.
+* `close()` wakes blocked receivers and lets `iter (x in ch)` finish after the queue drains.
+
+Prefer bounded channels so queue growth is an explicit resource decision. Do not use `DropOldest` for channels carrying owning values (leases, envelopes) — the evicted value is not returned for cleanup.
 
 ### Atomics
 
-For simple cases of shared state, such as counters, you can use `atomic` variables. These variables can be safely accessed and modified from multiple tasks at the same time without causing data races.
+For simple shared counters, `atomic` scalars may be mutated from concurrent tasks without data races:
 
 ```
 var shared_counter: atomic = 0;
 
-concurrent {
- task(i in 1..10) {
- shared_counter += 1; // This is a thread-safe operation
+concurrent(cores=2) {
+ task(i in 1..11) {
+ shared_counter += 1;
  }
 }
 
 print("Final counter value: {shared_counter}"); // Output: 10
-```
-
-### Tasks
-
-A `task` statement is used inside a `parallel` or `concurrent` block to define a unit of work that can be executed concurrently. A task can also iterate over a collection, creating a new concurrent task for each item.
-
-```lymar
-concurrent {
- // A simple task
- task() {
- print("Task 1");
- }
-
- // A task that iterates over a range
- task(i in 1..5) {
- print("Task {i}");
- }
-}
 ```

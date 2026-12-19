@@ -105,6 +105,10 @@ frame Client {
             },
             val rd => {
                 val result = rd.read(args=[]);
+                if (result == false) {
+                    return err(Error(code="WouldBlock",
+                                      message="frame incomplete; poll again later"));
+                }
                 if (result == nil) {
                     self.close();
                     return err(Error(code="ConnectionClosed", message="WebSocket connection closed"));

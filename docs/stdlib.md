@@ -108,11 +108,18 @@ frames; see `std/core/index.lm`.
 ## 3. Communication
 
 ### `channel(): Channel`
-Creates a new communication channel for structured concurrency. (`channel` is a regular identifier — it's a builtin function, not a keyword.)
-- `.send(value)`: Blocking send.
-- `.receive(): T?`: Blocking receive.
-- `.poll(): T?`: Non-blocking receive.
+Creates a communication channel for structured concurrency. `channel` is a regular identifier — it's a builtin function, not a keyword.
+- `channel()`: Unbounded channel (compatibility default).
+- `channel(Unbounded)`: Explicit unbounded channel.
+- `channel(Bounded(n), Block | Reject | DropOldest)`: Bounded channel with overflow policy.
+- `.send(value)` / `.push(value)`: Blocking send.
 - `.offer(value): bool`: Non-blocking send.
+- `.recv()` / `.pop()`: Blocking receive (`nil` after close and drain).
+- `.poll()`: Non-blocking receive.
+- `.has_data()`: Non-blocking availability check.
+- `.drain_batch(max)`: Non-blocking bounded drain after the `concurrent` join.
+- `.close()`: Wake receivers; `iter (x in ch)` finishes once the queue drains.
+- `.rejected_count()` / `.dropped_count()`: Overflow accounting.
 
 ## 4. String Module (`std/string.lm`)
 

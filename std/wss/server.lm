@@ -6,6 +6,7 @@
 
 import std.core show Error;
 import std.resource as res;
+import std.time as time;
 
 // WebSocket opcodes (RFC 6455).
 pub const OPCODE_TEXT: int = 1;
@@ -168,6 +169,10 @@ frame Connection {
             nil => return err(Error(code="NotConnected", message="no reader attached")),
             val rd => {
                 val payload = rd.read(args=[]);
+                if (payload == false) {
+                    return err(Error(code="WouldBlock",
+                                      message="frame incomplete; poll again later"));
+                }
                 if (payload != nil) {
                     self.frames_received = self.frames_received + 1;
                     return ok(payload as str);
@@ -237,6 +242,40 @@ frame Connection {
     }
 }
 
+// Pump a single connection on a worker thread: drain every buffered
+// frame to `handler` as (websocket handle, payload) pairs. Live
+// connections are sent to `out`; dead ones are closed. Returns 1 when
+// the connection survived, 0 otherwise.
+//
+// The handler receives the raw websocket resource handle, not the
+// Connection frame: managed frames cannot cross an opaque callable
+// boundary. Wrap it with Connection(handle=h) inside the handler and
+// do not close it — the server owns the connection lifecycle.
+// Module-level so worker bodies never borrow `self` across the
+// concurrent boundary.
+// Channels in the concurrent serving path carry raw websocket resource
+// handles (ints), never Connection frames: worker bodies cannot
+// materialize managed frames received through a channel. Each side
+// rebuilds a lightweight Connection(handle=h) wrapper locally; the
+// wrapper holds no independent resource ownership.
+pub fn pump_connection(c: Connection, out: channel,
+                       handler: fn(int, str): any): int {
+    var guard = 0;
+    while (c.has_message() and guard < 256) {
+        guard = guard + 1;
+        match (c.recv()) {
+            err _e => { break; },
+            val msg => { handler(c.handle, msg); }
+        }
+    }
+    if (c.is_connected()) {
+        out.send(c.handle);
+        return 1;
+    }
+    c.close();
+    return 0;
+}
+
 // WebSocket server listener. Bind/configure, then poll has_pending() and
 // call accept() from the application event loop.
 frame Server {
@@ -247,6 +286,7 @@ frame Server {
     pub var resource: res.Resource | nil;
     pub var binder: res.Binder | nil;
     pub var listener: res.Listener | nil;
+    pub var serving_concurrently: bool;
     var next_id: int;
 
     pub fn init(host_: str = "0.0.0.0", port_: int = 8080) {
@@ -257,6 +297,7 @@ frame Server {
         self.resource = nil;
         self.binder = nil;
         self.listener = nil;
+        self.serving_concurrently = false;
         self.next_id = 1;
     }
 
@@ -337,6 +378,167 @@ frame Server {
                 return err(Error(code="SocketError", message="failed to create WebSocket resource"));
             }
         }
+    }
+
+    // One concurrent accept+handshake round on the reactor readiness
+    // substrate. Each task polls the listener, accepts a pending TCP
+    // connection, and runs the RFC 6455 upgrade on its own worker thread,
+    // so slow handshakes cannot serialize behind one another. Upgraded
+    // Connections are sent into `out`; returns how many were accepted.
+    pub fn accept_pending_into(out: channel, max_accept: int = 8,
+                               cores: int = 4): int {
+        if (self.resource == nil) { return 0; }
+        // Tasks capture only the raw listener handle: managed frames cannot
+        // be borrowed across the concurrent boundary.
+        val listener_handle = (self.resource as res.Resource).handle;
+        var accepted: atomic = 0;
+        concurrent(ch=out, cores=4, order=Unordered, on_error=Continue) {
+            task(i in 0..4) {
+                var taken = 0;
+                while (taken < max_accept) {
+                    val ready = res._call(h=listener_handle, op=res.OP_POLL,
+                                          args=[]);
+                    if (ready != true) { break; }
+                    val fd = res._call(h=listener_handle, op=res.OP_ACCEPT,
+                                       args=[]);
+                    if (fd == nil or (fd as int) < 0) { break; }
+                    taken = taken + 1;
+                    match (res.create_websocket()) {
+                        val ws => {
+                            val upgraded = res._call(h=ws._handle(),
+                                                     op=res.OP_ACCEPT,
+                                                     args=[fd]);
+                            if (upgraded == true) {
+                                // The Connection frame carries the ws
+                                // resource into the exported graph so its
+                                // handle survives worker teardown; the
+                                // serve thread reduces it to a raw int
+                                // before workers ever see it.
+                                out.send(Connection(
+                                    handle=ws._handle(),
+                                    id="ws-" + (fd as str)));
+                                accepted += 1;
+                            } else {
+                                ws.close();
+                            }
+                        },
+                        err _e => {
+                            val orphan = res.adopt_socket(fd=fd as int);
+                            orphan.close();
+                        }
+                    }
+                }
+            }
+        }
+        return accepted;
+    }
+
+    // Convenience wrapper: one accept+handshake round collected into a
+    // list. Prefer accept_pending_into when feeding a pump round — managed
+    // connections must cross channels, not captured lists.
+    pub fn accept_pending(max_accept: int = 8, cores: int = 4): [Connection] {
+        val results = channel(Unbounded);
+        val count = self.accept_pending_into(results, max_accept, cores);
+        results.close();
+        var conns: [Connection] = [] as [Connection];
+        iter (c in results) {
+            conns.append(c as Connection);
+        }
+        return conns;
+    }
+
+    // One concurrent message-pump round over raw websocket handles.
+    // `in_handles` must be a CLOSED channel of int handles; up to four
+    // workers drain it in parallel, each rebuilding a local Connection
+    // wrapper. Survivors are sent into `out_handles` as ints (closed on
+    // return); returns the survivor count. Dead connections are closed.
+    // Managed frames never cross into worker bodies — the runtime cannot
+    // materialize them there — so only scalar handles are exchanged.
+    pub fn pump_round(in_handles: channel, out_handles: channel,
+                      handler: fn(int, str): any,
+                      cores: int = 4): int {
+        var survived: atomic = 0;
+        concurrent(ch=out_handles, cores=4, order=Unordered,
+                   on_error=Continue) {
+            worker(item from in_handles) {
+                val h = item as int;
+                val c = Connection(handle=h);
+                survived += pump_connection(c, out_handles, handler);
+            }
+            worker(item from in_handles) {
+                val h = item as int;
+                val c = Connection(handle=h);
+                survived += pump_connection(c, out_handles, handler);
+            }
+            worker(item from in_handles) {
+                val h = item as int;
+                val c = Connection(handle=h);
+                survived += pump_connection(c, out_handles, handler);
+            }
+            worker(item from in_handles) {
+                val h = item as int;
+                val c = Connection(handle=h);
+                survived += pump_connection(c, out_handles, handler);
+            }
+        }
+        out_handles.close();
+        return survived;
+    }
+
+    // Blocking serve loop: accept+handshake and message dispatch run on
+    // worker threads each round. Connections migrate between rounds
+    // entirely through channels, so no managed frame is ever shared
+    // between tasks by capture. Returns after stop() is observed between
+    // rounds, or when `halt` (when given) returns true; live connections
+    // are closed on the way out. `halt` lets a sibling task request
+    // shutdown, since stop() mutates `self` and cannot be called from
+    // inside a concurrent task.
+    pub fn concurrent_serve(handler: fn(int, str): any,
+                            cores: int = 4,
+                            halt: (fn(): bool) | nil = nil): nil?Error {
+        if (not self.running) {
+            match (self.start()) {
+                err e => { return err(e); },
+                val _h => {}
+            }
+        }
+        // `live` carries raw websocket handles (ints) between rounds.
+        // Managed Connection frames exist only transiently on this
+        // thread: accept tasks emit them into a channel this loop
+        // drains, and worker bodies only ever see scalar handles.
+        var live = channel(Unbounded);
+        live.close();
+        var live_count = 0;
+        self.serving_concurrently = true;
+        while (self.running) {
+            if (halt != nil and (halt as fn(): bool)()) { break; }
+            val accepted_frames = channel(Unbounded);
+            val fresh = self.accept_pending_into(accepted_frames,
+                                                 cores * 2, cores);
+            accepted_frames.close();
+            val work = channel(Unbounded);
+            iter (h in live) { work.send(h); }
+            iter (f in accepted_frames) {
+                work.send((f as Connection).handle);
+            }
+            work.close();
+            if (live_count + fresh == 0) {
+                time.sleep_ms(5);
+                live = channel(Unbounded);
+                live.close();
+            } else {
+                val next_live = channel(Unbounded);
+                live_count = self.pump_round(work, next_live, handler, 4);
+                live = next_live;
+            }
+        }
+        iter (h in live) {
+            val c = Connection(handle=(h as int));
+            c.close();
+        }
+        self.serving_concurrently = false;
+        self.stop();
+        return ok(nil);
     }
 
     pub fn stop(): nil {

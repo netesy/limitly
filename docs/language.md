@@ -346,15 +346,22 @@ Concurrency is bound to the lifetime of the block.
 - `concurrent(...) { ... }`: I/O-bound tasks.
 
 ### 6.2 Tasks and Workers
-- `task([name in] iterable) { ... }`: Spawn a unit of work. The `name in` part is optional; `task(iterable) { ... }` is valid.
-- `worker([param in] channel) { ... }`: Process elements from a channel. The `param in` part is optional; `worker(channel) { ... }` is valid.
+- `task([name in] iterable) { ... }`: Spawn a unit of work inside `concurrent`. The `name in` part is optional; `task(iterable) { ... }` is valid. `parallel` blocks use `iter` instead — `task`/`worker` are compile errors there.
+- `worker([param from] source) { ... }`: Drain a channel or iterable until it closes. The `param from` part is optional; `worker(source) { ... }` is valid.
 
 ### 6.3 Channels
-- `channel()`: Create a new channel (builtin function).
-- `.send(value)`: Blocking send.
-- `.receive(): T?`: Blocking receive.
-- `.poll(): T?`: Non-blocking receive.
-- `.offer(value): bool`: Non-blocking send.
+- `channel()`: Unbounded channel (compatibility default).
+- `channel(Unbounded)`: Explicit unbounded channel.
+- `channel(Bounded(n), Block | Reject | DropOldest)`: Bounded channel with a positive compile-time capacity and overflow policy.
+- `.send(value)` / `.push(value)`: Blocking send (waits only on a full bounded `Block` channel).
+- `.offer(value): bool`: Non-blocking send; `false` when a bounded queue cannot accept the item.
+- `.recv()` / `.pop()`: Blocking receive; `nil` once the channel is closed and drained.
+- `.poll()`: Non-blocking receive.
+- `.has_data()`: Non-blocking check for a queued item.
+- `.drain_batch(max)`: Non-blocking bounded drain after the enclosing `concurrent` block joins.
+- `iter (x in ch)`: Blocking receive until close and drain.
+- `.close()`: Wake blocked receivers; required for `iter`/`worker` termination.
+- `.rejected_count()` / `.dropped_count()`: Overflow-policy accounting.
 
 ## 7. GPU Stages
 

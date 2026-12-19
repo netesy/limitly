@@ -308,7 +308,7 @@ Lymar binds concurrent execution to explicit lexical blocks:
 - `concurrent`: Cooperative concurrent task blocks communicating through typed `channel` instances.
 
 ```lymar
-var ch = channel();
+var ch = channel(Unbounded);
 
 concurrent(ch = ch) {
     task(i in 1..2) {
@@ -316,6 +316,7 @@ concurrent(ch = ch) {
     }
 }
 
+ch.close(); // lets the blocking iterator finish after the queue drains
 iter (msg in ch) {
     print("Received: {msg}");
 }

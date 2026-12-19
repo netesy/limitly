@@ -14,7 +14,9 @@ enum ResourceKind {
     WebSocket,
     HashEngine,
     Graphics,
-    Os
+    Os,
+    Reactor,
+    StripArena
 }
 
 pub fn resource_kind_id(k: ResourceKind): int {
@@ -31,7 +33,9 @@ pub fn resource_kind_id(k: ResourceKind): int {
         ResourceKind.WebSocket => { return 15; },
         ResourceKind.HashEngine => { return 16; },
         ResourceKind.Graphics => { return 17; },
-        ResourceKind.Os => { return 18; }
+        ResourceKind.Os => { return 18; },
+        ResourceKind.Reactor => { return 19; },
+        ResourceKind.StripArena => { return 20; }
     }
 }
 
@@ -50,6 +54,8 @@ pub const RT_WEBSOCKET: int = 15;
 pub const RT_HASH_ENGINE: int = 16;
 pub const RT_GRAPHICS: int = 17;
 pub const RT_OS: int = 18;
+pub const RT_REACTOR: int = 19;
+pub const RT_STRIP_ARENA: int = 20;
 
 pub const OP_OPEN: int = 0;
 pub const OP_CLOSE: int = 1;
@@ -127,6 +133,17 @@ pub const OP_DRAW_SHADOW: int = 70;
 pub const OP_TIME_NOW: int = 71;
 pub const OP_TIME_MONOTONIC: int = 72;
 pub const OP_TIME_SLEEP: int = 73;
+pub const OP_NATIVE_HANDLE: int = 74;
+pub const OP_REACTOR_REGISTER: int = 75;
+pub const OP_REACTOR_UNREGISTER: int = 76;
+pub const OP_REACTOR_WAIT: int = 77;
+pub const OP_STRIP_ACQUIRE: int = 78;
+pub const OP_STRIP_DESCRIBE: int = 79;
+pub const OP_STRIP_WRITE: int = 80;
+pub const OP_STRIP_READ: int = 81;
+pub const OP_STRIP_RELEASE: int = 82;
+pub const OP_LOCAL_PORT: int = 83;
+pub const OP_RECV_ENVELOPE: int = 84;
 
 pub fn create_resource(kind: ResourceKind, args: any): int {
     return create(resource_kind_id(kind), args);

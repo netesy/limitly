@@ -1,7 +1,7 @@
 import std.ffi as ffi;
 var output=channel();
 concurrent(cores=4) {
-    task(i in 1..8) {
+    task(i in 1..9) {
         unsafe {
             var pointer=ffi.alloc(8);
             pointer=ffi.realloc(pointer,16);
@@ -10,6 +10,7 @@ concurrent(cores=4) {
         }
     }
 }
+output.close();
 var sum=0;
 iter(pointer in output) {
     unsafe {sum=sum+ffi.load_u8(pointer);ffi.free(pointer);}

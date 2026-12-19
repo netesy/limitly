@@ -1,5 +1,6 @@
 // Private standalone-AOT ownership helpers. No public object/header fields.
 #include "memory.hh"
+#include "structured_concurrency.hh"
 #include "region_instances.hh"
 #include "reference_flags.hh"
 #include "aot_value_kind.hh"
@@ -270,6 +271,10 @@ struct RuntimeSuspend {
     RuntimeSuspend() { while(runtime_lock_depth) { --runtime_lock_depth; shared_heap().mutex.unlock(); } }
     ~RuntimeSuspend() { while(runtime_lock_depth < depth) {shared_heap().mutex.lock(); ++runtime_lock_depth;} }
 };
+void release_structured_region(uint64_t region) {
+    RuntimeSuspend suspend;
+    LM::Memory::structured_concurrency_state().release_region(region);
+}
 static inline uint64_t current_monotonic_ms() {
 #ifdef _WIN32
     return GetTickCount64();
@@ -1326,6 +1331,38 @@ uint64_t lymar_aot_region_current() {
         return 0;
     }
 }
+uint64_t lymar_aot_strip_acquire(uint64_t arena, uint64_t length, uint64_t deadline_ns) {
+    try {
+    RuntimeGuard runtime_guard;
+    return LM::Memory::structured_concurrency_state().acquire(arena, length, deadline_ns, heap().active);
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
+void lymar_aot_strip_release(uint64_t arena, uint64_t token) {
+    try {
+    RuntimeGuard runtime_guard;
+    LM::Memory::structured_concurrency_state().release(arena, token);
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+void lymar_aot_resource_destroy(uint64_t id);
+void lymar_aot_lease_close(uint64_t lease, uint64_t grace_ns) {
+    try {
+    RuntimeGuard runtime_guard;
+    LM::Memory::structured_concurrency_state().register_lease(lease, grace_ns, heap().active,
+        [lease] { lymar_aot_resource_destroy(lease); });
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
 void lymar_aot_region_enter(uint64_t lexical) {
     try {
     RuntimeGuard runtime_guard;
@@ -1351,6 +1388,7 @@ void lymar_aot_region_exit(uint64_t lexical) {
         throw std::runtime_error("AOT RegionExit mismatch");
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
+    release_structured_region(id);
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -1463,6 +1501,7 @@ void lymar_aot_region_exit_scratch(uint64_t lexical) {
     if (!h.active || h.regions.at(h.active).lexical != lexical) return;
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
+    release_structured_region(id);
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -3674,6 +3713,7 @@ void lymar_aot_reset() {
 
     auto& h = heap();
     if (h.active || !h.invocations.empty()) throw std::runtime_error("AOT reset with active invocation");
+    release_structured_region(0);
     h.cleanup(0);
     h.lifetimes.reset();
     while (!h.files.handles.empty()) lymar_aot_resource_destroy(h.files.handles.begin()->first);
@@ -3706,6 +3746,7 @@ void lymar_aot_call_abort() {
     const auto region = h.invocations.back().region;
     while (h.active != region) {
         auto current = h.active, parent = h.regions.at(current).parent;
+        release_structured_region(current);
         h.cleanup(current); h.regions.erase(current); h.active = parent;
     }
     h.invocations.pop_back();}
@@ -3728,23 +3769,26 @@ void lymar_aot_assert(uint64_t condition, uint64_t message) {
 
 static void checked_queue(Word pointer) {
     auto found = heap().allocations.find(pointer);
-    if (found == heap().allocations.end() || found->second.size < 56 || (read_word(pointer) & 0xffffffff) != 1)
+    if (found == heap().allocations.end() || found->second.size < 64 || (read_word(pointer) & 0xffffffff) != 1)
         throw std::runtime_error("Invalid or expired channel");
     auto size = read_word(pointer,16), capacity = read_word(pointer,24), data = read_word(pointer,8);
+    auto head = read_word(pointer,56);
     auto buffer = heap().allocations.find(data);
-    if (size > capacity || buffer == heap().allocations.end() || capacity > buffer->second.size / 8)
+    if (!capacity || size > capacity || head >= capacity ||
+        buffer == heap().allocations.end() || capacity > buffer->second.size / 8)
         throw std::runtime_error("Invalid channel storage");
 }
 uint64_t lymar_aot_channel_new() {
     try {
     RuntimeGuard guard;
-    auto pointer = lymar_aot_alloc(56), data = lymar_aot_alloc(128);
+    auto pointer = lymar_aot_alloc(64), data = lymar_aot_alloc(128);
     *reinterpret_cast<Word*>(pointer) = 1;
     *reinterpret_cast<Word*>(pointer+8) = data;
     *reinterpret_cast<Word*>(pointer+24) = 16;
     *reinterpret_cast<Word*>(pointer+32) = 0;
     *reinterpret_cast<Word*>(pointer+40) = 0;
     *reinterpret_cast<Word*>(pointer+48) = 0;
+    *reinterpret_cast<Word*>(pointer+56) = 0;
     lymar_aot_edge(pointer+8,data);
     return pointer;
 
@@ -3764,9 +3808,9 @@ uint64_t lymar_aot_channel_init(uint64_t capacity_kind, uint64_t capacity, uint6
         if (!pointer) throw std::runtime_error("failed to allocate channel");
         *reinterpret_cast<Word*>(pointer+32) = (bounded ? 1ULL : 0ULL) | (policy << 1);
         if (bounded) {
+            if (capacity > UINT64_MAX / 8) throw std::overflow_error("Channel capacity overflow");
             auto data = read_word(pointer,8);
             if (capacity > 16) {
-                if (capacity > UINT64_MAX / 8) throw std::overflow_error("Channel capacity overflow");
                 data = lymar_aot_resize(data, capacity * 8);
                 *reinterpret_cast<Word*>(pointer+8) = data;
                 lymar_aot_edge(pointer+8,data);
@@ -3791,18 +3835,14 @@ static uint64_t aot_channel_push(uint64_t pointer, uint64_t value, bool nonblock
                 auto length = read_word(pointer,16);
                 auto capacity = read_word(pointer,24);
                 auto data = read_word(pointer,8);
+                auto head = read_word(pointer,56);
                 const auto metadata = read_word(pointer,32);
                 const bool bounded = (metadata & 1) != 0;
                 const auto policy = (metadata >> 1) & 3;
                 if (bounded && length >= capacity) {
                     if (policy == 2) {
-                        for (Word index = 1; index < length; ++index) {
-                            auto address = data + (index - 1) * 8;
-                            auto element = read_word(data + index * 8);
-                            *reinterpret_cast<Word*>(address) = element;
-                            lymar_aot_edge(address,element);
-                        }
-                        lymar_aot_edge(data+(length-1)*8,0);
+                        head = (head + 1) % capacity;
+                        *reinterpret_cast<Word*>(pointer+56) = head;
                         *reinterpret_cast<Word*>(pointer+16) = --length;
                         *reinterpret_cast<Word*>(pointer+48) = read_word(pointer,48) + 1;
                     } else if (policy == 1 || nonblocking) {
@@ -3815,12 +3855,23 @@ static uint64_t aot_channel_push(uint64_t pointer, uint64_t value, bool nonblock
                 if (!wait_for_space) {
                     if (length == capacity && !bounded) {
                         if (capacity > UINT64_MAX / 16) throw std::overflow_error("Channel capacity overflow");
-                        data = lymar_aot_resize(data, capacity * 16);
+                        const auto grown_capacity = capacity * 2;
+                        data = lymar_aot_alloc(grown_capacity * 8);
+                        for (Word index = 0; index < length; ++index) {
+                            const auto value = read_word(read_word(pointer,8),
+                                ((head + index) % capacity) * 8);
+                            const auto address = data + index * 8;
+                            *reinterpret_cast<Word*>(address) = value;
+                            lymar_aot_edge(address,value);
+                        }
                         *reinterpret_cast<Word*>(pointer+8) = data;
-                        *reinterpret_cast<Word*>(pointer+24) = capacity * 2;
+                        *reinterpret_cast<Word*>(pointer+24) = grown_capacity;
+                        *reinterpret_cast<Word*>(pointer+56) = 0;
+                        head = 0;
                         lymar_aot_edge(pointer+8,data);
+                        capacity = grown_capacity;
                     }
-                    auto address = data + length * 8;
+                    auto address = data + ((head + length) % capacity) * 8;
                     *reinterpret_cast<Word*>(address) = value;
                     lymar_aot_edge(address,value);
                     *reinterpret_cast<Word*>(pointer+16) = length + 1;
@@ -3850,15 +3901,14 @@ static bool aot_channel_pop_locked(uint64_t pointer, Word& value) {
     const auto length = read_word(pointer,16);
     if (!length) return false;
     const auto data = read_word(pointer,8);
-    value = read_word(data);
-    for (Word index = 1; index < length; ++index) {
-        const auto address = data + (index - 1) * 8;
-        const auto element = read_word(data + index * 8);
-        *reinterpret_cast<Word*>(address) = element;
-        lymar_aot_edge(address,element);
-    }
-    lymar_aot_edge(data+(length-1)*8,0);
+    const auto capacity = read_word(pointer,24);
+    const auto head = read_word(pointer,56);
+    const auto address = data + head * 8;
+    value = read_word(address);
+    *reinterpret_cast<Word*>(address) = 0;
+    lymar_aot_edge(address,0);
     *reinterpret_cast<Word*>(pointer+16) = length-1;
+    *reinterpret_cast<Word*>(pointer+56) = (head + 1) % capacity;
     shared_heap().work_available.notify_all();
     return true;
 }
@@ -4021,7 +4071,10 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
             if (found == heap().allocations.end() || found->second.size < 64 || !read_word(context,32))
                 throw std::runtime_error("Invalid native task context");
             if (read_word(context,24)==1) { checked_queue(read_word(context,8)); streams.push_back(context); }
-            else jobs.push_back({context,read_word(context,8)});
+            else {
+                const auto item = read_word(context,8);
+                jobs.push_back({context,item});
+            }
         }
     }
     if (jobs.empty() && streams.empty()) return;
@@ -4074,6 +4127,7 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
                 while (!h.invocations.empty()) lymar_aot_call_abort();
                 while (h.active != parent_region) {
                     auto current=h.active, parent=h.regions.at(current).parent;
+                    release_structured_region(current);
                     h.cleanup(current);h.regions.erase(current);h.active=parent;
                 }
             }

@@ -29,7 +29,9 @@ enum class ResourceType : uint32_t {
     GRAPHICS = 17,
     // Ambient machine/environment services: variables, working directory,
     // well-known directories, platform identity. See src/runtime/os_info.hh.
-    OS = 18
+    OS = 18,
+    REACTOR = 19,
+    STRIP_ARENA = 20
 };
 
 enum class ResourceOperation : uint32_t {
@@ -110,7 +112,18 @@ enum class ResourceOperation : uint32_t {
     DRAW_SHADOW = 70,
     TIME_NOW = 71,
     TIME_MONOTONIC = 72,
-    TIME_SLEEP = 73
+    TIME_SLEEP = 73,
+    NATIVE_HANDLE = 74,
+    REACTOR_REGISTER = 75,
+    REACTOR_UNREGISTER = 76,
+    REACTOR_WAIT = 77,
+    STRIP_ACQUIRE = 78,
+    STRIP_DESCRIBE = 79,
+    STRIP_WRITE = 80,
+    STRIP_READ = 81,
+    STRIP_RELEASE = 82,
+    LOCAL_PORT = 83,
+    RECV_ENVELOPE = 84
 };
 
 } // namespace VM

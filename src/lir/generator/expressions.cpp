@@ -2510,7 +2510,8 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
                 call_inst.call_args = arg_regs;
                 call_inst.result_type = (expr.inferred_type ? language_type_to_abi_type(expr.inferred_type) : Type::I64);
                 if (op == LIR_Op::ChanDrain) {
-                    call_inst.imm = 0;
+                    call_inst.imm = static_cast<uint32_t>(
+                        Metadata::ChannelDrainMode::BatchNonBlock);
                 } else if (op == LIR_Op::ChanCount) {
                     call_inst.imm = method_name == "dropped_count" ? 1 : 0;
                 }

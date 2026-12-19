@@ -110,3 +110,26 @@ for NULL columns — `== ""` checks silently exclude rows.
 **Workaround:** treat `""` and `"nil"` as empty (see
 `blog_posts.is_deleted`). Arguably `model.lm`'s row decoder should
 normalize NULL -> `""` for `{str: str}` rows.
+
+## 9. Optimized AOT comparisons over concurrent task indices (OPEN)
+
+**Status:** Open — VM and AOT `-O0` behave as expected, but AOT `-O1` and
+`-O2` produce incorrect equality/inequality results for a task's loop index.
+
+Minimal shape:
+
+```lymar
+concurrent(cores=1) {
+    task(i in 1..4) {
+        print(i, i == 1, i == 2, i != 2);
+    }
+}
+```
+
+The VM and AOT `-O0` print the expected results. At `-O1`/`-O2`, comparisons
+against the task parameter are inconsistent even though the printed index is
+correct. `assert(i != 2)` can therefore stop after the first task, causing
+the optimized `test_partial_failure_runs_destructors` parity case to clean
+only one item instead of two. The precise optimizer/backend cause is not yet
+isolated; do not rely on optimized AOT comparisons or failure-prefix behavior
+inside concurrent task bodies until fixed.

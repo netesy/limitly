@@ -1,0 +1,9 @@
+// @error:race_condition
+// Parallel blocks accept statically bounded iter loops, not workers.
+
+val jobs = channel(Bounded(1), Block);
+parallel(cores=2) {
+    worker(item from jobs) {
+        print(item);
+    }
+}

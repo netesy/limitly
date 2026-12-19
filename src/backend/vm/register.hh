@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <exception>
 
 namespace LM {
 namespace Backend {
@@ -116,8 +117,15 @@ public:
     size_t live_callback_count() const { return owned_callbacks.size(); }
     void finalize_frame(RegisterValue value);
     void finalize_owned_frames(uint64_t region, bool all = false);
-    void track_resource(int64_t id) { if (id >= 0) owned_resources.insert(id); }
-    void untrack_resource(int64_t id) { owned_resources.erase(id); }
+    void track_resource(int64_t id) {
+        if (id < 0) return;
+        std::lock_guard<std::mutex> lock(owned_resources_mutex_);
+        owned_resources.insert(id);
+    }
+    void untrack_resource(int64_t id) {
+        std::lock_guard<std::mutex> lock(owned_resources_mutex_);
+        owned_resources.erase(id);
+    }
     void publish_value(RegisterValue value) { export_graph(value); }
     uint64_t begin_native_call();
     void end_native_call(uint64_t depth, RegisterValue result);
@@ -348,6 +356,9 @@ private:
     std::vector<uint64_t> invocation_parents;
     std::unordered_set<int64_t> owned_callbacks;
     std::unordered_set<int64_t> owned_resources;
+    // Worker VMs hand resource ownership to their heap parent when frames
+    // escape through channels, so this set is shared across threads.
+    std::mutex owned_resources_mutex_;
     // Native callbacks (ffi.create_callback trampolines) must run on the
     // VM's execution thread: call_interpreted mutates shared VM state and
     // is not thread-safe. The first callback invocation records the owner;
@@ -431,6 +442,18 @@ private:
         uint32_t end = 0;
         bool active = true;
     };
+
+    struct DeferredChannelAction {
+        Channel* channel = nullptr;
+        uint64_t reservation = 0;
+        RegisterValue value = VAL_NIL;
+        bool close = false;
+    };
+
+    struct ConcurrentTaskEffects {
+        std::vector<DeferredChannelAction> channel_actions;
+        std::exception_ptr failure;
+    };
     std::vector<RuntimeSliceCapability> slice_capabilities;
     
     std::unordered_map<std::string, std::atomic<int64_t>> shared_variables;
@@ -439,6 +462,11 @@ private:
     uint64_t next_frame_id = 1;
     
     std::atomic<int64_t> default_atomic{0};
+    ConcurrentTaskEffects* task_effects_ = nullptr;
+    std::atomic<bool>* task_cancellation_ = nullptr;
+    std::chrono::steady_clock::time_point task_deadline_ =
+        std::chrono::steady_clock::time_point::max();
+    bool parallel_execution_ = false;
     std::vector<std::queue<uint64_t>> work_queues;
     std::atomic<uint64_t> work_queue_counter{0};
     

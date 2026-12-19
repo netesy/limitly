@@ -4,6 +4,7 @@
 #include "../vm_value.hh"
 #include "../../channel.hh"
 #include "../../../lir/function_registry.hh"
+#include "../../../memory/structured_concurrency.hh"
 #include "../resource_manager.hh"
 #include <string>
 #include <string_view>
@@ -15,6 +16,7 @@
 #include <thread>
 #include <chrono>
 #include <exception>
+#include <limits>
 
 namespace LM {
 namespace Backend {
@@ -23,18 +25,71 @@ namespace Register {
 
 static std::mutex g_capability_mutex;
 
+namespace {
+uint64_t structured_handle(RegisterValue value) {
+    if (IS_PTR(value)) return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(UNBOX_PTR(value)));
+    if (IS_INT(value)) {
+        const auto handle = as_i64(value);
+        if (handle > 0) return static_cast<uint64_t>(handle);
+    }
+    throw std::runtime_error("structured concurrency handle must be a nonzero pointer or integer");
+}
+
+template <typename Effects>
+void discard_task_effects(Effects& effects) {
+    for (auto& action : effects.channel_actions) {
+        if (action.channel && action.reservation != 0)
+            action.channel->cancel_reservation(action.reservation);
+    }
+    effects.channel_actions.clear();
+}
+
+template <typename Effects>
+void commit_task_effects(Effects& effects) {
+    size_t committed = 0;
+    try {
+        for (; committed < effects.channel_actions.size(); ++committed) {
+            auto& action = effects.channel_actions[committed];
+            if (!action.channel) continue;
+            if (action.close) {
+                action.channel->close();
+            } else {
+                action.channel->commit_reserved(action.reservation, action.value, true);
+                action.reservation = 0;
+            }
+        }
+    } catch (...) {
+        for (size_t i = committed; i < effects.channel_actions.size(); ++i) {
+            auto& action = effects.channel_actions[i];
+            if (action.channel && action.reservation != 0)
+                action.channel->cancel_reservation(action.reservation);
+        }
+        effects.channel_actions.clear();
+        throw;
+    }
+    effects.channel_actions.clear();
+}
+}
+
 void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
     auto& rm = ResourceManager::getInstance();
     switch (pc->op) {
         case LIR::LIR_Op::ChanInit: {
             const bool bounded = (pc->imm & 1u) != 0;
-            const size_t capacity = bounded
-                ? static_cast<size_t>(to_int(registers[pc->a]))
-                : 0;
-            if (bounded && capacity == 0) {
+            const auto policy_value = pc->imm >> 1;
+            if (policy_value > static_cast<uint32_t>(LM::Backend::Channel::FullPolicy::DropOldest)) {
+                throw std::runtime_error("invalid channel overflow policy");
+            }
+            const int64_t requested_capacity = bounded ? to_int(registers[pc->a]) : 0;
+            if (bounded && requested_capacity <= 0) {
                 throw std::runtime_error("bounded channel capacity must be positive");
             }
-            auto policy = static_cast<LM::Backend::Channel::FullPolicy>(pc->imm >> 1);
+            if (bounded && static_cast<uint64_t>(requested_capacity) >
+                    std::numeric_limits<size_t>::max()) {
+                throw std::runtime_error("bounded channel capacity exceeds runtime limits");
+            }
+            const size_t capacity = bounded ? static_cast<size_t>(requested_capacity) : 0;
+            auto policy = static_cast<LM::Backend::Channel::FullPolicy>(policy_value);
             channels.push_back(std::make_unique<LM::Backend::Channel>(capacity, policy, bounded));
             registers[pc->dst] = BOX_PTR(channels.back().get());
             opaque_runtime_pointers.insert(reinterpret_cast<uintptr_t>(channels.back().get()));
@@ -44,16 +99,23 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             auto* channel = IS_PTR(registers[pc->a])
                 ? reinterpret_cast<LM::Backend::Channel*>(UNBOX_PTR(registers[pc->a]))
                 : nullptr;
-            const auto max_items = pc->b == UINT32_MAX
-                ? 0
-                : std::max<int64_t>(0, to_int(registers[pc->b]));
+            if (!channel) throw std::runtime_error("channel drain requires a channel");
+            const auto mode = static_cast<LIR::Metadata::ChannelDrainMode>(pc->imm);
+            if (mode != LIR::Metadata::ChannelDrainMode::BatchNonBlock &&
+                mode != LIR::Metadata::ChannelDrainMode::BlockingUntilClose)
+                throw std::runtime_error("invalid channel drain mode");
+            const auto max_items = pc->b == UINT32_MAX ? 0 : to_int(registers[pc->b]);
+            if (max_items < 0) throw std::runtime_error("channel drain limit must not be negative");
             LmList* items = lm_list_new_with_capacity(static_cast<uint64_t>(max_items));
-            if (channel) {
-                RegisterValue item = VAL_NIL;
-                if (max_items > 0 && pc->imm != 0 && !sequential_scheduler_) {
+            RegisterValue item = VAL_NIL;
+            if (mode == LIR::Metadata::ChannelDrainMode::BlockingUntilClose) {
+                while ((max_items == 0 ||
+                        static_cast<int64_t>(lm_list_len(items)) < max_items)) {
                     item = channel->recv(get_current_fiber());
-                    if (item != VAL_NIL) lm_list_append(items, item);
+                    if (IS_NIL(item)) break;
+                    lm_list_append(items, item);
                 }
+            } else {
                 while (static_cast<int64_t>(lm_list_len(items)) < max_items &&
                        channel->poll(item)) {
                     lm_list_append(items, item);
@@ -150,7 +212,17 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 // Cross-thread handoff duplicates the pointer: drop exclusivity.
                 share_value(value);
                 export_graph(value);
-                channel->send(value, get_current_fiber());
+                if (task_effects_) {
+                    auto reservation = channel->full_policy ==
+                            LM::Backend::Channel::FullPolicy::Block
+                        ? channel->reserve_send(true, true)
+                        : channel->reserve_deferred_send();
+                    if (reservation)
+                        task_effects_->channel_actions.push_back(
+                            {channel, *reservation, value, false});
+                } else {
+                    channel->send(value, get_current_fiber());
+                }
             }
             break;
         }
@@ -160,7 +232,17 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 auto* channel = (LM::Backend::Channel*)UNBOX_PTR(registers[pc->a]);
                 share_value(value);
                 export_graph(value);
-                channel->send(value, get_current_fiber());
+                if (task_effects_) {
+                    auto reservation = channel->full_policy ==
+                            LM::Backend::Channel::FullPolicy::Block
+                        ? channel->reserve_send(true, true)
+                        : channel->reserve_deferred_send();
+                    if (reservation)
+                        task_effects_->channel_actions.push_back(
+                            {channel, *reservation, value, false});
+                } else {
+                    channel->send(value, get_current_fiber());
+                }
             }
             break;
         }
@@ -185,6 +267,18 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                     // degrade to a poll so recv never deadlocks the thread.
                     RegisterValue out = VAL_NIL;
                     registers[pc->dst] = channel->poll(out) ? out : VAL_NIL;
+                } else if (task_cancellation_ || task_deadline_ !=
+                           std::chrono::steady_clock::time_point::max()) {
+                    RegisterValue out = VAL_NIL;
+                    const auto status = channel->recv_until(out, task_deadline_,
+                        task_cancellation_);
+                    if (status == LM::Backend::Channel::ReceiveStatus::Timeout)
+                        throw std::runtime_error("concurrent task exceeded its timeout");
+                    if (status == LM::Backend::Channel::ReceiveStatus::Cancelled)
+                        throw std::runtime_error("concurrent task was cancelled");
+                    registers[pc->dst] = status ==
+                            LM::Backend::Channel::ReceiveStatus::Item
+                        ? out : VAL_NIL;
                 } else {
                     registers[pc->dst] = channel->recv(get_current_fiber());
                 }
@@ -206,15 +300,48 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
         case LIR::LIR_Op::ChannelClose: {
             if (IS_PTR(registers[pc->a])) {
                 auto* channel = (LM::Backend::Channel*)UNBOX_PTR(registers[pc->a]);
-                channel->close();
+                if (task_effects_)
+                    task_effects_->channel_actions.push_back({channel, 0, VAL_NIL, true});
+                else
+                    channel->close();
             }
             registers[pc->dst] = VAL_NIL;
             break;
         }
-        case LIR::LIR_Op::StripAcquire:
-        case LIR::LIR_Op::StripRelease:
-        case LIR::LIR_Op::LeaseClose:
-            throw std::runtime_error("Structured concurrency v2 operation is not implemented by the VM");
+        case LIR::LIR_Op::StripAcquire: {
+            const auto arena = structured_handle(registers[pc->a]);
+            const auto length = to_int(registers[pc->b]);
+            if (length <= 0) throw std::runtime_error("strip length must be positive");
+            const auto deadline = pc->call_args.empty()
+                ? static_cast<int64_t>(pc->imm)
+                : to_int(registers[pc->call_args[0]]);
+            if (deadline < 0)
+                throw std::runtime_error("strip acquisition deadline must not be negative");
+            const auto token = Memory::structured_concurrency_state().acquire(
+                arena, static_cast<uint64_t>(length), static_cast<uint64_t>(deadline),
+                active_region_id);
+            registers[pc->dst] = make_u64(token);
+            break;
+        }
+        case LIR::LIR_Op::StripRelease: {
+            const auto arena = structured_handle(registers[pc->a]);
+            const auto token = structured_handle(registers[pc->b]);
+            Memory::structured_concurrency_state().release(arena, token);
+            break;
+        }
+        case LIR::LIR_Op::LeaseClose: {
+            const auto lease = structured_handle(registers[pc->a]);
+            const auto grace = pc->b == UINT32_MAX
+                ? static_cast<int64_t>(pc->imm)
+                : to_int(registers[pc->b]);
+            if (grace < 0) throw std::runtime_error("lease close grace must not be negative");
+            Memory::structured_concurrency_state().register_lease(
+                lease, static_cast<uint64_t>(grace), active_region_id,
+                [lease] {
+                    ResourceManager::getInstance().destroy(static_cast<int64_t>(lease));
+                });
+            break;
+        }
         case LIR::LIR_Op::OrderBarrier: {
             const auto mode = LIR::Metadata::order_mode(pc->imm);
             const auto policy = LIR::Metadata::order_error_policy(pc->imm);
@@ -280,9 +407,14 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             parallel_config.started = std::chrono::steady_clock::now();
             scheduler_config = parallel_config;
             task_contexts.clear();
+            parallel_execution_ = true;
             registers[pc->dst] = make_i64(1);
             break;
         case LIR::LIR_Op::ParallelSync: {
+            for (const auto& context : task_contexts) {
+                if (context && context->state == TaskState::RUNNING)
+                    throw std::runtime_error("ParallelSync reached before all tasks joined");
+            }
             if (parallel_config.timeout_ms != 0) {
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - parallel_config.started).count();
@@ -373,6 +505,7 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
             scheduler_config.order_window = 1;
             scheduler_config.started = std::chrono::steady_clock::now();
             task_contexts.clear();
+            parallel_execution_ = false;
             registers[pc->dst] = make_i64(1);
             break;
         case LIR::LIR_Op::SchedulerAddTask:
@@ -394,6 +527,8 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
         case LIR::LIR_Op::SchedulerRun: {
             std::vector<RegisterValue> saved_registers(registers.begin(), registers.end());
             const LIR::LIR_Function* saved_func = current_function_;
+            const bool parallel_mode = parallel_execution_;
+            parallel_execution_ = false;
             auto& registry = LIR::FunctionRegistry::getInstance();
 
             bool has_worker_context = false;
@@ -412,14 +547,238 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 }
             }
             uint32_t num_cores = std::max<uint32_t>(1, scheduler_config.cores);
-            if (!has_worker_context &&
+            if (!parallel_mode && !has_worker_context &&
                 scheduler_config.order_mode == LIR::Metadata::OrderMode::Strict) {
                 num_cores = 1;
-            } else if (!has_worker_context &&
+            } else if (!parallel_mode && !has_worker_context &&
                        scheduler_config.order_mode == LIR::Metadata::OrderMode::Window) {
                 num_cores = std::min<uint32_t>(num_cores,
                     static_cast<uint32_t>(std::min<uint64_t>(
                         scheduler_config.order_window, UINT32_MAX)));
+            }
+            std::vector<LM::Backend::Channel*> worker_channels;
+            if (has_worker_context) {
+                for (const auto& context : task_contexts) {
+                    if (!context) continue;
+                    auto name_it = context->fields.find(4);
+                    auto data_it = context->fields.find(1);
+                    if (name_it == context->fields.end() ||
+                        data_it == context->fields.end() || !IS_PTR(name_it->second) ||
+                        !IS_PTR(data_it->second)) continue;
+                    auto* name_header = reinterpret_cast<ObjHeader*>(
+                        UNBOX_PTR(name_it->second));
+                    if (name_header->type_id != TYPE_BOX ||
+                        reinterpret_cast<LmBox*>(name_header)->type != LM_BOX_STRING)
+                        continue;
+                    const auto* name = reinterpret_cast<const char*>(
+                        reinterpret_cast<LmBox*>(name_header)->value.as_ptr);
+                    if (name && std::string_view(name).rfind("worker_", 0) == 0)
+                        worker_channels.push_back(
+                            reinterpret_cast<LM::Backend::Channel*>(
+                                UNBOX_PTR(data_it->second)));
+                }
+            }
+            auto wake_worker_channels = [&] {
+                for (auto* channel : worker_channels)
+                    if (channel) channel->notify_waiters();
+                for (const auto& channel : channels)
+                    if (channel) channel->notify_waiters();
+            };
+            const auto task_deadline = scheduler_config.timeout_ms == 0
+                ? std::chrono::steady_clock::time_point::max()
+                : scheduler_config.started +
+                    std::chrono::milliseconds(scheduler_config.timeout_ms);
+            if (!parallel_mode && !has_worker_context &&
+                scheduler_config.order_mode != LIR::Metadata::OrderMode::Unordered) {
+                const size_t window = scheduler_config.order_mode ==
+                        LIR::Metadata::OrderMode::Window
+                    ? static_cast<size_t>(std::min<uint64_t>(
+                        scheduler_config.order_window, task_contexts.size()))
+                    : 1;
+                std::exception_ptr first_failure;
+                bool stop_after_failure = false;
+
+                auto execute_ordered_task = [&](RegisterVM& vm, size_t task_index,
+                                            ConcurrentTaskEffects& effects,
+                                            std::atomic<bool>* cancellation) {
+                    TaskContext* context = task_contexts[task_index].get();
+                    if (!context || context->state == TaskState::COMPLETED ||
+                        context->cancelled.load()) return;
+
+                    auto name_it = context->fields.find(4);
+                    if (name_it == context->fields.end() || !IS_PTR(name_it->second)) {
+                        effects.failure = std::make_exception_ptr(
+                            std::runtime_error("concurrent task has no callable body"));
+                        return;
+                    }
+                    auto* name_header = reinterpret_cast<ObjHeader*>(UNBOX_PTR(name_it->second));
+                    if (name_header->type_id != TYPE_BOX ||
+                        reinterpret_cast<LmBox*>(name_header)->type != LM_BOX_STRING) {
+                        effects.failure = std::make_exception_ptr(
+                            std::runtime_error("concurrent task body name is invalid"));
+                        return;
+                    }
+                    const auto* name = reinterpret_cast<const char*>(
+                        reinterpret_cast<LmBox*>(name_header)->value.as_ptr);
+                    auto* func = registry.getFunction(name ? name : "");
+                    if (!func) {
+                        effects.failure = std::make_exception_ptr(
+                            std::runtime_error("concurrent task body was not found"));
+                        return;
+                    }
+
+                    if (vm.registers.size() < saved_registers.size())
+                        vm.registers.resize(saved_registers.size(), VAL_NIL);
+                    for (size_t i = 0; i < saved_registers.size() &&
+                         i < vm.registers.size(); ++i)
+                        vm.registers[i] = saved_registers[i];
+                    for (const auto& [field, value] : context->fields) {
+                        if (field >= 11 &&
+                            static_cast<size_t>(field - 8) < vm.registers.size())
+                            vm.registers[field - 8] = value;
+                    }
+                    auto data_it = context->fields.find(1);
+                    vm.registers[1] = data_it == context->fields.end()
+                        ? VAL_NIL : data_it->second;
+                    vm.registers[0] = BOX_PTR(context);
+                    auto channel_it = context->fields.find(2);
+                    if (channel_it != context->fields.end())
+                        vm.registers[2] = channel_it->second;
+
+                    auto* previous_function = vm.current_function_;
+                    auto* previous_effects = vm.task_effects_;
+                    auto* previous_cancellation = vm.task_cancellation_;
+                    const auto previous_deadline = vm.task_deadline_;
+                    const bool previous_sequential = vm.sequential_scheduler_;
+                    vm.current_function_ = func;
+                    vm.task_effects_ = &effects;
+                    vm.task_cancellation_ = cancellation;
+                    vm.task_deadline_ = task_deadline;
+                    vm.sequential_scheduler_ = &vm == this;
+                    try {
+                        vm.execute_function(*func);
+                    } catch (...) {
+                        effects.failure = std::current_exception();
+                        context->cancelled.store(true);
+                        if (cancellation) cancellation->store(true);
+                        wake_worker_channels();
+                    }
+                    vm.current_function_ = previous_function;
+                    vm.task_effects_ = previous_effects;
+                    vm.task_cancellation_ = previous_cancellation;
+                    vm.task_deadline_ = previous_deadline;
+                    vm.sequential_scheduler_ = previous_sequential;
+                    context->state = TaskState::COMPLETED;
+                    if (&vm == this) {
+                        for (size_t r = 0; r < 3 && r < vm.registers.size() &&
+                             r < saved_registers.size(); ++r)
+                            vm.registers[r] = saved_registers[r];
+                    }
+                };
+
+                const size_t batch_width = std::max<size_t>(1, window);
+                for (size_t batch_begin = 0;
+                     batch_begin < task_contexts.size() && !stop_after_failure;
+                     batch_begin += batch_width) {
+                    std::atomic<bool> batch_cancelled{false};
+                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - scheduler_config.started).count();
+                    if (scheduler_config.timeout_ms != 0 &&
+                        static_cast<uint64_t>(elapsed) > scheduler_config.timeout_ms) {
+                        if (scheduler_config.timeout_policy == LIR::Metadata::ErrorPolicy::Stop) {
+                            first_failure = std::make_exception_ptr(
+                                std::runtime_error("concurrent block exceeded its timeout"));
+                        }
+                        break;
+                    }
+                    const size_t batch_end = std::min(task_contexts.size(),
+                        batch_begin + batch_width);
+                    std::vector<ConcurrentTaskEffects> effects(batch_end - batch_begin);
+                    if (num_cores <= 1 || batch_end - batch_begin <= 1) {
+                        for (size_t i = batch_begin; i < batch_end; ++i)
+                            execute_ordered_task(*this, i, effects[i - batch_begin],
+                                &batch_cancelled);
+                    } else {
+                        std::atomic<size_t> next_task{batch_begin};
+                        const auto worker_count = std::min<size_t>(
+                            num_cores, batch_end - batch_begin);
+                        std::vector<std::thread> workers;
+                        workers.reserve(worker_count);
+                        for (size_t worker_index = 0; worker_index < worker_count;
+                             ++worker_index) {
+                            workers.emplace_back([&, worker_index] {
+                                (void)worker_index;
+                                RegisterVM worker_vm;
+                                worker_vm.heap_parent_ = this;
+                                worker_vm.opaque_runtime_pointers = opaque_runtime_pointers;
+                                worker_vm.task_cancellation_ = &batch_cancelled;
+                                worker_vm.task_deadline_ = task_deadline;
+                                {
+                                    std::lock_guard<std::recursive_mutex> lock(heap_mutex_);
+                                    worker_vm.globals_ = globals_;
+                                    worker_vm.initialized_modules_ = initialized_modules_;
+                                    for (const auto& entry : vm_allocations)
+                                        worker_vm.borrowed_constants.insert(entry.first);
+                                }
+                                while (true) {
+                                    const size_t task_index = next_task.fetch_add(1);
+                                    if (task_index >= batch_end) break;
+                                    execute_ordered_task(worker_vm, task_index,
+                                        effects[task_index - batch_begin],
+                                        &batch_cancelled);
+                                }
+                            });
+                        }
+                        for (auto& worker : workers)
+                            if (worker.joinable()) worker.join();
+                    }
+
+                    for (size_t i = batch_begin; i < batch_end; ++i) {
+                        auto& task_effects = effects[i - batch_begin];
+                        if (task_effects.failure) {
+                            try {
+                                commit_task_effects(task_effects);
+                            } catch (...) {
+                                discard_task_effects(task_effects);
+                                if (!first_failure)
+                                    first_failure = std::current_exception();
+                            }
+                            if (!first_failure) first_failure = task_effects.failure;
+                            if (scheduler_config.error_policy !=
+                                LIR::Metadata::ErrorPolicy::Continue) {
+                                stop_after_failure = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        try {
+                            commit_task_effects(task_effects);
+                        } catch (...) {
+                            discard_task_effects(task_effects);
+                            if (!first_failure) first_failure = std::current_exception();
+                            if (scheduler_config.error_policy !=
+                                LIR::Metadata::ErrorPolicy::Continue) {
+                                stop_after_failure = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (stop_after_failure) {
+                        for (auto& pending_effects : effects)
+                            discard_task_effects(pending_effects);
+                    }
+                }
+                for (auto& task : task_contexts) {
+                    if (task && task->state != TaskState::COMPLETED) {
+                        task->cancelled.store(true);
+                        task->state = TaskState::COMPLETED;
+                    }
+                }
+                current_function_ = saved_func;
+                if (first_failure && scheduler_config.error_policy !=
+                        LIR::Metadata::ErrorPolicy::Partial)
+                    std::rethrow_exception(first_failure);
+                break;
             }
             if (num_cores > 1 && task_contexts.size() > 1) {
                 std::mutex task_mutex;
@@ -441,10 +800,29 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                         }
                         while (true) {
                             TaskContext* context = nullptr;
+                            bool timed_out = false;
                             {
                                 std::lock_guard<std::mutex> lock(task_mutex);
                                 if (stop_tasks.load() || task_index >= task_contexts.size()) break;
-                                context = task_contexts[task_index++].get();
+                                if (task_deadline !=
+                                        std::chrono::steady_clock::time_point::max() &&
+                                    std::chrono::steady_clock::now() >= task_deadline) {
+                                    if (scheduler_config.timeout_policy !=
+                                            LIR::Metadata::ErrorPolicy::Partial &&
+                                        !task_failure) {
+                                        task_failure = std::make_exception_ptr(
+                                            std::runtime_error(
+                                                "concurrent block exceeded its timeout"));
+                                    }
+                                    stop_tasks.store(true);
+                                    timed_out = true;
+                                } else {
+                                    context = task_contexts[task_index++].get();
+                                }
+                            }
+                            if (timed_out) {
+                                wake_worker_channels();
+                                break;
                             }
                             if (!context || context->state == TaskState::COMPLETED || context->cancelled.load()) continue;
 
@@ -480,12 +858,18 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                                 try {
                                     worker_vm.execute_function(*func);
                                 } catch (...) {
-                                    std::lock_guard<std::mutex> lock(task_mutex);
-                                    if (scheduler_config.error_policy != LIR::Metadata::ErrorPolicy::Partial && !task_failure)
-                                        task_failure = std::current_exception();
-                                    if (scheduler_config.error_policy != LIR::Metadata::ErrorPolicy::Continue)
-                                        stop_tasks.store(true);
+                                    {
+                                        std::lock_guard<std::mutex> lock(task_mutex);
+                                        if (scheduler_config.error_policy !=
+                                                LIR::Metadata::ErrorPolicy::Partial &&
+                                            !task_failure)
+                                            task_failure = std::current_exception();
+                                        if (scheduler_config.error_policy !=
+                                            LIR::Metadata::ErrorPolicy::Continue)
+                                            stop_tasks.store(true);
+                                    }
                                     context->cancelled.store(true);
+                                    if (stop_tasks.load()) wake_worker_channels();
                                 }
                             };
 
@@ -498,9 +882,29 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                                     // silently drops messages still in flight.
                                     for (;;) {
                                         if (context->cancelled.load() || stop_tasks.load()) break;
-                                        RegisterValue item = channel->recv(nullptr);
-                                        if (IS_NIL(item)) break;
-                                        run_once(item);
+                                        RegisterValue item = VAL_NIL;
+                                        auto status = channel->recv_until(item, task_deadline,
+                                            &stop_tasks);
+                                        if (status == LM::Backend::Channel::ReceiveStatus::Item) {
+                                            if (IS_NIL(item)) break;
+                                            run_once(item);
+                                        } else if (status ==
+                                                   LM::Backend::Channel::ReceiveStatus::Timeout) {
+                                            {
+                                                std::lock_guard<std::mutex> lock(task_mutex);
+                                                if (scheduler_config.timeout_policy !=
+                                                        LIR::Metadata::ErrorPolicy::Partial &&
+                                                    !task_failure)
+                                                    task_failure = std::make_exception_ptr(
+                                                        std::runtime_error(
+                                                            "concurrent block exceeded its timeout"));
+                                                stop_tasks.store(true);
+                                            }
+                                            wake_worker_channels();
+                                            break;
+                                        } else {
+                                            break;
+                                        }
                                     }
                                 } else if (data_it != context->fields.end() && IS_INT(data_it->second)) {
                                     RegisterValue item = VAL_NIL;
@@ -521,22 +925,41 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 for (auto& w : workers) {
                     if (w.joinable()) w.join();
                 }
+                for (auto& context : task_contexts) {
+                    if (context && context->state != TaskState::COMPLETED) {
+                        context->cancelled.store(true);
+                        context->state = TaskState::COMPLETED;
+                    }
+                }
                 if (task_failure) {
                     current_function_ = saved_func;
                     std::rethrow_exception(task_failure);
                 }
             } else {
                 std::exception_ptr task_failure;
-                bool stop_tasks = false;
+                std::atomic<bool> stop_tasks{false};
+                const bool previous_sequential_scheduler = sequential_scheduler_;
+                auto* previous_cancellation = task_cancellation_;
+                const auto previous_deadline = task_deadline_;
                 sequential_scheduler_ = true;
+                task_cancellation_ = &stop_tasks;
+                task_deadline_ = task_deadline;
                 for (auto& context_ptr : task_contexts) {
-                if (stop_tasks) break;
+                if (stop_tasks.load()) break;
                 if (scheduler_config.timeout_ms != 0) {
                     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - scheduler_config.started).count();
                     if (static_cast<uint64_t>(elapsed) > scheduler_config.timeout_ms) {
-                        if (scheduler_config.timeout_policy == LIR::Metadata::ErrorPolicy::Continue)
+                        if (scheduler_config.timeout_policy == LIR::Metadata::ErrorPolicy::Continue) {
+                            if (!task_failure)
+                                task_failure = std::make_exception_ptr(
+                                    std::runtime_error("concurrent block exceeded its timeout"));
                             continue;
+                        }
+                        if (scheduler_config.timeout_policy ==
+                            LIR::Metadata::ErrorPolicy::Stop)
+                            task_failure = std::make_exception_ptr(
+                                std::runtime_error("concurrent block exceeded its timeout"));
                         break; // Stop and Partial both stop scheduling new work.
                     }
                 }
@@ -557,7 +980,7 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 if (!func) continue;
 
                 auto run_once = [&](RegisterValue field1) {
-                    if (context->cancelled.load() || stop_tasks) return;
+                    if (context->cancelled.load() || stop_tasks.load()) return;
                     for (size_t i = 0; i < saved_registers.size() && i < registers.size(); ++i) {
                         registers[i] = saved_registers[i];
                     }
@@ -574,8 +997,9 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                         if (scheduler_config.error_policy != LIR::Metadata::ErrorPolicy::Partial && !task_failure)
                             task_failure = std::current_exception();
                         if (scheduler_config.error_policy != LIR::Metadata::ErrorPolicy::Continue)
-                            stop_tasks = true;
+                            stop_tasks.store(true);
                         context->cancelled.store(true);
+                        if (stop_tasks.load()) wake_worker_channels();
                     }
                     // Registers 0..2 are scheduler control slots (context, item,
                     // channel). Restore the enclosing function's values after
@@ -589,8 +1013,28 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 if (func_name.rfind("worker_", 0) == 0) {
                     if (data_it != context->fields.end() && IS_PTR(data_it->second)) {
                         auto* channel = (LM::Backend::Channel*)UNBOX_PTR(data_it->second);
-                        RegisterValue item = VAL_NIL;
-                        while (!context->cancelled.load() && channel->poll(item)) run_once(item);
+                        for (;;) {
+                            if (context->cancelled.load() || stop_tasks.load()) break;
+                            RegisterValue item = VAL_NIL;
+                            const auto status = channel->recv_until(item, task_deadline,
+                                &stop_tasks);
+                            if (status == LM::Backend::Channel::ReceiveStatus::Item) {
+                                if (IS_NIL(item)) break;
+                                run_once(item);
+                            } else if (status ==
+                                       LM::Backend::Channel::ReceiveStatus::Timeout) {
+                                if (scheduler_config.timeout_policy !=
+                                    LIR::Metadata::ErrorPolicy::Partial && !task_failure)
+                                    task_failure = std::make_exception_ptr(
+                                        std::runtime_error(
+                                            "concurrent block exceeded its timeout"));
+                                stop_tasks.store(true);
+                                wake_worker_channels();
+                                break;
+                            } else {
+                                break;
+                            }
+                        }
                     } else if (data_it != context->fields.end() && IS_INT(data_it->second)) {
                         RegisterValue item = VAL_NIL;
                         do {
@@ -605,7 +1049,15 @@ void RegisterVM::execute_concurrency(const LIR::LIR_Inst* pc) {
                 }
                 context->state = TaskState::COMPLETED;
             }
-                sequential_scheduler_ = false;
+                sequential_scheduler_ = previous_sequential_scheduler;
+            task_cancellation_ = previous_cancellation;
+            task_deadline_ = previous_deadline;
+            for (auto& context : task_contexts) {
+                if (context && context->state != TaskState::COMPLETED) {
+                    context->cancelled.store(true);
+                    context->state = TaskState::COMPLETED;
+                }
+            }
                 if (task_failure) {
                     current_function_ = saved_func;
                     std::rethrow_exception(task_failure);

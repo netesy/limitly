@@ -17,6 +17,7 @@ concurrent(ch=task_results, cores=2) {
 }
 
 // Print results
+task_results.close();
 iter (msg in task_results) {
     print(msg);
 }
@@ -37,6 +38,7 @@ concurrent(ch=uppercase_results, cores=3) {
 }
 
 // Collect results
+uppercase_results.close();
 iter (result in uppercase_results) {
     print("Processed item: {result}");
 }
@@ -49,20 +51,20 @@ print("\nTesting worker with channel communication...");
 val input_ch = channel(Unbounded);
 val output_ch = channel(Unbounded);
 
-concurrent(ch=input_ch, cores=2) {
-    worker(item) {
-        // Process item (e.g., make it uppercase and add index)
-        var processed = "{item}_processed";
-        input_ch.send(processed);
-    }
-}
-
-// Send data to workers
 input_ch.send("first");
 input_ch.send("second");
 input_ch.send("third");
+input_ch.close();
+concurrent(ch=output_ch, cores=2) {
+    worker(item from input_ch) {
+        // Process item (e.g., make it uppercase and add index)
+        var processed = "{item}_processed";
+        output_ch.send(processed);
+    }
+}
 
 // Process results
+output_ch.close();
 iter (result in output_ch) {
     print("Processed: {result}");
 }
@@ -73,6 +75,10 @@ iter (result in output_ch) {
 print("\nTesting mixed task and worker in concurrent block...");
 
 val mixed_results = channel(Unbounded);
+val mixed_jobs = channel(Unbounded);
+mixed_jobs.send("hello");
+mixed_jobs.send("world");
+mixed_jobs.close();
 
 concurrent(ch=mixed_results, cores=3) {
     // Task for processing numbers
@@ -82,17 +88,14 @@ concurrent(ch=mixed_results, cores=3) {
     }
 
     // Worker for processing strings
-    worker(text) {
+    worker(text from mixed_jobs) {
         print("Worker processing text: {text}");
         mixed_results.send("Worker result: {text}");
     }
 }
 
-// Send data to worker
-mixed_results.send("hello");
-mixed_results.send("world");
-
 // Collect all results
+mixed_results.close();
 iter (result in mixed_results) {
     print("Mixed result: {result}");
 }
@@ -103,16 +106,18 @@ iter (result in mixed_results) {
 print("\nTesting concurrent block with only workers...");
 
 val worker_only_results = channel(Unbounded);
+val worker_only_jobs = channel(Unbounded);
+worker_only_jobs.send("test1");
+worker_only_jobs.send("test2");
+worker_only_jobs.close();
 
 concurrent(ch=worker_only_results) {
-    worker(datas) {
+    worker(datas from worker_only_jobs) {
         worker_only_results.send("Worker processed: {datas}");
     }
 }
 
-worker_only_results.send("test1");
-worker_only_results.send("test2");
-
+worker_only_results.close();
 iter (result in worker_only_results) {
     print(result);
 }

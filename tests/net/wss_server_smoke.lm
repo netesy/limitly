@@ -1,0 +1,22 @@
+import std.wss.server as wss;
+import std.time as time;
+
+// Concurrency probe: every message handler sleeps 600ms before echoing.
+// A concurrent pump handles both connections' messages in parallel, so
+// two simultaneous clients see their echoes ~together; a serial pump
+// would space them ~600ms apart.
+fn on_msg(h: int, msg: str): any {
+    time.sleep_ms(600);
+    val c = wss.Connection(handle=h);
+    c.send_text("echo:" + msg);
+    return nil;
+}
+
+val server = wss.Server(host_="127.0.0.1", port_=18766);
+match (server.start()) {
+    err e => { print("WSS_FAIL {e}"); },
+    val _h => {}
+}
+print("WSS_READY");
+server.concurrent_serve(on_msg, 4);
+print("WSS_DONE");

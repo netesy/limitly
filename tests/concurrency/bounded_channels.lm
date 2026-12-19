@@ -13,6 +13,30 @@ fn main() {
     assert(drop.recv() == 2, "DropOldest must evict the oldest item");
     assert(drop.recv() == 3, "DropOldest must retain the newest item");
 
+    val ordered_reject = channel(Bounded(1), Reject);
+    concurrent(ch=ordered_reject, cores=2, order=Window(2)) {
+        task(i in 0..3) {
+            ordered_reject.send(i);
+        }
+    }
+    assert(ordered_reject.rejected_count() == 2,
+           "ordered Reject sends must account for overflow");
+    assert(ordered_reject.recv() == 0,
+           "ordered Reject sends must admit the earliest task first");
+
+    val ordered_drop = channel(Bounded(2), DropOldest);
+    concurrent(ch=ordered_drop, cores=2, order=Window(2)) {
+        task(i in 0..4) {
+            ordered_drop.send(i);
+        }
+    }
+    assert(ordered_drop.dropped_count() == 2,
+           "ordered DropOldest sends must count each committed eviction");
+    assert(ordered_drop.recv() == 2,
+           "ordered DropOldest sends must preserve the newest ordered values");
+    assert(ordered_drop.recv() == 3,
+           "ordered DropOldest sends must preserve FIFO order");
+
     val blocking = channel(Bounded(1), Block);
     blocking.send(11);
     assert(blocking.offer(12) == false, "offer must not block on a full Block channel");

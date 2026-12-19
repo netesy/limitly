@@ -14,6 +14,7 @@ grace=20ms, on_error=Continue, on_timeout=Partial) {
     }
 }
 
+output.close();
 var received = 0;
 iter (item in output) {
     received += 1;

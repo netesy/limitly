@@ -26,6 +26,7 @@ concurrent(ch = results, cores = 1) {
         results.send("t{i}");
     }
 }
+results.close();
 var n1 = 0;
 iter (v in results) {
     n1 = n1 + 1;
@@ -39,6 +40,7 @@ concurrent(ch = results2, cores = 1) {
         results2.send("u{i}");
     }
 }
+results2.close();
 var n2 = 0;
 iter (v in results2) {
     n2 = n2 + 1;
@@ -57,6 +59,7 @@ concurrent(ch = wresults, cores = 1) {
         wresults.send(item);
     }
 }
+wresults.close();
 var wn = 0;
 iter (v in wresults) {
     wn = wn + 1;

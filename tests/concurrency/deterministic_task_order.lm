@@ -7,6 +7,7 @@ concurrent(ch=output, cores=4, on_error=Stop, order=Strict) {
     }
 }
 
+output.close();
 var expected = 1;
 var sum = 0;
 iter (item in output) {

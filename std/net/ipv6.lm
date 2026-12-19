@@ -2,8 +2,6 @@
 // IPv6 and dual-stack (IPv4+IPv6) socket support.
 // Enables servers to listen on both IPv4 and IPv6 addresses.
 
-import std.core as core;
-import std.core show Error;
 import std.resource as res;
 
 // Address families
@@ -140,7 +138,7 @@ frame DualStackServer {
         
         // Fall back to IPv4 only if IPv6 failed
         if (self.ipv4_enabled) {
-            var ipv4_addr = "0.0.0.0";
+            val ipv4_addr = "0.0.0.0";
             match (res.create_socket()) {
                 val r => {
                     var bind_result = res._call(h=r.handle, op=res.OP_BIND, 
@@ -160,7 +158,7 @@ frame DualStackServer {
     
     // Bind to single address family only
     pub fn bind_single_stack(address: str, port: int): bool {
-        var addr_fam = AddressFamily(address, port);
+        val addr_fam = AddressFamily(address, port);
         
         match (res.create_socket()) {
             val r => {
@@ -297,7 +295,7 @@ frame DualStackServer {
 // Preset dual-stack configurations
 
 pub staged fn dual_stack_enabled(): DualStackServer {
-    var srv = DualStackServer();
+    val srv = DualStackServer();
     srv.ipv6_enabled = true;
     srv.ipv4_enabled = true;
     srv.dual_stack = true;
@@ -305,7 +303,7 @@ pub staged fn dual_stack_enabled(): DualStackServer {
 }
 
 pub staged fn ipv6_only(): DualStackServer {
-    var srv = DualStackServer();
+    val srv = DualStackServer();
     srv.ipv6_enabled = true;
     srv.ipv4_enabled = false;
     srv.dual_stack = false;
@@ -313,7 +311,7 @@ pub staged fn ipv6_only(): DualStackServer {
 }
 
 pub staged fn ipv4_only(): DualStackServer {
-    var srv = DualStackServer();
+    val srv = DualStackServer();
     srv.ipv6_enabled = false;
     srv.ipv4_enabled = true;
     srv.dual_stack = false;

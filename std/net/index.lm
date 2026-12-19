@@ -32,7 +32,10 @@ pub import std.net.conn show
     ConnectionPool, TimeoutMonitor;
 
 // TCP non-blocking primitives (work in concurrent blocks)
-pub import std.net.tcp show Socket, Server, SocketKind, SocketLease, ListenerLease;
+pub import std.net.tcp show Socket, Server, SocketKind, SocketLease, ListenerLease, ConnectionEnvelope;
+
+// Shared reactor, strip arena, and readiness events used by TCP and UDP.
+pub import std.net.io show ReadyEvent, Reactor, Strip, StripArena, new_reactor, new_strip_arena;
 
 // Socket options configuration (TCP_NODELAY, SO_REUSEADDR, keep-alive, buffer tuning)
 pub import std.net.socket_options as socket_options show 

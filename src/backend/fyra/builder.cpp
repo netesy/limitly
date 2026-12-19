@@ -7262,6 +7262,26 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         static_cast<uint32_t>(LIR::Metadata::order_error_policy(inst.imm)))}, nullptr);
                 break;
             }
+            case LIR::LIR_Op::StripAcquire:
+                store_reg(inst.dst, builder_->createExternCall("lymar_aot_strip_acquire", {
+                    load_reg(inst.a, inst.type_a),
+                    load_reg(inst.b, inst.type_b),
+                    context_->getConstantInt(context_->getIntegerType(64), inst.imm)
+                }, context_->getIntegerType(64)), inst.result_type);
+                break;
+            case LIR::LIR_Op::StripRelease:
+                builder_->createExternCall("lymar_aot_strip_release", {
+                    load_reg(inst.a, inst.type_a), load_reg(inst.b, inst.type_b)
+                }, nullptr);
+                break;
+            case LIR::LIR_Op::LeaseClose:
+                builder_->createExternCall("lymar_aot_lease_close", {
+                    load_reg(inst.a, inst.type_a),
+                    inst.b == UINT32_MAX
+                        ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), inst.imm))
+                        : load_reg(inst.b, inst.type_b)
+                }, nullptr);
+                break;
             case LIR::LIR_Op::SchedulerAddTask: {
                 auto* word=context_->getIntegerType(64);
                 // Canonical encoding: a = scheduler, b = task.

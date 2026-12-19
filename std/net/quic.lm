@@ -2,10 +2,8 @@
 // HTTP/3 transport layer with connection multiplexing, 0-RTT, and connection migration
 // Uses traits, mixins, embeds, staged frames/functions per AGENTS.md
 
-import std.net as net;
 import std.resource as res;
 import std.time as time;
-import std.core as core;
 
 // QUIC constants
 pub const QUIC_VERSION_1: int = 0x00000001;
@@ -190,10 +188,10 @@ frame QuicConnection {
     }
     
     pub fn create_stream(is_bidi: bool = true): QuicStream {
-        var stream_id = self.next_stream_id;
+        val stream_id = self.next_stream_id;
         self.next_stream_id = self.next_stream_id + 4;  // Stream ID spacing (bidi/unidi)
         
-        var stream = QuicStream(stream_id=stream_id, is_bidi=is_bidi, is_local=true);
+        val stream = QuicStream(stream_id=stream_id, is_bidi=is_bidi, is_local=true);
         self.current_streams[stream_id] = stream;
         
         return stream;
@@ -230,7 +228,7 @@ frame QuicConnection {
             return -1;
         }
         val r = self.resource as res.Resource;
-        var sent = res._call(r.handle, res.OP_SEND, [payload]) as bool;
+        val sent = res._call(r.handle, res.OP_SEND, [payload]) as bool;
         if (sent) {
             self.packets_sent = self.packets_sent + 1;
             self.bytes_sent = self.bytes_sent + len(payload);
@@ -277,7 +275,7 @@ frame QuicConnection {
     }
     
     pub fn get_stats(): QuicStats {
-        var stats = QuicStats();
+        val stats = QuicStats();
         stats.packets_sent = self.packets_sent;
         stats.packets_received = self.packets_received;
         stats.bytes_sent = self.bytes_sent;
@@ -342,7 +340,7 @@ frame QuicListener {
     
     pub fn close(): nil {
         if (self.resource != nil) {
-            var r = self.resource as res.Resource;
+            val r = self.resource as res.Resource;
             r.close();
         }
         self.is_listening = false;
@@ -384,8 +382,8 @@ frame QuicClient {
     
     pub fn connect(): bool {
         // Create connection to server
-        var local_conn_id = "client_" + (time.Instant.now().elapsed().to_milliseconds() as str);
-        var conn = QuicConnection(local_conn_id=local_conn_id, is_server=false);
+        val local_conn_id = "client_" + (time.Instant.now().elapsed().to_milliseconds() as str);
+        val conn = QuicConnection(local_conn_id=local_conn_id, is_server=false);
         
         match (res.create_socket()) {
             val r => {
@@ -411,7 +409,7 @@ frame QuicClient {
     pub fn send_data(data: str): int | nil {
         if (self.connection == nil) return nil;
         val conn = self.connection as QuicConnection;
-        var stream = conn.create_stream(is_bidi=true);
+        val stream = conn.create_stream(is_bidi=true);
         return stream.write(data);
     }
     
@@ -445,7 +443,7 @@ frame QuicClient {
 
 // Default QUIC config helper
 pub fn default_quic_config(): QuicConfig {
-    var cfg = QuicConfig();
+    val cfg = QuicConfig();
     cfg.version = QUIC_VERSION_1;
     cfg.max_idle_timeout_ms = 30000;
     cfg.max_udp_payload_size = 1200;
@@ -457,7 +455,7 @@ pub fn default_quic_config(): QuicConfig {
 
 // Performance-tuned QUIC config helper
 pub fn performance_tuned_quic_config(): QuicConfig {
-    var cfg = QuicConfig();
+    val cfg = QuicConfig();
     cfg.version = QUIC_VERSION_1;
     cfg.max_idle_timeout_ms = 10000;      // Shorter idle timeout
     cfg.max_udp_payload_size = 1500;      // Larger UDP packets
@@ -469,7 +467,7 @@ pub fn performance_tuned_quic_config(): QuicConfig {
 
 // Conservative QUIC config helper (high latency networks)
 pub fn conservative_quic_config(): QuicConfig {
-    var cfg = QuicConfig();
+    val cfg = QuicConfig();
     cfg.version = QUIC_VERSION_1;
     cfg.max_idle_timeout_ms = 60000;      // Longer idle timeout
     cfg.max_udp_payload_size = 1200;      // Conservative packet size
