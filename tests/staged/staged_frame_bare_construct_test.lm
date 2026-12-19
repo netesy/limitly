@@ -1,0 +1,12 @@
+// Inference at construction: a staged frame template may be constructed by its
+// bare name; the first type parameters are inferred from the value arguments.
+staged frame Box(T: type) {
+    pub var value: T;
+    pub init(v: T) { self.value = v; }
+}
+
+fn main() {
+    var b = Box(42);
+    assert(b.value == 42);
+    print("bare construct OK");
+}

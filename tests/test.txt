@@ -217,6 +217,7 @@ tests/staged/staged_vm_test.lm
 tests/staged/staged_value_param_test.lm
 # Staged frames:frame templates minting named frames per type tuple
 tests/staged/staged_frame_test.lm
+tests/staged/staged_frame_bare_construct_test.lm
 # Staged frame construction through a `type` alias (callee rewrite regression)
 tests/staged/staged_alias_construction_test.lm
 tests/staged/nested_self_call_test.lm

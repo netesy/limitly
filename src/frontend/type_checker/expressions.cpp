@@ -1330,6 +1330,7 @@ std::shared_ptr<LM::Frontend::AST::TypeAnnotation> TypeChecker::expr_to_type_ann
 
 TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr> expr, TypePtr expected_type) {
     if (!expr) return nullptr;
+    bool inferred_construction = false;
 
     // Direct staged frame constructor: `Option(int)(true, 42)` or `core.Option(int)(true, 42)`
     if (auto inner_call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(expr->callee)) {
@@ -1397,9 +1398,47 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
                 }
             }
             if (!steered) {
-                add_error("frame template '" + tmpl_name + "' is not constructible; request an instantiation in a type position, e.g. '" + tmpl_name + "(int)'", expr->line);
-                expr->inferred_type = type_system.ANY_TYPE;
-                return type_system.ANY_TYPE;
+                // Inference at construction: if the template has N type params and at
+                // least N value arguments, infer the first N type params from the
+                // argument types and instantiate.
+                auto tmpl_ptr = find_staged_frame_template(tmpl_name);
+                if (tmpl_ptr && !tmpl_ptr->templateParams.empty() &&
+                    expr->arguments.size() >= tmpl_ptr->templateParams.size()) {
+                    std::vector<TypePtr> arg_types;
+                    bool ok = true;
+                    for (size_t i = 0; i < expr->arguments.size(); ++i) {
+                        TypePtr t = check_expression(expr->arguments[i], nullptr);
+                        arg_types.push_back(t);
+                        if (!t) ok = false;
+                    }
+                    if (ok) {
+                        auto ann = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+                        ann->isStagedCall = true;
+                        ann->stagedCallName = tmpl_name;
+                        ann->typeName = tmpl_name;
+                        ann->line = expr->line;
+                        for (size_t i = 0; i < tmpl_ptr->templateParams.size(); ++i) {
+                            auto sub = std::make_shared<LM::Frontend::AST::TypeAnnotation>();
+                            sub->typeName = source_type_name(arg_types[i]);
+                            sub->line = expr->line;
+                            ann->stagedCallArgs.push_back(sub);
+                        }
+                        TypePtr inst = instantiate_staged_frame(ann, tmpl_name, expr->line);
+                        if (inst && inst->tag == TypeTag::Frame) {
+                            if (const auto* fd = std::get_if<FrameType>(&inst->extra)) {
+                                var_expr->name = fd->name;
+                                target_name = fd->name;
+                                steered = true;
+                                inferred_construction = true;
+                            }
+                        }
+                    }
+                }
+                if (!steered) {
+                    add_error("frame template '" + tmpl_name + "' is not constructible; request an instantiation in a type position, e.g. '" + tmpl_name + "(int)'", expr->line);
+                    expr->inferred_type = type_system.ANY_TYPE;
+                    return type_system.ANY_TYPE;
+                }
             }
         }
         // Construction through a `type` alias of a staged-frame instantiation:
@@ -1876,6 +1915,7 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
 
     // Check positional arguments first
     std::vector<TypePtr> arg_types;
+    if (!inferred_construction) {
     for (size_t i = 0; i < expr->arguments.size(); ++i) {
         TypePtr arg_expected = nullptr;
         if (auto var_expr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr->callee)) {
@@ -1892,6 +1932,10 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         arg_types.push_back(arg_type);
         
     }
+    } else {
+        for (size_t i = 0; i < expr->arguments.size(); ++i) arg_types.push_back(expr->arguments[i]->inferred_type ? expr->arguments[i]->inferred_type : type_system.ANY_TYPE);
+    }
+
     
     // Check if callee is a variable (could be function or frame name)
     if (auto var_expr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr->callee)) {

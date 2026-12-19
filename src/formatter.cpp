@@ -10,7 +10,6 @@ namespace LM {
     namespace {
         void formatNode(const Frontend::CST::Node* node, std::stringstream& ss, int& indent) {
             if (!node) return;
-            bool hasSemi = false;
             for (const auto& element : node->elements) {
                 if (std::holds_alternative<Frontend::Token>(element)) {
                     const auto& token = std::get<Frontend::Token>(element);
@@ -25,7 +24,6 @@ namespace LM {
                         ss << "}\n";
                         for(int i=0; i<indent; ++i) ss << "    ";
                     } else if (lex == ";") {
-                        hasSemi = true;
                         ss << ";\n";
                         for(int i=0; i<indent; ++i) ss << "    ";
                     } else if (lex == "(" || lex == "[" || lex == ".") {
@@ -38,12 +36,6 @@ namespace LM {
                 } else if (std::holds_alternative<std::unique_ptr<Frontend::CST::Node>>(element)) {
                     formatNode(std::get<std::unique_ptr<Frontend::CST::Node>>(element).get(), ss, indent);
                 }
-            }
-            if (!hasSemi && node &&
-                (node->kind == Frontend::CST::NodeKind::EXPRESSION_STATEMENT ||
-                 node->kind == Frontend::CST::NodeKind::RETURN_STATEMENT)) {
-                ss << ";\n";
-                for(int i=0; i<indent; ++i) ss << "    ";
             }
         }
     }

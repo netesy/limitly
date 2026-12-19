@@ -347,7 +347,13 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::expressionStatement() {
         stmt->line = peek().line;
         auto expr = expression();
         stmt->expression = expr;
-        consume(TokenType::SEMICOLON, "Expected ';' after expression statement.");
+        // Trailing ';' is required, except at a block-ending position where it is
+        // optional (reduces noise in closures and last statements of blocks).
+        if (!match({TokenType::SEMICOLON})) {
+            if (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
+                consume(TokenType::SEMICOLON, "Expected ';' after expression statement.");
+            }
+        }
         return stmt;
     } catch (const std::runtime_error &e) {
         if (std::string(e.what()).find("Too many syntax errors") != std::string::npos) {
@@ -799,7 +805,13 @@ std::shared_ptr<LM::Frontend::AST::Statement> Parser::returnStatement() {
     auto stmt = std::make_shared<LM::Frontend::AST::ReturnStatement>();
     stmt->line = previous().line;
     if (!check(TokenType::SEMICOLON)) stmt->value = expression();
-    consume(TokenType::SEMICOLON, "Expected ';' after return statement.");
+    // Trailing ';' is required, except at a block-ending position where it is
+    // optional.
+    if (!match({TokenType::SEMICOLON})) {
+        if (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
+            consume(TokenType::SEMICOLON, "Expected ';' after return statement.");
+        }
+    }
     return stmt;
 }
 
