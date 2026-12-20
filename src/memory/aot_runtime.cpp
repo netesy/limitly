@@ -1617,6 +1617,9 @@ uint64_t lymar_aot_box_i64(int64_t v) {
     }
 }
 uint64_t lymar_aot_tag_int(int64_t v) {
+    // Raw VAL_NIL (2) is the tagged nil sentinel, never a normal integer;
+    // preserve it instead of re-encoding as SMI 2.
+    if (v == static_cast<int64_t>(VAL_NIL)) return VAL_NIL;
     if (v >= MIN_SMI && v <= MAX_SMI) {
         return (static_cast<uint64_t>(v) << 3) | TAG_INT;
     }
