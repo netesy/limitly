@@ -125,10 +125,17 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_param_push", 1, void_type);
     declare("lymar_aot_param_pop", 1, i64);
     declare("lymar_aot_edge", 2, void_type);
+    declare("lymar_aot_pin", 2, void_type);
+    declare("lymar_aot_frame_root_begin", 0, void_type);
+    declare("lymar_aot_frame_root_add", 1, void_type);
+    declare("lymar_aot_frame_root_end", 0, void_type);
     declare("lymar_aot_global_edge", 2, void_type);
     declare("lymar_aot_list_append", 2, void_type);
     declare("lymar_aot_list_append_tagged", 2, void_type);
     declare("lymar_aot_list_pop", 1, i64);
+    declare("lymar_aot_list_raw_ptr", 1, i64);
+    declare("lymar_aot_list_raw_len", 1, i64);
+    declare("lymar_aot_list_bulk_fill_i64", 3, void_type);
     {
         // Mixed signature (i64 list, f64 element): declare() only supports a
         // uniform argument type, so this one is spelled out.
@@ -382,60 +389,10 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                         *it = std::move(checked);
                     }
                 } else if (inst->getOpcode() == ir::Instruction::Store || inst->getOpcode() == ir::Instruction::Stored) {
-                    auto* value = current_operands[0]->get();
-                    auto* address = current_operands[1]->get();
-                    auto* addr_inst = dynamic_cast<ir::Instruction*>(address);
-                    bool is_scalar_dest = (addr_inst && (addr_inst->getName().starts_with("scalar_slot_") ||
-                                                         addr_inst->getName().starts_with("scalar_elem_") ||
-                                                         addr_inst->getName().starts_with("scalar_"))) ||
-                                          inst->getName().starts_with("scalar_store_") ||
-                                          inst->getName().starts_with("scalar_");
-                    // Escape analysis: edge() promotes only validated heap
-                    // allocations and ignores everything else, but still pays
-                    // a containing() page-map walk per store. Integer-domain
-                    // values that cannot be heap words — small/tagged
-                    // constants and reloads from proven-scalar slots — make
-                    // the call a guaranteed no-op. Floats keep the existing
-                    // edge(addr, 0) stale-edge clear below.
-                    auto provably_scalar = [&](ir::Value* v) -> bool {
-                        // Code/data addresses are never heap words: direct
-                        // function references (task-entry thunks stored into
-                        // task contexts) and global variable addresses cannot
-                        // alias a managed allocation, so edge() would assert
-                        // on their non-LmValue tag bits.
-                        if (dynamic_cast<ir::Function*>(v) || dynamic_cast<ir::GlobalVariable*>(v)) return true;
-                        if (auto* c = dynamic_cast<ir::ConstantInt*>(v)) {
-                            // Mirror is_heap_word's shape check: only values
-                            // that could alias a live allocation stay dynamic.
-                            return c->getValue() <= 4096 || (c->getValue() & 7) != 0;
-                        }
-                        auto* producer = dynamic_cast<ir::Instruction*>(v);
-                        if (!producer) return false;
-                        if (producer->getOpcode() == ir::Instruction::Load ||
-                            producer->getOpcode() == ir::Instruction::Loadl ||
-                            producer->getOpcode() == ir::Instruction::Loadd ||
-                            producer->getOpcode() == ir::Instruction::Loads) {
-                            if (!producer->getOperands().empty()) {
-                                auto* home = dynamic_cast<ir::Instruction*>(producer->getOperands()[0]->get());
-                                if (home && home->getName().starts_with("scalar_slot_")) return true;
-                            }
-                        }
-                        return false;
-                    };
-                    if (is_scalar_dest) {
-                        // Scalar slot allocations and scalar list element stores need no region GC edge.
-                    } else if (value->getType()->isFloatingPoint()) {
-                        // Primitive scalar values cannot carry pointers; clear any stale edge.
-                        emit(block, after, dynamic_cast<ir::GlobalVariable*>(address) ? "lymar_aot_global_edge" : "lymar_aot_edge",
-                             {address, static_cast<ir::Value*>(zero)});
-                    } else if (provably_scalar(value)) {
-                        // Provably non-heap value: edge() would be a no-op.
-                    } else {
-                        // The stored word is self-describing: edge() promotes only
-                        // validated heap allocations and ignores raw/tagged scalars.
-                        emit(block, after, dynamic_cast<ir::GlobalVariable*>(address) ? "lymar_aot_global_edge" : "lymar_aot_edge",
-                             {address, value});
-                    }
+                    // Edge/barrier emission moved to the post-pass below: only stores
+                    // that escape the frame/region, publish to shared state, or cross
+                    // a proven ownership boundary receive lymar_aot_edge. Local
+                    // stack/payload writes are elided here.
                 } else if (inst->getOpcode() == ir::Instruction::Ret) {
                     if (!current_operands.empty()) {
                         auto* value = current_operands[0]->get();
@@ -452,6 +409,109 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 // Skip helper calls inserted after this original instruction.
                 if (after != block->getInstructions().end()) it = std::prev(after);
                 else break;
+            }
+        }
+
+        // Post-pass: emit lymar_aot_edge only for stores that escape the
+        // frame/region, publish to shared state, or cross a proven ownership
+        // boundary. Local stack/payload writes (scalar slots, provably-scalar
+        // values) are elided. Deferred out of initial store lowering.
+        {
+            // Begin a frame-root scope at function entry.
+            if (!fn->getBasicBlocks().empty()) {
+                auto& first_block = *fn->getBasicBlocks().front();
+                emit(&first_block, first_block.getInstructions().begin(), "lymar_aot_frame_root_begin", {});
+            }
+            // Register managed slot addresses with the frame-root table so
+            // their (possibly re-assigned) handles stay rooted across region
+            // teardown without a per-store call.
+            for (auto& block_owner : fn->getBasicBlocks()) {
+                for (auto it = block_owner->getInstructions().begin();
+                     it != block_owner->getInstructions().end(); ++it) {
+                    auto* inst = it->get();
+                    if (inst->getOpcode() != ir::Instruction::Alloc) continue;
+                    if (!inst->getName().starts_with("slot_")) continue;
+                    auto after = std::next(it);
+                    emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
+                }
+            }
+                        struct EscapingStore { ir::BasicBlock* block; ir::Instruction* inst; };
+            std::vector<EscapingStore> escaping;
+
+            for (auto& block_owner : fn->getBasicBlocks()) {
+                for (auto& inst_up : block_owner->getInstructions()) {
+                    auto* inst = inst_up.get();
+                    if (inst->getOpcode() != ir::Instruction::Store &&
+                        inst->getOpcode() != ir::Instruction::Stored) continue;
+                    auto& operands = inst->getOperands();
+                    if (operands.size() < 2) continue;
+                    auto* value = operands[0]->get();
+                    auto* address = operands[1]->get();
+                    auto* addr_inst = dynamic_cast<ir::Instruction*>(address);
+                    bool is_scalar_dest = (addr_inst && (addr_inst->getName().starts_with("scalar_slot_") ||
+                                                         addr_inst->getName().starts_with("scalar_elem_") ||
+                                                         addr_inst->getName().starts_with("scalar_"))) ||
+                                          inst->getName().starts_with("scalar_store_") ||
+                                          inst->getName().starts_with("scalar_");
+                    if (is_scalar_dest) continue;
+                    bool is_managed_slot = addr_inst && addr_inst->getName().starts_with("slot_");
+                    auto provably_scalar = [&](ir::Value* v) -> bool {
+                        if (dynamic_cast<ir::Function*>(v) || dynamic_cast<ir::GlobalVariable*>(v)) return true;
+                        if (auto* c = dynamic_cast<ir::ConstantInt*>(v)) {
+                            return c->getValue() <= 4096 || (c->getValue() & 7) != 0;
+                        }
+                        auto* producer = dynamic_cast<ir::Instruction*>(v);
+                        if (!producer) return false;
+                        if (producer->getOpcode() == ir::Instruction::Load ||
+                            producer->getOpcode() == ir::Instruction::Loadl ||
+                            producer->getOpcode() == ir::Instruction::Loadd ||
+                            producer->getOpcode() == ir::Instruction::Loads) {
+                            if (!producer->getOperands().empty()) {
+                                auto* home = dynamic_cast<ir::Instruction*>(producer->getOperands()[0]->get());
+                                if (home && home->getName().starts_with("scalar_slot_")) return true;
+                            }
+                        }
+                        return false;
+                    };
+                    if (is_managed_slot) {
+                        // Frame-root table keeps managed slot handles alive across
+                        // region teardown. No per-store call; the slot address is
+                        // registered once (see below) and scanned by the runtime.
+                        continue;
+                    }
+                    if (value->getType()->isFloatingPoint()) {
+                        escaping.push_back(EscapingStore{block_owner.get(), inst});
+                    } else if (provably_scalar(value)) {
+                        // no-op
+                    } else {
+                        escaping.push_back(EscapingStore{block_owner.get(), inst});
+                    }
+                }
+            }
+            for (auto& es : escaping) {
+                auto* block = es.block;
+                auto* inst = es.inst;
+                auto& operands = inst->getOperands();
+                auto* value = operands[0]->get();
+                auto* address = operands[1]->get();
+                auto it = std::find_if(block->getInstructions().begin(), block->getInstructions().end(),
+                    [inst](const std::unique_ptr<ir::Instruction>& u){ return u.get() == inst; });
+                if (it == block->getInstructions().end()) continue;
+                auto after = std::next(it);
+                bool is_float = value->getType()->isFloatingPoint();
+                ir::Value* edge_value = is_float ? static_cast<ir::Value*>(zero) : value;
+                const std::string helper_name = dynamic_cast<ir::GlobalVariable*>(address)
+                    ? std::string("lymar_aot_global_edge") : std::string("lymar_aot_edge");
+                emit(block, after, helper_name, {address, edge_value});
+            }
+            // End the frame-root scope on every return path.
+            for (auto& block_owner : fn->getBasicBlocks()) {
+                for (auto it = block_owner->getInstructions().begin();
+                     it != block_owner->getInstructions().end(); ++it) {
+                    if (it->get()->getOpcode() == ir::Instruction::Ret) {
+                        emit(block_owner.get(), it, "lymar_aot_frame_root_end", {});
+                    }
+                }
             }
         }
     }
@@ -501,10 +561,10 @@ void lower_worker_failures(ir::Module& module) {
                 if(name=="lymar_aot_call_enter" || name=="lymar_aot_call_leave" || name=="lymar_aot_worker_failed" || name=="lymar_aot_call_abort") continue;
                 // Value-kind reads and constant markers cannot report a modeled
                 // worker failure. Do not split CFG after pure metadata queries.
-                if (name=="lymar_aot_untag_at" || name=="lymar_aot_nil" || name=="lymar_aot_region_current") continue;
-                if (name=="lymar_aot_edge" && instruction->getOperands().size()>1) {
+                if (name=="lymar_aot_untag_at" || name=="lymar_aot_nil" || name=="lymar_aot_region_current" || name=="lymar_aot_frame_root_begin" || name=="lymar_aot_frame_root_add" || name=="lymar_aot_frame_root_end") continue;
+                                if ((name=="lymar_aot_edge" || name=="lymar_aot_pin" || name=="lymar_aot_frame_root_begin" || name=="lymar_aot_frame_root_add" || name=="lymar_aot_frame_root_end") && instruction->getOperands().size()>1) {
                     auto* address=dynamic_cast<ir::Instruction*>(instruction->getOperands()[1]->get());
-                    if(address && address->getOpcode()==ir::Instruction::Alloc) continue; // Compiler stack slots carry no region edge.
+                    if (address && address->getOpcode()==ir::Instruction::Alloc) continue; // Compiler stack slots carry no region edge.
                 }
 
 

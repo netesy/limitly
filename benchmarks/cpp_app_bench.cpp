@@ -2,7 +2,12 @@
 #include <vector>
 #include <algorithm>
 #include <chrono>
+#if defined(_WIN32)
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <sys/resource.h>
+#endif
 
 static double get_time_ms() {
     auto now = std::chrono::steady_clock::now();
@@ -10,9 +15,16 @@ static double get_time_ms() {
 }
 
 static long get_rss_kb() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+        return (long)(pmc.PeakWorkingSetSize / 1024);
+    return 0;
+#else
     struct rusage usage;
     getrusage(RUSAGE_SELF, &usage);
     return usage.ru_maxrss;
+#endif
 }
 
 int main() {

@@ -18,4 +18,8 @@ void lymar_aot_ffi_invalidate(uint64_t);
 uint64_t lymar_aot_ffi_infer_type(uint64_t);
 uint64_t lymar_aot_heap_read(uint64_t,uint64_t,void*,uint64_t);
 void lymar_aot_edge(uint64_t,uint64_t);
+void lymar_aot_pin(uint64_t,uint64_t);
+void lymar_aot_frame_root_begin();
+void lymar_aot_frame_root_add(void*);
+void lymar_aot_frame_root_end();
 }

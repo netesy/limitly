@@ -714,6 +714,24 @@ void LIRBuiltinFunctions::registerUtilityFunctions() {
         }
     ));
     registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_list_raw_ptr", std::vector<TypeTag>{TypeTag::List}, TypeTag::Int,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Int), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_list_raw_len", std::vector<TypeTag>{TypeTag::List}, TypeTag::Int,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Int), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_list_bulk_fill_i64", std::vector<TypeTag>{TypeTag::List, TypeTag::Int, TypeTag::Int}, TypeTag::Nil,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Nil), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
         "_builtin_list_pop", std::vector<TypeTag>{TypeTag::List}, TypeTag::Any,
         [](const std::vector<ValuePtr>& args) -> ValuePtr {
             return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Nil), nullptr);

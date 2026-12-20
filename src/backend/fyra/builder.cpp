@@ -2,6 +2,7 @@
 #include "../../memory/region_analysis.hh"
 #include <cstring>
 #include <cstdlib>
+#include <cstdio>
 #include <iostream>
 // builder.cpp - LIR to Fyra IR Conversion Implementation
 #include "builder.hh"
@@ -702,6 +703,99 @@ ir::Type* LIRToFyraIRBuilder::lir_type_to_fyra_type(LIR::Type lir_type) {
         case LIR::Type::Ptr: return context_->getPointerType(context_->getIntegerType(8));
         default: return context_->getIntegerType(64);
     }
+}
+
+std::unordered_set<uint32_t> LIRToFyraIRBuilder::compute_unique_lists(
+    const LIR::LIR_Function& fn) {
+    std::unordered_set<uint32_t> candidates;
+    // alias_of maps a register to the origin list register it aliases.
+    std::unordered_map<uint32_t, uint32_t> alias_of;
+    size_t current_idx = 0;
+    auto origin = [&](uint32_t r) -> uint32_t {
+        auto it = alias_of.find(r);
+        return (it == alias_of.end()) ? r : it->second;
+    };
+    auto invalidate = [&](uint32_t r) {
+        uint32_t o = origin(r);
+        if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) fprintf(stderr, "    INVALIDATE reg=%u origin=%u at inst %zu\n", r, o, current_idx);
+        candidates.erase(o);
+        // invalidate all aliases pointing to o
+        for (auto it = alias_of.begin(); it != alias_of.end();) {
+            if (it->second == o) it = alias_of.erase(it);
+            else ++it;
+        }
+    };
+    for (size_t i = 0; i < fn.instructions.size(); ++i) {
+        current_idx = i;
+        const auto& in = fn.instructions[i];
+        // ListCreate introduces a fresh uniquely owned list.
+        if (in.op == LIR::LIR_Op::ListCreate && in.dst != UINT32_MAX) {
+            if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) fprintf(stderr, "    ListCreate dst=%u\n", in.dst);
+            candidates.insert(in.dst);
+            alias_of[in.dst] = in.dst;
+            continue;
+        }
+        // Mov/Copy propagate uniqueness (alias).
+        if ((in.op == LIR::LIR_Op::Mov || in.op == LIR::LIR_Op::Copy) &&
+            in.dst != UINT32_MAX && in.a != UINT32_MAX) {
+            if (candidates.count(origin(in.a)) || alias_of.count(in.a)) {
+                // only if source is a tracked list
+                if (alias_of.count(in.a)) {
+                    alias_of[in.dst] = origin(in.a);
+                }
+            }
+            continue;
+        }
+        // Escape: passed to a call.
+        for (uint32_t arg : in.call_args) {
+            if (alias_of.count(arg)) invalidate(arg);
+        }
+        // Escape: returned.
+        if (in.op == LIR::LIR_Op::Return || in.op == LIR::LIR_Op::Ret) {
+            if (in.a != UINT32_MAX && alias_of.count(in.a)) invalidate(in.a);
+        }
+        // Escape: stored to global/shared memory.
+        if (in.op == LIR::LIR_Op::StoreGlobal && in.a != UINT32_MAX && alias_of.count(in.a)) {
+            invalidate(in.a);
+        }
+        if (in.op == LIR::LIR_Op::Store && in.a != UINT32_MAX && in.b != UINT32_MAX &&
+            alias_of.count(in.a)) {
+            // storing a list container to a (non-scalar) destination escapes.
+            // conservative: invalidate unless destination is a scalar slot
+            // (we can't tell here; invalidate to be safe).
+            invalidate(in.a);
+        }
+        // Redefinition of a candidate register invalidates it.
+        // Only treat an instruction as redefining its dst if it is a real
+        // defining op. Non-defining ops (Nop, Region*, jumps, returns, labels)
+        // carry dst=0 by default and must not clobber register 0.
+        bool non_defining = (in.op == LIR::LIR_Op::Nop || in.op == LIR::LIR_Op::RegionEnter ||
+                             in.op == LIR::LIR_Op::RegionExit || in.op == LIR::LIR_Op::RegionMove ||
+                             in.op == LIR::LIR_Op::Jump || in.op == LIR::LIR_Op::JumpIf ||
+                             in.op == LIR::LIR_Op::JumpIfFalse || in.op == LIR::LIR_Op::Label ||
+                             in.op == LIR::LIR_Op::Return || in.op == LIR::LIR_Op::Ret ||
+                             in.op == LIR::LIR_Op::FuncDef || in.op == LIR::LIR_Op::Param);
+        if (!non_defining && in.dst != UINT32_MAX && candidates.count(in.dst) &&
+            in.op != LIR::LIR_Op::ListCreate) {
+            // if dst was a candidate and now redefined by something else
+            if (in.op != LIR::LIR_Op::Mov && in.op != LIR::LIR_Op::Copy &&
+                in.op != LIR::LIR_Op::ListSet && in.op != LIR::LIR_Op::ListAppend) {
+                invalidate(in.dst);
+            }
+        }
+    }
+    if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
+        fprintf(stderr, "  compute_unique_lists(%s): ninst=%zu candidates=%zu alias_of=%zu\n",
+                fn.name.c_str(), fn.instructions.size(), candidates.size(), alias_of.size());
+        for (size_t i=0;i<fn.instructions.size() && i<5;i++) fprintf(stderr, "    op=%d dst=%u\n", (int)fn.instructions[i].op, fn.instructions[i].dst);
+        for (uint32_t r : candidates) fprintf(stderr, "    cand reg %u\n", r);
+    }
+    // Conservative fallback: if the function contains any call, we cannot prove
+    // that callees do not capture/alias lists passed via globals or closures;
+    // keep only candidates that were never live across such a call. Our per-arg
+    // invalidation already handles direct passing; this leaves lists that are
+    // used purely locally. (No further action needed.)
+    return candidates;
 }
 
 std::string LIRToFyraIRBuilder::generate_label() {
@@ -2364,6 +2458,11 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
 
 void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func,
                                              const LIRToFyraIRBuilder::DirectFnCtx* dctx) {
+    unique_list_regs_ = compute_unique_lists(lir_func);
+    if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
+        fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
+        for (uint32_t r : unique_list_regs_) fprintf(stderr, "  reg %u\n", r);
+    }
     if (std::getenv("LYMAR_DUMP_LIR")) std::cerr << "=== LIR " << lir_func.name << " ===\n" << LIR::Disassembler(lir_func).disassemble();
     ir::BasicBlock* entry_bb = builder_->createBasicBlock("entry", main_fn);
     builder_->setInsertPoint(entry_bb);
@@ -2795,17 +2894,18 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     // reallocs mid-loop). When any such op exists, skip the entry-block
     // hoist; per-access loads still see the current header.
     bool may_mutate_lists = false;
+    bool hard_mutate_lists = false;
     for (const auto& inst : lir_func.instructions) {
         switch (inst.op) {
             case LIR::LIR_Op::Call: case LIR::LIR_Op::CallVoid:
             case LIR::LIR_Op::CallIndirect: case LIR::LIR_Op::CallBuiltin:
             case LIR::LIR_Op::CallVariadic:
             case LIR::LIR_Op::ForeignCall: case LIR::LIR_Op::ForeignCallDirect:
-            // ListAppend can realloc the element buffer (words[1]); a cached
-            // entry-block data pointer would go stale on the next iteration.
-            case LIR::LIR_Op::ListAppend:
             case LIR::LIR_Op::FrameCallMethod: case LIR::LIR_Op::TraitCallMethod:
             case LIR::LIR_Op::ResourceCall:
+            case LIR::LIR_Op::ListAppend:
+                may_mutate_lists = true;
+                break;
             case LIR::LIR_Op::MemoryStore: case LIR::LIR_Op::MemoryCopy:
             case LIR::LIR_Op::MemoryFill: case LIR::LIR_Op::MemoryResize:
             case LIR::LIR_Op::ChannelPush: case LIR::LIR_Op::ChannelSend:
@@ -2813,21 +2913,32 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ParallelSync: case LIR::LIR_Op::SchedulerRun:
             case LIR::LIR_Op::SchedulerTick:
                 may_mutate_lists = true;
+                hard_mutate_lists = true;
                 break;
             default: break;
         }
-        if (may_mutate_lists) break;
+        if (hard_mutate_lists) break;
     }
 
+    // Hoisted (data_ptr, unboxed list base) facts for the function currently
+    // being lowered. Lifetime: valid only within this single
+    // build_function_body() invocation (function-local maps, never stored
+    // across passes). Invalidated on calls / resizing ops (see clear() sites).
     std::unordered_map<uint32_t, ir::Value*> hoisted_data_ptrs;
+    std::unordered_map<uint32_t, ir::Value*> hoisted_unboxed_ptrs;
     size_t num_params = main_fn->getParameters().size();
-    for (size_t p = 0; p < num_params && !may_mutate_lists && !dctx; ++p) {
+    // Hoist the element-buffer pointer for typed-primitive list params even in
+    // functions that contain calls (e.g. recursive helpers): the pointer is
+    // invalidated at any call/resizing site below, so inner loops that run
+    // before such a site still benefit from a hoisted, tag-free access.
+    for (size_t p = 0; p < num_params && !hard_mutate_lists && !dctx; ++p) {
         if (is_typed_primitive_list(p) && !reassigned_parameters.count(p)) {
             ir::Value* p_val = regs[p];
             ir::Value* unboxed = builder_->createAnd(p_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
             ir::Instruction* dptr = builder_->createLoadl(builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 8)));
             dptr->setName("hoisted_data_ptr_r" + std::to_string(p));
             hoisted_data_ptrs[p] = dptr;
+            hoisted_unboxed_ptrs[p] = unboxed;
         }
     }
 
@@ -4823,6 +4934,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::Call:
             case LIR::LIR_Op::CallVoid: {
+                // A call may resize or replace the list's element buffer; drop
+                // any hoisted (data_ptr, len) facts so later accesses reload.
+                hoisted_data_ptrs.clear();
+                hoisted_unboxed_ptrs.clear();
                 std::string name = inst.func_name; 
                 if (name.empty() && inst.const_val) {
                     if (IS_PTR(inst.const_val)) {
@@ -5206,6 +5321,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             store_reg(inst.dst, untag_word(popped, inst.dst, inst.result_type), inst.result_type);
                         }
                     }
+                    break;
+                }
+                if (name == "_builtin_list_bulk_fill_i64" && args.size() == 3 && !inst.call_args.empty()) {
+                    builder_->createExternCall("lymar_aot_list_bulk_fill_i64", {args[0], args[1], args[2]}, context_->getVoidType());
+                    break;
+                }
+                if ((name == "_builtin_list_raw_ptr" || name == "_builtin_list_raw_len") && args.size() == 1 && !inst.call_args.empty()) {
+                    const char* fn = (name == "_builtin_list_raw_ptr") ? "lymar_aot_list_raw_ptr" : "lymar_aot_list_raw_len";
+                    auto* res = builder_->createExternCall(fn, {args[0]}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
                     break;
                 }
 
@@ -5672,6 +5797,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     }
                     break;
                 }
+                if (name == "_builtin_list_bulk_fill_i64" && args.size() == 3 && !inst.call_args.empty()) {
+                    builder_->createExternCall("lymar_aot_list_bulk_fill_i64", {args[0], args[1], args[2]}, context_->getVoidType());
+                    break;
+                }
+                if ((name == "_builtin_list_raw_ptr" || name == "_builtin_list_raw_len") && args.size() == 1 && !inst.call_args.empty()) {
+                    const char* fn = (name == "_builtin_list_raw_ptr") ? "lymar_aot_list_raw_ptr" : "lymar_aot_list_raw_len";
+                    auto* res = builder_->createExternCall(fn, {args[0]}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
+                    break;
+                }
 
                 if (auto* value = lower_runtime_builtin(name, args)) {
                     if (inst.dst != UINT32_MAX) {
@@ -6003,6 +6138,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::ListAppend: {
+                hoisted_data_ptrs.clear();
+                hoisted_unboxed_ptrs.clear();
                 ir::Value* list_val = load_reg(inst.a, inst.type_a);
                 ir::Value* elem_val = load_reg(inst.b, inst.type_b);
                 uint64_t elem_kind = typed_list_element_kind(inst.a);
@@ -6024,7 +6161,42 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         fval = builder_->createCast(fval, context_->getDoubleType());
                     builder_->createExternCall("lymar_aot_list_append_f64", {list_val, fval}, context_->getVoidType());
                 } else {
+                    // Inlined fast path for typed primitive lists: avoid the
+                    // extern append + heap lookup on the common (non-growing)
+                    // path. Growth (len >= cap) falls back to the runtime.
+                    std::string aid = std::to_string(label_counter_++);
+                    ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
+                    ir::BasicBlock* b_slow = builder_->createBasicBlock("lapp_slow_" + aid, cur_fn);
+                    ir::BasicBlock* b_fast = builder_->createBasicBlock("lapp_fast_" + aid, cur_fn);
+                    ir::BasicBlock* b_done = builder_->createBasicBlock("lapp_done_" + aid, cur_fn);
+
+                    ir::Value* unboxed = builder_->createAnd(list_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
+                    ir::Value* len_addr = builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 16));
+                    ir::Value* cap_addr = builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 24));
+                    ir::Instruction* len = builder_->createLoadl(len_addr);
+                    len->setName("lapp_len_" + aid);
+                    ir::Instruction* cap = builder_->createLoadl(cap_addr);
+                    cap->setName("lapp_cap_" + aid);
+                    ir::Value* overflow = builder_->createCsge(len, cap);
+                    builder_->createBr(overflow, b_slow, b_fast);
+
+                    builder_->setInsertPoint(b_fast);
+                    ir::Value* data_addr = builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 8));
+                    ir::Instruction* data_ptr = builder_->createLoadl(data_addr);
+                    data_ptr->setName("lapp_dptr_" + aid);
+                    ir::Value* offset = builder_->createMul(len, context_->getConstantInt(context_->getIntegerType(64), 8));
+                    ir::Value* elem_addr = builder_->createAdd(data_ptr, offset);
+                    elem_addr->setName("scalar_elem_addr_" + aid);
+                    builder_->createStore(elem_val, elem_addr);
+                    ir::Value* new_len = builder_->createAdd(len, context_->getConstantInt(context_->getIntegerType(64), 1));
+                    builder_->createStore(new_len, len_addr);
+                    builder_->createJmp(b_done);
+
+                    builder_->setInsertPoint(b_slow);
                     builder_->createExternCall("lymar_aot_list_append", {list_val, elem_val}, context_->getVoidType());
+                    builder_->createJmp(b_done);
+
+                    builder_->setInsertPoint(b_done);
                 }
                 hoisted_data_ptrs.erase(inst.a);
                 break;
@@ -6199,16 +6371,47 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     ir::BasicBlock* b_dec = builder_->createBasicBlock("lidx_pb_dec_" + lidx_id, cur_fn);
                     ir::BasicBlock* b_pdone = builder_->createBasicBlock("lidx_pb_done_" + lidx_id, cur_fn);
 
-                    ir::Value* unboxed = builder_->createAnd(list_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
-                    ir::Instruction* hdr_val = builder_->createLoadl(unboxed);
-                    hdr_val->setName("lpb_hdr_" + lidx_id);
-                    ir::Value* elem_kind = builder_->createShr(hdr_val, context_->getConstantInt(context_->getIntegerType(64), 32));
-                    ir::Value* data_ptr = builder_->createLoadl(builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 8)));
+                    // Hoist the list header pointer and element-buffer pointer when
+                    // a prior (non-mutating) scope cached them; otherwise compute
+                    // them here. For typed primitive lists the element kind is a
+                    // compile-time constant, so the header load and tag shift are
+                    // skipped entirely (zero tag shifts/masks in the hot loop).
+                    ir::Value* unboxed = nullptr;
+                    auto hit_u = hoisted_unboxed_ptrs.find(inst.a);
+                    if (hit_u != hoisted_unboxed_ptrs.end()) unboxed = hit_u->second;
+                    else unboxed = builder_->createAnd(list_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
+
+                    uint64_t compile_kind = is_typed_primitive_list(inst.a) ? typed_list_element_kind(inst.a) : 0;
+                    bool typed_primitive = is_typed_primitive_list(inst.a);
+
+                    ir::Value* data_ptr = nullptr;
+                    auto hit_d = hoisted_data_ptrs.find(inst.a);
+                    if (hit_d != hoisted_data_ptrs.end()) data_ptr = hit_d->second;
+                    else data_ptr = builder_->createLoadl(builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 8)));
+
                     ir::Value* offset = builder_->createMul(idx_val, context_->getConstantInt(context_->getIntegerType(64), 8));
                     ir::Value* elem_addr = builder_->createAdd(data_ptr, offset);
                     ir::Instruction* elem = builder_->createLoadl(elem_addr);
                     elem->setName("lpb_elem_" + lidx_id);
 
+                    if (typed_primitive) {
+                        // Element kind is a compile-time constant; no header load,
+                        // tag shift, or kind branch is needed. Decode directly.
+                        ir::Value* decoded = inline_decode(elem, compile_kind);
+                        store_reg(inst.dst, untag_word(decoded, inst.dst, inst.result_type), inst.result_type);
+                        builder_->createJmp(b_pdone);
+                        // Skip the k0/dec CFG scaffolding by jumping straight to done.
+                        builder_->setInsertPoint(b_k0);
+                        builder_->createJmp(b_pdone);
+                        builder_->setInsertPoint(b_dec);
+                        builder_->createJmp(b_pdone);
+                        builder_->setInsertPoint(b_pdone);
+                        break;
+                    }
+
+                    ir::Instruction* hdr_val = builder_->createLoadl(unboxed);
+                    hdr_val->setName("lpb_hdr_" + lidx_id);
+                    ir::Value* elem_kind = builder_->createShr(hdr_val, context_->getConstantInt(context_->getIntegerType(64), 32));
                     ir::Value* is_tagged = builder_->createCeq(elem_kind, context_->getConstantInt(context_->getIntegerType(64), 0));
                     builder_->createBr(is_tagged, b_k0, b_dec);
 
@@ -6218,12 +6421,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
                     builder_->setInsertPoint(b_dec);
                     ir::Value* decoded = nullptr;
-                    if (is_typed_primitive_list(inst.a)) {
-                        decoded = inline_decode(elem, typed_list_element_kind(inst.a));
-                    } else {
-                        decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
-                            {elem, elem_kind}, context_->getIntegerType(64));
-                    }
+                    decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
+                        {elem, elem_kind}, context_->getIntegerType(64));
                     store_reg(inst.dst, untag_word(decoded, inst.dst, inst.result_type), inst.result_type);
                     builder_->createJmp(b_pdone);
 

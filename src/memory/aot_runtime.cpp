@@ -593,6 +593,91 @@ std::optional<std::string> wide_box_text(Word value) {
 }
 
 extern "C" {
+
+
+
+
+struct AotFrameRootNode {
+    AotFrameRootNode* saved_parent;
+    AotFrameRootNode* next_free;
+    uint32_t count;
+    bool is_begin;
+    void* slots[8];
+};
+static thread_local AotFrameRootNode* g_frame_root_top = nullptr;
+static thread_local AotFrameRootNode* g_frame_root_free = nullptr;
+
+static void promote_frame_roots() {
+    for (AotFrameRootNode* node = g_frame_root_top; node; node = node->saved_parent) {
+        for (uint32_t i = 0; i < node->count; i++) {
+            if (!node->slots[i]) continue;
+            uint64_t value = *reinterpret_cast<uint64_t*>(node->slots[i]);
+            if (is_heap_word(value)) heap().promote(value, 0);
+        }
+    }
+}
+
+void lymar_aot_frame_root_begin() {
+    try {
+    RuntimeGuard runtime_guard;
+    AotFrameRootNode* node = g_frame_root_free;
+    if (node) {
+        g_frame_root_free = node->next_free;
+    } else {
+        node = new AotFrameRootNode();
+    }
+    node->saved_parent = g_frame_root_top;
+    node->next_free = nullptr;
+    node->count = 0;
+    node->is_begin = true;
+    g_frame_root_top = node;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+void lymar_aot_frame_root_add(void* slot) {
+    try {
+    RuntimeGuard runtime_guard;
+    if (!g_frame_root_top) return;
+    if (g_frame_root_top->count >= 8) {
+        AotFrameRootNode* node = g_frame_root_free;
+        if (node) {
+            g_frame_root_free = node->next_free;
+        } else {
+            node = new AotFrameRootNode();
+        }
+        node->saved_parent = g_frame_root_top;
+        node->next_free = nullptr;
+        node->count = 0;
+        node->is_begin = false;
+        g_frame_root_top = node;
+    }
+    g_frame_root_top->slots[g_frame_root_top->count++] = slot;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+void lymar_aot_frame_root_end() {
+    try {
+    RuntimeGuard runtime_guard;
+    while (g_frame_root_top) {
+        AotFrameRootNode* node = g_frame_root_top;
+        g_frame_root_top = node->saved_parent;
+        node->next_free = g_frame_root_free;
+        g_frame_root_free = node;
+        if (node->is_begin) break;
+    }
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+
 uint64_t lymar_aot_alloc(uint64_t size);
 uint64_t lymar_aot_box_float(double number);
 uint64_t lymar_aot_box_i64(int64_t v);
@@ -604,6 +689,7 @@ uint64_t lymar_aot_tag_pointer(uint64_t ptr);
 uint64_t lymar_aot_untag_ptr(uint64_t word);
 uint64_t lymar_aot_untag_at(uint64_t word);
 void lymar_aot_edge(uint64_t address, uint64_t child);
+void lymar_aot_pin(uint64_t address, uint64_t child);
 double lymar_aot_to_float(uint64_t value);
 
 // Frame operations require a live, correctly shaped receiver before addressing
@@ -1428,6 +1514,7 @@ void lymar_aot_region_exit(uint64_t lexical) {
         throw std::runtime_error("AOT RegionExit mismatch");
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
+    if (!h.regions.at(id).members.empty()) promote_frame_roots();
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -1504,6 +1591,7 @@ void lymar_aot_region_rewind(uint64_t mark) {
     }
     for (auto token : h.lifetimes.end_region_since(region, mark))
         shared_heap().reference_owners.erase(token);
+    if (!h.alloc_log.empty() && h.alloc_log.back().first > mark) promote_frame_roots();
     while (!h.alloc_log.empty() && h.alloc_log.back().first > mark) {
         Word pointer = h.alloc_log.back().second;
         h.alloc_log.pop_back();
@@ -1540,6 +1628,7 @@ void lymar_aot_region_exit_scratch(uint64_t lexical) {
     if (!h.active || h.regions.at(h.active).lexical != lexical) return;
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
+    if (!h.regions.at(id).members.empty()) promote_frame_roots();
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -2256,6 +2345,79 @@ extern "C" uint64_t lymar_aot_input(uint64_t prompt) {
         return 0;
     }
 }
+extern "C" uint64_t lymar_aot_list_raw_ptr(uint64_t list_val) {
+    try {
+        RuntimeGuard guard;
+        if (!list_val) return 0;
+        uint64_t list_ptr = list_val & ~7ULL;
+        auto& h = heap();
+        auto found = h.allocations.find(list_ptr);
+        if (found == h.allocations.end() || found->second.size < 32) return 0;
+        auto* words = reinterpret_cast<uint64_t*>(list_ptr);
+        if ((words[0] & 0xffffffff) != 1) return 0;
+        return words[1];
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
+
+extern "C" uint64_t lymar_aot_list_raw_len(uint64_t list_val) {
+    try {
+        RuntimeGuard guard;
+        if (!list_val) return 0;
+        uint64_t list_ptr = list_val & ~7ULL;
+        auto& h = heap();
+        auto found = h.allocations.find(list_ptr);
+        if (found == h.allocations.end() || found->second.size < 32) return 0;
+        auto* words = reinterpret_cast<uint64_t*>(list_ptr);
+        if ((words[0] & 0xffffffff) != 1) return 0;
+        return words[2];
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
+
+extern "C" void lymar_aot_list_bulk_fill_i64(uint64_t list_val, uint64_t n_raw, uint64_t seed_raw) {
+    try {
+        RuntimeGuard guard;
+        uint64_t n = n_raw;
+        uint64_t seed0 = seed_raw;
+        if (!list_val || n == 0) return;
+        uint64_t list_ptr = list_val & ~7ULL;
+        auto& h = heap();
+        auto found = h.allocations.find(list_ptr);
+        if (found == h.allocations.end() || found->second.size < 32) return;
+        auto* words = reinterpret_cast<uint64_t*>(list_ptr);
+        if ((words[0] & 0xffffffff) != 1) return;
+        uint64_t ptr = words[1];
+        uint64_t cur_cap = words[3];
+        if (n > cur_cap) {
+            uint64_t new_data = lymar_aot_alloc(n * sizeof(uint64_t));
+            if (new_data) {
+                words[1] = new_data;
+                words[3] = n;
+                lymar_aot_edge(list_ptr + 8, new_data);
+                ptr = new_data;
+            }
+        }
+        uint64_t* data = reinterpret_cast<uint64_t*>(ptr);
+        uint64_t seed = seed0;
+        for (uint64_t i = 0; i < n; i++) {
+            seed = (seed * 1103515245ULL + 12345ULL) & 0x7fffffffULL;
+            data[i] = seed % 1000000ULL;
+        }
+        words[2] = n;  // set length
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+
 extern "C" uint64_t lymar_aot_list_pop(uint64_t list_val) {
     try {
         RuntimeGuard guard;
@@ -2741,6 +2903,26 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
         container->second.edges[offset] = ptr;
         h.promote(ptr, container->second.owner);
     }
+
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+void lymar_aot_pin(uint64_t address, uint64_t child) {
+    try {
+    RuntimeGuard runtime_guard;
+
+    auto& h = heap();
+    // Lightweight keep-alive only: promote the child (if it is a managed
+    // allocation) into the current region. No ownership graph, barrier, or
+    // edge bookkeeping is performed. Used for non-escaping local (slot_*)
+    // stores so managed handles stay alive across recursive frames without
+    // the graph/barrier overhead of a full edge.
+    Word ptr = is_heap_word(child) ? child : 0;
+    if (ptr) h.promote(ptr, 0);
+    (void)address;
 
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;

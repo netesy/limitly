@@ -24,6 +24,16 @@ public:
                                       const std::string& exported_module = "");
 
     const std::vector<std::string>& get_errors() const { return errors_; }
+    // Returns the set of LIR registers holding provably uniquely owned lists
+    // for the function lowered by the most recent build_function_body() call.
+    // Lifetime contract: valid only within a single build_function_body()
+    // invocation (and its callers, e.g. LYMAR_DEBUG_ALIAS printing). The set
+    // is reset at the start of each build() and is not meaningful across
+    // functions or across passes. Do NOT consult it from a later pass without
+    // re-running build_function_body. vendor/fyra IR metadata extensions to
+    // carry these facts across passes are deferred until a cross-pass
+    // consumer exists.
+    const std::unordered_set<uint32_t>& get_unique_list_regs() const { return unique_list_regs_; }
     bool has_errors() const { return !errors_.empty(); }
     void set_fs_capabilities(bool enabled) { fs_capabilities_ = enabled; }
     // Syscall targets (Linux/macOS/FreeBSD) cannot express mkdir -p inline in
@@ -60,6 +70,11 @@ private:
     // candidates are restricted to these frames: an unconstructed frame can
     // never be a trait receiver, so its methods can be tree-shaken.
     std::unordered_set<std::string> constructed_frames_;
+    // Registers holding uniquely owned lists for the function currently being
+    // lowered (populated by compute_unique_lists). Empty when not provable.
+    // Lifetime: valid only within a single build_function_body() invocation;
+    // reset per build(). See get_unique_list_regs() for the contract.
+    std::unordered_set<uint32_t> unique_list_regs_;
     // Reachable function set captured after the worklist fixpoint; used
     // by codegen to omit calls into tree-shaken (pure, unneeded) __init__s.
     std::unordered_set<std::string> reachable_funcs_;
@@ -124,6 +139,11 @@ private:
         std::unordered_map<uint32_t, std::vector<int>> canon_domains;
     };
     VtSafeInfo compute_vt_safe(const LIR::LIR_Function& fn, const DirectFnSig* sig);
+    // Uniqueness/alias analysis: returns the set of LIR registers holding
+    // lists that are provably uniquely owned within `fn` (locally created,
+    // never passed to a call, returned, or stored to shared/global state).
+    // Conservative: any escape invalidates the whole alias group.
+    std::unordered_set<uint32_t> compute_unique_lists(const LIR::LIR_Function& fn);
     // Frame field-domain table: LIR FrameType extras never carry field
     // types, so domains are recovered from FrameGetField/FrameSetField
     // evidence across all registered functions plus NewFrame field counts.
