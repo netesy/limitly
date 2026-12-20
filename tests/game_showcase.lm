@@ -230,7 +230,7 @@ fn main(): int {
     print("Running interactive game showcase loop...");
 
     var frames = 0;
-    while (a.is_running() and frames < 300) {
+    while (a.is_running and frames < 300) {
         a.pump();
         g.poll();
         sim_tick = sim_tick + 1;

@@ -28,7 +28,7 @@ fn main() {
     scene.add(box);
 
     var ticks = 0;
-    while (a.is_running() and ticks < 600) {
+    while (a.is_running and ticks < 600) {
         a.pump();
         g.poll();
         ticks = ticks + 1;

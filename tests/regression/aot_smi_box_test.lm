@@ -1,0 +1,58 @@
+// Regression: AOT arithmetic that crosses the SMI boundary must stay exact.
+//
+// A non-proven list read (data[i]) is held in the erased tagged domain, so
+// `hash * 31 + data[i]` is lowered through lymar_aot_numeric_binary. When the
+// integer result leaves the SMI range but still fits in 64 bits, the runtime
+// must box it as a 64-bit integer (type 5), not a 128-bit box (type 7).
+// The AOT untag path cannot read a 128-bit box, so the accumulation used to
+// diverge from the VM. The VM/AOT parity test runs this file on both backends
+// and asserts they print the same output.
+
+fn main(): int {
+    var failures = 0;
+
+    // Start near the SMI edge so the first multiply leaves the SMI range
+    // while staying inside signed 64-bit.
+    var hash = 50000000000000000;
+    var data: [int] = [];
+    data.reserve(8);
+    for (var i = 0; i < 8; i = i + 1) {
+        data.append(i * 7 + 3);
+    }
+    var i = 0;
+    while (i < 8) {
+        var value = data[i];
+        hash = (hash * 31 + value) & 9223372036854775807;
+        i = i + 1;
+    }
+    if (hash != 4009764343524235676) {
+        print("FAIL: hash accumulation crossed SMI incorrectly: {hash}");
+        failures = failures + 1;
+    }
+
+    // A longer accumulation over a list, like the app_bench hash reduction.
+    var n = 50;
+    var items: [int] = [];
+    items.reserve(n);
+    for (var j = 0; j < n; j = j + 1) {
+        items.append(j);
+    }
+    var acc = 0;
+    var k = 0;
+    while (k < n) {
+        var item = items[k];
+        acc = (acc * 31 + item) & 9223372036854775807;
+        k = k + 1;
+    }
+    if (acc != 7908307551560183833) {
+        print("FAIL: list hash accumulation wrong: {acc}");
+        failures = failures + 1;
+    }
+
+    if (failures != 0) {
+        print("{failures} SMI-box check(s) failed");
+        return 1;
+    }
+    print("OK: AOT arithmetic across the SMI boundary stays exact");
+    return 0;
+}

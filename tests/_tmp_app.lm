@@ -1,0 +1,6 @@
+import std.app as app;
+fn main() {
+    var a = app.App("x", 10, 10);
+    print(a.is_running());
+    return 0;
+}

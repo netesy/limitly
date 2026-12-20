@@ -15,9 +15,16 @@ fn measure_footprint_kb(footprint_bytes: int): int {
 }
 
 fn quicksort(arr: [int], left: int, right: int) {
+    if (left < 0 or right < 0 or left >= arr.len() or right >= arr.len() or left > right) {
+        return;
+    }
     var i = left;
     var j = right;
-    var pivot = arr[(left + right) / 2];
+    _builtin_assume_in_bounds(i, arr);
+    _builtin_assume_in_bounds(j, arr);
+    var pivot_idx = (left + right) / 2;
+    _builtin_assume_in_bounds(pivot_idx, arr);
+    var pivot = arr[pivot_idx];
     while (i <= j) {
         while (arr[i] < pivot) { i = i + 1; }
         while (arr[j] > pivot) { j = j - 1; }
@@ -49,7 +56,7 @@ fn main(): int {
     quicksort(data, 0, N - 1);
 
     var hash = 0;
-    for (var i = 0; i < N; i = i + 1) {
+    for (var i = 0; i < data.len(); i = i + 1) {
         hash = (hash * 31 + data[i]) & 9223372036854775807;
     }
 

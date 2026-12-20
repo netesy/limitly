@@ -96,6 +96,7 @@ frame App {
     pub var high_dpi: int;
     pub var sample_count: int;
     pub var swap_interval: int;
+    pub var is_running: bool;
 
     pub init(title: str = "Lymar", width: int = 800, height: int = 600) {
         self.title = title;
@@ -106,6 +107,7 @@ frame App {
         self.high_dpi = 1;
         self.sample_count = 1;
         self.swap_interval = 1;
+        self.is_running = false;
     }
 
     // Install a retained Component tree as the application UI.
@@ -136,6 +138,7 @@ frame App {
         if (global_app_state.is_running == 0) {
             global_app_state.is_running = 1;
         }
+        self.is_running = true;
         val env_vsync = osenv.getenv_or("LYMAR_VSYNC", "1");
         val uncapped = env_vsync == "0" or self.swap_interval == 0;
         while (global_app_state.is_running != 0) {
@@ -157,6 +160,7 @@ frame App {
               self.fullscreen, self.high_dpi, self.sample_count, self.swap_interval);
         _show_window();
         global_app_state.is_running = 1;
+        self.is_running = true;
         _timer.reset();
         // Render and present the first frame before revealing the native
         // window so the user never sees an unpainted Win32 surface
@@ -185,7 +189,7 @@ frame App {
         global_app_state.frame_count = global_app_state.frame_count + 1;
         val shot_path = osenv.getenv_or("LYMAR_SCREENSHOT_EXIT", "");
         val shot_frame = osenv.getenv_or("LYMAR_SCREENSHOT_FRAME", "5");
-        var shot_at = parse_num.parse_int(shot_frame)? else { 5 ;};
+        var shot_at = parse_num.parse_int(shot_frame)? else { 5 };
         if (shot_at < 1) { shot_at = 1; }
         if (shot_path != "" and global_app_state.frame_count >= shot_at) {
             gg.save_screenshot(shot_path);
@@ -195,7 +199,7 @@ frame App {
 
     // Event phase only: pump raw events, dispatch to UI tree, tick
     // motion, measure frame delta. Safe to call from custom loops.
-    ;pub fn pump(): nil {
+    pub fn pump(): nil {
         _pump();
     }
 
@@ -220,11 +224,13 @@ frame App {
     // Stop the loop and release resources.
     pub fn close(): nil {
         global_app_state.is_running = 0;
+        self.is_running = false;
         _shutdown();
     }
 
     pub fn quit(): nil {
         global_app_state.is_running = 0;
+        self.is_running = false;
     }
 
     pub fn is_running(): bool {

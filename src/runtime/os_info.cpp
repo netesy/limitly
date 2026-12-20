@@ -12,6 +12,7 @@
     #include <winsock2.h>
     #include <windows.h>
     #include <process.h>
+    #include <shlobj.h>
     #else
     #include <unistd.h>
     #if defined(__APPLE__)
@@ -23,6 +24,7 @@
     #endif
     #include <sys/types.h>
     #include <sys/wait.h>
+    #include <pwd.h>
 #endif
 
 // POSIX exposes the environment block as `environ`; Darwin only reliably
@@ -277,10 +279,56 @@ std::string home_dir() {
     if (!profile.empty()) return profile;
     auto drive = win_env(L"HOMEDRIVE"), leaf = win_env(L"HOMEPATH");
     if (!drive.empty() && !leaf.empty()) return drive + leaf;
+    // Fall back to the Windows user-profile API when USERPROFILE is unset
+    // (e.g. when running under `make`, which strips the variable).
+    {
+        wchar_t buffer[4096];
+        DWORD n = static_cast<DWORD>(std::size(buffer));
+        HANDLE token = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            // GetUserProfileDirectoryW is the canonical source of the profile path.
+            typedef BOOL (WINAPI *GetUserProfileDirectoryWFn)(HANDLE, LPWSTR, LPDWORD);
+            auto fn = reinterpret_cast<GetUserProfileDirectoryWFn>(
+                GetProcAddress(GetModuleHandleW(L"userenv.dll"), "GetUserProfileDirectoryW"));
+            if (!fn) {
+                HMODULE m = LoadLibraryW(L"userenv.dll");
+                if (m) fn = reinterpret_cast<GetUserProfileDirectoryWFn>(
+                    GetProcAddress(m, "GetUserProfileDirectoryW"));
+            }
+            if (fn) {
+                DWORD len = static_cast<DWORD>(std::size(buffer));
+                if (fn(token, buffer, &len) && len > 0 && len < std::size(buffer)) {
+                    auto p = wide_to_utf8(buffer, static_cast<int>(len));
+                    if (!p.empty()) { CloseHandle(token); return p; }
+                }
+            }
+            CloseHandle(token);
+        }
+        // Last resort: SHGetFolderPathW for CSIDL_PROFILE.
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, buffer))) {
+            auto p = wide_to_utf8(buffer, -1);
+            if (!p.empty()) return p;
+        }
+    }
+    return {};
+#elif defined(__APPLE__)
+    auto home = env_get("HOME");
+    if (!home.empty()) return home;
+    // Fall back to the password database / CoreFoundation on macOS.
+    {
+        const char* pw = std::getenv("HOME");
+        if (pw && *pw) return std::string(pw);
+    }
     return {};
 #else
     auto home = env_get("HOME");
-    return home;
+    if (!home.empty()) return home;
+    // Fall back to the password database entry for the current uid.
+    {
+        struct passwd* pw = getpwuid(getuid());
+        if (pw && pw->pw_dir) return std::string(pw->pw_dir);
+    }
+    return {};
 #endif
 }
 

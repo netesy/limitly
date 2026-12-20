@@ -509,6 +509,19 @@ void Generator::bind_variable(const std::string& name, Reg reg) {
     scope_stack_.back().vars[name] = reg;
 }
 
+void Generator::record_length_alias(const std::string& name, const std::string& list_name) {
+    if (scope_stack_.empty()) enter_scope();
+    scope_stack_.back().length_aliases[name] = list_name;
+}
+
+std::string Generator::resolve_length_alias(const std::string& name) {
+    for (auto it = scope_stack_.rbegin(); it != scope_stack_.rend(); ++it) {
+        auto f = it->length_aliases.find(name);
+        if (f != it->length_aliases.end()) return f->second;
+    }
+    return "";
+}
+
 
 void Generator::update_variable_binding(const std::string& name, Reg reg) {
     for (auto it = scope_stack_.rbegin(); it != scope_stack_.rend(); ++it) {

@@ -196,8 +196,8 @@ struct ConcurrentRegions : LM::Memory::RegionInstances<Region> {
     }
 };
 struct ReferenceOwner { std::thread::id thread; Word region; };
-void heap_shutdown();
 struct SchedulerConfiguration { Word cores, timeout, config; };
+void heap_shutdown();
 struct SharedHeap {
     SharedHeap() {
         // Main-thread teardown hook: runs while TLS storage is still valid,
@@ -255,17 +255,74 @@ struct SharedHeap {
 // control block at termination.
 SharedHeap& shared_heap() { static SharedHeap* state = new SharedHeap();
     return *state; }
+// The shared heap mutex is only needed once another thread can touch the
+// runtime. Single-threaded AOT programs skip it entirely. Concurrency paths
+// (scheduler workers and foreign-thread FFI callbacks) set the flag before
+// entering the heap from another thread, and it stays set for the rest of
+// the process.
+//
+// Safety of the unlocked -> locked transition:
+// A callback trampoline can only be reached through foreign code obtained via
+// lymar_aot_library_open / lymar_aot_foreign_call (or a prior callback), and
+// every one of those entry points calls lymar_aot_mark_multithreaded() before
+// any foreign code runs. Scheduler workers are spawned only after
+// lymar_aot_scheduler_run() calls lymar_aot_mark_multithreaded(). Therefore a
+// callback can never be invoked while the flag is still false, and no thread
+// can be inside an unlocked RuntimeGuard at the moment the flag flips: unlocked
+// guards only exist on the single main thread before the first FFI/scheduler
+// entry, and that thread is not executing a callback. The defensive mark in
+// callback() is therefore idempotent and cannot race with an in-flight
+// unlocked helper. Making the flip "wait for in-flight guards" would risk
+// deadlock if a callback thread blocked on the main thread, so we rely on this
+// ordering invariant instead.
+static std::atomic<bool> runtime_lock_required{false};
+extern "C" void lymar_aot_mark_multithreaded() {
+    runtime_lock_required.store(true, std::memory_order_release);
+}
+static inline bool runtime_needs_lock() {
+    return runtime_lock_required.load(std::memory_order_acquire);
+}
 thread_local unsigned runtime_lock_depth = 0;
+thread_local unsigned runtime_mutex_depth = 0;
 struct Heap;
 Heap& heap();
 struct RuntimeGuard {
-    RuntimeGuard() { shared_heap().mutex.lock(); ++runtime_lock_depth; }
-    ~RuntimeGuard() { --runtime_lock_depth; shared_heap().mutex.unlock(); }
+    bool held = false;
+    RuntimeGuard() {
+        if (runtime_needs_lock()) {
+            shared_heap().mutex.lock();
+            held = true;
+            ++runtime_mutex_depth;
+        }
+        ++runtime_lock_depth;
+    }
+    ~RuntimeGuard() {
+        --runtime_lock_depth;
+        if (held) {
+            --runtime_mutex_depth;
+            shared_heap().mutex.unlock();
+        }
+    }
 };
 struct RuntimeSuspend {
     unsigned depth = runtime_lock_depth;
-    RuntimeSuspend() { while(runtime_lock_depth) { --runtime_lock_depth; shared_heap().mutex.unlock(); } }
-    ~RuntimeSuspend() { while(runtime_lock_depth < depth) {shared_heap().mutex.lock(); ++runtime_lock_depth;} }
+    unsigned released = 0;
+    RuntimeSuspend() {
+        while (runtime_mutex_depth > 0) {
+            --runtime_mutex_depth;
+            shared_heap().mutex.unlock();
+            ++released;
+        }
+        runtime_lock_depth = 0;
+    }
+    ~RuntimeSuspend() {
+        while (released > 0) {
+            shared_heap().mutex.lock();
+            ++runtime_mutex_depth;
+            --released;
+        }
+        runtime_lock_depth = depth;
+    }
 };
 static inline uint64_t current_monotonic_ms() {
 #ifdef _WIN32
@@ -327,6 +384,13 @@ struct Heap {
         return allocations.end();
     }
     void promote(Word value, Word target) {
+        // Fast path: if the value is not a managed allocation, or it is already
+        // at or above the target region depth, there is nothing to promote and
+        // no subtree needs traversal (a shallow node skips its children).
+        auto found0 = containing(value);
+        if (found0 == allocations.end()) return;
+        auto& a0 = found0->second;
+        if (regions.at(a0.owner).depth <= regions.at(target).depth) return;
         std::vector<Word> pending{value};
         std::unordered_set<Word> seen;
         while (!pending.empty()) {
@@ -381,6 +445,17 @@ struct Heap {
         allocator.deallocate(reinterpret_cast<void*>(pointer));
     }
     void cleanup(Word region) {
+        // Fast path: an empty region has no objects to finalize or release.
+        auto& rgn = regions.at(region);
+        if (rgn.members.empty()) {
+            if (!shared_heap().reference_owners.empty()) {
+                for (auto position = shared_heap().reference_owners.begin(); position != shared_heap().reference_owners.end();) {
+                    if (position->second.region == region) position = shared_heap().reference_owners.erase(position); else ++position;
+                }
+            }
+            lifetimes.end_region(region);
+            return;
+        }
         // Fields and children remain alive throughout destructor execution.
         for (;;) {
             std::vector<Word> objects;
@@ -1046,6 +1121,11 @@ void lymar_aot_print_integer(uint64_t value) {
 
     // Raw scalar-domain printer: callers only route unboxed i64 words here.
     // Tagged LmValue words go through lymar_aot_print_value instead.
+    if (value == VAL_NIL) {
+        const char* nil_text = "nil";
+        lymar_stdout_write(nil_text, 3);
+        return;
+    }
     char text[64];
     const auto length = std::snprintf(text, sizeof(text), "%lld", static_cast<long long>(value));
     lymar_stdout_write(text, static_cast<size_t>(length));
@@ -2256,6 +2336,7 @@ extern "C" void lymar_aot_list_append(uint64_t list_val, uint64_t val) {
         if (found == h.allocations.end() || found->second.size < 32) return;
         auto* words = reinterpret_cast<uint64_t*>(list_ptr);
         if ((words[0] & 0xffffffff) != 1) return;
+        uint64_t elem_kind = words[0] >> 32;
         uint64_t len = words[2];
         uint64_t cap = words[3];
         if (len >= cap) {
@@ -2278,10 +2359,12 @@ extern "C" void lymar_aot_list_append(uint64_t list_val, uint64_t val) {
         auto* data = reinterpret_cast<uint64_t*>(words[1]);
         data[len] = val;
         words[2] = len + 1;
-        // Exact-match only: interior pointers (e.g. ffi ptr+N offsets stored
-        // in typed [int] lists) are address scalars, not ownable object refs —
-        // edge() would misread their low tag bits as LmValue tags.
-        if (val && h.allocations.find(val) != h.allocations.end()) {
+        // Typed primitive lists (kinds 1/2/3) store raw values that can never
+        // be heap references, so only untyped (kind 0) lists need an edge.
+        // For kind 0, exact-match only: interior pointers (e.g. ffi ptr+N
+        // offsets) are address scalars, not ownable object refs — edge() would
+        // misread their low tag bits as LmValue tags.
+        if (elem_kind == 0 && val && h.allocations.find(val) != h.allocations.end()) {
             lymar_aot_edge(words[1] + len * sizeof(uint64_t), val);
         }
     } catch (...) {
@@ -2644,11 +2727,14 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
         }
     }
 
+    // Cache the child's allocation lookup so promote() and the edge bookkeeping
+    // do not each repeat allocations.find/containing on the same pointer.
+    auto ptr_container = ptr ? h.containing(ptr) : h.allocations.end();
     if (ptr) h.promote(ptr, 0);
     if (container == h.allocations.end()) return;
     auto offset = address - container->first;
     container->second.edges.erase(offset);
-    if (ptr && h.containing(ptr) != h.allocations.end()) {
+    if (ptr && ptr_container != h.allocations.end()) {
         container->second.edges[offset] = ptr;
         h.promote(ptr, container->second.owner);
     }
@@ -3952,6 +4038,7 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
     };
     // Join every started worker even if thread creation fails. No detached work
     // may outlive captured regions, borrowed references or the scheduler.
+    lymar_aot_mark_multithreaded();
     try {
         const auto count=std::min<Word>(configuration.cores,std::max(size_t(1),jobs.size()+streams.size()));
         for (Word index=0; index<count; ++index) workers.emplace_back(worker);
@@ -4174,6 +4261,7 @@ uint64_t lymar_aot_numeric_binary(uint64_t left,uint64_t right,uint64_t operatio
     auto& h=heap();
     auto number=[&](__int128 value) {
         if(value>=MIN_SMI && value<=MAX_SMI) return tag_int_word(static_cast<int64_t>(value));
+        if(value>=INT64_MIN && value<=INT64_MAX) return lymar_aot_box_i64(static_cast<int64_t>(value));
         auto object=lymar_aot_alloc(32);Word type=7;
         std::memcpy(reinterpret_cast<void*>(object),&type,8);std::memcpy(reinterpret_cast<void*>(object+16),&value,16);
         return object;
@@ -4250,3 +4338,4 @@ uint64_t lymar_aot_bitwise(uint64_t left,uint64_t right,uint64_t operation) {
 }
 
 }
+

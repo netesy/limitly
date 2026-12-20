@@ -44,11 +44,258 @@ std::string range_end_list_len(LM::Frontend::AST::Expression* end) {
     return var->name;
 }
 
+// Return the name of a variable that holds a length alias or a list, given a
+// bound expression that is either `xs.len()` or a variable. Returns "" when
+// the expression is not a recognised bound. The caller resolves aliases via
+// resolve_length_alias.
+std::string bound_list_candidate(LM::Frontend::AST::Expression* e) {
+    if (!e) return "";
+    if (auto call = dynamic_cast<LM::Frontend::AST::CallExpr*>(e)) {
+        if (!call->arguments.empty() || !call->namedArgs.empty()) return "";
+        auto mem = dynamic_cast<LM::Frontend::AST::MemberExpr*>(call->callee.get());
+        if (!mem || mem->name != "len" || mem->isSafeAccess) return "";
+        if (auto var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(mem->object.get()))
+            return var->name;
+        return "";
+    }
+    if (auto v = dynamic_cast<LM::Frontend::AST::VariableExpr*>(e))
+        return v->name;
+    return "";
+}
+
+bool is_zero_literal(LM::Frontend::AST::Expression* e) {
+    if (!e) return false;
+    auto lit = dynamic_cast<LM::Frontend::AST::LiteralExpr*>(e);
+    if (!lit || lit->literalType != LM::Frontend::TokenType::INT_LITERAL ||
+        !std::holds_alternative<std::string>(lit->value)) return false;
+    std::string s = std::get<std::string>(lit->value);
+    while (!s.empty() && (s.back() == 'u' || s.back() == 'U' || s.back() == 'l' || s.back() == 'L'))
+        s.pop_back();
+    return s == "0";
+}
+
+bool is_one_literal(LM::Frontend::AST::Expression* e) {
+    if (!e) return false;
+    auto lit = dynamic_cast<LM::Frontend::AST::LiteralExpr*>(e);
+    if (!lit || lit->literalType != LM::Frontend::TokenType::INT_LITERAL ||
+        !std::holds_alternative<std::string>(lit->value)) return false;
+    std::string s = std::get<std::string>(lit->value);
+    while (!s.empty() && (s.back() == 'u' || s.back() == 'U' || s.back() == 'l' || s.back() == 'L'))
+        s.pop_back();
+    return s == "1";
+}
+
 // Integer-family language types are stored as raw unboxed words inside typed
 // lists and dictionaries. An iter binding over such a container must carry
 // that concrete type: stamping it `any` (abi Ptr) makes the AOT value-kind
 // consumers read a small int as an object pointer, which renders 1 as
 // "true", 2 as "nil", and corrupts arithmetic through the join.
+// For-loop counting pattern detection.
+std::string for_loop_var(LM::Frontend::AST::ForStatement& stmt) {
+    if (stmt.initializer) {
+        if (auto vd = dynamic_cast<LM::Frontend::AST::VarDeclaration*>(stmt.initializer.get())) {
+            if (vd->initializer && is_zero_literal(vd->initializer.get())) return vd->name;
+        }
+        if (auto es = dynamic_cast<LM::Frontend::AST::ExprStatement*>(stmt.initializer.get())) {
+            if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(es->expression.get())) {
+                if (ae->op == LM::Frontend::TokenType::EQUAL && !ae->name.empty() &&
+                    ae->value && is_zero_literal(ae->value.get())) return ae->name;
+            }
+        }
+    }
+    return "";
+}
+
+bool for_incr_is_plus_one(LM::Frontend::AST::ForStatement& stmt, const std::string& ivar) {
+    if (!stmt.increment) return false;
+    auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(stmt.increment.get());
+    if (!ae) return false;
+    if (ae->name != ivar) return false;
+    if (ae->op == LM::Frontend::TokenType::PLUS_EQUAL)
+        return ae->value && is_one_literal(ae->value.get());
+    if (ae->op == LM::Frontend::TokenType::EQUAL && ae->value) {
+        auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(ae->value.get());
+        if (bin && bin->op == LM::Frontend::TokenType::PLUS) {
+            auto lhs = dynamic_cast<LM::Frontend::AST::VariableExpr*>(bin->left.get());
+            return lhs && lhs->name == ivar && bin->right && is_one_literal(bin->right.get());
+        }
+    }
+    return false;
+}
+
+bool for_cond_is_lt_bound(LM::Frontend::AST::ForStatement& stmt, const std::string& ivar,
+                          std::string& list_candidate) {
+    if (!stmt.condition) return false;
+    auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(stmt.condition.get());
+    if (!bin || bin->op != LM::Frontend::TokenType::LESS) return false;
+    auto lhs = dynamic_cast<LM::Frontend::AST::VariableExpr*>(bin->left.get());
+    if (!lhs || lhs->name != ivar) return false;
+    std::string c = bound_list_candidate(bin->right.get());
+    if (c.empty()) return false;
+    list_candidate = c;
+    return true;
+}
+
+static bool expr_references_var(LM::Frontend::AST::Expression* e, const std::string& name) {
+    if (!e) return false;
+    if (auto v = dynamic_cast<LM::Frontend::AST::VariableExpr*>(e)) return v->name == name;
+    if (auto b = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(e))
+        return expr_references_var(b->left.get(), name) || expr_references_var(b->right.get(), name);
+    if (auto u = dynamic_cast<LM::Frontend::AST::UnaryExpr*>(e))
+        return expr_references_var(u->right.get(), name);
+    if (auto c = dynamic_cast<LM::Frontend::AST::CallExpr*>(e)) {
+        if (expr_references_var(c->callee.get(), name)) return true;
+        for (auto& a : c->arguments) if (expr_references_var(a.get(), name)) return true;
+        return false;
+    }
+    if (auto idx = dynamic_cast<LM::Frontend::AST::IndexExpr*>(e))
+        return expr_references_var(idx->object.get(), name) || expr_references_var(idx->index.get(), name);
+    if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(e))
+        return expr_references_var(ae->object.get(), name) || expr_references_var(ae->value.get(), name);
+    return false;
+}
+
+static bool call_is_known_safe_list_grow(LM::Frontend::AST::CallExpr* c, const std::string& name) {
+    if (!c) return false;
+    // Method call: name.method(...)
+    if (auto me = dynamic_cast<LM::Frontend::AST::MemberExpr*>(c->callee.get())) {
+        if (auto base = dynamic_cast<LM::Frontend::AST::VariableExpr*>(me->object.get())) {
+            if (base->name != name) return false;
+            const std::string& m = me->name;
+            return m == "append" || m == "push" || m == "reserve" || m == "ensure_capacity";
+        }
+    }
+    // Free function: append(name, ...)
+    if (auto ve = dynamic_cast<LM::Frontend::AST::VariableExpr*>(c->callee.get())) {
+        if (ve->name == "append" || ve->name == "push") {
+            if (!c->arguments.empty()) {
+                if (auto a0 = dynamic_cast<LM::Frontend::AST::VariableExpr*>(c->arguments[0].get()))
+                    return a0->name == name;
+            }
+        }
+    }
+    return false;
+}
+
+bool stmt_assigns_var(LM::Frontend::AST::Statement* s, const std::string& name) {
+    if (!s) return false;
+    if (auto es = dynamic_cast<LM::Frontend::AST::ExprStatement*>(s)) {
+        if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(es->expression.get())) {
+            if (ae->name == name) return true;
+            if (ae->name.empty() && ae->object) {
+                if (auto v = dynamic_cast<LM::Frontend::AST::VariableExpr*>(ae->object.get()))
+                    if (v->name == name) return true;
+            }
+        }
+        if (auto ce = dynamic_cast<LM::Frontend::AST::CallExpr*>(es->expression.get())) {
+            // A call may mutate or replace the tracked list variable. Only
+            // known-growing operations (append/push/...) are sound; anything
+            // else that references the variable invalidates the proof.
+            if (expr_references_var(ce, name) && !call_is_known_safe_list_grow(ce, name))
+                return true;
+        }
+    }
+    if (auto vd = dynamic_cast<LM::Frontend::AST::VarDeclaration*>(s)) {
+        if (vd->name == name) return true;
+        if (vd->initializer) {
+            // A call in the initializer may mutate the tracked list.
+            std::function<bool(LM::Frontend::AST::Expression*)> check = [&](LM::Frontend::AST::Expression* e) -> bool {
+                if (!e) return false;
+                if (auto c = dynamic_cast<LM::Frontend::AST::CallExpr*>(e)) {
+                    if (expr_references_var(c, name) && !call_is_known_safe_list_grow(c, name)) return true;
+                }
+                if (auto b = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(e))
+                    return check(b->left.get()) || check(b->right.get());
+                if (auto u = dynamic_cast<LM::Frontend::AST::UnaryExpr*>(e))
+                    return check(u->right.get());
+                if (auto idx = dynamic_cast<LM::Frontend::AST::IndexExpr*>(e))
+                    return check(idx->object.get()) || check(idx->index.get());
+                if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(e))
+                    return check(ae->object.get()) || check(ae->value.get());
+                return false;
+            };
+            if (check(vd->initializer.get())) return true;
+        }
+    }
+    if (auto b = dynamic_cast<LM::Frontend::AST::BlockStatement*>(s)) {
+        for (auto& st : b->statements) if (stmt_assigns_var(st.get(), name)) return true;
+    }
+    if (auto ifs = dynamic_cast<LM::Frontend::AST::IfStatement*>(s)) {
+        if (stmt_assigns_var(ifs->thenBranch.get(), name)) return true;
+        if (ifs->elseBranch && stmt_assigns_var(ifs->elseBranch.get(), name)) return true;
+    }
+    if (auto w = dynamic_cast<LM::Frontend::AST::WhileStatement*>(s)) {
+        if (stmt_assigns_var(w->body.get(), name)) return true;
+    }
+    if (auto f = dynamic_cast<LM::Frontend::AST::ForStatement*>(s)) {
+        if (f->initializer && stmt_assigns_var(f->initializer.get(), name)) return true;
+        if (f->increment) {
+            if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(f->increment.get()))
+                if (ae->name == name) return true;
+        }
+        if (stmt_assigns_var(f->body.get(), name)) return true;
+    }
+    return false;
+}
+
+bool body_assigns_var_before_last(LM::Frontend::AST::Statement* s, const std::string& name) {
+    if (!s) return false;
+    auto b = dynamic_cast<LM::Frontend::AST::BlockStatement*>(s);
+    if (!b || b->statements.size() <= 1) return false;
+    for (size_t i = 0; i + 1 < b->statements.size(); ++i) {
+        if (stmt_assigns_var(b->statements[i].get(), name)) return true;
+    }
+    return false;
+}
+
+bool body_has_break_or_continue(LM::Frontend::AST::Statement* s) {
+    if (!s) return false;
+    if (dynamic_cast<LM::Frontend::AST::BreakStatement*>(s)) return true;
+    if (dynamic_cast<LM::Frontend::AST::ContinueStatement*>(s)) return true;
+    if (auto b = dynamic_cast<LM::Frontend::AST::BlockStatement*>(s)) {
+        for (auto& st : b->statements) if (body_has_break_or_continue(st.get())) return true;
+        return false;
+    }
+    if (auto ifs = dynamic_cast<LM::Frontend::AST::IfStatement*>(s)) {
+        if (body_has_break_or_continue(ifs->thenBranch.get())) return true;
+        if (ifs->elseBranch && body_has_break_or_continue(ifs->elseBranch.get())) return true;
+        return false;
+    }
+    if (auto w = dynamic_cast<LM::Frontend::AST::WhileStatement*>(s))
+        return body_has_break_or_continue(w->body.get());
+    if (auto f = dynamic_cast<LM::Frontend::AST::ForStatement*>(s))
+        return body_has_break_or_continue(f->body.get());
+    return false;
+}
+
+LM::Frontend::AST::Statement* last_stmt(LM::Frontend::AST::Statement* s) {
+    if (!s) return nullptr;
+    if (auto b = dynamic_cast<LM::Frontend::AST::BlockStatement*>(s)) {
+        if (b->statements.empty()) return nullptr;
+        return b->statements.back().get();
+    }
+    return s;
+}
+
+bool while_incr_is_plus_one_stmt(LM::Frontend::AST::Statement* s, const std::string& ivar) {
+    if (!s) return false;
+    if (auto es = dynamic_cast<LM::Frontend::AST::ExprStatement*>(s)) {
+        if (auto ae = dynamic_cast<LM::Frontend::AST::AssignExpr*>(es->expression.get())) {
+            if (ae->name != ivar) return false;
+            if (ae->op == LM::Frontend::TokenType::PLUS_EQUAL)
+                return ae->value && is_one_literal(ae->value.get());
+            if (ae->op == LM::Frontend::TokenType::EQUAL && ae->value) {
+                auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(ae->value.get());
+                if (bin && bin->op == LM::Frontend::TokenType::PLUS) {
+                    auto lhs = dynamic_cast<LM::Frontend::AST::VariableExpr*>(bin->left.get());
+                    return lhs && lhs->name == ivar && bin->right && is_one_literal(bin->right.get());
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool is_raw_int_tag(TypeTag tag) {
     switch (tag) {
         case TypeTag::Int: case TypeTag::Int8: case TypeTag::Int16:
@@ -438,6 +685,18 @@ void Generator::emit_expr_stmt(LM::Frontend::AST::ExprStatement& stmt) {
 
 
 void Generator::emit_var_stmt(LM::Frontend::AST::VarDeclaration& stmt) {
+    // Track length aliases for any scope.
+    if (stmt.initializer) {
+        auto call = dynamic_cast<LM::Frontend::AST::CallExpr*>(stmt.initializer.get());
+        if (call && call->arguments.empty() && call->namedArgs.empty()) {
+            auto mem = dynamic_cast<LM::Frontend::AST::MemberExpr*>(call->callee.get());
+            if (mem && mem->name == "len" && !mem->isSafeAccess) {
+                if (auto var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(mem->object.get())) {
+                    record_length_alias(stmt.name, var->name);
+                }
+            }
+        }
+    }
     if (stmt.type && stmt.type.value()->typeName == "atomic") {
         Reg initial = stmt.initializer ? emit_expr(*stmt.initializer) : allocate_register();
         if (!stmt.initializer) emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, initial, make_i64(0)));
@@ -554,6 +813,18 @@ void Generator::emit_var_stmt(LM::Frontend::AST::VarDeclaration& stmt) {
                 Reg tagged_reg = allocate_register();
                 emit_instruction(LIR_Inst(LIR_Op::Mov, Type::Ptr, tagged_reg, val_reg, 0));
                 val_reg = tagged_reg;
+            }
+        }
+        // Track length aliases: `var n = xs.len()` makes n an alias for xs.len().
+        if (stmt.initializer) {
+            auto call = dynamic_cast<LM::Frontend::AST::CallExpr*>(stmt.initializer.get());
+            if (call && call->arguments.empty() && call->namedArgs.empty()) {
+                auto mem = dynamic_cast<LM::Frontend::AST::MemberExpr*>(call->callee.get());
+                if (mem && mem->name == "len" && !mem->isSafeAccess) {
+                                            if (auto var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(mem->object.get())) {
+                        record_length_alias(stmt.name, var->name);
+                    }
+                }
             }
         }
         bind_variable(stmt.name, val_reg);
@@ -884,9 +1155,43 @@ void Generator::emit_while_stmt(LM::Frontend::AST::WhileStatement& stmt) {
 
 void Generator::emit_while_stmt_cfg(LM::Frontend::AST::WhileStatement& stmt) {
     // CFG mode: create basic blocks for while loop
+    bool counting_proof_ok = false;
+    std::string counting_loop_var, counting_list_var;
+    if (stmt.condition && stmt.body) {
+        auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(stmt.condition.get());
+        if (bin && bin->op == LM::Frontend::TokenType::LESS) {
+            auto lhs = dynamic_cast<LM::Frontend::AST::VariableExpr*>(bin->left.get());
+            if (lhs) {
+                std::string ivar = lhs->name;
+                std::string cand = bound_list_candidate(bin->right.get());
+                if (!cand.empty() && !body_has_break_or_continue(stmt.body.get())) {
+                    auto ls = last_stmt(stmt.body.get());
+                    if (ls && while_incr_is_plus_one_stmt(ls, ivar)) {
+                        bool direct = dynamic_cast<LM::Frontend::AST::CallExpr*>(bin->right.get()) != nullptr;
+                        std::string ln;
+                        if (direct) ln = cand;
+                        else ln = resolve_length_alias(cand);
+                        if (!ln.empty() && !body_assigns_var_before_last(stmt.body.get(), ivar) &&
+                            !stmt_assigns_var(stmt.body.get(), ln)) {
+                            counting_loop_var = ivar;
+                            counting_list_var = ln;
+                            counting_proof_ok = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+        if (counting_proof_ok) {
+        RangeBoundProof proof;
+        proof.function = current_function_.get();
+        proof.loop_var = counting_loop_var;
+        proof.list_var = counting_list_var;
+        range_bound_proofs_.push_back(proof);
+    }
     enter_scope();
     enter_loop();
-    
+
     LIR_BasicBlock* header_block = create_basic_block("while_header");
     LIR_BasicBlock* body_block = create_basic_block("while_body");
     LIR_BasicBlock* end_block = create_basic_block("while_end");
@@ -914,21 +1219,30 @@ void Generator::emit_while_stmt_cfg(LM::Frontend::AST::WhileStatement& stmt) {
     
     // === Body Block ===
     set_current_block(body_block);
-    
+
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        auto& p = range_bound_proofs_.back();
+        p.function = current_function_.get();
+        p.loop_var_reg = resolve_variable(p.loop_var);
+        p.list_reg = resolve_variable(p.list_var);
+        p.body_start = current_function_->instructions.size();
+    }
+
     // Emit loop body
     if (stmt.body) {
         emit_stmt(*stmt.body);
     }
-    
+
     // Jump back to header to continue loop
     if (get_current_block() && !get_current_block()->has_terminator()) {
         emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
         add_block_edge(get_current_block(), header_block);
     }
-    
+
     // === End Block: continuation ===
     set_current_block(end_block);
-    
+
+    if (counting_proof_ok && !range_bound_proofs_.empty()) range_bound_proofs_.pop_back();
     exit_loop();
     exit_scope();
     
@@ -941,6 +1255,40 @@ void Generator::emit_while_stmt_cfg(LM::Frontend::AST::WhileStatement& stmt) {
 
 
 void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) {
+    bool counting_proof_ok = false;
+    std::string counting_loop_var, counting_list_var;
+    if (stmt.condition && stmt.body) {
+        auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(stmt.condition.get());
+        if (bin && bin->op == LM::Frontend::TokenType::LESS) {
+            auto lhs = dynamic_cast<LM::Frontend::AST::VariableExpr*>(bin->left.get());
+            if (lhs) {
+                std::string ivar = lhs->name;
+                std::string cand = bound_list_candidate(bin->right.get());
+                if (!cand.empty() && !body_has_break_or_continue(stmt.body.get())) {
+                    auto ls = last_stmt(stmt.body.get());
+                    if (ls && while_incr_is_plus_one_stmt(ls, ivar)) {
+                        bool direct = dynamic_cast<LM::Frontend::AST::CallExpr*>(bin->right.get()) != nullptr;
+                        std::string ln;
+                        if (direct) ln = cand;
+                        else ln = resolve_length_alias(cand);
+                        if (!ln.empty() && !body_assigns_var_before_last(stmt.body.get(), ivar) &&
+                            !stmt_assigns_var(stmt.body.get(), ln)) {
+                            counting_loop_var = ivar;
+                            counting_list_var = ln;
+                            counting_proof_ok = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (counting_proof_ok) {
+        RangeBoundProof proof;
+        proof.function = current_function_.get();
+        proof.loop_var = counting_loop_var;
+        proof.list_var = counting_list_var;
+        range_bound_proofs_.push_back(proof);
+    }
     enter_scope();
     enter_loop();
 
@@ -960,6 +1308,13 @@ void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) 
     size_t jump_to_patch = current_function_->instructions.size();
     emit_instruction(LIR_Inst(LIR_Op::JumpIfFalse, Type::Void, 0, cond_reg, 0, 0));
 
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        auto& p = range_bound_proofs_.back();
+        p.function = current_function_.get();
+        p.loop_var_reg = resolve_variable(p.loop_var);
+        p.list_reg = resolve_variable(p.list_var);
+        p.body_start = current_function_->instructions.size();
+    }
     if (stmt.body) emit_stmt(*stmt.body);
 
     emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, cond_label));
@@ -968,6 +1323,7 @@ void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) 
     current_function_->instructions[jump_to_patch].imm = end_pc;
     place_label(exit_label_id);
 
+    if (counting_proof_ok && !range_bound_proofs_.empty()) range_bound_proofs_.pop_back();
     exit_loop();
     exit_scope();
 }
@@ -991,6 +1347,43 @@ void Generator::emit_for_stmt(LM::Frontend::AST::ForStatement& stmt) {
 
 void Generator::emit_for_stmt_cfg(LM::Frontend::AST::ForStatement& stmt) {
     // CFG mode: create basic blocks for for loop
+    bool counting_proof_ok = false;
+    std::string counting_loop_var;
+    std::string counting_list_var;
+    {
+        std::string ivar = for_loop_var(stmt);
+        if (!ivar.empty() && for_incr_is_plus_one(stmt, ivar)) {
+            std::string cand;
+            if (for_cond_is_lt_bound(stmt, ivar, cand)) {
+                // Resolve cand to an underlying list variable.
+                std::string ln;
+                auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(stmt.condition.get());
+                bool direct = false;
+                if (bin && bin->right) {
+                    direct = dynamic_cast<LM::Frontend::AST::CallExpr*>(bin->right.get()) != nullptr;
+                }
+                if (direct) {
+                    ln = cand;
+                } else {
+                    ln = resolve_length_alias(cand);
+                }
+                if (!ln.empty() && !stmt_assigns_var(stmt.body.get(), ivar) &&
+                    !stmt_assigns_var(stmt.body.get(), ln)) {
+                    // ensure ln refers to a list variable: if cand came from xs.len(), ln=cand list name
+                    counting_loop_var = ivar;
+                    counting_list_var = ln;
+                    counting_proof_ok = true;
+                }
+            }
+        }
+    }
+    if (counting_proof_ok) {
+        RangeBoundProof proof;
+        proof.function = current_function_.get();
+        proof.loop_var = counting_loop_var;
+        proof.list_var = counting_list_var;
+        range_bound_proofs_.push_back(proof);
+    }
     enter_scope();
     enter_loop();
     
@@ -1042,7 +1435,15 @@ void Generator::emit_for_stmt_cfg(LM::Frontend::AST::ForStatement& stmt) {
     
     // === Body Block ===
     set_current_block(body_block);
-    
+
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        auto& p = range_bound_proofs_.back();
+        p.function = current_function_.get();
+        p.loop_var_reg = resolve_variable(p.loop_var);
+        p.list_reg = resolve_variable(p.list_var);
+        p.body_start = current_function_->instructions.size();
+    }
+
     // Emit loop body
     if (stmt.body) {
         emit_stmt(*stmt.body);
@@ -1070,10 +1471,11 @@ void Generator::emit_for_stmt_cfg(LM::Frontend::AST::ForStatement& stmt) {
         emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
         add_block_edge(increment_block, header_block);
     }
-    
+
     // === End Block: continuation ===
     set_current_block(end_block);
-    
+
+    if (counting_proof_ok && !range_bound_proofs_.empty()) range_bound_proofs_.pop_back();
     exit_loop();
     exit_scope();
     
@@ -1086,6 +1488,35 @@ void Generator::emit_for_stmt_cfg(LM::Frontend::AST::ForStatement& stmt) {
 
 
 void Generator::emit_for_stmt_linear(LM::Frontend::AST::ForStatement& stmt) {
+    bool counting_proof_ok = false;
+    std::string counting_loop_var, counting_list_var;
+    {
+        std::string ivar = for_loop_var(stmt);
+        if (!ivar.empty() && for_incr_is_plus_one(stmt, ivar)) {
+            std::string cand;
+            if (for_cond_is_lt_bound(stmt, ivar, cand)) {
+                bool direct = false;
+                auto bin = dynamic_cast<LM::Frontend::AST::BinaryExpr*>(stmt.condition.get());
+                if (bin && bin->right) direct = dynamic_cast<LM::Frontend::AST::CallExpr*>(bin->right.get()) != nullptr;
+                std::string ln;
+                if (direct) ln = cand;
+                else ln = resolve_length_alias(cand);
+                if (!ln.empty() && !stmt_assigns_var(stmt.body.get(), ivar) &&
+                    !stmt_assigns_var(stmt.body.get(), ln)) {
+                    counting_loop_var = ivar;
+                    counting_list_var = ln;
+                    counting_proof_ok = true;
+                }
+            }
+        }
+    }
+    if (counting_proof_ok) {
+        RangeBoundProof proof;
+        proof.function = current_function_.get();
+        proof.loop_var = counting_loop_var;
+        proof.list_var = counting_list_var;
+        range_bound_proofs_.push_back(proof);
+    }
     enter_scope();
     enter_loop();
     if (stmt.initializer) emit_stmt(*stmt.initializer);
@@ -1114,6 +1545,13 @@ void Generator::emit_for_stmt_linear(LM::Frontend::AST::ForStatement& stmt) {
         has_cond = true;
     }
 
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        auto& p = range_bound_proofs_.back();
+        p.function = current_function_.get();
+        p.loop_var_reg = resolve_variable(p.loop_var);
+        p.list_reg = resolve_variable(p.list_var);
+        p.body_start = current_function_->instructions.size();
+    }
     if (stmt.body) emit_stmt(*stmt.body);
 
     place_label(incr_label_id);
@@ -1126,6 +1564,7 @@ void Generator::emit_for_stmt_linear(LM::Frontend::AST::ForStatement& stmt) {
         current_function_->instructions[jump_to_patch].imm = end_pc;
     }
     place_label(exit_label_id);
+    if (counting_proof_ok && !range_bound_proofs_.empty()) range_bound_proofs_.pop_back();
     exit_loop();
     exit_scope();
 }

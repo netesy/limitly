@@ -1,5 +1,5 @@
 fn might_fail(x: int): int?DivisionByZero {
-    if (x < 0) { return err(DivisionByZero); }
+    if (x < 0) { return err(DivisionByZero(0)); }
     return ok(x * 2);
 }
 fn main() {

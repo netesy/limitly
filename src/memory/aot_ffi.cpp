@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <stdexcept>
+extern "C" void lymar_aot_mark_multithreaded();
 namespace {
 using Word=uint64_t;
 std::recursive_mutex mutex;
@@ -156,6 +157,13 @@ Word gpu_coords(int which) {
     return gpu_vec3(coords[0],coords[1],coords[2]);
 }
 void callback(void* context,const lymarrt_value* args,size_t count,lymarrt_value* out) {
+    // Defensive: every entry point that can expose a callback to foreign code
+    // already switched the runtime to locking, so a foreign thread can never
+    // run a callback while another thread is still in unlocked mode. See the
+    // safety note above lymar_aot_mark_multithreaded() in aot_runtime.cpp:
+    // callbacks are only reachable after a mark, so this call is idempotent
+    // and cannot race with an in-flight unlocked RuntimeGuard.
+    lymar_aot_mark_multithreaded();
     auto& state=*static_cast<Callback*>(context);
     if(count!=state.function.arguments.size()) throw std::runtime_error("Callback arity mismatch");
     std::vector<lymarrt_value> values;values.reserve(count);
@@ -176,6 +184,9 @@ void lymar_aot_ffi_register(const char* name,void* address,Word count,Word float
     functions[lymar_aot_ffi_string(reinterpret_cast<Word>(name))]=std::move(function);
 }
 Word lymar_aot_library_open(Word path) {
+    // Loading native code can start threads or run constructors that enter
+    // the runtime; switch to locking before foreign code is reachable.
+    lymar_aot_mark_multithreaded();
     std::lock_guard guard(mutex);auto* handle=lymarrt_library_open(lymar_aot_ffi_string(path));
     if(handle) {if(!libraries.count(handle)) libraries.emplace(handle,std::make_shared<Library>(handle));register_shutdown();}return lymar_aot_ffi_wrap(reinterpret_cast<Word>(handle));
 }
@@ -206,6 +217,10 @@ static Word foreign_call_impl(Word function,Word* words,Word* ids,Word count,Wor
                               const lymarrt_struct_layout* layouts,size_t num_layouts,
                               const lymarrt_struct_result* ret_result,
                               bool raw_int_words=false) {
+    // Foreign code can invoke a callback on any thread (and may already have
+    // one from an earlier call). Set the locking flag before leaving for C so
+    // no AOT thread can still enter the heap unlocked when a callback runs.
+    lymar_aot_mark_multithreaded();
     std::unique_lock guard(mutex);
     auto* pointer=reinterpret_cast<void*>(lymar_aot_ffi_pointer(function));
     if(!pointer) return lymar_aot_nil();
@@ -290,6 +305,9 @@ Word lymar_aot_foreign_call_list(Word function,Word values,Word return_type,Word
     return foreign_call_impl(function,words.data(),ids.data(),count,return_type,layouts.data(),layouts.size(),ret_struct_ptr);
 }
 Word lymar_aot_callback_create(Word name,Word arguments,Word return_type) {
+    // The trampoline becomes callable from foreign code once created; switch
+    // the runtime to locking before that pointer can leave this process code.
+    lymar_aot_mark_multithreaded();
     std::lock_guard guard(mutex);auto text=std::string(lymar_aot_ffi_string(name));auto found=functions.find(text);
     if(found==functions.end()) {std::fprintf(stderr,"[ffi] callback_create: function '%s' is not registered\n",text.c_str());return lymar_aot_nil();}
     auto count=lymar_aot_ffi_list_size(arguments);

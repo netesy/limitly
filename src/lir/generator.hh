@@ -120,6 +120,8 @@ public:
     void emit_region_enter_from_memory_info(const LM::Frontend::AST::Statement& stmt);
     void emit_region_exit_from_memory_info(const LM::Frontend::AST::Statement& stmt);
     void bind_variable(const std::string& name, Reg reg);
+    void record_length_alias(const std::string& name, const std::string& list_name);
+    std::string resolve_length_alias(const std::string& name);
     // Tags a register holding an erased word (match-pattern element, union
     // payload) as `any` so backends keep pointer-classified slots and the
     // dynamic value kind survives to consumers like print/format.
@@ -350,6 +352,7 @@ private:
     struct Scope {
         std::unordered_map<std::string, Reg> vars;
         std::vector<std::pair<std::string, Reg>> frame_instances;  // frame_name -> register for deinit tracking
+        std::unordered_map<std::string, std::string> length_aliases; // var -> list var for xs.len() aliases
     };
 
     struct LoopContext {
@@ -452,6 +455,7 @@ private:
         Reg loop_var_reg = UINT32_MAX;
         Reg list_reg = UINT32_MAX;
         size_t body_start = 0;
+        bool trusted = false;
     };
     std::vector<RangeBoundProof> range_bound_proofs_;
     bool range_index_bound_proven(LM::Frontend::AST::IndexExpr& expr, Reg object_reg, Reg index_reg);

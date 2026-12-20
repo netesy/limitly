@@ -13,6 +13,7 @@
 #include "ir/IRContext.h"
 #include "ir/Type.h"
 #include "ir/Value.h"
+#include "ir/PhiNode.h"
 #include "ir/Constant.h"
 #include "fyra_builtin_functions.hh"
 #include "region_lowering.hh"
@@ -639,6 +640,7 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
         if (declared_scalar(*it)) it = pointer_assigned_regs.erase(it);
         else ++it;
     }
+    out.tagged_word = tagged_word_regs;
     return out;
 }
 
@@ -2673,6 +2675,21 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             context_->getConstantInt(context_->getIntegerType(64), 8));
         slot->setName("join_" + tag);
         reg_slots[r] = slot;
+        // Keep raw-int destinations unboxed: a join slot for an int-family
+        // register must load/store as I64, not as a tagged LmValue word.
+        auto lt = lir_func.register_language_types.find(r);
+        if (lt != lir_func.register_language_types.end() && lt->second) {
+            switch (lt->second->tag) {
+                case ::TypeTag::Int: case ::TypeTag::Int8: case ::TypeTag::Int16:
+                case ::TypeTag::Int32: case ::TypeTag::Int64:
+                case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
+                case ::TypeTag::UInt32: case ::TypeTag::UInt64:
+                    reg_types[r] = LIR::Type::I64;
+                    break;
+                default:
+                    break;
+            }
+        }
     };
 
     // Canonical element spill slots for loop-variant virtual tuples. Each
@@ -2854,7 +2871,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             // The slot representation is fixed by the register's class, not by
             // the most recent store's annotation: object-classified registers
             // always hold erased words (floats are boxed on store).
-            const auto actual = (pointer_assigned_regs.count(r) || is_pointer_lang_type(r))
+            const auto actual = (pointer_assigned_regs.count(r) || is_pointer_lang_type(r) || tagged_word_regs.count(r))
                 ? LIR::Type::Ptr : (reg_types.count(r) ? reg_types[r] : t);
             auto* load = (actual == LIR::Type::F64 || actual == LIR::Type::F32)
                 ? builder_->createLoadd(reg_slots[r]) : builder_->createLoadl(reg_slots[r]);
@@ -2889,7 +2906,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         if (value->getType() != context_->getIntegerType(64)) {
             value = builder_->createCast(value, context_->getIntegerType(64));
         }
-        if (reg != UINT32_MAX && tagged_word_regs.count(reg)) {
+        if (reg != UINT32_MAX && (tagged_word_regs.count(reg) || (reg_types.count(reg) && reg_types[reg] == LIR::Type::Ptr))) {
             // Producer already emitted a tagged LmValue word; re-encoding
             // would double-tag (SMI -> foreign box or shifted SMI).
             return value;
@@ -3289,7 +3306,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     // classified; scalar destinations must untag exactly once or the SMI
     // encoding leaks into raw-int consumers (and gets tagged a second time).
     auto store_arith_word = [&](const LIR::LIR_Inst& inst, ir::Value* tagged) {
-        if (lang_type_holds_tagged_word(inst.dst)) {
+        if (lang_type_holds_tagged_word(inst.dst) || tagged_word_regs.count(inst.a) || tagged_word_regs.count(inst.b)) {
+            tagged_word_regs.insert(inst.dst);
+            reg_int_values.erase(inst.dst);
             store_reg(inst.dst, tagged, LIR::Type::Ptr, true);
         } else {
             store_reg(inst.dst, untag_word(tagged, inst.dst, inst.result_type), inst.result_type);
@@ -6021,13 +6040,68 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 }
                 std::string lidx_id = std::to_string(label_counter_++);
 
+                // Inline lymar_aot_list_elem_decode for monomorphic (typed
+                // primitive) lists: the element-storage kind is statically
+                // known, so the runtime kind switch and helper call collapse
+                // to a direct load + inline tag (SMI fast path for [int]).
+                auto inline_decode = [&](ir::Value* elem, uint64_t ekind) -> ir::Value* {
+                    ir::IntegerType* i64ty = context_->getIntegerType(64);
+                    if (ekind == 0) {
+                        return elem;
+                    } else if (ekind == 1) {
+                        ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
+                        ir::BasicBlock* b_smi = builder_->createBasicBlock("ld_smi_" + lidx_id, cur_fn);
+                        ir::BasicBlock* b_box = builder_->createBasicBlock("ld_box_" + lidx_id, cur_fn);
+                        ir::BasicBlock* b_join = builder_->createBasicBlock("ld_join_" + lidx_id, cur_fn);
+                        ir::Value* in_range = builder_->createAnd(
+                            builder_->createCsge(elem, context_->getConstantInt(i64ty, (uint64_t)(-(1LL << 60)))),
+                            builder_->createCsle(elem, context_->getConstantInt(i64ty, (uint64_t)((1LL << 60) - 1))));
+                        builder_->createBr(in_range, b_smi, b_box);
+                        builder_->setInsertPoint(b_smi);
+                        ir::Value* smi_val = builder_->createOr(
+                            builder_->createShl(elem, context_->getConstantInt(i64ty, 3)),
+                            context_->getConstantInt(i64ty, 1));
+                        builder_->createJmp(b_join);
+                        builder_->setInsertPoint(b_box);
+                        ir::Value* box_val = builder_->createExternCall("lymar_aot_box_i64", {elem}, i64ty);
+                        builder_->createJmp(b_join);
+                        builder_->setInsertPoint(b_join);
+                        ir::PhiNode* phi = builder_->createPhi(i64ty, 2, nullptr);
+                        phi->addIncoming(smi_val, b_smi);
+                        phi->addIncoming(box_val, b_box);
+                        return phi;
+                    } else if (ekind == 2) {
+                        ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
+                        ir::BasicBlock* b_true = builder_->createBasicBlock("ld_boolt_" + lidx_id, cur_fn);
+                        ir::BasicBlock* b_false = builder_->createBasicBlock("ld_boolf_" + lidx_id, cur_fn);
+                        ir::BasicBlock* b_join = builder_->createBasicBlock("ld_boolj_" + lidx_id, cur_fn);
+                        ir::Value* cond = builder_->createOr(
+                            builder_->createCeq(elem, context_->getConstantInt(i64ty, 1)),
+                            builder_->createCeq(elem, context_->getConstantInt(i64ty, 18)));
+                        builder_->createBr(cond, b_true, b_false);
+                        builder_->setInsertPoint(b_true);
+                        ir::Value* v_true = context_->getConstantInt(i64ty, 18);
+                        builder_->createJmp(b_join);
+                        builder_->setInsertPoint(b_false);
+                        ir::Value* v_false = context_->getConstantInt(i64ty, 10);
+                        builder_->createJmp(b_join);
+                        builder_->setInsertPoint(b_join);
+                        ir::PhiNode* phi = builder_->createPhi(i64ty, 2, nullptr);
+                        phi->addIncoming(v_true, b_true);
+                        phi->addIncoming(v_false, b_false);
+                        return phi;
+                    } else {
+                        return builder_->createExternCall("lymar_aot_list_elem_decode",
+                            {elem, context_->getConstantInt(i64ty, ekind)}, i64ty);
+                    }
+                };
+
                 // Bound-proven hint (iter loops): skip the null/type/bounds
                 // CFG and lm_list_get fallback — the loop header re-reads
                 // ListLen and compares index < len immediately before each
                 // fetch, so 0 <= index < len always holds. Registers with a
                 // hoisted entry-block data pointer reuse it; everyone else
                 // re-loads the header field per access so mid-loop mutation
-                // through calls stays correct.
                 const bool bound_proven = (inst.imm & 0x1u) != 0u;
                 // The unchecked primitive load is only sound for bound-proven
                 // accesses: without the hint an out-of-range index must fall
@@ -6099,8 +6173,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         // Erased destination: the raw stored element must cross
                         // the boundary as a tagged LmValue word.
                         uint64_t ekind = typed_list_element_kind(inst.a);
-                        ir::Value* decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
-                            {elem, context_->getConstantInt(context_->getIntegerType(64), ekind)}, context_->getIntegerType(64));
+                        ir::Value* decoded = inline_decode(elem, ekind);
                         store_reg(inst.dst, decoded, inst.result_type);
                     } else {
                         store_reg(inst.dst, elem, elem_type);
@@ -6144,8 +6217,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     builder_->createJmp(b_pdone);
 
                     builder_->setInsertPoint(b_dec);
-                    ir::Value* decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
-                        {elem, elem_kind}, context_->getIntegerType(64));
+                    ir::Value* decoded = nullptr;
+                    if (is_typed_primitive_list(inst.a)) {
+                        decoded = inline_decode(elem, typed_list_element_kind(inst.a));
+                    } else {
+                        decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
+                            {elem, elem_kind}, context_->getIntegerType(64));
+                    }
                     store_reg(inst.dst, untag_word(decoded, inst.dst, inst.result_type), inst.result_type);
                     builder_->createJmp(b_pdone);
 
@@ -6214,9 +6292,17 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 builder_->createJmp(b_fused);
 
                 builder_->setInsertPoint(b_dec);
-                ir::Value* decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
-                    {elem, elem_kind}, context_->getIntegerType(64));
-                store_reg(inst.dst, untag_word(decoded, inst.dst, inst.result_type), inst.result_type);
+                ir::Value* decoded = nullptr;
+                if (is_typed_primitive_list(inst.a)) {
+                    decoded = inline_decode(elem, typed_list_element_kind(inst.a));
+                } else {
+                    decoded = builder_->createExternCall("lymar_aot_list_elem_decode",
+                        {elem, elem_kind}, context_->getIntegerType(64));
+                }
+                // Unproven reads stay in the tagged domain (nil-capable); domain
+                // analysis already marks inst.dst as tagged/pointer.
+                tagged_word_regs.insert(inst.dst);
+                store_reg(inst.dst, decoded, LIR::Type::Ptr);
                 builder_->createJmp(b_fused);
 
                 builder_->setInsertPoint(b_fused);
@@ -6225,8 +6311,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // Step 4: Slow path fallback
                 builder_->setInsertPoint(b_slow);
                 ir::Value* slow_res = builder_->createCall(fn, {list_val, idx_val});
-                slow_res = untag_word(slow_res, inst.dst, inst.result_type);
-                store_reg(inst.dst, slow_res, inst.result_type);
+                tagged_word_regs.insert(inst.dst);
+                store_reg(inst.dst, slow_res, LIR::Type::Ptr);
                 builder_->createJmp(b_done);
 
                 builder_->setInsertPoint(b_done);

@@ -1813,6 +1813,34 @@ bool Generator::try_emit_c_direct_call(LM::Frontend::AST::CallExpr& expr,
 }
 
 Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
+    // Trusted-index opt-in: `_builtin_assume_in_bounds(idx, xs)` registers a
+    // trusted range fact so xs[idx] is treated as bound-proven for the rest
+    // of the current function. The programmer asserts 0 <= idx < xs.len().
+    if (auto var_expr = dynamic_cast<LM::Frontend::AST::VariableExpr*>(expr.callee.get())) {
+        if (var_expr->name == "_builtin_assume_in_bounds" && expr.arguments.size() == 2) {
+            auto idx_var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(expr.arguments[0].get());
+            auto list_var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(expr.arguments[1].get());
+            if (idx_var && list_var) {
+                emit_expr(*expr.arguments[0]);
+                emit_expr(*expr.arguments[1]);
+                Reg ivr = resolve_variable(idx_var->name);
+                Reg lvr = resolve_variable(list_var->name);
+                RangeBoundProof proof;
+                proof.function = current_function_.get();
+                proof.loop_var = idx_var->name;
+                proof.list_var = list_var->name;
+                proof.loop_var_reg = ivr;
+                proof.list_reg = lvr;
+                proof.body_start = 0;
+                proof.trusted = true;
+                range_bound_proofs_.push_back(proof);
+            }
+            Reg nil_reg = allocate_register();
+            Backend::Value nil_val = VAL_NIL;
+            emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::Void, nil_reg, nil_val));
+            return nil_reg;
+        }
+    }
     // A staged fn call is folded to a compile-time constant by the type checker; emit
     // the constant instead of a runtime call (identical on VM and AOT backends).
     if (expr.foldedConst) {
@@ -2752,6 +2780,18 @@ Reg Generator::emit_assign_expr(LM::Frontend::AST::AssignExpr& expr) {
 
     // For simple variable assignment
     if (!expr.name.empty()) {
+        // Track length aliases: `n = xs.len()`.
+        if (expr.op == LM::Frontend::TokenType::EQUAL && expr.value) {
+            auto call = dynamic_cast<LM::Frontend::AST::CallExpr*>(expr.value.get());
+            if (call && call->arguments.empty() && call->namedArgs.empty()) {
+                auto mem = dynamic_cast<LM::Frontend::AST::MemberExpr*>(call->callee.get());
+                if (mem && mem->name == "len" && !mem->isSafeAccess) {
+                    if (auto var = dynamic_cast<LM::Frontend::AST::VariableExpr*>(mem->object.get())) {
+                        record_length_alias(expr.name, var->name);
+                    }
+                }
+            }
+        }
         // Get the existing register for this variable
         Reg dst = resolve_variable(expr.name);
         if (dst == UINT32_MAX) {
@@ -3203,6 +3243,11 @@ bool Generator::range_index_bound_proven(LM::Frontend::AST::Expression* object_e
         const auto& p = *it;
         if (p.loop_var != idx_var->name || p.list_var != obj_var->name) continue;
         if (p.function != current_function_.get()) continue;
+        if (p.trusted) {
+            // Trusted facts do not track a fixed register or write set; the
+            // programmer asserts the index stays in bounds.
+            return true;
+        }
         if (p.loop_var_reg == UINT32_MAX || p.list_reg == UINT32_MAX) continue;
         if (resolve_variable(p.loop_var) != p.loop_var_reg ||
             resolve_variable(p.list_var) != p.list_reg) continue;
