@@ -7,6 +7,7 @@
 #include "ir/PhiNode.h"
 #include "transforms/CFGBuilder.h"
 #include <algorithm>
+#include <cstdlib>
 #include <unordered_set>
 #include <iostream>
 #include <unordered_map>
@@ -513,6 +514,202 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                     }
                 }
             }
+        }
+    }
+
+    // Soundness-gated region elision. A function can skip its
+    // lymar_aot_region_enter/lymar_aot_region_exit calls only when its body
+    // cannot allocate region memory and cannot publish escaping references,
+    // and every callee is itself proven safe. Module-defined callees are
+    // checked by a greatest fixed point over direct calls, so self recursion
+    // and mutual recursion are allowed only when the whole cycle is clean.
+    // Unknown external helpers, indirect calls, region move/scratch helpers,
+    // allocation/edge helpers, and stores to globals keep the region calls.
+    // Frame-root calls are left in place (measured separately).
+    {
+        auto normalize_capability = [](std::string name) {
+            if (name.starts_with("lymar.aot."))
+                for (auto& c : name) if (c == '.') c = '_';
+            return name;
+        };
+        // Only helpers already proven to have no allocation, no escape and no
+        // region-stack side effects. lymar_aot_frame_root_* only manages the
+        // thread-local frame-root list; it does not allocate region memory.
+        static const std::unordered_set<std::string> safe_helpers{
+            "lymar_aot_nil",
+            "lymar_aot_region_enter",
+            "lymar_aot_region_exit",
+            "lymar_aot_frame_root_begin",
+            "lymar_aot_frame_root_add",
+            "lymar_aot_frame_root_end",
+        };
+        std::unordered_map<std::string, ir::Function*> defined;
+        for (auto& function : module.getFunctions())
+            if (!function->getBasicBlocks().empty())
+                defined[function->getName()] = function.get();
+        std::unordered_set<std::string> safe;
+        for (auto& entry : defined) safe.insert(entry.first);
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (auto& entry : defined) {
+                if (!safe.count(entry.first)) continue;
+                bool ok = true;
+                for (auto& block : entry.second->getBasicBlocks()) {
+                    for (auto& instruction : block->getInstructions()) {
+                        if (!ok) break;
+                        if (auto* external = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                            if (!safe_helpers.count(normalize_capability(external->getCapability()))) ok = false;
+                            continue;
+                        }
+                        if (instruction->getOpcode() == ir::Instruction::Store ||
+                            instruction->getOpcode() == ir::Instruction::Stored) {
+                            auto& operands = instruction->getOperands();
+                            if (operands.size() >= 2 && dynamic_cast<ir::GlobalVariable*>(operands[1]->get())) ok = false;
+                            continue;
+                        }
+                        if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                        auto& operands = instruction->getOperands();
+                        if (operands.empty()) { ok = false; continue; }
+                        auto* target = dynamic_cast<ir::Function*>(operands[0]->get());
+                        if (!target) { ok = false; continue; }
+                        const auto& name = target->getName();
+                        if (safe_helpers.count(name)) continue;
+                        if (!defined.count(name) || !safe.count(name)) ok = false;
+                    }
+                    if (!ok) break;
+                }
+                if (!ok) {
+                    safe.erase(entry.first);
+                    changed = true;
+                }
+            }
+        }
+        const bool debug = std::getenv("LYMAR_DEBUG_REGION_ELISION") != nullptr;
+        for (auto& entry : defined) {
+            if (!safe.count(entry.first)) continue;
+            bool removed = false;
+            for (auto& block : entry.second->getBasicBlocks()) {
+                auto& instructions = block->getInstructions();
+                for (auto it = instructions.begin(); it != instructions.end();) {
+                    auto* instruction = it->get();
+                    bool is_region_boundary = false;
+                    if (auto* external = dynamic_cast<ir::ExternCallInstruction*>(instruction)) {
+                        const auto name = normalize_capability(external->getCapability());
+                        is_region_boundary = name == "lymar_aot_region_enter" || name == "lymar_aot_region_exit";
+                    } else if (instruction->getOpcode() == ir::Instruction::Call && !instruction->getOperands().empty()) {
+                        if (auto* target = dynamic_cast<ir::Function*>(instruction->getOperands()[0]->get())) {
+                            const auto& name = target->getName();
+                            is_region_boundary = name == "lymar_aot_region_enter" || name == "lymar_aot_region_exit";
+                        }
+                    }
+                    if (is_region_boundary) {
+                        it = instructions.erase(it);
+                        removed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (removed && debug)
+                std::cerr << "[REGION ELISION] " << entry.first << "\n";
+        }
+    }
+
+    // Soundness-gated frame-root elision. A function can skip its
+    // lymar_aot_frame_root_begin/add/end calls only when execution inside it
+    // cannot allocate, publish escaping references, or reach a collection /
+    // promotion safepoint. Region enter/exit, region move/rewind/scratch,
+    // edge, pin, tag/box, allocator helpers and every other non-trivial
+    // helper are rejected here, so remaining region or collector safepoints
+    // keep the frame roots intact. Direct callees must themselves be proven
+    // root-safe by a greatest fixed point, so self/mutual recursion is
+    // allowed only when the whole cycle is clean.
+    {
+        auto normalize_capability = [](std::string name) {
+            if (name.starts_with("lymar.aot."))
+                for (auto& c : name) if (c == '.') c = '_';
+            return name;
+        };
+        static const std::unordered_set<std::string> frame_root_helpers{
+            "lymar_aot_frame_root_begin",
+            "lymar_aot_frame_root_add",
+            "lymar_aot_frame_root_end",
+        };
+        static const std::unordered_set<std::string> root_safe_helpers{
+            "lymar_aot_nil",
+            "lymar_aot_frame_root_begin",
+            "lymar_aot_frame_root_add",
+            "lymar_aot_frame_root_end",
+        };
+        std::unordered_map<std::string, ir::Function*> defined;
+        for (auto& function : module.getFunctions())
+            if (!function->getBasicBlocks().empty())
+                defined[function->getName()] = function.get();
+        std::unordered_set<std::string> root_safe;
+        for (auto& entry : defined) root_safe.insert(entry.first);
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (auto& entry : defined) {
+                if (!root_safe.count(entry.first)) continue;
+                bool ok = true;
+                for (auto& block : entry.second->getBasicBlocks()) {
+                    for (auto& instruction : block->getInstructions()) {
+                        if (!ok) break;
+                        if (auto* external = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                            if (!root_safe_helpers.count(normalize_capability(external->getCapability()))) ok = false;
+                            continue;
+                        }
+                        if (instruction->getOpcode() == ir::Instruction::Store ||
+                            instruction->getOpcode() == ir::Instruction::Stored) {
+                            auto& operands = instruction->getOperands();
+                            if (operands.size() >= 2 && dynamic_cast<ir::GlobalVariable*>(operands[1]->get())) ok = false;
+                            continue;
+                        }
+                        if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                        auto& operands = instruction->getOperands();
+                        if (operands.empty()) { ok = false; continue; }
+                        auto* target = dynamic_cast<ir::Function*>(operands[0]->get());
+                        if (!target) { ok = false; continue; }
+                        const auto& name = target->getName();
+                        if (root_safe_helpers.count(name)) continue;
+                        if (!defined.count(name) || !root_safe.count(name)) ok = false;
+                    }
+                    if (!ok) break;
+                }
+                if (!ok) {
+                    root_safe.erase(entry.first);
+                    changed = true;
+                }
+            }
+        }
+        const bool debug = std::getenv("LYMAR_DEBUG_FRAME_ROOT_ELISION") != nullptr;
+        for (auto& entry : defined) {
+            if (!root_safe.count(entry.first)) continue;
+            bool removed = false;
+            for (auto& block : entry.second->getBasicBlocks()) {
+                auto& instructions = block->getInstructions();
+                for (auto it = instructions.begin(); it != instructions.end();) {
+                    auto* instruction = it->get();
+                    bool is_frame_root = false;
+                    if (auto* external = dynamic_cast<ir::ExternCallInstruction*>(instruction)) {
+                        is_frame_root = frame_root_helpers.count(normalize_capability(external->getCapability())) != 0;
+                    } else if (instruction->getOpcode() == ir::Instruction::Call && !instruction->getOperands().empty()) {
+                        if (auto* target = dynamic_cast<ir::Function*>(instruction->getOperands()[0]->get())) {
+                            is_frame_root = frame_root_helpers.count(target->getName()) != 0;
+                        }
+                    }
+                    if (is_frame_root) {
+                        it = instructions.erase(it);
+                        removed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (removed && debug)
+                std::cerr << "[FRAME ROOT ELISION] " << entry.first << "\n";
         }
     }
 }

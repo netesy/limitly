@@ -960,7 +960,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
 
         builder->setInsertPoint(b_empty);
         // Preserve nil provenance as well as its canonical value.
-        builder->createRet(builder->createExternCall("lymar_aot_nil", {}, i64));
+        builder->createRet(ctx->getConstantInt(i64, 2));
 
         builder->setInsertPoint(b_pop);
         ir::Value* data_ptr_slot = builder->createAdd(list_ptr, ctx->getConstantInt(i64, 8));
@@ -1158,7 +1158,7 @@ void FyraBuiltinFunctions::emit_tuple_ir(ir::Module* module, ir::IRBuilder* buil
         // Unsigned comparison rejects negative indices as well as indices >= size.
         builder->createBr(builder->createCult(index, count), access, invalid);
         builder->setInsertPoint(invalid);
-        builder->createRet(builder->createExternCall("lymar_aot_nil", {}, i64));
+        builder->createRet(ctx->getConstantInt(i64, 2));
         builder->setInsertPoint(access);
         ir::Value* slot_idx = index;
         ir::Value* offset = builder->createMul(slot_idx, ctx->getConstantInt(i64, 8));
@@ -1408,7 +1408,7 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         builder->createJmp(b_loop);
 
         builder->setInsertPoint(b_not_found);
-        builder->createRet(builder->createExternCall("lymar_aot_nil", {}, i64));
+        builder->createRet(ctx->getConstantInt(i64, 2));
     }
 
     // 4. lm_dict_has(dict_ptr: i64, key: i64) -> i64

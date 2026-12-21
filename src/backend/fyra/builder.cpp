@@ -2803,7 +2803,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             // Tagged-domain record fields hold nil until first written, like
             // a real frame's fields array; scalar domains read as zero.
             ir::Value* init_v = (j < cdoms.size() && cdoms[j] == VDOM_TAGGED)
-                ? builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64))
+                ? context_->getConstantInt(context_->getIntegerType(64), 2)
                 : static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), 0));
             builder_->createStore(init_v, slot);
             reg_slots[preds[j]] = slot;
@@ -3295,7 +3295,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             uint32_t field_bytes = (nfields > 0 ? nfields : 2) * 8;
             ir::Value* fields_array = builder_->createExternCall("memory.alloc",
                 {context_->getConstantInt(i64ty, field_bytes)}, lir_type_to_fyra_type(LIR::Type::Ptr));
-            auto* initial_nil = builder_->createExternCall("lymar_aot_nil", {}, i64ty);
+            auto* initial_nil = context_->getConstantInt(i64ty, 2);
             for (uint32_t fi = 0; fi < (nfields > 0 ? nfields : 2); ++fi) {
                 ir::Value* f_addr = builder_->createAdd(fields_array,
                     context_->getConstantInt(i64ty, fi * 8));
@@ -3318,7 +3318,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // Unset record fields hold nil in a real frame — preserve
                 // that exactly so erased reads (`== nil`) stay equivalent.
                 ir::Value* tagged = !e.has
-                    ? builder_->createExternCall("lymar_aot_nil", {}, i64ty)
+                    ? context_->getConstantInt(i64ty, 2)
                     : [&]() -> ir::Value* {
                         switch (e.domain) {
                             case VDOM_FLOAT: return tag_word(v);
@@ -3515,6 +3515,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         }
         if (name == "time" && args.empty())
             return builder_->createExternCall("time.now", {}, context_->getIntegerType(64));
+        if (name == "lymar_aot_nil" && args.empty())
+            return context_->getConstantInt(context_->getIntegerType(64), 2);
         if (name == "_builtin_string_hash_bytes" && args.size() == 1)
             return builder_->createExternCall("lymar_aot_string_hash", {erased_word(args[0])},
                 context_->getIntegerType(64));
@@ -4242,7 +4244,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     reg_float_values[inst.dst] = fval;
                     store_reg(inst.dst, c, LIR::Type::F64);
                 } else if (IS_NIL(val) || val == 0) {
-                    ir::Value* c = builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64));
+                    ir::Value* c = context_->getConstantInt(context_->getIntegerType(64), 2);
                     reg_types[inst.dst] = LIR::Type::Ptr;
                     store_reg(inst.dst, c, LIR::Type::Ptr);
                 } else if (IS_INT(val) && (((val >> 3) << 3) | TAG_INT) == val) {
@@ -4364,7 +4366,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             ir::Value* c = erased_const(context_->getConstantInt(context_->getIntegerType(64), box->value.as_bool ? 1 : 0), LIR::Type::Bool);
                             store_reg(inst.dst, c, LIR::Type::Bool);
                         } else {
-                            ir::Value* c = builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64));
+                            ir::Value* c = context_->getConstantInt(context_->getIntegerType(64), 2);
                             store_reg(inst.dst, c, inst.result_type);
                         }
                     } else if (h->type_id == TYPE_FLOAT) {
@@ -4374,7 +4376,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         reg_float_values[inst.dst] = fval;
                         store_reg(inst.dst, c, LIR::Type::F64);
                     } else {
-                        ir::Value* c = builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64));
+                        ir::Value* c = context_->getConstantInt(context_->getIntegerType(64), 2);
                         store_reg(inst.dst, c, inst.result_type);
                     }
                 } else {
@@ -5533,7 +5535,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 ir::BasicBlock* b_done = builder_->createBasicBlock("ind_done_" + cid, cur_fn);
 
                 ir::Instruction* res_slot = builder_->createAlloc(context_->getConstantInt(context_->getIntegerType(64), 8), context_->getIntegerType(64));
-                builder_->createStore(builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64)), res_slot);
+                builder_->createStore(context_->getConstantInt(context_->getIntegerType(64), 2), res_slot);
 
                 ir::Value* is_non_null = builder_->createCne(raw_callee, context_->getConstantInt(context_->getIntegerType(64), 0));
                 builder_->createBr(is_non_null, b_dispatch, b_done);
@@ -6895,7 +6897,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 ir::Function* fn = current_module_->getFunction("lm_enum_new");
                 if (!fn) fn = builder_->createFunction("lm_enum_new", context_->getIntegerType(64), {context_->getIntegerType(64), context_->getIntegerType(64), context_->getIntegerType(64)});
                 ir::Value* tag_val = context_->getConstantInt(context_->getIntegerType(64), static_cast<long long>(inst.imm));
-                ir::Value* payload_val = (inst.a != UINT32_MAX) ? load_reg(inst.a, inst.type_a) : builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64));
+                ir::Value* payload_val = (inst.a != UINT32_MAX) ? load_reg(inst.a, inst.type_a) : context_->getConstantInt(context_->getIntegerType(64), 2);
                 if (inst.a != UINT32_MAX && (inst.type_a == LIR::Type::F64 || inst.type_a == LIR::Type::F32)) {
                     payload_val = builder_->createCast(payload_val, context_->getIntegerType(64));
                 }
@@ -6970,7 +6972,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // Allocate fields array: fields * 8 bytes
                 uint32_t field_bytes = (fields > 0 ? fields : 2) * 8;
                 ir::Value* fields_array = builder_->createExternCall("memory.alloc", {context_->getConstantInt(context_->getIntegerType(64), field_bytes)}, lir_type_to_fyra_type(inst.result_type));
-                auto* initial_nil = builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64));
+                auto* initial_nil = context_->getConstantInt(context_->getIntegerType(64), 2);
                 for (uint32_t f_idx = 0; f_idx < (fields > 0 ? fields : 2); ++f_idx) {
                     ir::Value* f_addr = builder_->createAdd(fields_array, context_->getConstantInt(context_->getIntegerType(64), f_idx * 8));
                     builder_->createStore(initial_nil, f_addr);
@@ -7014,8 +7016,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         } else {
                             // Unset field: a real frame reads nil; push it
                             // through the same untag path boxed reads take.
-                            ir::Value* word = builder_->createExternCall("lymar_aot_nil", {},
-                                context_->getIntegerType(64));
+                            ir::Value* word = context_->getConstantInt(context_->getIntegerType(64), 2);
                             word = untag_word(word, inst.dst, inst.result_type);
                             store_reg(inst.dst, word, store_t, true);
                         }
@@ -7437,7 +7438,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // inlinable (lymar_aot_nil() just returns 2).
                     builder_->createRet(dctx
                         ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), 2))
-                        : builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64)));
+                        : context_->getConstantInt(context_->getIntegerType(64), 2));
                 }
                 terminated = true;
                 break;
@@ -8228,7 +8229,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         builder_->createRet(main_fn->getName() == "main" || dctx
             ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64),
                 main_fn->getName() == "main" ? 0 : 2))
-            : builder_->createExternCall("lymar_aot_nil", {}, context_->getIntegerType(64)));
+            : context_->getConstantInt(context_->getIntegerType(64), 2));
 }
 
 } // namespace LM::Backend::Fyra
