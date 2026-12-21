@@ -2265,6 +2265,18 @@ extern "C" uint64_t lymar_aot_substring(uint64_t value, uint64_t start, uint64_t
         return 0;
     }
 }
+extern "C" void lymar_aot_str_clear_exclusive(uint64_t value) {
+    try {
+    if ((value & 7ULL) != 0) return;
+    uint64_t ptr = value;
+    if (ptr < 65536) return;
+    uint32_t type_id = *reinterpret_cast<uint32_t*>(ptr);
+    if (type_id != 11) return;
+    uint32_t* meta = reinterpret_cast<uint32_t*>(ptr + 4);
+    *meta &= ~1u;
+    } catch (...) { }
+}
+
 extern "C" uint64_t lymar_aot_string_case(uint64_t value, uint64_t upper) {
     try {
     RuntimeGuard runtime_guard;

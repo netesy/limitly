@@ -4205,6 +4205,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // A move copies the value and its dynamic kind. In particular,
                 // a missing typed-container lookup remains nil through aliases.
                 store_reg(inst.dst, mov_value, destination_type, true);
+                if (inst.a != UINT32_MAX && inst.result_type == LIR::Type::Ptr) {
+                    builder_->createExternCall("lymar_aot_str_clear_exclusive",
+                        {mov_value}, context_->getVoidType());
+                }
                 break;
             }
             case LIR::LIR_Op::LoadConst: {
@@ -6014,7 +6018,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 if (b_type == LIR::Type::F64 || b_type == LIR::Type::F32) {
                     arg_b = FyraBuiltinFunctions::emit_float_to_str_inline(current_module_.get(), builder_.get(), load_float_reg(inst.b, inst.type_b));
                 }
-                store_reg(inst.dst, builder_->createCall(fn, {arg_a, arg_b}, lir_type_to_fyra_type(inst.result_type)), inst.result_type);
+                ir::Value* reuse_flag = (inst.a == inst.dst) ? context_->getConstantInt(context_->getIntegerType(64), 1) : context_->getConstantInt(context_->getIntegerType(64), 0);
+                store_reg(inst.dst, builder_->createCall(fn, {arg_a, arg_b, reuse_flag}, lir_type_to_fyra_type(inst.result_type)), inst.result_type);
                 break;
             }
             case LIR::LIR_Op::STR_FORMAT: {

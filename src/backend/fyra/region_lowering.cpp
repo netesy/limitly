@@ -16,6 +16,13 @@
 namespace LM::Backend::Fyra {
 void lower_region_ownership(ir::Module& module, const std::unordered_map<std::string, uint64_t>& candidates) {
     auto region_free = candidates;
+    // Telemetry accumulators (reported when LYMAR_REPORT_ELISION=1).
+    std::unordered_set<std::string> region_safe_functions;
+    std::unordered_set<std::string> frame_root_safe_functions;
+    size_t region_elided_enter = 0, region_elided_exit = 0;
+    size_t frame_root_elided_begin = 0, frame_root_elided_add = 0, frame_root_elided_end = 0;
+    std::unordered_map<std::string, std::string> region_blocker;
+    std::unordered_map<std::string, std::string> frame_root_blocker;
     // Indirect callers may reach any address-taken definition. Keep their
     // callable boundary even when the callee itself allocates nothing.
     for (auto& function : module.getFunctions()) {
@@ -92,6 +99,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_string_hash", 1, i64);
     declare("lymar_aot_list_slice", 3, i64);
     declare("lymar_aot_substring", 3, i64);
+    declare("lymar_aot_str_clear_exclusive", 1, void_type);
     declare("lymar_aot_string_case", 2, i64);
     declare("lymar_aot_string_trim", 1, i64);
     declare("lymar_aot_input", 1, i64);
@@ -585,6 +593,71 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 }
             }
         }
+        region_safe_functions = safe;
+        // Count calls that will be elided.
+        for (auto& entry : defined) {
+            if (!safe.count(entry.first)) continue;
+            for (auto& block : entry.second->getBasicBlocks())
+                for (auto& instruction : block->getInstructions()) {
+                    if (auto* ext = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                        auto nm = normalize_capability(ext->getCapability());
+                        if (nm == "lymar_aot_region_enter") region_elided_enter++;
+                        else if (nm == "lymar_aot_region_exit") region_elided_exit++;
+                        continue;
+                    }
+                    if (instruction->getOpcode() == ir::Instruction::Call && !instruction->getOperands().empty()) {
+                        if (auto* t = dynamic_cast<ir::Function*>(instruction->getOperands()[0]->get())) {
+                            if (t->getName() == "lymar_aot_region_enter") region_elided_enter++;
+                            else if (t->getName() == "lymar_aot_region_exit") region_elided_exit++;
+                        }
+                    }
+                }
+        }
+        // Classify non-safe functions.
+        for (auto& entry : defined) {
+            if (safe.count(entry.first)) continue;
+            bool is_c = false, is_b = false;
+            for (auto& block : entry.second->getBasicBlocks()) {
+                for (auto& instruction : block->getInstructions()) {
+                    if (auto* ext = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                        auto nm = normalize_capability(ext->getCapability());
+                        if (nm == "lymar_aot_region_enter" || nm == "lymar_aot_region_exit" || nm == "lymar_aot_frame_root_begin" || nm == "lymar_aot_frame_root_add" || nm == "lymar_aot_frame_root_end" || nm == "lymar_aot_nil") { is_b = true; continue; }
+                        if (nm == "lymar_aot_region_mark" || nm == "lymar_aot_region_exit_scratch" || nm == "lymar_aot_region_move" || nm == "lymar_aot_region_current" || nm == "lymar_aot_region_rewind" || nm == "lymar_aot_alloc" || nm.find("tag_") == 0 || nm.find("untag") == 0 || nm.find("bounds") != std::string::npos) { is_b = true; continue; }
+                        if (nm == "lymar_aot_edge" || nm == "lymar_aot_pin" || nm == "lymar_aot_global_edge") { is_c = true; continue; }
+                        is_c = true; continue;
+                    }
+                    if (instruction->getOpcode() == ir::Instruction::Store || instruction->getOpcode() == ir::Instruction::Stored) {
+                        auto& ops = instruction->getOperands();
+                        if (ops.size() >= 2 && dynamic_cast<ir::GlobalVariable*>(ops[1]->get())) is_c = true;
+                        continue;
+                    }
+                    if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                    auto& ops = instruction->getOperands();
+                    if (ops.empty()) { is_c = true; continue; }
+                    auto* t = dynamic_cast<ir::Function*>(ops[0]->get());
+                    if (!t) { is_c = true; continue; }
+                    const auto& tn = t->getName();
+                    if (safe_helpers.count(tn)) { is_b = true; continue; }
+                    if (tn == "lymar_aot_region_mark" || tn == "lymar_aot_region_exit_scratch" || tn == "lymar_aot_region_move" || tn == "lymar_aot_region_current" || tn == "lymar_aot_region_rewind" || tn == "lymar_aot_alloc" || tn.find("tag_") == 0 || tn.find("untag") == 0 || tn.find("bounds") != std::string::npos) { is_b = true; continue; }
+                    if (tn == "lymar_aot_edge" || tn == "lymar_aot_pin" || tn == "lymar_aot_global_edge") { is_c = true; continue; }
+                    if (defined.count(tn) && safe.count(tn)) continue;
+                    if (defined.count(tn) && !safe.count(tn)) continue; // propagate below
+                    is_c = true;
+                }
+            }
+            // Propagate c from callees.
+            for (auto& block : entry.second->getBasicBlocks()) {
+                for (auto& instruction : block->getInstructions()) {
+                    if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                    auto& ops = instruction->getOperands();
+                    if (ops.empty()) continue;
+                    auto* t = dynamic_cast<ir::Function*>(ops[0]->get());
+                    if (!t || !defined.count(t->getName())) continue;
+                    if (region_blocker.count(t->getName()) && region_blocker[t->getName()] == "ffi/escape") is_c = true;
+                }
+            }
+            region_blocker[entry.first] = is_c ? "ffi/escape" : "modelable";
+        }
         const bool debug = std::getenv("LYMAR_DEBUG_REGION_ELISION") != nullptr;
         for (auto& entry : defined) {
             if (!safe.count(entry.first)) continue;
@@ -684,6 +757,71 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 }
             }
         }
+        frame_root_safe_functions = root_safe;
+        // Count frame-root calls that will be elided.
+        for (auto& entry : defined) {
+            if (!root_safe.count(entry.first)) continue;
+            for (auto& block : entry.second->getBasicBlocks())
+                for (auto& instruction : block->getInstructions()) {
+                    if (auto* ext = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                        auto nm = normalize_capability(ext->getCapability());
+                        if (nm == "lymar_aot_frame_root_begin") frame_root_elided_begin++;
+                        else if (nm == "lymar_aot_frame_root_add") frame_root_elided_add++;
+                        else if (nm == "lymar_aot_frame_root_end") frame_root_elided_end++;
+                        continue;
+                    }
+                    if (instruction->getOpcode() == ir::Instruction::Call && !instruction->getOperands().empty()) {
+                        if (auto* t = dynamic_cast<ir::Function*>(instruction->getOperands()[0]->get())) {
+                            if (t->getName() == "lymar_aot_frame_root_begin") frame_root_elided_begin++;
+                            else if (t->getName() == "lymar_aot_frame_root_add") frame_root_elided_add++;
+                            else if (t->getName() == "lymar_aot_frame_root_end") frame_root_elided_end++;
+                        }
+                    }
+                }
+        }
+        // Classify non-root-safe functions.
+        for (auto& entry : defined) {
+            if (root_safe.count(entry.first)) continue;
+            bool is_c = false;
+            for (auto& block : entry.second->getBasicBlocks()) {
+                for (auto& instruction : block->getInstructions()) {
+                    if (auto* ext = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
+                        auto nm = normalize_capability(ext->getCapability());
+                        if (nm == "lymar_aot_nil" || nm == "lymar_aot_frame_root_begin" || nm == "lymar_aot_frame_root_add" || nm == "lymar_aot_frame_root_end") continue;
+                        is_c = true; continue;
+                    }
+                    if (instruction->getOpcode() == ir::Instruction::Store || instruction->getOpcode() == ir::Instruction::Stored) {
+                        auto& ops = instruction->getOperands();
+                        if (ops.size() >= 2 && dynamic_cast<ir::GlobalVariable*>(ops[1]->get())) is_c = true;
+                        continue;
+                    }
+                    if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                    auto& ops = instruction->getOperands();
+                    if (ops.empty()) { is_c = true; continue; }
+                    auto* t = dynamic_cast<ir::Function*>(ops[0]->get());
+                    if (!t) { is_c = true; continue; }
+                    const auto& tn = t->getName();
+                    if (root_safe_helpers.count(tn)) continue;
+                    // modelable blockers for frame-root: region helpers, alloc, tag/untag, edge, pin, etc. are all (c)-ish (keep roots)
+                    if (tn == "lymar_aot_region_enter" || tn == "lymar_aot_region_exit" || tn == "lymar_aot_region_mark" || tn == "lymar_aot_region_exit_scratch" || tn == "lymar_aot_region_move" || tn == "lymar_aot_region_current" || tn == "lymar_aot_region_rewind" || tn == "lymar_aot_alloc" || tn.find("tag_") == 0 || tn.find("untag") == 0 || tn == "lymar_aot_edge" || tn == "lymar_aot_pin" || tn == "lymar_aot_global_edge" || tn.find("alloc") != std::string::npos) { is_c = true; continue; }
+                    if (defined.count(tn) && root_safe.count(tn)) continue;
+                    if (defined.count(tn) && !root_safe.count(tn)) continue; // callee classified separately
+                    is_c = true;
+                }
+            }
+            // propagate c from callees
+            for (auto& block : entry.second->getBasicBlocks()) {
+                for (auto& instruction : block->getInstructions()) {
+                    if (instruction->getOpcode() != ir::Instruction::Call) continue;
+                    auto& ops = instruction->getOperands();
+                    if (ops.empty()) continue;
+                    auto* t = dynamic_cast<ir::Function*>(ops[0]->get());
+                    if (!t || !defined.count(t->getName())) continue;
+                    if (frame_root_blocker.count(t->getName()) && frame_root_blocker[t->getName()] == "ffi/escape") is_c = true;
+                }
+            }
+            frame_root_blocker[entry.first] = is_c ? "ffi/escape" : "modelable";
+        }
         const bool debug = std::getenv("LYMAR_DEBUG_FRAME_ROOT_ELISION") != nullptr;
         for (auto& entry : defined) {
             if (!root_safe.count(entry.first)) continue;
@@ -711,6 +849,58 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
             if (removed && debug)
                 std::cerr << "[FRAME ROOT ELISION] " << entry.first << "\n";
         }
+    }
+    // Telemetry report (LYMAR_REPORT_ELISION=1).
+    if (std::getenv("LYMAR_REPORT_ELISION") != nullptr) {
+        auto normalize = [](std::string name) { if (name.starts_with("lymar.aot.")) for (auto& c : name) if (c == '.') c = '_'; return name; };
+        // Count helper call sites in final module.
+        std::unordered_map<std::string, size_t> counts;
+        auto bump = [&](const std::string& name) { counts[name]++; };
+        for (auto& fn : module.getFunctions()) {
+            if (fn->getBasicBlocks().empty()) continue;
+            for (auto& block : fn->getBasicBlocks())
+                for (auto& inst : block->getInstructions()) {
+                    if (auto* ext = dynamic_cast<ir::ExternCallInstruction*>(inst.get())) {
+                        auto nm = normalize(ext->getCapability());
+                        if (nm == "lymar_aot_region_enter" || nm == "lymar_aot_region_exit" || nm == "lymar_aot_region_mark" || nm == "lymar_aot_region_exit_scratch" || nm == "lymar_aot_region_move" || nm == "lymar_aot_region_current" || nm == "lymar_aot_region_rewind" || nm == "lymar_aot_frame_root_begin" || nm == "lymar_aot_frame_root_add" || nm == "lymar_aot_frame_root_end" || nm == "lymar_aot_edge" || nm == "lymar_aot_global_edge" || nm == "lymar_aot_pin" || nm == "lymar_aot_alloc" || nm.find("tag_")==0 || nm.find("untag")!=std::string::npos) bump(nm);
+                        continue;
+                    }
+                    if (inst->getOpcode() == ir::Instruction::Call && !inst->getOperands().empty()) {
+                        if (auto* t = dynamic_cast<ir::Function*>(inst->getOperands()[0]->get())) {
+                            const auto& tn = t->getName();
+                            if (tn == "lymar_aot_region_enter" || tn == "lymar_aot_region_exit" || tn == "lymar_aot_region_mark" || tn == "lymar_aot_region_exit_scratch" || tn == "lymar_aot_region_move" || tn == "lymar_aot_region_current" || tn == "lymar_aot_region_rewind" || tn == "lymar_aot_frame_root_begin" || tn == "lymar_aot_frame_root_add" || tn == "lymar_aot_frame_root_end" || tn == "lymar_aot_edge" || tn == "lymar_aot_global_edge" || tn == "lymar_aot_pin" || tn == "lymar_aot_alloc" || tn.find("tag_")==0 || tn.find("untag")!=std::string::npos) bump(tn);
+                        }
+                    }
+                }
+        }
+        std::cerr << "[LYMAR REPORT ELISION] helper counts (post-elision):\n";
+        for (auto& kv : counts) std::cerr << "   " << kv.first << "=" << kv.second << "\n";
+
+        std::cerr << "[LYMAR REPORT ELISION] region_safe=" << region_safe_functions.size()
+                  << " frame_root_safe=" << frame_root_safe_functions.size()
+                  << " region_elided_enter=" << region_elided_enter
+                  << " region_elided_exit=" << region_elided_exit
+                  << " frame_root_elided_begin=" << frame_root_elided_begin
+                  << " frame_root_elided_add=" << frame_root_elided_add
+                  << " frame_root_elided_end=" << frame_root_elided_end << "\n";
+        // bucket counts
+        size_t a=0,b=0,c=0;
+        for (auto& entry : region_blocker) { if (entry.second=="modelable") b++; else c++; }
+        // region-safe functions are (a)
+        a = region_safe_functions.size();
+        std::cerr << "[LYMAR REPORT ELISION] region buckets: (a)elided=" << a
+                  << " (b)modelable-blocked=" << b << " (c)ffi/escape-blocked=" << c << "\n";
+        size_t fa=0,fb=0,fc=0;
+        fa = frame_root_safe_functions.size();
+        for (auto& entry : frame_root_blocker) { if (entry.second=="modelable") fb++; else fc++; }
+        // frame-root: modelable not a separate bucket concept; treat non-safe as (c) mostly
+        std::cerr << "[LYMAR REPORT ELISION] frame_root buckets: (a)elided=" << fa
+                  << " (b)modelable-blocked=" << fb << " (c)ffi/escape-blocked=" << fc << "\n";
+        // list blocked functions
+        for (auto& entry : region_blocker)
+            std::cerr << "  [REGION] " << entry.first << " -> " << entry.second << "\n";
+        for (auto& entry : frame_root_blocker)
+            std::cerr << "  [FRAMEROOT] " << entry.first << " -> " << entry.second << "\n";
     }
 }
 

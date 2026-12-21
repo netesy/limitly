@@ -1041,7 +1041,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
         builder->setInsertPoint(b_sep);
         ir::GlobalVariable* gv_comma = get_or_create_global_str(module, builder, "list_comma", ", ");
         ir::Value* cur_res = builder->createLoadl(res_slot);
-        ir::Value* new_res = builder->createCall(fn_concat, {cur_res, gv_comma});
+        ir::Value* new_res = builder->createCall(fn_concat, {cur_res, gv_comma, ctx->getConstantInt(i64, 1)});
         builder->createStore(new_res, res_slot);
         builder->createJmp(b_elem);
 
@@ -1089,7 +1089,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
         builder->setInsertPoint(b_e_done);
         ir::Value* formatted_elem = builder->createLoadl(elem_str_slot);
         ir::Value* acc_res = builder->createLoadl(res_slot);
-        ir::Value* combined = builder->createCall(fn_concat, {acc_res, formatted_elem});
+        ir::Value* combined = builder->createCall(fn_concat, {acc_res, formatted_elem, ctx->getConstantInt(i64, 1)});
         builder->createStore(combined, res_slot);
         builder->createJmp(b_next);
 
@@ -1100,7 +1100,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
 
         builder->setInsertPoint(b_done);
         ir::GlobalVariable* gv_rbracket = get_or_create_global_str(module, builder, "list_rbracket", "]");
-        ir::Value* final_res = builder->createCall(fn_concat, {builder->createLoadl(res_slot), gv_rbracket});
+        ir::Value* final_res = builder->createCall(fn_concat, {builder->createLoadl(res_slot), gv_rbracket, ctx->getConstantInt(i64, 1)});
         builder->createRet(final_res);
     }
 
@@ -1752,7 +1752,7 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     auto ctx = module->getContextShared();
     ir::Function* fn = module->getFunction("lm_str_concat");
     if (!fn)
-        fn = builder->createFunction("lm_str_concat", ctx->getPointerType(ctx->getIntegerType(8)), {ctx->getPointerType(ctx->getIntegerType(8)), ctx->getPointerType(ctx->getIntegerType(8))});
+        fn = builder->createFunction("lm_str_concat", ctx->getPointerType(ctx->getIntegerType(8)), {ctx->getPointerType(ctx->getIntegerType(8)), ctx->getPointerType(ctx->getIntegerType(8)), ctx->getIntegerType(64)});
     if (!fn->getBasicBlocks().empty()) return;
 
     ir::BasicBlock* old_bb = builder->getInsertPoint();
@@ -1765,6 +1765,8 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     ir::Value* s1 = it->get();
     it++;
     ir::Value* s2 = it->get();
+    it++;
+    ir::Value* allow_reuse = it->get();
 
     auto i64 = ctx->getIntegerType(64);
     auto i32 = ctx->getIntegerType(32);
@@ -1822,12 +1824,55 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     ir::Value* len1 = builder->createLoadl(builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
     ir::Value* len2 = builder->createLoadl(builder->createAdd(s2_actual, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
     ir::Value* final_len = builder->createAdd(len1, len2);
-    ir::Value* alloc_size = builder->createAdd(final_len, ctx->getConstantInt(i64, StringABI::HEADER_SIZE + 1)); // header + final_len + 1 null terminator
+
+    // Fast path: if s1 is exclusively owned and has spare capacity, append in place.
+    ir::BasicBlock* b_fast = builder->createBasicBlock("concat_fast_" + cid, fn);
+    ir::BasicBlock* b_slow = builder->createBasicBlock("concat_slow_" + cid, fn);
+    ir::Value* header_word = builder->createLoadl(s1_actual);
+    ir::Value* meta = builder->createShr(header_word, ctx->getConstantInt(i64, 32));
+    ir::Value* excl_bit = builder->createAnd(meta, ctx->getConstantInt(i64, 1));
+    ir::Value* is_excl = builder->createCne(excl_bit, ctx->getConstantInt(i64, 0));
+    ir::Value* cap1 = builder->createLoadl(builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::CAP_OFFSET)));
+    ir::Value* cap_ok = builder->createCuge(cap1, final_len);
+    ir::Value* reuse_ok = builder->createCne(allow_reuse, ctx->getConstantInt(i64, 0));
+    ir::Value* do_fast = builder->createAnd(builder->createAnd(is_excl, cap_ok), reuse_ok);
+    builder->createBr(do_fast, b_fast, b_slow);
+
+    builder->setInsertPoint(b_fast);
+    ir::Instruction* ci_fast = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
+    builder->createStore(ctx->getConstantInt(i64, 0), ci_fast);
+    ir::BasicBlock* f_loop = builder->createBasicBlock("concat_fast_loop_" + cid, fn);
+    ir::BasicBlock* f_body = builder->createBasicBlock("concat_fast_body_" + cid, fn);
+    ir::BasicBlock* f_done = builder->createBasicBlock("concat_fast_done_" + cid, fn);
+    ir::Value* s1_data_fast = builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    ir::Value* s2_data_fast = builder->createAdd(s2_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    builder->createJmp(f_loop);
+    builder->setInsertPoint(f_loop);
+    ir::Value* fi = builder->createLoadl(ci_fast);
+    ir::Value* fcond = builder->createCslt(fi, len2);
+    builder->createBr(fcond, f_body, f_done);
+    builder->setInsertPoint(f_body);
+    ir::Value* fch = builder->createLoadub(builder->createAdd(s2_data_fast, fi));
+    builder->createStoreb(fch, builder->createAdd(s1_data_fast, builder->createAdd(len1, fi)));
+    builder->createStore(builder->createAdd(fi, ctx->getConstantInt(i64, 1)), ci_fast);
+    builder->createJmp(f_loop);
+    builder->setInsertPoint(f_done);
+    builder->createStore(final_len, builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
+    builder->createStoreb(ctx->getConstantInt(ctx->getIntegerType(8), 0), builder->createAdd(s1_data_fast, final_len));
+    builder->createRet(s1_actual);
+
+    // Slow path: original allocation.
+    builder->setInsertPoint(b_slow);
+    // Allocate with doubled capacity so subsequent in-place appends (fast path) amortize.
+    ir::Value* cap_val = builder->createMul(final_len, ctx->getConstantInt(i64, 2));
+    ir::Value* cap_min = builder->createAdd(cap_val, ctx->getConstantInt(i64, 32));
+    ir::Value* alloc_size = builder->createAdd(cap_min, ctx->getConstantInt(i64, StringABI::HEADER_SIZE + 1)); // header + cap + 1 null terminator
 
     ir::Instruction* out = builder->createExternCall("memory.alloc", {alloc_size}, ctx->getPointerType(ctx->getIntegerType(8)));
     builder->createStore(ctx->getConstantInt(i32, StringABI::TYPE_ID), out); // type_id
+    builder->createStore(ctx->getConstantInt(i32, 1), builder->createAdd(out, ctx->getConstantInt(i64, 4))); // metadata = exclusive
     builder->createStore(final_len, builder->createAdd(out, ctx->getConstantInt(i64, StringABI::LEN_OFFSET))); // len
-    builder->createStore(final_len, builder->createAdd(out, ctx->getConstantInt(i64, StringABI::CAP_OFFSET))); // cap
+    builder->createStore(cap_min, builder->createAdd(out, ctx->getConstantInt(i64, StringABI::CAP_OFFSET))); // cap
 
     ir::Value* out_data = builder->createAdd(out, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
     ir::Value* s1_data = builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));

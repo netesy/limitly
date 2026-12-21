@@ -1,3 +1,4 @@
+#include <functional>
 #include "../generator.hh"
 #include "../../memory/reference_flags.hh"
 #include "../functions.hh"
@@ -2706,16 +2707,29 @@ Reg Generator::emit_assign_expr(LM::Frontend::AST::AssignExpr& expr) {
                    expr.name) == current_lambda_captures_.end())) {
         auto binary = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(expr.value);
         if (binary && binary->op == LM::Frontend::TokenType::PLUS && binary->left) {
-            auto lhs = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(binary->left);
-            if (lhs && lhs->name == expr.name) {
+            std::vector<std::shared_ptr<LM::Frontend::AST::Expression>> terms;
+            std::function<void(const std::shared_ptr<LM::Frontend::AST::Expression>&)> flatten = [&](const std::shared_ptr<LM::Frontend::AST::Expression>& e) {
+                auto b = std::dynamic_pointer_cast<LM::Frontend::AST::BinaryExpr>(e);
+                if (b && b->op == LM::Frontend::TokenType::PLUS) {
+                    flatten(b->left);
+                    flatten(b->right);
+                } else {
+                    terms.push_back(e);
+                }
+            };
+            flatten(expr.value);
+            auto first_var = terms.empty() ? nullptr : std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(terms[0]);
+            if (first_var && first_var->name == expr.name && terms.size() >= 2) {
                 Reg dst = resolve_variable(expr.name);
                 TypePtr dst_type = dst != UINT32_MAX ? get_register_type(dst) : nullptr;
                 if (dst_type && dst_type->tag == TypeTag::String) {
-                    Reg value = emit_expr(*binary->right);
                     auto string_type = std::make_shared<::Type>(::TypeTag::String);
-                    emit_instruction(LIR_Inst(LIR_Op::STR_CONCAT, Type::Ptr, dst, dst, value));
-                    set_register_type(dst, string_type);
-                    mark_binding_dirty(dst);
+                    for (size_t ti = 1; ti < terms.size(); ++ti) {
+                        Reg value = emit_expr(*terms[ti]);
+                        emit_instruction(LIR_Inst(LIR_Op::STR_CONCAT, Type::Ptr, dst, dst, value));
+                        set_register_type(dst, string_type);
+                        mark_binding_dirty(dst);
+                    }
                     return dst;
                 }
             }
