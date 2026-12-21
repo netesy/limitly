@@ -455,6 +455,7 @@ private:
         Reg loop_var_reg = UINT32_MAX;
         Reg list_reg = UINT32_MAX;
         size_t body_start = 0;
+        size_t body_end = 0;
         bool trusted = false;
     };
     std::vector<RangeBoundProof> range_bound_proofs_;

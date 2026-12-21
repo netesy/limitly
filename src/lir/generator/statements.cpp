@@ -1232,6 +1232,9 @@ void Generator::emit_while_stmt_cfg(LM::Frontend::AST::WhileStatement& stmt) {
     if (stmt.body) {
         emit_stmt(*stmt.body);
     }
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        range_bound_proofs_.back().body_end = current_function_->instructions.size();
+    }
 
     // Jump back to header to continue loop
     if (get_current_block() && !get_current_block()->has_terminator()) {
@@ -1316,6 +1319,9 @@ void Generator::emit_while_stmt_linear(LM::Frontend::AST::WhileStatement& stmt) 
         p.body_start = current_function_->instructions.size();
     }
     if (stmt.body) emit_stmt(*stmt.body);
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        range_bound_proofs_.back().body_end = current_function_->instructions.size();
+    }
 
     emit_instruction(LIR_Inst(LIR_Op::Jump, Type::Void, 0, 0, 0, cond_label));
 
@@ -1448,6 +1454,9 @@ void Generator::emit_for_stmt_cfg(LM::Frontend::AST::ForStatement& stmt) {
     if (stmt.body) {
         emit_stmt(*stmt.body);
     }
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        range_bound_proofs_.back().body_end = current_function_->instructions.size();
+    }
     
     // Jump to increment block
     if (get_current_block() && !get_current_block()->has_terminator()) {
@@ -1553,6 +1562,9 @@ void Generator::emit_for_stmt_linear(LM::Frontend::AST::ForStatement& stmt) {
         p.body_start = current_function_->instructions.size();
     }
     if (stmt.body) emit_stmt(*stmt.body);
+    if (counting_proof_ok && !range_bound_proofs_.empty()) {
+        range_bound_proofs_.back().body_end = current_function_->instructions.size();
+    }
 
     place_label(incr_label_id);
     if (stmt.increment) emit_expr(*stmt.increment);
@@ -1762,6 +1774,9 @@ void Generator::emit_iter_stmt(LM::Frontend::AST::IterStatement& stmt) {
         }
         if (stmt.body) {
             emit_stmt(*stmt.body);
+        }
+        if (!range_bound_proofs_.empty()) {
+            range_bound_proofs_.back().body_end = current_function_->instructions.size();
         }
         emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
         add_block_edge(get_current_block(), increment_block);

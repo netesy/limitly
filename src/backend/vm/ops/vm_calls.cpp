@@ -143,8 +143,8 @@ void RegisterVM::execute_calls(const LIR::LIR_Inst* pc) {
 
             if (__builtin_expect(callee_fp + reg_count + 64 > register_stack_.size(), 0)) {
                 size_t new_cap = (callee_fp + reg_count + 64) * 2;
-                register_stack_.resize(new_cap, VAL_NIL);
-            }
+                                register_stack_.resize(new_cap, VAL_NIL);
+             }
 
             for (size_t i = 0; i < arg_count; ++i) {
                 uint32_t r = pc->call_args[i];
@@ -254,6 +254,27 @@ void RegisterVM::execute_calls(const LIR::LIR_Inst* pc) {
                     registers[pc->dst] = Backend::Native::host_api().helper(this,
                         static_cast<uint32_t>(Backend::Native::Helper::Builtin),
                         VAL_NIL, VAL_NIL, VAL_NIL, fname.c_str(), args.data(), args.size());
+                    handled = true;
+                } else if (fname == "_builtin_list_bulk_fill_i64" && pc->call_args.size() >= 3) {
+                    RegisterValue list_val = registers[pc->call_args[0]];
+                    RegisterValue n_val = registers[pc->call_args[1]];
+                    RegisterValue seed_val = registers[pc->call_args[2]];
+                    int64_t n = IS_INT(n_val) ? UNBOX_INT(n_val) : as_i64(n_val);
+                    int64_t seed0 = IS_INT(seed_val) ? UNBOX_INT(seed_val) : as_i64(seed_val);
+                    if (IS_PTR(list_val) && n > 0) {
+                        ObjHeader* h = (ObjHeader*)UNBOX_PTR(list_val);
+                        if (h && h->type_id == TYPE_LIST) {
+                            LmList* list = (LmList*)h;
+                            if ((int64_t)list->capacity < n) lm_list_reserve(list, (uint64_t)n);
+                            uint64_t seed = (uint64_t)seed0;
+                            for (int64_t i = 0; i < n; i++) {
+                                seed = (seed * 1103515245ULL + 12345ULL) & 0x7fffffffULL;
+                                list->data[i] = make_i64((int64_t)(seed % 1000000ULL));
+                            }
+                            list->size = (uint64_t)n;
+                        }
+                    }
+                    if (pc->dst != UINT32_MAX && pc->dst < registers.size()) registers[pc->dst] = VAL_NIL;
                     handled = true;
                 } else if (fname == "_builtin_list_reserve" && pc->call_args.size() >= 2) {
                     RegisterValue list_val = registers[pc->call_args[0]];

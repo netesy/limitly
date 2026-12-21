@@ -30,6 +30,7 @@ int64_t pow10_i64(int n) {
 } // namespace
 
 void RegisterVM::execute_arithmetic(const LIR::LIR_Inst* pc) {
+    RegisterValue old_dst = (pc->dst != UINT32_MAX && pc->dst < registers.size()) ? registers[pc->dst] : VAL_NIL;
     switch (pc->op) {
         case LIR::LIR_Op::Add: {
             RegisterValue va = registers[pc->a];
@@ -271,6 +272,7 @@ void RegisterVM::execute_arithmetic(const LIR::LIR_Inst* pc) {
                 "VM: execute_arithmetic: unsupported opcode " +
                 std::to_string(static_cast<int>(pc->op)));
     }
+    if (pc->dst != UINT32_MAX && pc->dst < registers.size()) reclaim_overwritten_heap_int(old_dst);
 }
 
 } // namespace Register

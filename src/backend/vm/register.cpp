@@ -247,6 +247,7 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
 
     const LIR::LIR_Inst* instructions_ptr = function.instructions.data();
     const LIR::LIR_Inst* pc = instructions_ptr + start_pc;
+    RegisterValue loop_old_dst = VAL_NIL;
     const LIR::LIR_Inst* end_ptr = instructions_ptr + (end_pc < function.instructions.size() ? end_pc : function.instructions.size());
 
     while (pc < end_ptr) {
@@ -262,6 +263,7 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
             pc++;
             continue;
         }
+        loop_old_dst = (pc->dst != UINT32_MAX && pc->dst < registers.size()) ? registers[pc->dst] : VAL_NIL;
         switch (pc->op) {
             case LIR::LIR_Op::LoadConst:
                 registers[pc->dst] = IS_PTR(pc->const_val) ? load_constant(pc->const_val) : pc->const_val;
@@ -580,7 +582,12 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
                 // non-pointer payloads need no promotion work at all.
                 if (pc->a < registers.size() && IS_PTR(registers[pc->a])) execute_regions(pc);
                 break;
-            case LIR::LIR_Op::Mov: registers[pc->dst] = registers[pc->a]; break;
+            case LIR::LIR_Op::Mov: {
+                RegisterValue old_mv = (pc->dst < registers.size()) ? registers[pc->dst] : VAL_NIL;
+                registers[pc->dst] = registers[pc->a];
+                if (pc->dst < registers.size()) reclaim_overwritten_heap_int(old_mv);
+                break;
+            }
             case LIR::LIR_Op::Label: case LIR::LIR_Op::Nop: break;
             case LIR::LIR_Op::Return: case LIR::LIR_Op::Ret: registers[0] = pc->a != UINT32_MAX ? registers[pc->a] : VAL_NIL; return;
             default:
@@ -591,6 +598,24 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
                     "VM: unknown opcode " + std::to_string(static_cast<int>(pc->op)) +
                     " at pc=" + std::to_string(static_cast<uint64_t>(pc - instructions_ptr)) +
                     " (" + LIR::lir_op_to_string(pc->op) + ")");
+        }
+        // Reclaim a heap integer that this instruction overwrote in its dst,
+        // so per-element boxed temporaries do not accumulate across loop iterations.
+        if (pc->dst != UINT32_MAX && pc->dst < registers.size()) {
+            bool value_producing =
+                pc->op == LIR::LIR_Op::Add || pc->op == LIR::LIR_Op::Sub ||
+                pc->op == LIR::LIR_Op::Mul || pc->op == LIR::LIR_Op::Div ||
+                pc->op == LIR::LIR_Op::Mod || pc->op == LIR::LIR_Op::Neg ||
+                pc->op == LIR::LIR_Op::And || pc->op == LIR::LIR_Op::Or ||
+                pc->op == LIR::LIR_Op::Xor || pc->op == LIR::LIR_Op::Shl ||
+                pc->op == LIR::LIR_Op::Shr || pc->op == LIR::LIR_Op::CmpEQ ||
+                pc->op == LIR::LIR_Op::CmpNEQ || pc->op == LIR::LIR_Op::CmpLT ||
+                pc->op == LIR::LIR_Op::CmpLE || pc->op == LIR::LIR_Op::CmpGT ||
+                pc->op == LIR::LIR_Op::CmpGE || pc->op == LIR::LIR_Op::IAdd_Unchecked ||
+                pc->op == LIR::LIR_Op::IXor_Unchecked || pc->op == LIR::LIR_Op::IAnd_Unchecked ||
+                pc->op == LIR::LIR_Op::IOr_Unchecked || pc->op == LIR::LIR_Op::ListIndex ||
+                pc->op == LIR::LIR_Op::ListLen || pc->op == LIR::LIR_Op::Mov;
+            if (value_producing) reclaim_overwritten_heap_int(loop_old_dst);
         }
         // Ownership bookkeeping tail: only pointer results need registration,
         // and any duplicated pointer conservatively loses exclusive status.
@@ -851,6 +876,33 @@ void RegisterVM::reclaim_value(RegisterValue val) {
         }
         default: std::free(header); break;
     }
+}
+
+void RegisterVM::reclaim_overwritten_heap_int(RegisterValue old) {
+    if (!IS_PTR(old)) return;
+    auto* h = reinterpret_cast<ObjHeader*>(UNBOX_PTR(old));
+    if (h->type_id != TYPE_I64 && h->type_id != TYPE_U64 &&
+        h->type_id != TYPE_I128 && h->type_id != TYPE_U128) return;
+    auto ptr = reinterpret_cast<uintptr_t>(UNBOX_PTR(old));
+    auto info = vm_allocations.find(ptr);
+    if (info == vm_allocations.end()) return;
+    // Only reclaim values that live in the current region or an ancestor region.
+    // Deeper (child) regions still own the value and will reclaim it themselves.
+    uint64_t old_region = info->second.region;
+    if (old_region != active_region_id) {
+        size_t old_depth = get_region_depth(old_region);
+        size_t active_depth = active_region_id ? get_region_depth(active_region_id) : 0;
+        if (old_depth > active_depth) return;
+    }
+    // Safety: scan the live register file for any other reference to this pointer.
+    for (size_t i = 0; i < registers.size(); ++i) {
+        if (IS_PTR(registers[i]) && reinterpret_cast<uintptr_t>(UNBOX_PTR(registers[i])) == ptr) return;
+    }
+    // Check globals.
+    for (const auto& [name, val] : globals_) {
+        if (IS_PTR(val) && reinterpret_cast<uintptr_t>(UNBOX_PTR(val)) == ptr) return;
+    }
+    reclaim_value(old);
 }
 
 void RegisterVM::promote_graph(RegisterValue value, uint64_t target) {

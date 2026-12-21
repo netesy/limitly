@@ -477,6 +477,7 @@ bool Optimizer::remove_loop_region_ops() {
     // deliberately absent — they do allocate.
     auto is_scalar_builtin = [](const LIR_Inst& inst) -> bool {
         static const std::unordered_set<std::string> safe{
+            "_builtin_assume_in_bounds",
             "_builtin_string_byte_at", "_builtin_string_byte_len",
             "_builtin_string_decode_next", "_builtin_string_hash_bytes",
             "_builtin_string_contains", "_builtin_string_starts_with",
@@ -486,7 +487,47 @@ bool Optimizer::remove_loop_region_ops() {
         return safe.count(inst.func_name) != 0;
     };
 
+    auto is_unboxed_int_reg = [&](uint32_t reg, LIR::Type type) -> bool {
+        if (reg == UINT32_MAX) return true;
+        auto lit = func_.register_language_types.find(reg);
+        if (lit == func_.register_language_types.end() || !lit->second) return false;
+        auto tag = lit->second->tag;
+        bool int_family = (tag == ::TypeTag::Int || tag == ::TypeTag::Int8 || tag == ::TypeTag::Int16 ||
+                           tag == ::TypeTag::Int32 || tag == ::TypeTag::Int64 ||
+                           tag == ::TypeTag::UInt || tag == ::TypeTag::UInt8 || tag == ::TypeTag::UInt16 ||
+                           tag == ::TypeTag::UInt32 || tag == ::TypeTag::UInt64);
+        if (!int_family) return false;
+        if (tag == ::TypeTag::Int128 || tag == ::TypeTag::UInt128) return false;
+        LIR::Type t = type;
+        auto rit = func_.register_types.find(reg);
+        if (rit != func_.register_types.end()) t = rit->second;
+        if (t == LIR::Type::Ptr || t == LIR::Type::U64) return false;
+        if (t != LIR::Type::I64 && t != LIR::Type::I32 && t != LIR::Type::I16 && t != LIR::Type::I8 &&
+            t != LIR::Type::U32 && t != LIR::Type::U16 && t != LIR::Type::U8) return false;
+        return true;
+    };
+    auto is_unboxed_int_arith = [&](const LIR_Inst& inst) -> bool {
+        // Only pure integer/bitwise ops on typed int registers are eligible:
+        // they lower to raw 64-bit ops in AOT and their temporaries are reclaimed
+        // by reclaim_overwritten_heap_int in the VM, so no region scope is needed.
+        switch (inst.op) {
+        case LIR_Op::Add: case LIR_Op::Sub: case LIR_Op::Mul: case LIR_Op::Div:
+        case LIR_Op::Mod: case LIR_Op::Neg: case LIR_Op::And: case LIR_Op::Or:
+        case LIR_Op::Xor: case LIR_Op::Shl: case LIR_Op::Shr:
+        case LIR_Op::IAdd_Unchecked: case LIR_Op::IXor_Unchecked:
+        case LIR_Op::IAnd_Unchecked: case LIR_Op::IOr_Unchecked:
+            break;
+        default:
+            return false;
+        }
+        return is_unboxed_int_reg(inst.dst, inst.result_type) &&
+               is_unboxed_int_reg(inst.a, inst.type_a) &&
+               is_unboxed_int_reg(inst.b, inst.type_b);
+    };
+
     auto is_allocating_op = [&](const LIR_Inst& inst) -> bool {
+        // Unboxed int arithmetic fast path: non-allocating.
+        if (is_unboxed_int_arith(inst)) return false;
         switch (inst.op) {
         case LIR_Op::Call:
         case LIR_Op::CallVoid:
@@ -494,6 +535,33 @@ bool Optimizer::remove_loop_region_ops() {
         case LIR_Op::CallBuiltin:
         case LIR_Op::CallVariadic:
             return !is_scalar_builtin(inst);
+        // Integer/decimal/bitwise arithmetic can box a result into a heap integer
+        // when it overflows the inline (SMI) range, so a region containing such
+        // an op must stay open to reclaim the boxed temporary at scope exit.
+        // (Unboxed int fast path above already returned false for eligible ops.)
+        case LIR_Op::Add:
+        case LIR_Op::Sub:
+        case LIR_Op::Mul:
+        case LIR_Op::Div:
+        case LIR_Op::Mod:
+        case LIR_Op::Neg:
+        case LIR_Op::And:
+        case LIR_Op::Or:
+        case LIR_Op::Xor:
+        case LIR_Op::Shl:
+        case LIR_Op::Shr:
+        case LIR_Op::IAdd_Unchecked:
+        case LIR_Op::IXor_Unchecked:
+        case LIR_Op::IAnd_Unchecked:
+        case LIR_Op::IOr_Unchecked:
+        case LIR_Op::DecAdd:
+        case LIR_Op::DecSub:
+        case LIR_Op::DecMul:
+        case LIR_Op::DecDiv:
+        case LIR_Op::DecMod:
+        case LIR_Op::DecNeg:
+        case LIR_Op::DecRescale:
+            return true;
         case LIR_Op::ForeignCall:
             return true;
         case LIR_Op::ForeignCallDirect:

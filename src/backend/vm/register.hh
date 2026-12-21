@@ -263,6 +263,7 @@ private:
     void execute_regions(const LIR::LIR_Inst* pc);
     void auto_register_output(const LIR::LIR_Inst* pc);
     void reclaim_value(RegisterValue val);
+    void reclaim_overwritten_heap_int(RegisterValue old);
     void transfer_ownership(RegisterValue child, RegisterValue container);
     
     // Data construction helpers

@@ -3268,7 +3268,8 @@ bool Generator::range_index_bound_proven(LM::Frontend::AST::Expression* object_e
         if (object_reg != p.list_reg || index_reg != p.loop_var_reg) continue;
         bool written = false;
         const auto& instrs = current_function_->instructions;
-        for (size_t pc = p.body_start; pc < instrs.size(); ++pc) {
+        size_t scan_end = (p.body_end > p.body_start) ? p.body_end : instrs.size();
+        for (size_t pc = p.body_start; pc < scan_end; ++pc) {
             const auto& in = instrs[pc];
             if (in.dst != p.loop_var_reg && in.dst != p.list_reg) continue;
             if (in.result_type == LIR::Type::Void) continue;

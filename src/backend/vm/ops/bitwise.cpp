@@ -7,6 +7,7 @@ namespace VM {
 namespace Register {
 
 void RegisterVM::execute_bitwise(const LIR::LIR_Inst* pc) {
+    RegisterValue old_dst = (pc->dst != UINT32_MAX && pc->dst < registers.size()) ? registers[pc->dst] : VAL_NIL;
     // The unchecked opcodes resolve to the same implementation as the checked ones.
     // "Unchecked" means the trap checks were proven unnecessary, never that the
     // operand is guaranteed to fit a 61-bit SMI immediate, so results go through
@@ -59,6 +60,7 @@ void RegisterVM::execute_bitwise(const LIR::LIR_Inst* pc) {
             default:
                 break;
         }
+        if (pc->dst != UINT32_MAX && pc->dst < registers.size()) reclaim_overwritten_heap_int(old_dst);
         return;
     }
     switch (pc->op) {
@@ -96,6 +98,7 @@ void RegisterVM::execute_bitwise(const LIR::LIR_Inst* pc) {
         default:
             break;
     }
+    if (pc->dst != UINT32_MAX && pc->dst < registers.size()) reclaim_overwritten_heap_int(old_dst);
 }
 
 } // namespace Register
