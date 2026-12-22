@@ -1,0 +1,88 @@
+// src/app/zuma/notification_resource.lm
+// Zuma resource: admin browser for database-backed notifications. The
+// `notifiable` relation is a declared morph_to — each row's
+// notifiable_type/notifiable_id pair resolves to the matching resource.
+
+import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation, res_relation;
+import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+pub const NOTIF_TABLE: str = "notifications";
+
+frame NotificationResource: AdminResource {
+    pub fn slug(): str { return "notifications"; }
+    pub fn title(): str { return "Notifications"; }
+    pub fn icon(): str { return "bell"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(col("id", "#").no_sort());
+        cols.append(col("type", "Type").badge().no_sort());
+        cols.append(col("notifiable_id", "Subject").relation_to("notifiable", "name"));
+        cols.append(col("read_at", "Read at").date().no_sort());
+        cols.append(col("created_at", "Created").datetime());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] { return [] as [FormField]; }
+    pub fn form_sections(): [FormSection] { return [] as [FormSection]; }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("View", "view"));
+        acts.append(act("Delete", "delete").danger().with_confirm("Delete this notification?"));
+        return acts;
+    }
+
+    pub fn filters(): [Filter] { return [] as [Filter]; }
+    pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
+
+    pub fn infolist(): [InfolistEntry] {
+        var es: [InfolistEntry] = [] as [InfolistEntry];
+        es.append(entry("type", "Type").badge());
+        es.append(entry("notifiable_id", "Subject").relation_to("notifiable", "name"));
+        es.append(entry("data", "Payload").long());
+        es.append(entry("read_at", "Read at").date());
+        es.append(entry("created_at", "Created").datetime());
+        return es;
+    }
+    pub fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
+    pub fn per_page(): int { return 15; }
+    pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn table_name(): str { return NOTIF_TABLE; }
+    pub fn relations(): [ResourceRelation] {
+        var rs: [ResourceRelation] = [] as [ResourceRelation];
+        rs.append(res_relation("notifiable", "", "notifiable", "id", "morph_to"));
+        return rs;
+    }
+    pub fn soft_deletes(): bool { return false; }
+    pub fn parent_slug(): str { return ""; }
+    pub fn parent_key(): str { return ""; }
+    pub fn tenant_key(): str { return ""; }
+
+    pub fn rows_with_trashed(db: Database): [{str: str}] {
+        val qb = orm.table(db, NOTIF_TABLE);
+        return qb.order_by("created_at", "DESC").get();
+    }
+
+    pub fn rows(db: Database): [{str: str}] { return self.rows_with_trashed(db); }
+    pub fn restore(db: Database, id: str): bool { return false; }
+    pub fn force_remove(db: Database, id: str): bool { return self.remove(db, id); }
+
+    pub fn save(db: Database, id: str, attrs_json: str): bool { return false; }
+    pub fn remove(db: Database, id: str): bool {
+        val qb = orm.table(db, NOTIF_TABLE);
+        qb.where_eq("id", id);
+        return qb.delete() > 0;
+    }
+}
+
+pub fn register(z: ZumaEngine): nil {
+    z.register(NotificationResource());
+}

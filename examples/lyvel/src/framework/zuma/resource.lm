@@ -1,9 +1,11 @@
 // src/framework/zuma/resource.lm
 // Zuma resource contract + registry.
 
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, FieldRegistry, ResourceRelation;
 import src.framework.database.store show Database;
+import src.framework.database.model as orm;
 import std.json as json;
+import std.string as string;
 
 /// Safe string cell read from a row dict (missing/nil -> "").
 pub fn row_attr(row: {str: str}, key: str): str {
@@ -14,7 +16,9 @@ pub fn row_attr(row: {str: str}, key: str): str {
 /// Decode a flat {str: str} attribute map encoded as a JSON object string.
 pub fn attrs_from_json(raw: str): {str: str} {
     var out: {str: str} = {} as {str: str};
-    val parsed = json.parse(raw)? else { return out; };
+    val parsed_opt = json.parse(raw);
+    if (parsed_opt == nil) { return out; }
+    val parsed = parsed_opt as json.Value;
     if (not parsed.is_object()) { return out; }
     var i = 0;
     while (i < len(parsed.obj_keys)) {
@@ -37,11 +41,35 @@ trait AdminResource {
     fn actions(): [Action];
     fn filters(): [Filter] { return [] as [Filter]; }
     fn bulk_actions(): [Action] { return [] as [Action]; }
+    /// Form-driven bulk actions: each opens a modal form (fields become
+    /// `bf_<key>` table-state keys) and submits to bulk_action().
+    fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    /// Execute a custom bulk action over the selected row ids. `ids_json` is
+    /// a JSON array of id strings; `data_json` is a JSON object of the
+    /// submitted form values keyed by field key. Return a flash message.
+    /// (JSON strings because trait dispatch cannot move managed values.)
+    fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    /// CSV import: when true, the table toolbar offers an import page that
+    /// maps uploaded CSV columns onto fields() and saves each row.
+    fn importable(): bool { return false; }
     fn infolist(): [InfolistEntry] { return [] as [InfolistEntry]; }
+    /// Optional sectioned infolist layout. When non-empty, the View page
+    /// renders these titled groups (with per-section grid columns) instead
+    /// of the flat infolist() entry list.
+    fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
     /// Optional grouped form layout. When empty, fields() renders flat.
     fn form_sections(): [FormSection] { return [] as [FormSection]; }
     /// Related-record managers shown on the View page.
     fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    /// Backing table name. When non-empty, relation resolution queries the
+    /// table directly (`where_eq`) instead of scanning rows(); empty means a
+    /// virtual/computed resource and relations fall back to row scans.
+    fn table_name(): str { return ""; }
+    /// Declared relationship metadata. When non-empty, relation paths whose
+    /// segments match a declared relation resolve through these explicit
+    /// foreign-key definitions; undeclared segments fall back to the legacy
+    /// slug/conventional-key resolution.
+    fn relations(): [ResourceRelation] { return [] as [ResourceRelation]; }
     /// Rows per page (default 15).
     fn per_page(): int { return 15; }
     /// Soft-delete capability and flows.
@@ -62,12 +90,49 @@ trait AdminResource {
     fn remove(db: Database, id: str): bool;
 }
 
+/// Resolve a form field against the registry's custom field types. Fields
+/// whose kind is "custom:<name>" are replaced by a clone of the registered
+/// prototype carrying the placeholder's key/label (and merged rules).
+/// `scope` is the resource slug: a field may declare "custom:<scope>:<name>"
+/// for a resource-namespaced type, or plain "custom:<name>" which first tries
+/// "<scope>:<name>" then the global "<name>" registration. Returns the field
+/// unchanged when it is not a custom type or the type is not registered
+/// (renders as a plain text input).
+pub fn resolve_field(reg: ResourceRegistry, f: FormField, scope: str = ""): FormField {
+    if (not _builtin_string_starts_with(f.kind, "custom:")) { return f; }
+    val spec = _builtin_substring(f.kind, 7, len(f.kind));
+    var made = reg.field_types.make(spec, f.key, f.label);
+    if (made == nil and len(scope) > 0 and _builtin_string_index_of(spec, ":") == -1) {
+        made = reg.field_types.make(scope + ":" + spec, f.key, f.label);
+    }
+    if (made == nil and _builtin_string_index_of(spec, ":") > 0) {
+        // Scoped "scope:name" that missed — fall back to the bare name so a
+        // shared type can satisfy a scoped declaration.
+        val sep = _builtin_string_index_of(spec, ":");
+        made = reg.field_types.make(_builtin_substring(spec, sep + 1, len(spec)), f.key, f.label);
+    }
+    if (made == nil) { return f; }
+    val rf = made as FormField;
+    if (len(f.rules) > 0) { rf.rules = rf.rules + f.rules; }
+    return rf;
+}
+
 /// Registry of admin resources.
 frame ResourceRegistry {
     var resources: [AdminResource];
+    /// Panel-wide custom field types. Plugins/resources register prototypes
+    /// at boot (`z.registry.field_types.register("rating", proto)`); form
+    /// fields declared with kind "custom:<name>" resolve through here.
+    pub var field_types: FieldRegistry;
+    /// Names of field types hydrated from the `zuma_field_types` table.
+    /// Tracked so sync_field_types can drop stale DB-managed types without
+    /// touching types registered in code at boot.
+    pub var db_type_names: [str];
 
     pub init() {
         self.resources = [] as [AdminResource];
+        self.field_types = FieldRegistry();
+        self.db_type_names = [] as [str];
     }
 
     pub fn register(r: AdminResource): nil {
@@ -90,11 +155,89 @@ frame ResourceRegistry {
         iter (r in self.resources) {
             var item: {str: str} = {} as {str: str};
             item["label"] = r.title();
-            item["url"] = "/zuma/" + r.slug();
+            item["url"] = "/admin/" + r.slug();
             item["slug"] = r.slug();
             item["icon"] = r.icon();
             out.append(item);
         }
         return out;
+    }
+}
+
+/// Normalize a rules string from the admin UI ("|" or "," separated,
+/// optional "name:arg" parts) into the canonical "|a|b:c" form.
+fn _ft_rules(raw: str): str {
+    var norm = string.replace(raw, ",", "|");
+    var parts = string.split(norm, "|");
+    var out = "";
+    iter (p in parts) {
+        val t = _builtin_string_trim(p);
+        if (len(t) > 0) { out = out + "|" + t; }
+    }
+    return out;
+}
+
+/// Parse the options column: either a JSON object string or one
+/// "value=Label" pair per line (label defaults to the value).
+fn _ft_options(raw: str): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    val trimmed = _builtin_string_trim(raw);
+    if (len(trimmed) == 0) { return out; }
+    if (_builtin_string_byte_at(trimmed, 0) == 123) {
+        val parsed = json.parse(trimmed)? else { return out; };
+        if (parsed.is_object()) {
+            var i = 0;
+            while (i < len(parsed.obj_keys)) {
+                val n = parsed.obj_vals[i] as json.Value;
+                if (n != nil and n.is_string()) { out[parsed.obj_keys[i]] = n.str_val; }
+                i = i + 1;
+            }
+        }
+        return out;
+    }
+    var lines = string.split(raw, "\n");
+    iter (ln in lines) {
+        val t = _builtin_string_trim(ln);
+        if (len(t) > 0) {
+            val eq = _builtin_string_index_of(t, "=");
+            if (eq > 0) {
+                out[_builtin_substring(t, 0, eq)] = _builtin_string_trim(_builtin_substring(t, eq + 1, len(t)));
+            } else {
+                out[t] = t;
+            }
+        }
+    }
+    return out;
+}
+
+fn _ft_proto_from_row(row: {str: str}): FormField {
+    val name = row_attr(row, "name");
+    val kind = row_attr(row, "kind");
+    var fkind = kind;
+    if (len(fkind) == 0) { fkind = "text"; }
+    val proto = FormField(name, row_attr(row, "label"), fkind, _ft_rules(row_attr(row, "rules")));
+    proto.options = _ft_options(row_attr(row, "options"));
+    proto.help = row_attr(row, "help");
+    proto.placeholder = row_attr(row, "placeholder");
+    return proto;
+}
+
+/// Hydrate `field_types` from the `zuma_field_types` table. DB-managed
+/// registrations are tracked on `reg.db_type_names` so stale rows are
+/// dropped on each sync; types registered in code at boot are untouched.
+/// Call after migrate/seed and after any field-types resource mutation.
+pub fn sync_field_types(reg: ResourceRegistry, db: Database): nil {
+    iter (n in reg.db_type_names) { reg.field_types.unregister(n); }
+    reg.db_type_names = [] as [str];
+    val rows = orm.table(db, "zuma_field_types").order_by("name", "ASC").get();
+    var ri = 0;
+    while (ri < len(rows)) {
+        val name = row_attr(rows[ri], "name");
+        if (len(name) > 0) {
+            val proto = _ft_proto_from_row(rows[ri]);
+            reg.field_types.register(name, proto);
+            reg.db_type_names.append(name);
+        }
+        ri = ri + 1;
     }
 }

@@ -10,10 +10,11 @@
 // snapshot pipeline. Panel pages (including the read-only View page) are
 // server-rendered and guarded by the unified AuthManager session.
 
-import src.framework.zuma.resource show AdminResource, ResourceRegistry;
+import src.framework.zuma.resource show AdminResource, ResourceRegistry, resolve_field, sync_field_types;
 import src.framework.auth.policy show Policy, PolicyMap;
 import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager, Widget, Theme, CustomPage, Panel, Notification;
-import src.framework.lycan.render show _infolist_row, _render_infolist, _relation_value, resolve_relation, _render_form, _esc, _row_cell, _is_truthy, _all_numeric, _badge_class, _sel_has, _sel_add, _sel_remove, _sel_count, _per_page, _row_trashed, _resource_rows, _filter_and_sort, _page_rows, _sort_rows, _je, _attrs_json, _policy_allows, _find_row, _cell_html, _render_table, _table_action, _table_data, _singular;
+import src.framework.localization.localization show Translator;
+import src.framework.lycan.render show _infolist_row, _render_infolist, _relation_value, resolve_relation, resolve_display_relation, RelationHit, _row_copy, _render_form, _load_table_prefs, _esc, _row_cell, _is_truthy, _all_numeric, _badge_class, _sel_has, _sel_add, _sel_remove, _sel_count, _per_page, _row_trashed, _resource_rows, _filter_and_sort, _page_rows, _sort_rows, _je, _attrs_json, _policy_allows, _find_row, _cell_html, _render_table, _table_action, _table_data, _singular, _render_widgets;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.lycan.lycan show LycanEngine, state_to_json, parse_state;
 import src.framework.view.view show ViewEngine;
@@ -21,6 +22,7 @@ import src.framework.database.store show Database;
 import src.framework.database.model as orm;
 import src.framework.database.store show WhereOp;
 import src.framework.security.security show SessionStore, hash_password, verify_password;
+import src.framework.security.user_security as usersec;
 import src.framework.auth.auth show AuthManager;
 import src.framework.http.request show Request, UploadedFile;
 import src.framework.http.response as resp;
@@ -31,6 +33,53 @@ import std.io as io;
 import std.regex.index as re;
 import std.json as json;
 
+/// Data rows processed per request during a chunked CSV import.
+const IMPORT_CHUNK: int = 100;
+
+// Minimal RFC-4180-ish CSV parser: quoted cells, "" escapes, CRLF/LF.
+// Returns rows of cells; the caller maps the header row onto fields.
+fn _csv_parse(text: str): [[str]] {
+    var rows: [[str]] = [] as [[str]];
+    var row: [str] = [] as [str];
+    var cell = "";
+    var in_q = false;
+    var i = 0;
+    while (i < len(text)) {
+        val ch = _builtin_substring(text, i, i + 1);
+        if (in_q) {
+            if (ch == "\"") {
+                if (i + 1 < len(text) and _builtin_substring(text, i + 1, i + 2) == "\"") {
+                    cell = cell + "\"";
+                    i = i + 1;
+                } else {
+                    in_q = false;
+                }
+            } else {
+                cell = cell + ch;
+            }
+        } else {
+            if (ch == "\"") {
+                in_q = true;
+            } elif (ch == ",") {
+                row.append(cell);
+                cell = "";
+            } elif (ch == "\n") {
+                row.append(cell);
+                cell = "";
+                rows.append(row);
+                row = [] as [str];
+            } elif (ch != "\r") {
+                cell = cell + ch;
+            }
+        }
+        i = i + 1;
+    }
+    if (len(cell) > 0 or len(row) > 0) {
+        row.append(cell);
+        rows.append(row);
+    }
+    return rows;
+}
 
 fn _file_ext(name: str): str {
     var last = -1;
@@ -41,6 +90,70 @@ fn _file_ext(name: str): str {
     }
     if (last < 0) { return ""; }
     return _builtin_string_to_lower(_builtin_substring(name, last + 1, len(name)));
+}
+
+// Sniff a MIME type from the leading bytes of an uploaded file. Returns ""
+// when the content is too short or the signature is not recognized.
+fn _sniff_mime(content: str): str {
+    if (len(content) < 4) { return ""; }
+    val b0 = _builtin_string_byte_at(content, 0);
+    val b1 = _builtin_string_byte_at(content, 1);
+    val b2 = _builtin_string_byte_at(content, 2);
+    val b3 = _builtin_string_byte_at(content, 3);
+    // PNG: 89 50 4E 47
+    if (b0 == 137 and b1 == 80 and b2 == 78 and b3 == 71) { return "image/png"; }
+    // JPEG: FF D8 FF
+    if (b0 == 255 and b1 == 216 and b2 == 255) { return "image/jpeg"; }
+    // GIF: "GIF8"
+    if (b0 == 71 and b1 == 73 and b2 == 70 and b3 == 56) { return "image/gif"; }
+    if (b0 == 71 and b1 == 73 and b2 == 70 and b3 == 57) { return "image/gif"; }
+    // WebP: "RIFF" .... "WEBP"
+    if (b0 == 82 and b1 == 73 and b2 == 70 and b3 == 70 and len(content) >= 12) {
+        val w0 = _builtin_string_byte_at(content, 8);
+        val w1 = _builtin_string_byte_at(content, 9);
+        val w2 = _builtin_string_byte_at(content, 10);
+        val w3 = _builtin_string_byte_at(content, 11);
+        if (w0 == 87 and w1 == 69 and w2 == 66 and w3 == 80) { return "image/webp"; }
+    }
+    // PDF: "%PDF"
+    if (b0 == 37 and b1 == 80 and b2 == 68 and b3 == 70) { return "application/pdf"; }
+    // ZIP: "PK\x03\x04"
+    if (b0 == 80 and b1 == 75 and b2 == 3 and b3 == 4) { return "application/zip"; }
+    return "";
+}
+
+// Map a sniffed MIME type to its common file extension.
+fn _mime_ext(mime: str): str {
+    if (mime == "image/png") { return "png"; }
+    if (mime == "image/jpeg") { return "jpeg"; }
+    if (mime == "image/gif") { return "gif"; }
+    if (mime == "image/webp") { return "webp"; }
+    if (mime == "application/pdf") { return "pdf"; }
+    if (mime == "application/zip") { return "zip"; }
+    return "";
+}
+
+// Escape one CSV field, quoting it when it contains a comma, quote, or
+// line break.
+fn _csv_cell(value: str): str {
+    var needs_quote = false;
+    var i = 0;
+    while (i < len(value)) {
+        val ch = _builtin_substring(value, i, i + 1);
+        if (ch == "," or ch == "\"" or ch == "\n" or ch == "\r") { needs_quote = true; }
+        i = i + 1;
+    }
+    if (not needs_quote) { return value; }
+    var out = "\"";
+    i = 0;
+    while (i < len(value)) {
+        val ch = _builtin_substring(value, i, i + 1);
+        if (ch == "\"") { out = out + "\"\""; }
+        else { out = out + ch; }
+        i = i + 1;
+    }
+    out = out + "\"";
+    return out;
 }
 
 // Basename-only, restricted to [a-z0-9._-] — blocks path traversal in
@@ -142,8 +255,8 @@ fn _nav_items(reg: ResourceRegistry, panel: Panel): [{str: str}] {
     var out: [{str: str}] = [] as [{str: str}];
     var dash: {str: str} = {} as {str: str};
     dash["label"] = "Overview";
-    if (panel.slug == "admin") { dash["url"] = "/zuma"; }
-    else { dash["url"] = "/zuma/p/" + panel.slug; }
+    if (panel.slug == "admin") { dash["url"] = "/admin"; }
+    else { dash["url"] = "/admin/p/" + panel.slug; }
     dash["slug"] = "__dashboard";
     dash["icon"] = "overview";
     out.append(dash);
@@ -152,8 +265,8 @@ fn _nav_items(reg: ResourceRegistry, panel: Panel): [{str: str}] {
         if (in_panel) {
             var item: {str: str} = {} as {str: str};
             item["label"] = r.title();
-            if (panel.slug == "admin") { item["url"] = "/zuma/" + r.slug(); }
-            else { item["url"] = "/zuma/p/" + panel.slug + "/" + r.slug(); }
+            if (panel.slug == "admin") { item["url"] = "/admin/" + r.slug(); }
+            else { item["url"] = "/admin/p/" + panel.slug + "/" + r.slug(); }
             item["slug"] = r.slug();
             item["icon"] = r.icon();
             out.append(item);
@@ -162,8 +275,8 @@ fn _nav_items(reg: ResourceRegistry, panel: Panel): [{str: str}] {
     iter (p in panel.pages) {
         var pg: {str: str} = {} as {str: str};
         pg["label"] = p.title;
-        if (panel.slug == "admin") { pg["url"] = "/zuma/pages/" + p.slug; }
-        else { pg["url"] = "/zuma/p/" + panel.slug + "/pages/" + p.slug; }
+        if (panel.slug == "admin") { pg["url"] = "/admin/pages/" + p.slug; }
+        else { pg["url"] = "/admin/p/" + panel.slug + "/pages/" + p.slug; }
         pg["slug"] = "page:" + p.slug;
         pg["icon"] = p.icon;
         out.append(pg);
@@ -194,8 +307,8 @@ fn _render_cards(reg: ResourceRegistry, db: Database, panel: Panel): str {
     iter (r in reg.all()) {
         if (len(panel.resources) == 0 or _list_has(panel.resources, r.slug())) {
             val count = len(r.rows(db));
-            var href = "/zuma/" + _esc(r.slug());
-            if (panel.slug != "admin") { href = "/zuma/p/" + panel.slug + "/" + _esc(r.slug()); }
+            var href = "/admin/" + _esc(r.slug());
+            if (panel.slug != "admin") { href = "/admin/p/" + panel.slug + "/" + _esc(r.slug()); }
             out = out + "<a href=\"" + href + "\" class=\"lyv-card lyv-card-hover lyv-resource-card\">";
             out = out + "<div class=\"lyv-card-head\"><span class=\"lyv-card-icon\">" + _icon(r.icon()) + "</span><span class=\"lyv-kicker\">" + _esc(r.slug()) + "</span></div>";
             out = out + "<div class=\"lyv-resource-count\">" + (count as str) + "</div>";
@@ -218,20 +331,6 @@ fn _theme_style(t: Theme): str {
     return "<style>:root,body.zuma-theme-" + _esc(t.name) + "{" + css + "}</style>";
 }
 
-fn _render_widgets(panel: Panel): str {
-    if (len(panel.widgets) == 0) { return ""; }
-    var out = "<div class=\"lyv-widget-grid\" style=\"margin-top: 24px;\">";
-    iter (w in panel.widgets) {
-        out = out + "<div class=\"lyv-card lyv-widget\" data-zuma-widget=\"" + _esc(w.kind) + "\">";
-        out = out + "<p class=\"lyv-kicker\">" + _esc(w.title) + "</p>";
-        out = out + "<div class=\"lyv-widget-value\">" + _esc(w.value) + "</div>";
-        if (len(w.note) > 0) { out = out + "<p class=\"lyv-muted lyv-widget-note\">" + _esc(w.note) + "</p>"; }
-        out = out + "</div>";
-    }
-    out = out + "</div>";
-    return out;
-}
-
 fn _render_notifications(notes: [Notification], csrf: str): str {
     var unread = 0;
     iter (n in notes) {
@@ -246,7 +345,7 @@ fn _render_notifications(notes: [Notification], csrf: str): str {
             out = out + "<div class=\"" + cls + "\">" + _esc(n.message) + "</div>";
         }
     }
-    out = out + "<form method=\"POST\" action=\"/zuma/notifications/read\" class=\"lyv-notif-foot\"><input type=\"hidden\" name=\"csrf_token\" value=\"" + _esc(csrf) + "\"><button type=\"submit\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Mark all read</button></form></div></details>";
+    out = out + "<form method=\"POST\" action=\"/admin/notifications/read\" class=\"lyv-notif-foot\"><input type=\"hidden\" name=\"csrf_token\" value=\"" + _esc(csrf) + "\"><button type=\"submit\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Mark all read</button></form></div></details>";
     return out;
 }
 
@@ -254,17 +353,105 @@ fn _render_notifications(notes: [Notification], csrf: str): str {
 // Abilities: view_any, view, create, update, delete, restore, force_delete.
 // No registered policy means allow (opt-in authorization).
 
-fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
+/// Extract a scalar field value from a JSON object node as a string
+/// (mirrors render.lm's _json_field_value for validation use).
+fn _jstr(row: json.Value, key: str): str {
+    if (row == nil or not row.is_object()) { return ""; }
+    var i = 0;
+    while (i < len(row.obj_keys)) {
+        if (row.obj_keys[i] == key) {
+            val node = row.obj_vals[i] as json.Value;
+            if (node != nil) {
+                if (node.is_string()) { return node.str_val; }
+                if (node.is_number()) { return "{node.num_val}"; }
+                if (node.is_bool()) {
+                    if (node.bool_val) { return "true"; }
+                    return "false";
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+/// Per-block validation for repeater/builder JSON values: walks each row of
+/// the parsed array and validates every declared sub-field (builder rows
+/// select their block's row_fields via "_type"). Returns the first error
+/// prefixed with the row number, or "" when valid/not a collection field.
+fn _validate_nested(reg: ResourceRegistry, scope: str, f: FormField, v: str): str {
+    if (f.kind != "repeater" and f.kind != "builder") { return ""; }
+    if (len(f.row_fields) == 0) { return ""; }
     val trimmed = _builtin_string_trim(v);
-    if (_has_rule(f.rules, "required") and len(trimmed) == 0) { return "is required"; }
-    if (_has_rule(f.rules, "email") and len(trimmed) > 0 and _builtin_string_index_of(v, "@") == -1) { return "must be a valid email address"; }
-    if (_has_rule(f.rules, "numeric") and len(trimmed) > 0 and not _all_numeric(trimmed)) { return "must be a number"; }
-    val min_arg = _rule_arg(f.rules, "min");
+    if (len(trimmed) == 0) { return ""; }
+    val parsed = json.parse(trimmed)? else { return ""; };
+    if (not parsed.is_array()) { return ""; }
+    var ri = 0;
+    while (ri < len(parsed.list_val)) {
+        val item = parsed.list_val[ri] as json.Value;
+        if (item != nil and item.is_object()) {
+            var subs: [FormField] = [] as [FormField];
+            if (f.kind == "builder") {
+                val t = _jstr(item, "_type");
+                var matched = false;
+                iter (b in f.row_fields) {
+                    if (b.kind == "block" and b.key == t) { subs = b.row_fields; matched = true; }
+                }
+                if (not matched and len(f.row_fields) > 0) {
+                    subs = f.row_fields[0].row_fields;
+                }
+            } else {
+                subs = f.row_fields;
+            }
+            iter (sub in subs) {
+                val sval = _jstr(item, sub.key);
+                val reason = _validate_field(reg, sub, sval, {} as {str: str}, scope);
+                if (len(reason) > 0) {
+                    return "row " + ((ri + 1) as str) + " " + sub.label + " " + reason;
+                }
+                var deep = _validate_nested(reg, scope, sub, sval);
+                if (len(deep) > 0) { return "row " + ((ri + 1) as str) + " " + deep; }
+            }
+        }
+        ri = ri + 1;
+    }
+    return "";
+}
+
+fn _validate_field(reg: ResourceRegistry, f: FormField, v: str, all_data: {str: str}, scope: str = ""): str {
+    val rf = resolve_field(reg, f, scope);
+    val trimmed = _builtin_string_trim(v);
+    if (_has_rule(rf.rules, "required") and len(trimmed) == 0) { return "is required"; }
+    // Collection fields (repeater/builder) hold JSON — validate structure,
+    // not scalar rules. Builder rows must carry a "_type" block slug.
+    if (rf.kind == "repeater" or rf.kind == "builder") {
+        if (len(trimmed) == 0) { return ""; }
+        val parsed = json.parse(trimmed)? else { return "must be valid JSON"; };
+        if (not parsed.is_array()) { return "must be a JSON array"; }
+        if (rf.kind == "builder") {
+            iter (item in parsed.list_val) {
+                val node = item as json.Value;
+                if (node != nil and node.is_object()) {
+                    var has_type = false;
+                    var ki = 0;
+                    while (ki < len(node.obj_keys)) {
+                        if (node.obj_keys[ki] == "_type" and node.obj_vals[ki] != nil) { has_type = true; }
+                        ki = ki + 1;
+                    }
+                    if (not has_type) { return "each block needs a type"; }
+                }
+            }
+        }
+        return "";
+    }
+    if (_has_rule(rf.rules, "email") and len(trimmed) > 0 and _builtin_string_index_of(v, "@") == -1) { return "must be a valid email address"; }
+    if (_has_rule(rf.rules, "numeric") and len(trimmed) > 0 and not _all_numeric(trimmed)) { return "must be a number"; }
+    val min_arg = _rule_arg(rf.rules, "min");
     if (len(min_arg) > 0 and len(v) < (min_arg as int)) { return "must be at least " + min_arg + " characters"; }
-    val max_arg = _rule_arg(f.rules, "max");
+    val max_arg = _rule_arg(rf.rules, "max");
     if (len(max_arg) > 0 and len(v) > (max_arg as int)) { return "must be at most " + max_arg + " characters"; }
-    if (_has_rule(f.rules, "in") and len(v) > 0 and len(f.options) > 0 and f.options[v] == nil) { return "has an invalid choice"; }
-    val rx_arg = _rule_arg(f.rules, "regex");
+    if (_has_rule(rf.rules, "in") and len(v) > 0 and len(rf.options) > 0 and rf.options[v] == nil) { return "has an invalid choice"; }
+    val rx_arg = _rule_arg(rf.rules, "regex");
     if (len(rx_arg) > 0 and len(v) > 0) {
         var pat = rx_arg;
         var flags = 0;
@@ -278,21 +465,21 @@ fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
         if (not re.Regex(pat, flags).is_match(v)) { return "has an invalid format"; }
     }
     // Numeric range validation
-    val min_val_arg = _rule_arg(f.rules, "min_val");
+    val min_val_arg = _rule_arg(rf.rules, "min_val");
     if (len(min_val_arg) > 0 and _all_numeric(trimmed)) {
         val val_num = trimmed as int;
         if (val_num < (min_val_arg as int)) { return "must be at least " + min_val_arg; }
     }
-    val max_val_arg = _rule_arg(f.rules, "max_val");
+    val max_val_arg = _rule_arg(rf.rules, "max_val");
     if (len(max_val_arg) > 0 and _all_numeric(trimmed)) {
         val val_num = trimmed as int;
         if (val_num > (max_val_arg as int)) { return "must be at most " + max_val_arg; }
     }
     // Date format + comparison rules
-    if ((_has_rule(f.rules, "date") or f.kind == "date") and len(trimmed) > 0 and not _is_valid_date(trimmed)) {
+    if ((_has_rule(rf.rules, "date") or rf.kind == "date") and len(trimmed) > 0 and not _is_valid_date(trimmed)) {
         return "must be a valid date (YYYY-MM-DD)";
     }
-    val after_arg = _rule_arg(f.rules, "date_after");
+    val after_arg = _rule_arg(rf.rules, "date_after");
     if (len(after_arg) > 0 and len(trimmed) > 0) {
         var other = "";
         if (all_data[after_arg] != nil) { other = _builtin_string_trim(all_data[after_arg]); }
@@ -300,7 +487,7 @@ fn _validate_field(f: FormField, v: str, all_data: {str: str}): str {
             return "must be after " + after_arg;
         }
     }
-    val before_arg = _rule_arg(f.rules, "date_before");
+    val before_arg = _rule_arg(rf.rules, "date_before");
     if (len(before_arg) > 0 and len(trimmed) > 0) {
         var other_b = "";
         if (all_data[before_arg] != nil) { other_b = _builtin_string_trim(all_data[before_arg]); }
@@ -380,7 +567,7 @@ fn _render_relations(reg: ResourceRegistry, db: Database, res: AdminResource, ro
                     var label_text = "#" + rid;
                     if (len(cols) > 1) { label_text = _row_cell(rr, cols[1].key); }
                     if (len(label_text) == 0) { label_text = "#" + rid; }
-                    items_html = items_html + "<li><a href=\"/zuma/" + _esc(m.related_slug) + "/" + _esc(rid) + "\">" + _esc(label_text) + "</a></li>";
+                    items_html = items_html + "<li><a href=\"/admin/" + _esc(m.related_slug) + "/" + _esc(rid) + "\">" + _esc(label_text) + "</a></li>";
                 }
             }
             out = out + "<span class=\"lyv-badge lyv-badge-muted\">" + (count as str) + " related</span></div>";
@@ -404,10 +591,11 @@ frame ZumaEngine {
     pub var tenant: str;
     pub var policies: PolicyMap;
     pub var notifications: [Notification];
+    pub var translator: Translator | nil;
     var notifications_table: str;
     var use_db_notifications: bool;
 
-    pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil, pm: PolicyMap | nil = nil) {
+    pub init(v: ViewEngine, d: Database, l: LycanEngine, s: SessionStore, a: AuthManager | nil = nil, assets: AssetManager | nil = nil, pm: PolicyMap | nil = nil, tr: Translator | nil = nil) {
         self.registry = ResourceRegistry();
         self.view = v;
         self.db = d;
@@ -420,12 +608,13 @@ frame ZumaEngine {
         if (pm != nil) { self.policies = pm as PolicyMap; }
         else { self.policies = PolicyMap(); }
         self.notifications = [] as [Notification];
+        self.translator = tr;
         self.notifications_table = "notifications";
         self.use_db_notifications = false;
         if (assets != nil) {
             val am = assets as AssetManager;
-            am.style("/assets/lyvel.css", file_version("resources/lyvel/lyvel.css"));
-            am.script("/zuma/zuma.js", file_version("resources/zuma/zuma.js"));
+            // lyvel.css is registered globally in bootstrap; only add zuma.js here.
+            am.script("/admin/zuma.js", file_version("resources/zuma/zuma.js"));
         }
     }
 
@@ -435,6 +624,25 @@ frame ZumaEngine {
         }
         return nil;
     }
+
+    pub fn panel_for_resource(slug: str): Panel | nil {
+        iter (p in self.panels) {
+            iter (r in p.resources) {
+                if (r == slug) { return p; }
+            }
+        }
+        // Fall back to the admin panel.
+        return self.panel("admin");
+    }
+
+    fn _panel_allowed(req: Request, panel: Panel): bool {
+        if (len(panel.auth_gate) == 0) { return true; }
+        val sid = self._sid(req);
+        val abilities = self.sessions.auth_abilities(sid);
+        if (abilities == "*") { return true; }
+        return _builtin_string_contains(abilities, panel.auth_gate);
+    }
+
 
     pub fn register_panel(p: Panel): nil {
         var i = 0;
@@ -600,7 +808,7 @@ frame ZumaEngine {
     fn _deny(req: Request): Response {
         val sid = self._sid(req);
         self.flash("You are not authorized to perform that action.", "error", self.sessions.csrf_token(sid));
-        return _redirect("/zuma");
+        return _redirect("/admin");
     }
 
     pub fn register(r: AdminResource): nil {
@@ -624,6 +832,13 @@ frame ZumaEngine {
                 return _table_data(reg_ref, db_ref, slug, raw_state, pol_ref, lyc_ref.actor);
             }
         );
+
+    }
+
+    /// Rebuild DB-managed custom field types from `zuma_field_types`.
+    /// Called at boot (seed) and after field-types resource mutations.
+    pub fn reload_field_types(): nil {
+        sync_field_types(self.registry, self.db);
     }
 
     pub fn _sid(req: Request): str {
@@ -663,10 +878,11 @@ frame ZumaEngine {
     }
 
     fn _dashboard_impl(req: Request, panel_slug: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val p_opt = self.panel(panel_slug);
         if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
         val panel = p_opt as Panel;
+        if (not self._panel_allowed(req, panel)) { return self._deny(req); }
         val sid = self._sid(req);
         val email = self.sessions.auth_email(sid);
         var data: {str: str} = {} as {str: str};
@@ -711,7 +927,9 @@ frame ZumaEngine {
             if (urow != nil) {
                 val r = urow as {str: str};
                 val stored = _row_cell(r, "password");
-                if (len(stored) > 0 and verify_password(pass, stored)) {
+                // Panel-saved passwords use the user_security pwd$v1$ scheme;
+                // AuthGuard credentials use s2$. Accept either.
+                if (len(stored) > 0 and (verify_password(pass, stored) or usersec.verify_password(pass, stored))) {
                     self.sessions.login(sid, _row_cell(r, "id"), email, _row_cell(r, "role"), "*");
                     passed = true;
                 }
@@ -723,7 +941,7 @@ frame ZumaEngine {
             data["title"] = "Zuma · Sign in";
             return resp.html(self.view.render("zuma.login", data));
         }
-        return _redirect("/zuma");
+        return _redirect("/admin");
     }
 
     pub fn logout(req: Request): Response {
@@ -733,7 +951,7 @@ frame ZumaEngine {
         } else {
             self.sessions.logout(sid);
         }
-        return _redirect("/zuma/login");
+        return _redirect("/admin/login");
     }
 
     pub fn page(req: Request, slug: str): Response {
@@ -741,22 +959,34 @@ frame ZumaEngine {
     }
 
     pub fn panel_page(req: Request, panel_slug: str, slug: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val p_opt = self.panel(panel_slug);
         if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
+        val panel = p_opt as Panel;
+        if (not self._panel_allowed(req, panel)) { return self._deny(req); }
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
         if (not self._authorize(req, slug, "view_any")) { return self._deny(req); }
         self.lycan.actor = self.sessions.auth_email(self._sid(req));
         var extra: {str: str} = {} as {str: str};
-        extra["table_html"] = self.lycan.mount("zuma-table-" + slug, {"_tenant": self.tenant});
+        var _tkey = res.tenant_key();
+        if (len(_tkey) == 0) {
+            val _pp = self.panel_for_resource(slug);
+            if (_pp != nil) { _tkey = (_pp as Panel).tenant_key; }
+        }
+        var _ov: {str: str} = {} as {str: str};
+        _ov["_tenant"] = self.tenant;
+        _ov["_tenant_key"] = _tkey;
+        val _prefs = _load_table_prefs(self.db, self.lycan.actor, slug);
+        iter (pk, pv in _prefs) { _ov[pk] = pv; }
+        extra["table_html"] = self.lycan.mount("zuma-table-" + slug, _ov);
         if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
         return resp.html(self.view.render("zuma.page", self._page_data(res, slug, extra, self._sid(req), panel_slug)));
     }
 
     pub fn nested_page(req: Request, parent_slug: str, parent_id: str, child_slug: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val r = self.registry.find(child_slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + child_slug); }
         val res = r as AdminResource;
@@ -764,7 +994,18 @@ frame ZumaEngine {
         if (not self._authorize(req, child_slug, "view_any")) { return self._deny(req); }
         self.lycan.actor = self.sessions.auth_email(self._sid(req));
         var extra: {str: str} = {} as {str: str};
-        extra["table_html"] = self.lycan.mount("zuma-table-" + child_slug, {"_parent_id": parent_id, "_tenant": self.tenant});
+        var _tkey2 = res.tenant_key();
+        if (len(_tkey2) == 0) {
+            val _pp2 = self.panel_for_resource(child_slug);
+            if (_pp2 != nil) { _tkey2 = (_pp2 as Panel).tenant_key; }
+        }
+        var _ov2: {str: str} = {} as {str: str};
+        _ov2["_parent_id"] = parent_id;
+        _ov2["_tenant"] = self.tenant;
+        _ov2["_tenant_key"] = _tkey2;
+        val _prefs2 = _load_table_prefs(self.db, self.lycan.actor, child_slug);
+        iter (pk2, pv2 in _prefs2) { _ov2[pk2] = pv2; }
+        extra["table_html"] = self.lycan.mount("zuma-table-" + child_slug, _ov2);
         if (req.input("saved", "") == "1") { extra["saved"] = "1"; }
         var data = self._page_data(res, child_slug, extra, self._sid(req));
         data["active_label"] = res.title() + " · " + parent_slug + " #" + parent_id;
@@ -777,7 +1018,7 @@ frame ZumaEngine {
     }
 
     pub fn panel_custom_page(req: Request, panel_slug: str, page_slug: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val p_opt = self.panel(panel_slug);
         if (p_opt == nil) { return resp.not_found("Unknown zuma panel: " + panel_slug); }
         val panel = p_opt as Panel;
@@ -820,13 +1061,13 @@ frame ZumaEngine {
     }
 
     pub fn notifications_read(req: Request): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         self.mark_notifications_read();
-        return _redirect("/zuma");
+        return _redirect("/admin");
     }
 
     pub fn view(req: Request, slug: str, id: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
@@ -836,12 +1077,13 @@ frame ZumaEngine {
         if (not self._authorize(req, slug, "view_any")) { return self._deny(req); }
         if (not self._authorize(req, slug, "view", _attrs_json(row))) { return self._deny(req); }
         var extra: {str: str} = {} as {str: str};
+        self.lycan.actor = self.sessions.auth_email(self._sid(req));
         extra["entry_html"] = _render_infolist(self.registry, self.db, res, row);
         extra["relations_html"] = _render_relations(self.registry, self.db, res, row);
         extra["heading"] = _singular(res.title()) + " #" + id;
         extra["subheading"] = "Read-only view with infolist entries.";
-        extra["back_url"] = "/zuma/" + slug;
-        extra["edit_url"] = "/zuma/" + slug + "/" + id + "/edit";
+        extra["back_url"] = "/admin/" + slug;
+        extra["edit_url"] = "/admin/" + slug + "/" + id + "/edit";
         var data = self._page_data(res, slug, extra, self._sid(req));
         data["title"] = "Zuma · " + res.title() + " — View";
         return resp.html(self.view.render("zuma.view", data));
@@ -861,8 +1103,8 @@ frame ZumaEngine {
         var extra: {str: str} = {} as {str: str};
         extra["inputs_html"] = _render_form(self.registry, self.db, res, id);
         extra["form_id"] = id;
-        extra["action_url"] = "/zuma/" + slug + "/save";
-        extra["cancel_url"] = "/zuma/" + slug;
+        extra["action_url"] = "/admin/" + slug + "/save";
+        extra["cancel_url"] = "/admin/" + slug;
         extra["parent_id"] = req.input("parent_id", "");
         extra["errors_html"] = err_html;
         extra["heading"] = res.title();
@@ -876,12 +1118,12 @@ frame ZumaEngine {
     }
 
     pub fn form(req: Request, slug: str, id: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         return self._form_impl(req, slug, id, "");
     }
 
     pub fn save(req: Request, slug: str): Response {
-        if (not self._authed(req)) { return _redirect("/zuma/login"); }
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
         val r = self.registry.find(slug);
         if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
         val res = r as AdminResource;
@@ -898,13 +1140,15 @@ frame ZumaEngine {
         iter (f in res.fields()) { raw[f.key] = req.input(f.key, ""); }
         var errs = "";
         iter (f in res.fields()) {
+            val rf = resolve_field(self.registry, f, res.slug());
             val v = raw[f.key];
-            val reason = _validate_field(f, v, raw);
+            var reason = _validate_field(self.registry, rf, v, raw, res.slug());
+            if (len(reason) == 0) { reason = _validate_nested(self.registry, res.slug(), rf, v); }
             if (len(reason) > 0) {
-                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
+                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(rf.label) + " " + _esc(reason) + "</li>";
             }
-            val is_secret_kind = f.kind == "password";
-            val is_file_kind = f.kind == "file" or f.kind == "image";
+            val is_secret_kind = rf.kind == "password";
+            val is_file_kind = rf.kind == "file" or rf.kind == "image";
             if ((is_secret_kind or is_file_kind) and len(_builtin_string_trim(v)) == 0) {
                 // Blank secret/file field means "keep existing" — leave unset.
             } else {
@@ -913,7 +1157,8 @@ frame ZumaEngine {
         }
         // Hash password-kind fields before they reach the resource layer.
         iter (f in res.fields()) {
-            if (f.kind == "password" and attrs[f.key] != nil) {
+            val rf = resolve_field(self.registry, f, res.slug());
+            if (rf.kind == "password" and attrs[f.key] != nil) {
                 attrs[f.key] = hash_password(_builtin_string_trim(attrs[f.key]));
             }
         }
@@ -921,27 +1166,47 @@ frame ZumaEngine {
         // storage disk; the attribute stores the relative path.
         var disk: StorageDisk | nil = nil;
         iter (f in res.fields()) {
-            if (f.kind == "file" or f.kind == "image") {
+            val rf = resolve_field(self.registry, f, res.slug());
+            if (rf.kind == "file" or rf.kind == "image") {
                 val fup = req.file(f.key);
                 if (fup != nil) {
                     val u = fup as UploadedFile;
                     var ferr = "";
-                    if (f.kind == "image" and _builtin_string_index_of(_builtin_string_to_lower(u.content_type), "image/") != 0) {
+                    if (rf.kind == "image" and _builtin_string_index_of(_builtin_string_to_lower(u.content_type), "image/") != 0) {
                         ferr = "must be an image";
                     }
-                    val sz = _rule_arg(f.rules, "file_size");
+                    val sz = _rule_arg(rf.rules, "file_size");
                     if (len(ferr) == 0 and len(sz) > 0 and len(u.content) > (sz as int)) {
                         ferr = "exceeds the maximum allowed size";
                     }
-                    val tys = _rule_arg(f.rules, "file_types");
+                    val tys = _rule_arg(rf.rules, "file_types");
                     if (len(ferr) == 0 and len(tys) > 0) {
                         val ext = _file_ext(u.filename);
                         if (_builtin_string_index_of("," + tys + ",", "," + ext + ",") == -1) {
                             ferr = "must be one of: " + tys;
                         }
                     }
+                    // Magic-byte / MIME sniffing of the uploaded content.
+                    val sniffed = _sniff_mime(u.content);
+                    if (len(ferr) == 0 and len(sniffed) > 0) {
+                        if (rf.kind == "image" and _builtin_string_index_of(sniffed, "image/") != 0) {
+                            ferr = "file content is not a valid image";
+                        }
+                        val detected_ext = _mime_ext(sniffed);
+                        if (len(ferr) == 0 and len(tys) > 0 and len(detected_ext) > 0) {
+                            var ok_ext = false;
+                            if (detected_ext == "jpeg") {
+                                if (_builtin_string_index_of("," + tys + ",", ",jpeg,") != -1 or _builtin_string_index_of("," + tys + ",", ",jpg,") != -1) { ok_ext = true; }
+                            } else {
+                                if (_builtin_string_index_of("," + tys + ",", "," + detected_ext + ",") != -1) { ok_ext = true; }
+                            }
+                            if (not ok_ext) {
+                                ferr = "file content does not match allowed types";
+                            }
+                        }
+                    }
                     if (len(ferr) > 0) {
-                        errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(ferr) + "</li>";
+                        errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(rf.label) + " " + _esc(ferr) + "</li>";
                     } else {
                         if (disk == nil) { disk = StorageDisk(); }
                         val rel = "uploads/" + _safe_name(u.filename);
@@ -955,10 +1220,11 @@ frame ZumaEngine {
         // Validate unique/exists rules that require DB access
         iter (f in res.fields()) {
             if (attrs[f.key] == nil) { continue; }
+            val rf = resolve_field(self.registry, f, res.slug());
             val v = attrs[f.key];
-            val reason = _validate_db_rules(f, v, self.db);
+            val reason = _validate_db_rules(rf, v, self.db);
             if (len(reason) > 0) {
-                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(f.label) + " " + _esc(reason) + "</li>";
+                errs = errs + "<li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>" + _esc(rf.label) + " " + _esc(reason) + "</li>";
             }
         }
         if (len(errs) > 0) {
@@ -968,14 +1234,20 @@ frame ZumaEngine {
         if (len(parent_id) > 0 and len(res.parent_slug()) > 0 and len(res.parent_key()) > 0) {
             attrs[res.parent_key()] = parent_id;
         }
-        if (len(self.tenant) > 0 and len(res.tenant_key()) > 0) {
-            attrs[res.tenant_key()] = self.tenant;
+        var tkey = res.tenant_key();
+        if (len(tkey) == 0) {
+            val p = self.panel_for_resource(slug);
+            if (p != nil) { tkey = (p as Panel).tenant_key; }
+        }
+        if (len(self.tenant) > 0 and len(tkey) > 0) {
+            attrs[tkey] = self.tenant;
         }
         if (res.save(self.db, id, _attrs_json(attrs))) {
+            if (slug == "field-types") { self.reload_field_types(); }
             if (len(parent_id) > 0 and len(res.parent_slug()) > 0) {
-                return _redirect("/zuma/" + res.parent_slug() + "/" + parent_id + "/" + slug + "?saved=1");
+                return _redirect("/admin/" + res.parent_slug() + "/" + parent_id + "/" + slug + "?saved=1");
             }
-            return _redirect("/zuma/" + slug + "?saved=1");
+            return _redirect("/admin/" + slug + "?saved=1");
         }
         return self._form_impl(req, slug, id, "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\"><li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>Save failed. Check the values and try again.</li></ul>");
     }
@@ -1022,7 +1294,7 @@ frame ZumaEngine {
                         if (self._authorize(req, slug, "view", _attrs_json(row))) {
                             if (not first) { out = out + ","; }
                             first = false;
-                            out = out + ob + "\"resource\":\"" + _je(res.title()) + "\",\"id\":\"" + _je(rid) + "\",\"label\":\"" + _je(label) + "\",\"sub\":\"" + _je(slug) + "\",\"url\":\"/zuma/" + _je(slug) + "/" + _je(rid) + "\"" + cb;
+                            out = out + ob + "\"resource\":\"" + _je(res.title()) + "\",\"id\":\"" + _je(rid) + "\",\"label\":\"" + _je(label) + "\",\"sub\":\"" + _je(slug) + "\",\"url\":\"/admin/" + _je(slug) + "/" + _je(rid) + "\"" + cb;
                             count = count + 1;
                         }
                     }
@@ -1040,6 +1312,285 @@ frame ZumaEngine {
 
     pub fn global_search(req: Request): Response {
         return self.search(req);
+    }
+
+    /// CSV import page: upload a .csv (or paste text) whose header row maps
+    /// onto the resource's fields (matched by key or label, case-insensitive).
+    pub fn import_page(req: Request, slug: str): Response {
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
+        val r = self.registry.find(slug);
+        if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
+        val res = r as AdminResource;
+        if (not res.importable()) { return resp.not_found("Import is not enabled for this resource"); }
+        if (not self._authorize(req, slug, "create")) { return self._deny(req); }
+        var hint = "";
+        iter (f in res.fields()) {
+            if (f.kind != "hidden") {
+                hint = hint + _esc(f.label) + " (" + _esc(f.key) + "), ";
+            }
+        }
+        var extra: {str: str} = {} as {str: str};
+        extra["heading"] = "Import " + res.title();
+        extra["action_url"] = "/admin/" + slug + "/import";
+        extra["cancel_url"] = "/admin/" + slug;
+        extra["hint_html"] = "<p class=\"lyv-muted\">Expected columns: " + hint + "</p>";
+        extra["errors_html"] = "";
+        extra["results_html"] = "";
+        var data = self._page_data(res, slug, extra, self._sid(req));
+        data["title"] = "Zuma · " + res.title() + " — Import";
+        return resp.html(self.view.render("zuma.import", data));
+    }
+
+    /// CSV import submit: parses the upload, maps headers to fields, validates
+    /// each row, and saves through the resource's normal save() path.
+    pub fn import_csv(req: Request, slug: str): Response {
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
+        val r = self.registry.find(slug);
+        if (r == nil) { return resp.not_found("Unknown zuma resource: " + slug); }
+        val res = r as AdminResource;
+        if (not res.importable()) { return resp.not_found("Import is not enabled for this resource"); }
+        if (not self._authorize(req, slug, "create")) { return self._deny(req); }
+        val sid = self._sid(req);
+        var csv_text = "";
+        var offset = 1;
+        var resume = req.input("resume", "") == "1";
+        if (resume) {
+            // Chunked import continuation: the CSV text lives in the session.
+            csv_text = self.sessions.get(sid, "zuma:csv:" + slug, "");
+            val off_in = req.input("offset", "");
+            if (len(off_in) > 0) { offset = off_in as int; }
+            if (offset < 1) { offset = 1; }
+        } else {
+            val up = req.file("csv_file");
+            if (up != nil) { csv_text = (up as UploadedFile).content; }
+            if (len(_builtin_string_trim(csv_text)) == 0) {
+                csv_text = req.input("csv_text", "");
+            }
+        }
+        var err_html = "";
+        if (len(_builtin_string_trim(csv_text)) == 0) {
+            err_html = "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\"><li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>Please choose a CSV file or paste CSV text.</li></ul>";
+        }
+        var imported = 0;
+        var failed = 0;
+        var preview = req.input("preview", "") == "1";
+        var preview_rows = "";
+        var chunked = false;
+        var ri_end = 0;
+        var tot_imp = 0;
+        var tot_fail = 0;
+        var parsed_len = 0;
+        if (len(err_html) == 0) {
+            val parsed = _csv_parse(csv_text);
+            if (len(parsed) < 2) {
+                err_html = "<ul class=\"lyv-alert lyv-alert-error lyv-alert-list\"><li class=\"lyv-alert-item\"><span class=\"lyv-alert-dot\"></span>CSV needs a header row and at least one data row.</li></ul>";
+            } else {
+                val header = parsed[0];
+                // Map each column index to a field key via key/label match.
+                var col_field: [str] = [] as [str];
+                var ci = 0;
+                while (ci < len(header)) {
+                    var matched_key = "";
+                    val hlow = _builtin_string_to_lower(_builtin_string_trim(header[ci]));
+                    iter (f in res.fields()) {
+                        if (len(matched_key) == 0) {
+                            if (_builtin_string_to_lower(f.key) == hlow or _builtin_string_to_lower(f.label) == hlow) {
+                                matched_key = f.key;
+                            }
+                        }
+                    }
+                    col_field.append(matched_key);
+                    ci = ci + 1;
+                }
+                // Chunked import: files larger than IMPORT_CHUNK data rows
+                // are processed in batches across requests; the CSV text is
+                // kept in the session between chunks.
+                ri_end = len(parsed);
+                parsed_len = len(parsed);
+                if (not preview) {
+                    if (not resume and len(parsed) - 1 > IMPORT_CHUNK) {
+                        self.sessions.put(sid, "zuma:csv:" + slug, csv_text);
+                        self.sessions.put(sid, "zuma:csv:" + slug + ":imp", "0");
+                        self.sessions.put(sid, "zuma:csv:" + slug + ":fail", "0");
+                    }
+                    if (resume or len(parsed) - 1 > IMPORT_CHUNK) {
+                        chunked = true;
+                        ri_end = offset + IMPORT_CHUNK;
+                        if (ri_end > len(parsed)) { ri_end = len(parsed); }
+                    }
+                }
+                if (chunked) {
+                    val ti = self.sessions.get(sid, "zuma:csv:" + slug + ":imp", "0");
+                    val tf = self.sessions.get(sid, "zuma:csv:" + slug + ":fail", "0");
+                    tot_imp = ti as int;
+                    tot_fail = tf as int;
+                }
+                var ri = offset;
+                while (ri < ri_end) {
+                    val row_cells = parsed[ri];
+                    var raw: {str: str} = {} as {str: str};
+                    var attrs: {str: str} = {} as {str: str};
+                    var errs = "";
+                    var ki = 0;
+                    while (ki < len(col_field)) {
+                        var cell_v = "";
+                        if (ki < len(row_cells)) { cell_v = row_cells[ki]; }
+                        if (len(col_field[ki]) > 0) { raw[col_field[ki]] = cell_v; }
+                        ki = ki + 1;
+                    }
+                    iter (f in res.fields()) {
+                        val rf = resolve_field(self.registry, f, res.slug());
+                        val rv = raw[f.key];
+                        var v = "";
+                        if (rv != nil) { v = rv; }
+                        var reason = _validate_field(self.registry, rf, v, raw, res.slug());
+                        if (len(reason) == 0) { reason = _validate_nested(self.registry, res.slug(), rf, v); }
+                        if (len(reason) > 0) {
+                            errs = errs + rf.label + " " + reason + "; ";
+                        }
+                        val is_secret_kind = rf.kind == "password";
+                        val is_file_kind = rf.kind == "file" or rf.kind == "image";
+                        if ((is_secret_kind or is_file_kind) and len(_builtin_string_trim(v)) == 0) {
+                            // Blank secret/file means "keep existing" — unset.
+                        } else {
+                            attrs[f.key] = v;
+                        }
+                    }
+                    iter (f in res.fields()) {
+                        val rf = resolve_field(self.registry, f, res.slug());
+                        if (attrs[f.key] != nil) {
+                            val v = attrs[f.key];
+                            val reason = _validate_db_rules(rf, v, self.db);
+                            if (len(reason) > 0) { errs = errs + rf.label + " " + reason + "; "; }
+                        }
+                    }
+                    iter (f in res.fields()) {
+                        val rf = resolve_field(self.registry, f, res.slug());
+                        if (rf.kind == "password" and attrs[f.key] != nil) {
+                            attrs[f.key] = hash_password(_builtin_string_trim(attrs[f.key]));
+                        }
+                    }
+                    if (len(errs) > 0) {
+                        failed = failed + 1;
+                        if (preview) { preview_rows = preview_rows + "<tr><td>" + (ri as str) + "</td><td class=\"lyv-badge-red\">Failed</td><td>" + _esc(errs) + "</td></tr>"; }
+                    } else if (preview) {
+                        imported = imported + 1;
+                        var pv = "";
+                        iter (pk, pvv in attrs) {
+                            if (len(pv) > 0) { pv = pv + ", "; }
+                            pv = pv + pk + "=" + pvv;
+                        }
+                        preview_rows = preview_rows + "<tr><td>" + (ri as str) + "</td><td class=\"lyv-badge-green\">OK</td><td>" + _esc(pv) + "</td></tr>";
+                    } else {
+                        var tkey = res.tenant_key();
+                        if (len(tkey) == 0) {
+                            val p = self.panel_for_resource(slug);
+                            if (p != nil) { tkey = (p as Panel).tenant_key; }
+                        }
+                        if (len(self.tenant) > 0 and len(tkey) > 0) {
+                            attrs[tkey] = self.tenant;
+                        }
+                        if (res.save(self.db, "", _attrs_json(attrs))) {
+                            imported = imported + 1;
+                        } else {
+                            failed = failed + 1;
+                        }
+                    }
+                    ri = ri + 1;
+                }
+            }
+        }
+        var continue_html = "";
+        if (len(err_html) == 0 and not preview) {
+            if (chunked) {
+                tot_imp = tot_imp + imported;
+                tot_fail = tot_fail + failed;
+                if (ri_end < parsed_len) {
+                    // More rows remain: persist progress and offer a
+                    // continue button that resumes from ri_end.
+                    self.sessions.put(sid, "zuma:csv:" + slug + ":imp", tot_imp as str);
+                    self.sessions.put(sid, "zuma:csv:" + slug + ":fail", tot_fail as str);
+                    continue_html = "<form method=\"post\" action=\"/admin/" + _esc(slug) + "/import\" style=\"margin-top:16px\">" +
+                        "<input type=\"hidden\" name=\"csrf_token\" value=\"" + _esc(self.sessions.csrf_token(sid)) + "\">" +
+                        "<input type=\"hidden\" name=\"resume\" value=\"1\">" +
+                        "<input type=\"hidden\" name=\"offset\" value=\"" + (ri_end as str) + "\">" +
+                        "<button type=\"submit\" class=\"lyv-btn lyv-btn-primary\">Import next chunk (" + ((parsed_len - ri_end) as str) + " rows left)</button>" +
+                        "</form>";
+                } else {
+                    // Final chunk: clear the staged import and report totals.
+                    self.sessions.forget(sid, "zuma:csv:" + slug);
+                    self.sessions.forget(sid, "zuma:csv:" + slug + ":imp");
+                    self.sessions.forget(sid, "zuma:csv:" + slug + ":fail");
+                    self.notify("CSV import: " + (tot_imp as str) + " imported, " + (tot_fail as str) + " failed.", "info");
+                    return _redirect("/admin/" + slug + "?saved=1");
+                }
+            } else {
+                self.notify("CSV import: " + (imported as str) + " imported, " + (failed as str) + " failed.", "info");
+                return _redirect("/admin/" + slug + "?saved=1");
+            }
+        }
+        // Re-render the import form (with error, preview results, or a
+        // chunked-import continue button).
+        var results_html = "";
+        if (chunked and len(err_html) == 0) {
+            results_html = "<p class=\"lyv-muted\">Chunk done: " + (imported as str) + " imported, " + (failed as str) + " failed this batch — " + (tot_imp as str) + " total imported so far.</p>" + continue_html;
+        }
+        if (preview) {
+            results_html = "<div class=\"lyv-table-wrap\" style=\"margin-top:16px\"><table class=\"lyv-table\"><thead><tr><th>Row</th><th>Status</th><th>Detail</th></tr></thead><tbody>" + preview_rows + "</tbody></table></div>";
+            if (len(err_html) == 0) {
+                results_html = "<p class=\"lyv-muted\">Preview: " + (imported as str) + " would import, " + (failed as str) + " would fail. Nothing was saved.</p>" + results_html;
+            }
+        }
+        var hint = "";
+        iter (f in res.fields()) {
+            if (f.kind != "hidden") { hint = hint + _esc(f.label) + " (" + _esc(f.key) + "), "; }
+        }
+        var extra: {str: str} = {} as {str: str};
+        extra["heading"] = "Import " + res.title();
+        extra["action_url"] = "/admin/" + slug + "/import";
+        extra["cancel_url"] = "/admin/" + slug;
+        extra["hint_html"] = "<p class=\"lyv-muted\">Expected columns: " + hint + "</p>";
+        extra["errors_html"] = err_html;
+        extra["results_html"] = results_html;
+        var data = self._page_data(res, slug, extra, self._sid(req));
+        data["title"] = "Zuma · " + res.title() + " — Import";
+        return resp.html(self.view.render("zuma.import", data));
+    }
+
+    pub fn export(req: Request, slug: str): Response {
+        if (not self._authed(req)) { return _redirect("/admin/login"); }
+        val r_opt = self.registry.find(slug);
+        if (r_opt == nil) { return _not_found("Resource not found"); }
+        val res = r_opt as AdminResource;
+        val cols = res.columns();
+        val rows = _filter_and_sort(res, self.db, {} as {str: str});
+        var csv = "";
+        // Header row.
+        var first = true;
+        iter (c in cols) {
+            if (c.kind == "hidden") { continue; }
+            if (not first) { csv = csv + ","; }
+            csv = csv + _csv_cell(c.label);
+            first = false;
+        }
+        csv = csv + "\n";
+        // Data rows.
+        iter (row in rows) {
+            first = true;
+            iter (c in cols) {
+                if (c.kind == "hidden") { continue; }
+                if (not first) { csv = csv + ","; }
+                var cell_val = _row_cell(row, c.key);
+                if (len(c.relation) > 0) {
+                    val hit = resolve_display_relation(self.registry, self.db, res, _row_copy(row), c.relation, cell_val);
+                    if (hit != nil) { cell_val = _relation_value((hit as RelationHit).row, c.relation_key); }
+                }
+                csv = csv + _csv_cell(cell_val);
+                first = false;
+            }
+            csv = csv + "\n";
+        }
+        return resp.download(slug + ".csv", csv, "text/csv; charset=utf-8");
     }
 
     pub fn relation_page(req: Request, slug: str, id: str, relation: str): Response {
@@ -1115,7 +1666,7 @@ fn _relation_page_impl(reg: ResourceRegistry, db: Database, z: ZumaEngine, req: 
         var label_text = "#" + rid;
         if (len(cols) > 1) { label_text = _row_cell(item, cols[1].key); }
         if (len(label_text) == 0) { label_text = "#" + rid; }
-        val edit_url = "/zuma/" + _esc(tm_slug) + "/" + _esc(rid);
+        val edit_url = "/admin/" + _esc(tm_slug) + "/" + _esc(rid);
         val delete_ok = _policy_allows(pmap, tm_slug, "delete", actor, _attrs_json(item));
         val restore_ok = _policy_allows(pmap, tm_slug, "restore", actor, _attrs_json(item));
         items_html = items_html + "<li class=\"lyv-relation-item\">"

@@ -2,11 +2,12 @@
 // Zuma resource: posts table CRUD over the existing ORM.
 
 import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
-import src.framework.zuma.schema show col, field, act, flt, entry, section;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation;
+import src.framework.zuma.schema show col, field, act, flt, entry, section, bulk_act, res_relation, inf_section;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
+import std.json as json;
 
 pub const POSTS_TABLE: str = "posts";
 
@@ -56,6 +57,7 @@ frame PostResource: AdminResource {
     pub fn filters(): [Filter] {
         var fs: [Filter] = [] as [Filter];
         fs.append(flt("user_id", "Author").choices({"1": "Ada Lovelace", "2": "Taylor Otwell"}));
+        fs.append(flt("created_at", "Created").date_range());
         return fs;
     }
 
@@ -65,18 +67,88 @@ frame PostResource: AdminResource {
         return acts;
     }
 
+    pub fn custom_bulk_actions(): [BulkAction] {
+        var acts: [BulkAction] = [] as [BulkAction];
+        var ba = bulk_act("Reassign author…", "reassign");
+        ba.field(field("new_author", "New author").required().relationship_to("users", "name"));
+        ba.with_confirm("Reassign the selected posts to this author?");
+        acts.append(ba);
+        var dry = bulk_act("Reassign author (dry run)…", "reassign_dry");
+        dry.with_dry_run();
+        dry.field(field("new_author", "New author").required().relationship_to("users", "name"));
+        acts.append(dry);
+        return acts;
+    }
+
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str {
+        if (method != "reassign" and method != "reassign_dry") { return ""; }
+        val data = attrs_from_json(data_json);
+        var new_author = "";
+        if (data["new_author"] != nil) { new_author = data["new_author"]; }
+        if (len(new_author) == 0) { return "No author selected"; }
+        var dry = false;
+        if (data["_dry_run"] != nil and data["_dry_run"] == "1") { dry = true; }
+        var parsed = json.parse(ids_json)? else { return "Invalid selection"; };
+        if (not parsed.is_array()) { return "Invalid selection"; }
+        var id_list: [str] = [] as [str];
+        iter (item in parsed.list_val) {
+            val node = item as json.Value;
+            if (node != nil and node.is_string() and len(node.str_val) > 0) {
+                id_list.append(node.str_val);
+            }
+        }
+        if (dry) {
+            return "Dry run: would reassign " + (len(id_list) as str) + " post(s) to user " + new_author;
+        }
+        var done = 0;
+        iter (pid in id_list) {
+            val qb = orm.table(db, POSTS_TABLE);
+            qb.where_eq("id", pid);
+            var patch: {str: str} = {} as {str: str};
+            patch["user_id"] = new_author;
+            if (qb.update(patch) > 0) { done = done + 1; }
+        }
+        return "Reassigned " + (done as str) + " post(s)";
+    }
+
+    pub fn importable(): bool { return true; }
+
     pub fn infolist(): [InfolistEntry] {
         var es: [InfolistEntry] = [] as [InfolistEntry];
         es.append(entry("id", "#"));
         es.append(entry("title", "Title"));
-        es.append(entry("user_id", "Author").badge().relation_to("users", "name"));
+        es.append(entry("user_id", "Author").badge().relation_to("author", "name"));
         es.append(entry("body", "Body").long());
         es.append(entry("created_at", "Created"));
         return es;
     }
 
+    pub fn infolist_sections(): [InfolistSection] {
+        var out: [InfolistSection] = [] as [InfolistSection];
+        var s1 = inf_section("Post", "Title, author and body.");
+        s1.with(entry("id", "#"));
+        s1.with(entry("title", "Title"));
+        s1.with(entry("user_id", "Author").badge().relation_to("author", "name"));
+        s1.with(entry("body", "Body").long());
+        out.append(s1);
+        var s2 = inf_section("Meta").collapsible();
+        s2.with(entry("created_at", "Created"));
+        out.append(s2);
+        var s3 = inf_section("Relations");
+        s3.with(entry("id", "Reviewers").relation_to("reviewers", "name"));
+        out.append(s3);
+        return out;
+    }
+
     pub fn per_page(): int { return 15; }
     pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn table_name(): str { return POSTS_TABLE; }
+    pub fn relations(): [ResourceRelation] {
+        var rs: [ResourceRelation] = [] as [ResourceRelation];
+        rs.append(res_relation("author", "users", "user_id"));
+        rs.append(res_relation("reviewers", "users", "post_id", "user_id", "belongs_to_many").pivot_table("post_user"));
+        return rs;
+    }
     pub fn soft_deletes(): bool { return true; }
     pub fn parent_slug(): str { return "users"; }
     pub fn parent_key(): str { return "user_id"; }

@@ -16,6 +16,9 @@ pub fn up(db: Database): nil {
         .string("email", false)
         .string("role", false)
         .string("password", true)
+        .string("password_hash", true)
+        .string("email_encrypted", true)
+        .string("email_blind_index", true)
         .timestamps()
         .softDeletes();
     db.create_table("users", bp);

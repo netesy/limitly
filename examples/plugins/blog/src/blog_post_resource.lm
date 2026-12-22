@@ -4,8 +4,8 @@
 // the blog_posts helpers: auto-slug on save, soft deletes, relations.
 
 import src.framework.zuma.resource show AdminResource, attrs_from_json;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
-import src.framework.zuma.schema show col, field, act, flt, entry, section;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation;
+import src.framework.zuma.schema show col, field, act, flt, entry, section, res_relation;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database;
 import blog_posts as posts;
@@ -60,7 +60,7 @@ frame BlogPostResource: AdminResource {
         es.append(entry("id", "#"));
         es.append(entry("title", "Title"));
         es.append(entry("slug", "Slug"));
-        es.append(entry("user_id", "Author"));
+        es.append(entry("user_id", "Author").relation_to("author", "name"));
         es.append(entry("status", "Status").badge());
         es.append(entry("body", "Body").long());
         es.append(entry("views", "Views"));
@@ -68,10 +68,21 @@ frame BlogPostResource: AdminResource {
         return es;
     }
 
+    pub fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
+
     pub fn per_page(): int { return 15; }
     pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
     pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
     pub fn form_sections(): [FormSection] { return [] as [FormSection]; }
+    pub fn table_name(): str { return posts.TABLE; }
+    pub fn relations(): [ResourceRelation] {
+        var rs: [ResourceRelation] = [] as [ResourceRelation];
+        rs.append(res_relation("author", "users", "user_id"));
+        return rs;
+    }
     pub fn parent_slug(): str { return ""; }
     pub fn parent_key(): str { return ""; }
     pub fn tenant_key(): str { return ""; }

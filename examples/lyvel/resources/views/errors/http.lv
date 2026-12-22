@@ -11,7 +11,7 @@
     <p class="lyv-page-sub" style="margin: 14px auto 0;">{{ message }}</p>
     <div class="lyv-actions" style="justify-content: center; margin-top: 28px;">
         <a href="/" class="lyv-btn lyv-btn-primary">Back to home</a>
-        <a href="/zuma" class="lyv-btn lyv-btn-secondary">Open Zuma</a>
+        <a href="/admin" class="lyv-btn lyv-btn-secondary">Open Zuma</a>
     </div>
 </section>
 @endsection

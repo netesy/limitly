@@ -14,7 +14,7 @@
     <div class="lyv-alert lyv-alert-error" style="margin-top: 20px;">{{ error }}</div>
     @endif
 
-    <form method="POST" action="/zuma/login" class="lyv-auth-form">
+    <form method="POST" action="/admin/login" class="lyv-auth-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="lyv-field">
             <label for="zuma_email" class="lyv-label">Email address</label>

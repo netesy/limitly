@@ -10,6 +10,7 @@ import src.framework.events.dispatcher show Dispatcher;
 import src.framework.queue.queue show Queue;
 import src.framework.validation.validator as validator;
 import src.app.models.user as user_model;
+import src.framework.security.user_security show KeyRing;
 import src.app.models.post as post_model;
 import src.app.events.user_registered as user_ev;
 import src.app.jobs.send_welcome_email as welcome_job;
@@ -32,13 +33,17 @@ frame UserService {
     var events: Dispatcher;
     var queue: Queue;
     var email_log: [str];
+    var key_ring: KeyRing;
+    var lookup_key: str;
 
-    pub init(db: Database, cache_store: CacheStore, event_bus: Dispatcher, job_queue: Queue, log: [str]) {
+    pub init(db: Database, cache_store: CacheStore, event_bus: Dispatcher, job_queue: Queue, log: [str], ring: KeyRing, lookup_key: str = "") {
         self.db = db;
         self.cache = cache_store;
         self.events = event_bus;
         self.queue = job_queue;
         self.email_log = log;
+        self.key_ring = ring;
+        self.lookup_key = lookup_key;
     }
 
     fn _rules(): {str: str} {
@@ -91,7 +96,7 @@ frame UserService {
             return ServiceResult(nil, v);
         }
         val clean = v.validated();
-        val created = user_model.create(self.db, clean["name"], clean["email"], clean["role"]);
+        val created = user_model.create(self.db, clean["name"], clean["email"], clean["role"], "", self.key_ring, self.lookup_key);
         self.events.dispatch(user_ev.EVENT_USER_REGISTERED, created.email);
         welcome_job.dispatch_welcome(self.queue, created.email, created.name, self.email_log);
         return ServiceResult(created, v);

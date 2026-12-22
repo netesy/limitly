@@ -1,0 +1,26 @@
+// src/database/migrations/create_post_user_table.lm
+// Migration: creates the `post_user` pivot table backing the
+// posts <-> users belongs_to_many "reviewers" relation.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_23_000001_create_post_user_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("post_user")
+        .id("id")
+        .string("post_id", false)
+        .string("user_id", false)
+        .string("role", true)
+        .timestamps();
+    db.create_table("post_user", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("post_user");
+    db.forget_migration(MIGRATION_NAME);
+}

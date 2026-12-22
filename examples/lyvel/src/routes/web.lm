@@ -1,10 +1,10 @@
 // src/routes/web.lm
 // Web route definitions. Placeholders use the `<name>` syntax.
 
-import src.framework.routing.router show Router;
+import src.framework.routing.router show Router, Route;
 
 pub fn register(rt: Router): nil {
-    rt.get("/", "home.welcome", "home");
+    rt.get("/", "home.welcome", "home").with_middleware("request-id");
     rt.get("/users", "users.page", "users.page");
     rt.get("/lycan/lycan.js", "lycan.script", "lycan.script");
     rt.post("/lycan/update", "lycan.update", "lycan.update");
@@ -31,22 +31,25 @@ pub fn register(rt: Router): nil {
 
     // Zuma admin panel. Literal routes register before /zuma/<slug> so
     // "login"/"logout" are not captured as resource slugs.
-    rt.get("/zuma/zuma.js", "zuma.script", "zuma.script");
-    rt.get("/zuma/login", "zuma.login_page", "zuma.login");
-    rt.post("/zuma/login", "zuma.login", "zuma.login_post");
-    rt.get("/zuma/logout", "zuma.logout", "zuma.logout");
-    rt.post("/zuma/notifications/read", "zuma.notifications_read", "zuma.notifications_read");
-    rt.get("/zuma/global-search", "zuma.global_search", "zuma.global_search");
-    rt.get("/zuma", "zuma.index", "zuma.index");
-    rt.get("/zuma/p/<panel>/pages/<page>", "zuma.panel_custom_page", "zuma.panel_custom_page");
-    rt.get("/zuma/p/<panel>/<slug>", "zuma.panel_page", "zuma.panel_page");
-    rt.get("/zuma/p/<panel>", "zuma.panel_index", "zuma.panel_index");
-    rt.get("/zuma/pages/<slug>", "zuma.custom_page", "zuma.custom_page");
-    rt.get("/zuma/<slug>/new", "zuma.form_new", "zuma.form_new");
-    rt.get("/zuma/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
-    rt.get("/zuma/<slug>/<id>/<child>", "zuma.nested_page", "zuma.nested_page");
-    rt.get("/zuma/<slug>/<id>/relations/<relation>", "zuma.relation_page", "zuma.relation_page");
-    rt.get("/zuma/<slug>/<id>", "zuma.view", "zuma.view");
-    rt.post("/zuma/<slug>/save", "zuma.save", "zuma.save");
-    rt.get("/zuma/<slug>", "zuma.page", "zuma.page");
+    rt.get("/admin/zuma.js", "zuma.script", "zuma.script");
+    rt.get("/admin/login", "zuma.login_page", "zuma.login");
+    rt.post("/admin/login", "zuma.login", "zuma.login_post");
+    rt.get("/admin/logout", "zuma.logout", "zuma.logout");
+    rt.post("/admin/notifications/read", "zuma.notifications_read", "zuma.notifications_read");
+    rt.get("/admin/global-search", "zuma.global_search", "zuma.global_search");
+    rt.get("/admin/export/<slug>", "zuma.export", "zuma.export");
+    rt.get("/admin", "zuma.index", "zuma.index");
+    rt.get("/admin/p/<panel>/pages/<page>", "zuma.panel_custom_page", "zuma.panel_custom_page");
+    rt.get("/admin/p/<panel>/<slug>", "zuma.panel_page", "zuma.panel_page");
+    rt.get("/admin/p/<panel>", "zuma.panel_index", "zuma.panel_index");
+    rt.get("/admin/pages/<slug>", "zuma.custom_page", "zuma.custom_page");
+    rt.get("/admin/<slug>/import", "zuma.import_page", "zuma.import_page");
+    rt.get("/admin/<slug>/new", "zuma.form_new", "zuma.form_new");
+    rt.get("/admin/<slug>/<id>/edit", "zuma.form_edit", "zuma.form_edit");
+    rt.get("/admin/<slug>/<id>/<child>", "zuma.nested_page", "zuma.nested_page");
+    rt.get("/admin/<slug>/<id>/relations/<relation>", "zuma.relation_page", "zuma.relation_page");
+    rt.get("/admin/<slug>/<id>", "zuma.view", "zuma.view");
+    rt.post("/admin/<slug>/import", "zuma.import", "zuma.import_post");
+    rt.post("/admin/<slug>/save", "zuma.save", "zuma.save");
+    rt.get("/admin/<slug>", "zuma.page", "zuma.page");
 }

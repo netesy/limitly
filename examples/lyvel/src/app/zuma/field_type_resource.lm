@@ -1,0 +1,109 @@
+// src/app/zuma/field_type_resource.lm
+// Zuma resource: admin UI for managing custom field types. Rows live in
+// the `zuma_field_types` table and are hydrated into
+// ResourceRegistry.field_types by sync_field_types (boot + after each
+// save/delete here). Name may be "type" (panel-wide) or "scope:type"
+// (resource-namespaced).
+
+import src.framework.zuma.resource show AdminResource, attrs_from_json;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation;
+import src.framework.zuma.schema show col, field, act, flt, entry;
+import src.framework.zuma.engine show ZumaEngine;
+import src.framework.database.store show Database;
+import src.framework.database.model as orm;
+
+pub const FT_TABLE: str = "zuma_field_types";
+
+frame FieldTypeResource: AdminResource {
+    pub fn slug(): str { return "field-types"; }
+    pub fn title(): str { return "Field Types"; }
+    pub fn icon(): str { return "forms"; }
+
+    pub fn columns(): [TableColumn] {
+        var cols: [TableColumn] = [] as [TableColumn];
+        cols.append(col("id", "#").no_sort());
+        cols.append(col("name", "Name"));
+        cols.append(col("kind", "Kind").badge().no_sort());
+        cols.append(col("label", "Label").no_sort());
+        cols.append(col("options", "Options").no_sort());
+        cols.append(col("rules", "Rules").no_sort());
+        return cols;
+    }
+
+    pub fn fields(): [FormField] {
+        var fs: [FormField] = [] as [FormField];
+        fs.append(field("name", "Type name").required().min_len(2)
+            .help_text("Panel-wide name, or scope:name for one resource (e.g. products:zone)"));
+        fs.append(field("kind", "Kind").required().select({
+            text: "Text", textarea: "Textarea", select: "Select", multiselect: "Multiselect",
+            email: "Email", number: "Number", date: "Date", datetime: "Datetime",
+            checkbox: "Checkbox", boolean: "Boolean", toggle: "Toggle", toggle_buttons: "Toggle buttons",
+            rich_text: "Rich text", tags: "Tags", color: "Color", slider: "Slider",
+            code: "Code", key_value: "Key/value", password: "Password", hidden: "Hidden",
+            file: "File", image: "Image"
+        }));
+        fs.append(field("label", "Default label"));
+        fs.append(field("options", "Options").textarea()
+            .help_text("Select/multiselect only: one value=Label per line, or a JSON object"));
+        fs.append(field("rules", "Rules").placeholder_text("required | min:3 | email")
+            .help_text("Pipe- or comma-separated validation rules"));
+        fs.append(field("help", "Help text"));
+        fs.append(field("placeholder", "Placeholder"));
+        return fs;
+    }
+
+    pub fn form_sections(): [FormSection] { return [] as [FormSection]; }
+
+    pub fn actions(): [Action] {
+        var acts: [Action] = [] as [Action];
+        acts.append(act("View", "view"));
+        acts.append(act("Edit", "edit"));
+        acts.append(act("Delete", "delete").danger().with_confirm("Delete this field type?"));
+        return acts;
+    }
+
+    pub fn filters(): [Filter] { return [] as [Filter]; }
+    pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
+    pub fn infolist(): [InfolistEntry] { return [] as [InfolistEntry]; }
+    pub fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
+    pub fn per_page(): int { return 15; }
+    pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn table_name(): str { return FT_TABLE; }
+    pub fn relations(): [ResourceRelation] { return [] as [ResourceRelation]; }
+    pub fn soft_deletes(): bool { return false; }
+    pub fn rows_with_trashed(db: Database): [{str: str}] { return self.rows(db); }
+    pub fn restore(db: Database, id: str): bool { return false; }
+    pub fn force_remove(db: Database, id: str): bool { return self.remove(db, id); }
+    pub fn parent_slug(): str { return ""; }
+    pub fn parent_key(): str { return ""; }
+    pub fn tenant_key(): str { return ""; }
+
+    pub fn rows(db: Database): [{str: str}] {
+        val qb = orm.table(db, FT_TABLE);
+        return qb.order_by("name", "ASC").get();
+    }
+
+    pub fn save(db: Database, id: str, attrs_json: str): bool {
+        val attrs = attrs_from_json(attrs_json);
+        val qb = orm.table(db, FT_TABLE);
+        if (len(id) == 0) {
+            qb.create(attrs)? else { return false; };
+            return true;
+        }
+        qb.where_eq("id", id);
+        return qb.update(attrs) > 0;
+    }
+
+    pub fn remove(db: Database, id: str): bool {
+        val qb = orm.table(db, FT_TABLE);
+        qb.where_eq("id", id);
+        return qb.delete() > 0;
+    }
+}
+
+pub fn register(z: ZumaEngine): nil {
+    z.register(FieldTypeResource());
+}

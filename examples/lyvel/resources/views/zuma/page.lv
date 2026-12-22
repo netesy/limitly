@@ -17,10 +17,10 @@
             <ol class="lyv-breadcrumb">
                 <li><a href="{{ url_zuma }}">Zuma</a></li>
                 <li class="lyv-breadcrumb-sep">/</li>
-                <li><a href="/zuma/{{ slug }}">{{ active_label }}</a></li>
+                <li><a href="/admin/{{ slug }}">{{ active_label }}</a></li>
             </ol>
             <div class="lyv-subnav-actions">
-                <a href="/zuma/{{ slug }}/new" class="lyv-btn lyv-btn-primary lyv-btn-sm"><span class="lyv-plus">+</span> New</a>
+                <a href="/admin/{{ slug }}/new" class="lyv-btn lyv-btn-primary lyv-btn-sm"><span class="lyv-plus">+</span> New</a>
             </div>
         </div>
     </nav>

@@ -450,7 +450,9 @@ frame LycanEngine {
         val id = "lycan-" + name + "-" + (self.next_id as str);
         self.next_id = self.next_id + 1;
         val html = self._render_wrapped(id, comp, state);
-        self.view.share("__lycan_" + name, html);
+        if (self.view != nil) {
+            self.view.share("__lycan_" + name, html);
+        }
         return html;
     }
 
@@ -527,7 +529,7 @@ frame LycanEngine {
         val target = _obj_get_str(parsed, "target", "");
         // Typed action parameters: a typed `params` array is passed as JSON text.
         val params_val = _obj_get(parsed, "params");
-        if (params_val != nil and _is_json_array(params_val as json.Value)) {
+        if (len(param) == 0 and params_val != nil and _is_json_array(params_val as json.Value)) {
             param = json.stringify(params_val as json.Value);
         }
         // before_action hook can inspect state or veto/redirect before the action.
@@ -635,7 +637,7 @@ frame LycanEngine {
         val method = _obj_get_str(parsed, "method", "");
         var param = _obj_get_str(parsed, "param", "");
         val params_val = _obj_get(parsed, "params");
-        if (params_val != nil and _is_json_array(params_val as json.Value)) {
+        if (len(param) == 0 and params_val != nil and _is_json_array(params_val as json.Value)) {
             param = json.stringify(params_val as json.Value);
         }
         val target = _obj_get_str(parsed, "target", "");

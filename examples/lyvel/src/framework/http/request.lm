@@ -42,6 +42,9 @@ frame Request {
     pub var response_headers: {str: str};
     // Session id resolved by the HTTP kernel for this request.
     pub var session_id: str;
+    // Parameter string from a "name:param" route/panel middleware spec,
+    // set by the kernel while that middleware's handler runs.
+    pub var middleware_param: str;
 
     pub init(
         method: str = "GET",
@@ -76,6 +79,7 @@ frame Request {
         self.user_name = "";
         self.response_headers = {} as {str: str};
         self.session_id = "";
+        self.middleware_param = "";
         self._parse_json_body();
         self._parse_form_body();
         self._parse_multipart();

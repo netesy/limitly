@@ -1,9 +1,9 @@
 // src/app/zuma/product_resource.lm
 // Zuma resource: products table CRUD, exercising the full range of field kinds.
 
-import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
-import src.framework.zuma.schema show col, field, act, flt, entry, section, relation;
+import src.framework.zuma.resource show AdminResource, ResourceRegistry, attrs_from_json, row_attr;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, FieldRegistry, ResourceRelation;
+import src.framework.zuma.schema show col, field, act, flt, entry, section, relation, res_relation, inf_section, bulk_update;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
@@ -41,7 +41,19 @@ frame ProductResource: AdminResource {
         fs.append(field("code", "Code").code_editor());
         fs.append(field("meta", "Metadata").key_value());
         fs.append(field("data", "Data").repeater().with_field(field("k", "Key")).with_field(field("v", "Value")));
-        fs.append(field("builder_data", "Builder").builder());
+        fs.append(field("builder_data", "Builder").builder()
+            .with_field(field("hero", "Hero image").block()
+                .with_field(field("heading", "Heading").required())
+                .with_field(field("sub", "Subheading").textarea())
+                .with_field(field("bullets", "Bullet points").repeater()
+                    .with_field(field("text", "Text"))))
+            .with_field(field("cta", "Call to action").block()
+                .with_field(field("label", "Label"))
+                .with_field(field("url", "URL"))));
+        // Custom field type resolved through the panel field-type registry.
+        var rating = field("rating", "Rating");
+        rating.kind = "custom:star_rating";
+        fs.append(rating);
         fs.append(field("content", "Content").rich_text());
         fs.append(field("published", "Published").checkbox());
         fs.append(field("active", "Active").boolean());
@@ -84,7 +96,18 @@ frame ProductResource: AdminResource {
         s4.with(field("code", "Code").code_editor());
         s4.with(field("meta", "Metadata").key_value());
         s4.with(field("data", "Data").repeater().with_field(field("k", "Key")).with_field(field("v", "Value")));
-        s4.with(field("builder_data", "Builder").builder());
+        s4.with(field("builder_data", "Builder").builder()
+            .with_field(field("hero", "Hero image").block()
+                .with_field(field("heading", "Heading").required())
+                .with_field(field("sub", "Subheading").textarea())
+                .with_field(field("bullets", "Bullet points").repeater()
+                    .with_field(field("text", "Text"))))
+            .with_field(field("cta", "Call to action").block()
+                .with_field(field("label", "Label"))
+                .with_field(field("url", "URL"))));
+        var rating = field("rating", "Rating");
+        rating.kind = "custom:star_rating";
+        s4.with(rating);
         out.append(s4);
         var s5 = section("Flags", "Booleans and toggles.");
         s5.with(field("published", "Published").checkbox());
@@ -105,6 +128,11 @@ frame ProductResource: AdminResource {
         s7.with(field("slider_val", "Slider").slider(0, 100));
         s7.with(field("age", "Age").number().min_val(0).max_val(120));
         s7.with(field("url", "URL").placeholder_text("https://...").help_text("Product link"));
+        // Resource-scoped custom field type: resolves "products:zone"
+        // registered in register() before falling back to global types.
+        var zl = field("zone", "Zone");
+        zl.kind = "custom:zone";
+        s7.with(zl);
         out.append(s7);
         return out;
     }
@@ -120,6 +148,8 @@ frame ProductResource: AdminResource {
     pub fn filters(): [Filter] {
         var fs: [Filter] = [] as [Filter];
         fs.append(flt("status", "Status").choices({draft: "Draft", active: "Active", archived: "Archived"}));
+        fs.append(flt("quantity", "Qty").number());
+        fs.append(flt("name", "Name").text().with_op("contains"));
         return fs;
     }
 
@@ -128,6 +158,17 @@ frame ProductResource: AdminResource {
         acts.append(act("Delete selected", "bulk_delete").danger().with_confirm("Delete selected products?"));
         return acts;
     }
+
+    pub fn custom_bulk_actions(): [BulkAction] {
+        var acts: [BulkAction] = [] as [BulkAction];
+        var bu = bulk_update("Set status…");
+        bu.field(field("status", "Status").select({draft: "Draft", active: "Active", archived: "Archived"}));
+        acts.append(bu);
+        return acts;
+    }
+
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
 
     pub fn infolist(): [InfolistEntry] {
         var es: [InfolistEntry] = [] as [InfolistEntry];
@@ -139,11 +180,41 @@ frame ProductResource: AdminResource {
         es.append(entry("color", "Color"));
         es.append(entry("tags", "Tags"));
         es.append(entry("published", "Published"));
+        es.append(entry("user_id", "Owner").relation_to("owner", "name"));
+        es.append(entry("content", "Content").rich_text());
         es.append(entry("created_at", "Created"));
         return es;
     }
 
+    pub fn infolist_sections(): [InfolistSection] {
+        var out: [InfolistSection] = [] as [InfolistSection];
+        var s1 = inf_section("Overview", "Core product details.").tabs();
+        s1.with(entry("id", "#"));
+        s1.with(entry("name", "Name"));
+        s1.with(entry("status", "Status").badge());
+        s1.with(entry("price", "Price"));
+        s1.with(entry("color", "Color"));
+        out.append(s1);
+        var s2 = inf_section("Content & ownership", "Rich content, media and owner.").grid(2);
+        s2.with(entry("description", "Description").long());
+        s2.with(entry("tags", "Tags"));
+        s2.with(entry("user_id", "Owner").relation_to("owner", "name"));
+        s2.with(entry("content", "Content").rich_text());
+        out.append(s2);
+        var s3 = inf_section("Meta").collapsible();
+        s3.with(entry("published", "Published"));
+        s3.with(entry("created_at", "Created"));
+        out.append(s3);
+        return out;
+    }
+
     pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn table_name(): str { return PRODUCTS_TABLE; }
+    pub fn relations(): [ResourceRelation] {
+        var rs: [ResourceRelation] = [] as [ResourceRelation];
+        rs.append(res_relation("owner", "users", "user_id"));
+        return rs;
+    }
 
     pub fn per_page(): int { return 10; }
     pub fn parent_slug(): str { return ""; }
@@ -199,7 +270,15 @@ frame ProductResource: AdminResource {
     }
 }
 
-/// Boot registration
+/// Boot registration — also registers a reusable custom field type on the
+/// panel-wide FieldRegistry (resolved from kind "custom:star_rating").
 pub fn register(z: ZumaEngine): nil {
+    z.registry.field_types.register("star_rating", field("rating", "Rating")
+        .select({"1": "★", "2": "★★", "3": "★★★", "4": "★★★★", "5": "★★★★★"})
+        .help_text("Pick a star rating"));
+    // Resource-scoped type: only resolves for fields in the "products"
+    // resource (kind "custom:zone"), not panel-wide.
+    z.registry.field_types.register("products:zone", field("zone", "Zone")
+        .select({"a": "Zone A", "b": "Zone B", "c": "Zone C"}));
     z.register(ProductResource());
 }

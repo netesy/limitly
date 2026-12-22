@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <title>@yield("title", "Lyvel")</title>
+    <script>(function(){var m=null; try{m=localStorage.getItem('zuma-theme');}catch(e){} if(m!=='light'&&m!=='dark'){m=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';} document.documentElement.setAttribute('data-theme', m);})();</script>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="lyv-body">
@@ -22,6 +23,7 @@
                 <a href="{{ url_home }}" class="lyv-nav-link">Home</a>
                 <a href="{{ url_users }}" class="lyv-nav-link">Users</a>
                 <a href="{{ url_zuma }}" class="lyv-nav-link">Zuma</a>
+                @component("theme_toggle")@endcomponent
                 <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
             </div>
         </div>
@@ -34,5 +36,30 @@
     </main>
 
     @include("partials.footer")
+    <script>
+        (function() {
+            var key = 'zuma-theme';
+            var root = document.documentElement;
+            function apply(mode) {
+                root.setAttribute('data-theme', mode);
+                var btn = document.getElementById('lyvel-theme-toggle');
+                if (btn) { btn.textContent = (mode === 'dark') ? 'Light mode' : 'Dark mode'; }
+            }
+            var mode = null;
+            try { mode = localStorage.getItem(key); } catch (e) { mode = null; }
+            if (mode !== 'light' && mode !== 'dark') {
+                mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            apply(mode);
+            var btn = document.getElementById('lyvel-theme-toggle');
+            if (btn) {
+                btn.addEventListener('click', function() {
+                    var next = (root.getAttribute('data-theme') === 'dark') ? 'light' : 'dark';
+                    try { localStorage.setItem(key, next); } catch (e) { }
+                    apply(next);
+                });
+            }
+        })();
+    </script>
 </body>
 </html>

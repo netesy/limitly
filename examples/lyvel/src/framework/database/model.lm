@@ -58,19 +58,28 @@ fn rows_to_json(rows: [{str: str}]): str {
 // JSON string under "__rel_<name>" (array for has_many, object|null for
 // belongs_to). Rows stay {str:str}; consumers parse with std.json.
 
+// kind: has_many | belongs_to | morph_to | morph_many | belongs_to_many.
+// Type columns store the related table name (morph_to reads it per row;
+// morph_many matches it against the parent table name).
 frame EagerSpec {
     pub var name: str;
+    pub var kind: str;
     pub var rel_table: str;
     pub var foreign_key: str;
     pub var local_key: str;
-    pub var many: bool;
+    pub var aux1: str;
+    pub var aux2: str;
+    pub var aux3: str;
 
-    pub init(name: str, rel_table: str, foreign_key: str, local_key: str, many: bool) {
+    pub init(name: str, kind: str, rel_table: str = "", foreign_key: str = "", local_key: str = "", aux1: str = "", aux2: str = "", aux3: str = "") {
         self.name = name;
+        self.kind = kind;
         self.rel_table = rel_table;
         self.foreign_key = foreign_key;
         self.local_key = local_key;
-        self.many = many;
+        self.aux1 = aux1;
+        self.aux2 = aux2;
+        self.aux3 = aux3;
     }
 }
 
@@ -92,10 +101,141 @@ fn _rows_json_value(rows: [{str: str}]): str {
     return json.stringify(json.make_array(items));
 }
 
-fn _eager_load(db: Database, rows: [{str: str}], specs: [EagerSpec]): nil {
+fn _eager_load(db: Database, parent_table: str, rows: [{str: str}], specs: [EagerSpec]): nil {
     iter (spec in specs) {
         val key = "__rel_" + spec.name;
-        if (spec.many) {
+        if (spec.kind == "morph_to") {
+            // Polymorphic belongs_to: row[aux1] = related table name,
+            // row[aux2] = related row id (matched on aux3, default "id").
+            var ids_by_type: {str: [str]} = {} as {str: [str]};
+            var seen: {str: bool} = {} as {str: bool};
+            iter (row in rows) {
+                row[key] = "null";
+                var t = "";
+                var idv = "";
+                if (row[spec.aux1] != nil) { t = row[spec.aux1]; }
+                if (row[spec.aux2] != nil) { idv = row[spec.aux2]; }
+                if (len(t) > 0 and len(idv) > 0) {
+                    val pair = t + "|" + idv;
+                    if (seen[pair] == nil) {
+                        seen[pair] = true;
+                        if (ids_by_type[t] == nil) { ids_by_type[t] = [] as [str]; }
+                        var l = ids_by_type[t];
+                        l.append(idv);
+                        ids_by_type[t] = l;
+                    }
+                }
+            }
+            iter (t in ids_by_type) {
+                val ids = ids_by_type[t];
+                var rk = spec.aux3;
+                if (len(rk) == 0) { rk = "id"; }
+                val rel_rows = db.select_rows(t, [WhereClause(rk, WhereOp.In, "", ids)], nil);
+                var by_id: {str: {str: str}} = {} as {str: {str: str}};
+                iter (rr in rel_rows) {
+                    val rk2 = rr[rk];
+                    if (rk2 != nil) { by_id[rk2] = rr; }
+                }
+                iter (row in rows) {
+                    var rt = "";
+                    var rid = "";
+                    if (row[spec.aux1] != nil) { rt = row[spec.aux1]; }
+                    if (row[spec.aux2] != nil) { rid = row[spec.aux2]; }
+                    if (rt == t and by_id[rid] != nil) {
+                        row[key] = json.stringify(_row_json_value(by_id[rid]));
+                    }
+                }
+            }
+        } elif (spec.kind == "morph_many") {
+            // Polymorphic has_many: children where aux1 (type col) equals
+            // the parent table name and aux2 (fk col) references the parent.
+            var keys: [str] = [] as [str];
+            var seen: {str: bool} = {} as {str: bool};
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and seen[lv] == nil) {
+                    seen[lv] = true;
+                    keys.append(lv);
+                }
+            }
+            var groups: {str: [{str: str}]} = {} as {str: [{str: str}]};
+            if (len(keys) > 0) {
+                val children = db.select_rows(spec.rel_table, [
+                    WhereClause(spec.aux1, WhereOp.Eq, parent_table),
+                    WhereClause(spec.aux2, WhereOp.In, "", keys)
+                ], nil);
+                iter (ch in children) {
+                    val fk = ch[spec.aux2];
+                    if (fk != nil) {
+                        if (groups[fk] == nil) { groups[fk] = [] as [{str: str}]; }
+                        var g = groups[fk];
+                        g.append(ch);
+                        groups[fk] = g;
+                    }
+                }
+            }
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and groups[lv] != nil) {
+                    row[key] = _rows_json_value(groups[lv]);
+                } else {
+                    row[key] = "[]";
+                }
+            }
+        } elif (spec.kind == "belongs_to_many") {
+            // many-to-many through a pivot table: rel_table.aux3 <-
+            // pivot.aux2, pivot.foreign_key -> parent.local_key.
+            var keys: [str] = [] as [str];
+            var seen: {str: bool} = {} as {str: bool};
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and seen[lv] == nil) {
+                    seen[lv] = true;
+                    keys.append(lv);
+                }
+            }
+            var rk = spec.aux3;
+            if (len(rk) == 0) { rk = "id"; }
+            var rel_by_key: {str: {str: str}} = {} as {str: {str: str}};
+            var groups: {str: [{str: str}]} = {} as {str: [{str: str}]};
+            if (len(keys) > 0) {
+                val pivots = db.select_rows(spec.aux1, [WhereClause(spec.foreign_key, WhereOp.In, "", keys)], nil);
+                var rkeys: [str] = [] as [str];
+                var rseen: {str: bool} = {} as {str: bool};
+                iter (p in pivots) {
+                    val rv = p[spec.aux2];
+                    if (rv != nil and rseen[rv] == nil) {
+                        rseen[rv] = true;
+                        rkeys.append(rv);
+                    }
+                }
+                if (len(rkeys) > 0) {
+                    val rel_rows = db.select_rows(spec.rel_table, [WhereClause(rk, WhereOp.In, "", rkeys)], nil);
+                    iter (rr in rel_rows) {
+                        val rv = rr[rk];
+                        if (rv != nil) { rel_by_key[rv] = rr; }
+                    }
+                }
+                iter (p in pivots) {
+                    val pfk = p[spec.foreign_key];
+                    val rv = p[spec.aux2];
+                    if (pfk != nil and rv != nil and rel_by_key[rv] != nil) {
+                        if (groups[pfk] == nil) { groups[pfk] = [] as [{str: str}]; }
+                        var g = groups[pfk];
+                        g.append(rel_by_key[rv]);
+                        groups[pfk] = g;
+                    }
+                }
+            }
+            iter (row in rows) {
+                val lv = row[spec.local_key];
+                if (lv != nil and groups[lv] != nil) {
+                    row[key] = _rows_json_value(groups[lv]);
+                } else {
+                    row[key] = "[]";
+                }
+            }
+        } elif (spec.kind == "has_many") {
             // has_many: parent.local_key <- child.foreign_key
             var keys: [str] = [] as [str];
             var seen: {str: bool} = {} as {str: bool};
@@ -127,7 +267,7 @@ fn _eager_load(db: Database, rows: [{str: str}], specs: [EagerSpec]): nil {
                     row[key] = "[]";
                 }
             }
-        } else {
+        } elif (spec.kind == "belongs_to") {
             // belongs_to: parent.foreign_key -> related.local_key
             var keys: [str] = [] as [str];
             var seen: {str: bool} = {} as {str: bool};
@@ -167,6 +307,7 @@ frame QueryBuilder {
     var order_dir: str;
     var limit_val: int | nil;
     var eager: [EagerSpec];
+    var for_update: bool;
 
     pub init(db: Database, table_name: str) {
         self.db = db;
@@ -177,13 +318,27 @@ frame QueryBuilder {
         self.order_dir = "ASC";
         self.limit_val = nil;
         self.eager = [] as [EagerSpec];
+        self.for_update = false;
+    }
+
+    // SELECT ... FOR UPDATE: matching rows are locked to the database's
+    // lock_owner before reads/writes. Locks release on transaction end.
+    pub fn lock_for_update(): QueryBuilder {
+        self.for_update = true;
+        return self;
+    }
+
+    fn _maybe_lock(): nil {
+        if (self.for_update) {
+            self.db.lock_query(self.table_name, self.wheres, false);
+        }
     }
 
     // Eager-load a has_many relation: children in `rel_table` whose
     // `foreign_key` column references this table's `local_key` (default id).
     // Results land on each row as "__rel_<name>" (JSON array).
     pub fn with_many(name: str, rel_table: str, foreign_key: str, local_key: str = "id"): QueryBuilder {
-        self.eager.append(EagerSpec(name, rel_table, foreign_key, local_key, true));
+        self.eager.append(EagerSpec(name, "has_many", rel_table, foreign_key, local_key));
         return self;
     }
 
@@ -191,7 +346,32 @@ frame QueryBuilder {
     // references `rel_table`.`parent_key` (default id). Result lands as
     // "__rel_<name>" (JSON object or null).
     pub fn with_one(name: str, rel_table: str, local_fk: str, parent_key: str = "id"): QueryBuilder {
-        self.eager.append(EagerSpec(name, rel_table, local_fk, parent_key, false));
+        self.eager.append(EagerSpec(name, "belongs_to", rel_table, local_fk, parent_key));
+        return self;
+    }
+
+    // Polymorphic belongs_to (morphTo): this row's `type_col` holds the
+    // related table name and `local_fk` its id; the related row is matched
+    // on `rel_key` (default "id"). Result: "__rel_<name>" object|null.
+    pub fn with_morph_to(name: str, type_col: str, local_fk: str, rel_key: str = "id"): QueryBuilder {
+        self.eager.append(EagerSpec(name, "morph_to", "", "", "", type_col, local_fk, rel_key));
+        return self;
+    }
+
+    // Polymorphic has_many (morphMany): children in `rel_table` whose
+    // `type_col` equals this table's name and `local_fk` references this
+    // table's `local_key` (default id). Result: "__rel_<name>" array.
+    pub fn with_morph_many(name: str, rel_table: str, type_col: str, local_fk: str, local_key: str = "id"): QueryBuilder {
+        self.eager.append(EagerSpec(name, "morph_many", rel_table, "", local_key, type_col, local_fk));
+        return self;
+    }
+
+    // Many-to-many through a pivot table (belongsToMany):
+    //   pivot.parent_pivot_col -> this.local_key (default id)
+    //   pivot.related_pivot_col -> rel_table.related_key (default id)
+    // Result: "__rel_<name>" array of related rows.
+    pub fn with_belongs_to_many(name: str, rel_table: str, pivot_table: str, parent_pivot_col: str, related_pivot_col: str, parent_key: str = "id", related_key: str = "id"): QueryBuilder {
+        self.eager.append(EagerSpec(name, "belongs_to_many", rel_table, parent_pivot_col, parent_key, pivot_table, related_pivot_col, related_key));
         return self;
     }
 
@@ -340,15 +520,17 @@ frame QueryBuilder {
     }
 
     pub fn get(): [{str: str}] {
+        self._maybe_lock();
         val rows = _project(self.db.select_rows(self.table_name, self.wheres, self.limit_val), self.select_cols);
-        if (len(self.eager) > 0) { _eager_load(self.db, rows, self.eager); }
+        if (len(self.eager) > 0) { _eager_load(self.db, self.table_name, rows, self.eager); }
         return rows;
     }
 
     pub fn first(): {str: str} | nil {
+        self._maybe_lock();
         val rows = _project(self.db.select_rows(self.table_name, self.wheres, 1), self.select_cols);
         if (len(rows) == 0) { return nil; }
-        if (len(self.eager) > 0) { _eager_load(self.db, rows, self.eager); }
+        if (len(self.eager) > 0) { _eager_load(self.db, self.table_name, rows, self.eager); }
         return rows[0];
     }
 
@@ -362,6 +544,7 @@ frame QueryBuilder {
 
     // paginate: fetch matching rows, slice the requested page.
     pub fn paginate(page_num: int, per_page: int): Page {
+        self._maybe_lock();
         var safe_per = per_page;
         if (safe_per < 1) { safe_per = 1; }
         var safe_page = page_num;
@@ -377,7 +560,7 @@ frame QueryBuilder {
             slice.append(all_rows[i]);
             i = i + 1;
         }
-        if (len(self.eager) > 0) { _eager_load(self.db, slice, self.eager); }
+        if (len(self.eager) > 0) { _eager_load(self.db, self.table_name, slice, self.eager); }
         return Page(rows_to_json(slice), total, safe_page, safe_per, last);
     }
 
@@ -386,10 +569,12 @@ frame QueryBuilder {
     }
 
     pub fn update(attrs: {str: str}): int {
+        self._maybe_lock();
         return self.db.update_rows(self.table_name, self.wheres, attrs);
     }
 
     pub fn delete(): int {
+        self._maybe_lock();
         return self.db.delete_rows(self.table_name, self.wheres);
     }
 }

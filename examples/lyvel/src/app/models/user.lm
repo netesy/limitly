@@ -4,7 +4,7 @@
 
 import src.framework.database.store show Database;
 import src.framework.database.model as orm;
-import src.framework.security.security show hash_password;
+import src.framework.security.user_security show hash_password, KeyRing, encrypt_field, blind_index, sanitize_user;
 import src.app.models.post as post_model;
 
 pub const TABLE_NAME: str = "users";
@@ -14,6 +14,9 @@ frame User {
     pub var name: str;
     pub var email: str;
     pub var role: str;
+    pub var password_hash: str;
+    pub var email_encrypted: str;
+    pub var email_blind_index: str;
     pub var deleted_at: str;
     pub var db: Database | nil = nil;
 
@@ -22,6 +25,9 @@ frame User {
         self.name = name;
         self.email = email;
         self.role = role;
+        self.password_hash = "";
+        self.email_encrypted = "";
+        self.email_blind_index = "";
         self.deleted_at = "";
         self.db = nil;
     }
@@ -49,9 +55,19 @@ pub fn from_row(db: Database, row: {str: str}): User {
     if (row["name"] != nil) { name = row["name"]; }
     if (row["email"] != nil) { email = row["email"]; }
     if (row["role"] != nil) { role = row["role"]; }
+    var password_hash = "";
+    if (row["password_hash"] != nil) { password_hash = row["password_hash"]; }
+    if (len(password_hash) == 0 and row["password"] != nil) { password_hash = row["password"]; }
+    var email_encrypted = "";
+    if (row["email_encrypted"] != nil) { email_encrypted = row["email_encrypted"]; }
+    var email_blind_index = "";
+    if (row["email_blind_index"] != nil) { email_blind_index = row["email_blind_index"]; }
     var deleted_at = "";
     if (row["deleted_at"] != nil) { deleted_at = row["deleted_at"]; }
     val u = User(id, name, email, role);
+    u.password_hash = password_hash;
+    u.email_encrypted = email_encrypted;
+    u.email_blind_index = email_blind_index;
     u.deleted_at = deleted_at;
     u.db = db;
     return u;
@@ -101,13 +117,22 @@ pub fn find_by_email(db: Database, email: str): User | nil {
     return from_row(db, row as {str: str});
 }
 
-pub fn create(db: Database, name: str, email: str, role: str = "user", password: str = ""): User {
+pub fn create(db: Database, name: str, email: str, role: str = "user", password: str = "", ring: KeyRing | nil = nil, lookup_key: str = ""): User {
     var attrs: {str: str} = {} as {str: str};
     attrs["name"] = name;
     attrs["email"] = email;
     attrs["role"] = role;
     if (len(password) > 0) {
-        attrs["password"] = hash_password(password);
+        val h = hash_password(password);
+        attrs["password"] = h;
+        attrs["password_hash"] = h;
+    }
+    if (ring != nil) {
+        val r = ring as KeyRing;
+        attrs["email_encrypted"] = encrypt_field(email, r);
+        if (len(lookup_key) > 0) {
+            attrs["email_blind_index"] = blind_index(email, lookup_key);
+        }
     }
     val row = orm.table(db, TABLE_NAME).create(attrs)? else { return User(); };
     return from_row(db, row);

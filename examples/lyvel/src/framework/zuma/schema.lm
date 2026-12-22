@@ -154,9 +154,38 @@ frame FormField {
     }
     pub fn repeater(): FormField { self.kind = "repeater"; return self; }
     pub fn builder(): FormField { self.kind = "builder"; return self; }
+    /// Block type inside a builder/repeater: key = type slug, label = type
+    /// name, row_fields = that type's inputs (rendered with a type switcher).
+    pub fn block(): FormField { self.kind = "block"; return self; }
     pub fn with_field(sub: FormField): FormField { self.row_fields.append(sub); return self; }
     pub fn placeholder_text(text: str): FormField { self.placeholder = text; return self; }
     pub fn help_text(text: str): FormField { self.help = text; return self; }
+}
+
+/// A form-driven bulk action: when rows are selected, the button opens a
+/// modal form (fields become `bf_<key>` table-state keys) and submits to
+/// AdminResource.bulk_action with the selected ids and field values.
+frame BulkAction {
+    pub var label: str;
+    pub var method: str;
+    pub var fields: [FormField];
+    pub var confirm: str;
+    /// When true, the engine injects "_dry_run"="1" into the submitted form
+    /// data; the resource's bulk_action should report what would happen
+    /// without persisting changes.
+    pub var dry_run: bool;
+
+    pub init(label: str, method: str) {
+        self.label = label;
+        self.method = method;
+        self.fields = [] as [FormField];
+        self.confirm = "";
+        self.dry_run = false;
+    }
+
+    pub fn field(f: FormField): BulkAction { self.fields.append(f); return self; }
+    pub fn with_confirm(msg: str): BulkAction { self.confirm = msg; return self; }
+    pub fn with_dry_run(): BulkAction { self.dry_run = true; return self; }
 }
 
 /// A form layout section grouping fields under a title/description.
@@ -182,7 +211,10 @@ frame FormSection {
     pub fn wizard(): FormSection { self.layout = "wizard"; return self; }
 }
 
-/// A table filter. `kind` is "select" or "ternary".
+/// A table filter. `kind` is "select", "ternary", "relationship", or a
+/// query-builder kind: "text" (contains), "number"/"date" (typed input),
+/// "boolean". `op` overrides the match operator for query-builder kinds:
+/// eq, ne, contains, gt, gte, lt, lte (default per kind).
 frame Filter {
     pub var key: str;
     pub var label: str;
@@ -190,6 +222,7 @@ frame Filter {
     pub var options: {str: str};
     pub var relation: str;
     pub var relation_key: str;
+    pub var op: str;
 
     pub init(key: str, label: str = "", kind: str = "select") {
         self.key = key;
@@ -199,10 +232,19 @@ frame Filter {
         self.options = {} as {str: str};
         self.relation = "";
         self.relation_key = "";
+        self.op = "";
     }
 
     pub fn choices(opts: {str: str}): Filter { self.options = opts; return self; }
     pub fn ternary(): Filter { self.kind = "ternary"; return self; }
+    pub fn text(): Filter { self.kind = "text"; self.op = "contains"; return self; }
+    pub fn number(): Filter { self.kind = "number"; self.op = "eq"; return self; }
+    pub fn date(): Filter { self.kind = "date"; self.op = "eq"; return self; }
+    /// Two-ended date filter: renders From/To inputs (state keys f_<key>
+    /// and f_<key>_to); both bounds optional.
+    pub fn date_range(): Filter { self.kind = "date_range"; return self; }
+    pub fn boolean(): Filter { self.kind = "boolean"; self.op = "eq"; return self; }
+    pub fn with_op(o: str): Filter { self.op = o; return self; }
     pub fn relationship_to(related_slug: str, display_key: str = "name"): Filter {
         self.kind = "relationship";
         self.relation = related_slug;
@@ -231,16 +273,69 @@ frame InfolistEntry {
     }
 
     pub fn badge(): InfolistEntry { self.kind = "badge"; return self; }
+    pub fn date(): InfolistEntry { self.kind = "date"; return self; }
+    pub fn datetime(): InfolistEntry { self.kind = "datetime"; return self; }
     pub fn long(): InfolistEntry { self.kind = "long"; return self; }
     pub fn hidden(): InfolistEntry { self.kind = "hidden"; return self; }
     pub fn image(): InfolistEntry { self.kind = "image"; return self; }
     pub fn collapsible(): InfolistEntry { self.kind = "collapsible"; return self; }
     pub fn repeater(): InfolistEntry { self.kind = "repeater"; return self; }
+    /// Renders the stored markup as HTML (for rich-text editor content).
+    pub fn rich_text(): InfolistEntry { self.kind = "rich_text"; return self; }
     pub fn relation_to(related_slug: str, display_key: str = ""): InfolistEntry {
         self.relation = related_slug;
         self.relation_key = display_key;
         return self;
     }
+}
+
+/// Custom form-field type registry. Resources hold an instance (or share
+/// one via their constructor) and register reusable field prototypes, then
+/// materialize per-use fields with `make`. Keeps field definitions typed
+/// and compile-time visible instead of runtime magic.
+frame FieldRegistry {
+    var types: {str: FormField};
+    /// Tombstones for unregistered names — dicts cannot delete keys, so
+    /// unregister marks the name here and lookups treat it as absent.
+    var removed: {str: bool};
+
+    pub init() {
+        self.types = {} as {str: FormField};
+        self.removed = {} as {str: bool};
+    }
+
+    pub fn register(name: str, proto: FormField): nil {
+        self.types[name] = proto;
+        self.removed[name] = false;
+    }
+
+    pub fn unregister(name: str): nil {
+        if (self.types[name] != nil) { self.removed[name] = true; }
+    }
+
+    pub fn has(name: str): bool {
+        return self.types[name] != nil and self.removed[name] != true;
+    }
+
+    /// Clone the registered prototype under a concrete field key/label.
+    /// Returns nil when the type is not registered.
+    pub fn make(name: str, key: str, label: str = ""): FormField | nil {
+        if (self.removed[name] == true) { return nil; }
+        val proto = self.types[name];
+        if (proto == nil) { return nil; }
+        return clone_field(proto as FormField, key, label);
+    }
+}
+
+pub fn clone_field(f: FormField, key: str, label: str): FormField {
+    val c = FormField(key, label, f.kind, f.rules);
+    c.options = f.options;
+    c.placeholder = f.placeholder;
+    c.help = f.help;
+    c.relation = f.relation;
+    c.relation_key = f.relation_key;
+    c.row_fields = f.row_fields;
+    return c;
 }
 
 /// Relationship manager shown on the View page (related rows from another
@@ -261,18 +356,104 @@ frame RelationManager {
     }
 }
 
-/// Dashboard widget card.
+/// A titled group of infolist entries rendered as a section on the View
+/// page. `columns` > 1 lays the section's entries out in a grid.
+frame InfolistSection {
+    pub var title: str;
+    pub var description: str;
+    pub var entries: [InfolistEntry];
+    pub var columns: int;
+    /// "default" | "tabs" | "collapsible". When the first section's layout
+    /// is "tabs", all sections render as tab panels; "collapsible" renders
+    /// that section inside a <details> disclosure.
+    pub var layout: str;
+
+    pub init(title: str, description: str = "", entries: [InfolistEntry] = [] as [InfolistEntry]) {
+        self.title = title;
+        self.description = description;
+        self.entries = entries;
+        self.columns = 1;
+        self.layout = "default";
+    }
+
+    pub fn with(e: InfolistEntry): InfolistSection { self.entries.append(e); return self; }
+    pub fn grid(n: int): InfolistSection { self.columns = n; return self; }
+    pub fn tabs(): InfolistSection { self.layout = "tabs"; return self; }
+    pub fn collapsible(): InfolistSection { self.layout = "collapsible"; return self; }
+}
+
+/// Declared relationship metadata for a resource. When a resource declares
+/// relations, infolist/table relation paths resolve through these explicit
+/// definitions instead of conventional `<singular>_id` foreign-key guesses.
+///
+/// direction "belongs_to" (default): `foreign_key` is a column on THIS
+/// resource's rows; its value is matched against `related_key` (default
+/// "id") on the related resource's rows.
+/// direction "has_one"/"has_many": `foreign_key` is a column on the RELATED
+/// resource's rows pointing back; this row's `related_key` value is matched
+/// against it (first match wins for display).
+/// direction "morph_to": the current row carries `<foreign_key>_type`
+/// (related resource slug) and `<foreign_key>_id` (related key value).
+/// direction "belongs_to_many": `pivot` names the join table; its
+/// `foreign_key` column holds this row's "id" and its `related_key` column
+/// holds the related row's key.
+/// `constraints` adds equality filters applied to every related lookup
+/// (e.g. `.constrained("status", "active")`).
+frame ResourceRelation {
+    pub var name: str;
+    pub var related_slug: str;
+    pub var foreign_key: str;
+    pub var related_key: str;
+    pub var direction: str;
+    pub var pivot: str;
+    pub var constraints: {str: str};
+
+    pub init(name: str, related_slug: str, foreign_key: str = "", related_key: str = "id", direction: str = "belongs_to") {
+        self.name = name;
+        self.related_slug = related_slug;
+        self.foreign_key = foreign_key;
+        self.related_key = related_key;
+        self.direction = direction;
+        self.pivot = "";
+        self.constraints = {} as {str: str};
+    }
+
+    pub fn pivot_table(p: str): ResourceRelation { self.pivot = p; return self; }
+    pub fn constrained(key: str, cval: str): ResourceRelation { self.constraints[key] = cval; return self; }
+}
+
+/// Dashboard widget card. `chart` selects a Chart.js renderer
+/// ("bar" | "line" | "doughnut" | "pie"); when empty the widget renders
+/// as a stat card. Chart widgets carry `chart_labels`/`chart_values`.
 frame Widget {
     pub var title: str;
     pub var value: str;
     pub var note: str;
     pub var kind: str;
+    pub var chart: str;
+    pub var chart_labels: [str];
+    pub var chart_values: [int];
 
     pub init(title: str, value: str = "", note: str = "", kind: str = "stat") {
         self.title = title;
         self.value = value;
         self.note = note;
         self.kind = kind;
+        self.chart = "";
+        self.chart_labels = [] as [str];
+        self.chart_values = [] as [int];
+    }
+
+    pub fn chart_bar(labels: [str], values: [int]): Widget { return self._chart("bar", labels, values); }
+    pub fn chart_line(labels: [str], values: [int]): Widget { return self._chart("line", labels, values); }
+    pub fn chart_doughnut(labels: [str], values: [int]): Widget { return self._chart("doughnut", labels, values); }
+    pub fn chart_pie(labels: [str], values: [int]): Widget { return self._chart("pie", labels, values); }
+
+    fn _chart(t: str, labels: [str], values: [int]): Widget {
+        self.chart = t;
+        self.chart_labels = labels;
+        self.chart_values = values;
+        return self;
     }
 }
 
@@ -322,25 +503,41 @@ frame Panel {
     pub var slug: str;
     pub var title: str;
     pub var icon: str;
+    pub var path: str;
     pub var resources: [str];
     pub var pages: [CustomPage];
     pub var widgets: [Widget];
     pub var theme: Theme;
+    pub var middleware: [str];
+    pub var auth_gate: str;
+    pub var tenant_key: str;
+    pub var locale: str;
 
-    pub init(slug: str, title: str, icon: str = "cube") {
+    pub init(slug: str, title: str, icon: str = "cube", path: str = "") {
         self.slug = slug;
         self.title = title;
         self.icon = icon;
+        self.path = path;
         self.resources = [] as [str];
         self.pages = [] as [CustomPage];
         self.widgets = [] as [Widget];
         self.theme = Theme();
+        self.middleware = [] as [str];
+        self.auth_gate = "";
+        self.tenant_key = "";
+        self.locale = "";
     }
 
     pub fn add_resource(slug: str): Panel { self.resources.append(slug); return self; }
     pub fn add_page(page: CustomPage): Panel { self.pages.append(page); return self; }
     pub fn add_widget(w: Widget): Panel { self.widgets.append(w); return self; }
     pub fn with_theme(t: Theme): Panel { self.theme = t; return self; }
+    pub fn with_path(p: str): Panel { self.path = p; return self; }
+    pub fn with_middleware(names: [str]): Panel { self.middleware = names; return self; }
+    pub fn add_middleware(name: str): Panel { self.middleware.append(name); return self; }
+    pub fn with_auth(ability: str): Panel { self.auth_gate = ability; return self; }
+    pub fn with_tenant(key: str): Panel { self.tenant_key = key; return self; }
+    pub fn with_locale(loc: str): Panel { self.locale = loc; return self; }
 }
 
 /// In-panel notification.
@@ -362,8 +559,15 @@ pub fn field(key: str, label: str = ""): FormField { return FormField(key, label
 pub fn act(label: str, method: str): Action { return Action(label, method); }
 pub fn flt(key: str, label: str = ""): Filter { return Filter(key, label); }
 pub fn entry(key: str, label: str = ""): InfolistEntry { return InfolistEntry(key, label); }
+pub fn inf_section(title: str, description: str = ""): InfolistSection { return InfolistSection(title, description); }
 pub fn section(title: str, description: str = ""): FormSection { return FormSection(title, description); }
+pub fn res_relation(name: str, related_slug: str, foreign_key: str = "", related_key: str = "id", direction: str = "belongs_to"): ResourceRelation { return ResourceRelation(name, related_slug, foreign_key, related_key, direction); }
 pub fn relation(key: str, label: str, related_slug: str, foreign_key: str, owner_key: str = "id"): RelationManager {
     return RelationManager(key, label, related_slug, foreign_key, owner_key);
 }
 pub fn widget(title: str, value: str, note: str = ""): Widget { return Widget(title, value, note); }
+pub fn bulk_act(label: str, method: str): BulkAction { return BulkAction(label, method); }
+/// Built-in bulk field update: opens the same modal form, then the engine
+/// writes the submitted `bf_<key>` values onto every selected row via
+/// `AdminResource.save` (absent keys keep their current value).
+pub fn bulk_update(label: str): BulkAction { return BulkAction(label, "__bulk_update"); }

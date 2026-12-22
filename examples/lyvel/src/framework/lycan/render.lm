@@ -2,9 +2,10 @@
 // Shared rendering helpers for Zuma admin resources, hosted in the Lycan module
 // so Zuma calls them from the Lycan namespace. Extracted from engine.lm.
 
-import src.framework.zuma.resource show AdminResource, ResourceRegistry;
-import src.framework.zuma.schema show TableColumn, InfolistEntry, FormField, FormSection, Action, Filter;
+import src.framework.zuma.resource show AdminResource, ResourceRegistry, resolve_field, sync_field_types;
+import src.framework.zuma.schema show TableColumn, InfolistEntry, InfolistSection, FormField, FormSection, Action, Filter, Widget, Panel, BulkAction, clone_field, ResourceRelation;
 import src.framework.database.store show Database;
+import src.framework.database.model as orm;
 import src.framework.auth.policy show PolicyMap;
 import src.framework.lycan.lycan show state_to_json, parse_state;
 import std.string as string;
@@ -15,6 +16,15 @@ pub fn _esc(s: str): str {
     out = string.replace(out, "<", "&lt;");
     out = string.replace(out, ">", "&gt;");
     out = string.replace(out, "\"", "&quot;");
+    return out;
+}
+
+/// Shallow copy of a row dict. Relation resolvers return the matched row
+/// inside a RelationHit frame, which moves the argument — callers pass a
+/// copy so their own `row` binding stays usable.
+pub fn _row_copy(row: {str: str}): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    iter (k, v in row) { out[k] = v; }
     return out;
 }
 
@@ -62,17 +72,355 @@ pub fn _relation_value(row: {str: str}, display_key: str): str {
     return "";
 }
 
-pub fn resolve_relation(reg: ResourceRegistry, db: Database, related_slug: str, lookup_key: str, lookup_val: str): {str: str} | nil {
-    val related_opt = reg.find(related_slug);
-    if (related_opt == nil) { return nil; }
-    val related = related_opt as AdminResource;
-    iter (row in related.rows_with_trashed(db)) {
-        if (_row_cell(row, lookup_key) == lookup_val) { return row; }
+// Split a relation path ("comments.post.author", "users:email") into
+// segment slugs and per-segment key overrides. A segment may be "slug" or
+// "slug:key" — the key overrides the column matched at that step.
+fn _split_rel_path(path: str): ([str], [str]) {
+    var slugs: [str] = [] as [str];
+    var keys: [str] = [] as [str];
+    var cur = "";
+    var cur_key = "";
+    var i = 0;
+    while (i <= len(path)) {
+        var ch = "";
+        if (i < len(path)) { ch = _builtin_substring(path, i, i + 1); }
+        if (ch == "." or i == len(path)) {
+            if (len(cur) > 0) {
+                slugs.append(cur);
+                keys.append(cur_key);
+            }
+            cur = "";
+            cur_key = "";
+        } elif (ch == ":") {
+            cur_key = "";
+            var j = i + 1;
+            while (j < len(path) and _builtin_substring(path, j, j + 1) != ".") {
+                cur_key = cur_key + _builtin_substring(path, j, j + 1);
+                j = j + 1;
+            }
+            i = j - 1;
+        } else {
+            cur = cur + ch;
+        }
+        i = i + 1;
+    }
+    if (len(slugs) == 0) { slugs.append(path); keys.append(""); }
+    return (slugs, keys);
+}
+
+// Result of relation resolution: the matched row plus the slug of the
+// resource it belongs to (used to build the record's view-page URL).
+frame RelationHit {
+    pub var row: {str: str};
+    pub var slug: str;
+
+    pub init(row: {str: str}, slug: str) {
+        self.row = row;
+        self.slug = slug;
+    }
+}
+
+// Find a relation declared on `res` matching a path segment — by relation
+// name first, then by related resource slug (so legacy "users" paths pick
+// up declared metadata automatically).
+fn _declared_rel(res: AdminResource, seg: str): ResourceRelation | nil {
+    val segs = _split_rel_path(seg);
+    val name = segs.0[0];
+    val slug = name;
+    iter (r in res.relations()) {
+        if (r.name == name or r.related_slug == slug) { return r; }
     }
     return nil;
 }
 
-pub fn _infolist_row(label: str, value: str, kind: str): str {
+// Multi-row lookup on a resource: real table query when it declares a
+// backing table, row scan otherwise. `constraints` are extra equality
+// filters from the relation declaration. `with_trashed` semantics match
+// the legacy scanner (deleted rows still resolve).
+fn _rel_rows_lookup(db: Database, res: AdminResource, key: str, match_val: str, constraints: {str: str}): [{str: str}] {
+    var out: [{str: str}] = [] as [{str: str}];
+    val tname = res.table_name();
+    if (len(tname) > 0) {
+        var qb = orm.table(db, tname).where_eq(key, match_val);
+        iter (ck, cv in constraints) { qb = qb.where_eq(ck, cv); }
+        return qb.get();
+    }
+    iter (row in res.rows_with_trashed(db)) {
+        if (_row_cell(row, key) == match_val) {
+            var all_ok = true;
+            iter (ck, cv in constraints) {
+                if (_row_cell(row, ck) != cv) { all_ok = false; }
+            }
+            if (all_ok) { out.append(row); }
+        }
+    }
+    return out;
+}
+
+fn _rel_row_lookup(db: Database, res: AdminResource, key: str, match_val: str): {str: str} | nil {
+    val hits = _rel_rows_lookup(db, res, key, match_val, {} as {str: str});
+    if (len(hits) == 0) { return nil; }
+    return hits[0];
+}
+
+// Resolve one relation hop against `cur_row`, returning every matching
+// related row as a RelationHit. Handles all declared directions:
+// belongs_to / has_one / has_many / morph_to / belongs_to_many (pivot).
+fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur_row: {str: str}, rel: ResourceRelation, okey: str): [RelationHit] {
+    var out: [RelationHit] = [] as [RelationHit];
+    if (rel.direction == "morph_to") {
+        // <foreign_key>_type holds the related resource slug,
+        // <foreign_key>_id holds its key value.
+        val mtype = _row_cell(cur_row, rel.foreign_key + "_type");
+        val mval = _row_cell(cur_row, rel.foreign_key + "_id");
+        if (len(mtype) == 0 or len(mval) == 0) { return out; }
+        val mtgt_opt = reg.find(mtype);
+        if (mtgt_opt == nil) { return out; }
+        val mtgt = mtgt_opt as AdminResource;
+        var rkey2 = "id";
+        if (len(okey) > 0) { rkey2 = okey; }
+        iter (h in _rel_rows_lookup(db, mtgt, rkey2, mval, rel.constraints)) {
+            out.append(RelationHit(h, mtgt.slug()));
+        }
+        return out;
+    }
+    val target_opt = reg.find(rel.related_slug);
+    if (target_opt == nil) { return out; }
+    val target = target_opt as AdminResource;
+    if (rel.direction == "belongs_to") {
+        // FK lives on the current row; match it against the related key.
+        var rkey = rel.related_key;
+        if (len(okey) > 0) { rkey = okey; }
+        val fk = _row_cell(cur_row, rel.foreign_key);
+        if (len(fk) == 0) { return out; }
+        iter (h in _rel_rows_lookup(db, target, rkey, fk, rel.constraints)) {
+            out.append(RelationHit(h, rel.related_slug));
+        }
+    } elif (rel.direction == "belongs_to_many") {
+        // Join table `pivot`: foreign_key column holds this row's id,
+        // related_key column holds the related row's key.
+        if (len(rel.pivot) == 0) { return out; }
+        val owner_val = _row_cell(cur_row, "id");
+        if (len(owner_val) == 0) { return out; }
+        var rkey3 = "id";
+        if (len(okey) > 0) { rkey3 = okey; }
+        val pivots = orm.table(db, rel.pivot).where_eq(rel.foreign_key, owner_val).get();
+        iter (prow in pivots) {
+            val rval = _row_cell(prow, rel.related_key);
+            if (len(rval) > 0) {
+                iter (h in _rel_rows_lookup(db, target, rkey3, rval, rel.constraints)) {
+                    out.append(RelationHit(h, rel.related_slug));
+                }
+            }
+        }
+    } else {
+        // has_one/has_many: the related row's FK points back at us.
+        val pv = _row_cell(cur_row, rel.related_key);
+        if (len(pv) == 0) { return out; }
+        iter (h in _rel_rows_lookup(db, target, rel.foreign_key, pv, rel.constraints)) {
+            out.append(RelationHit(h, rel.related_slug));
+        }
+        if (rel.direction == "has_one" and len(out) > 1) {
+            var one: [RelationHit] = [] as [RelationHit];
+            one.append(out[0]);
+            return one;
+        }
+    }
+    return out;
+}
+
+// Resolve a relation path through declared relationship metadata, first
+// match per hop (single-result semantics for chaining). Returns nil when
+// any hop is undeclared or unmatched — callers fall back to the legacy
+// slug-based resolve_relation.
+pub fn resolve_relation_row(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str): RelationHit | nil {
+    val parts = _split_rel_path(path);
+    var cur_res = res;
+    var cur_row: {str: str} = _row_copy(row);
+    var cur_slug = res.slug();
+    var step = 0;
+    while (step < len(parts.0)) {
+        val seg = parts.0[step];
+        val okey = parts.1[step];
+        val rel_opt = _declared_rel(cur_res, seg);
+        if (rel_opt == nil) { return nil; }
+        val hits = _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, okey);
+        if (len(hits) == 0) { return nil; }
+        cur_row = _row_copy((hits[0] as RelationHit).row);
+        val nxt = reg.find((hits[0] as RelationHit).slug);
+        if (nxt == nil) { return nil; }
+        cur_res = nxt as AdminResource;
+        cur_slug = (hits[0] as RelationHit).slug;
+        step = step + 1;
+    }
+    return RelationHit(cur_row, cur_slug);
+}
+
+// Resolve a relation path returning EVERY match at the final hop —
+// collections (has_many / belongs_to_many) display all related rows.
+// Intermediate hops still collapse to the first match. Returns nil when
+// the path is undeclared; an empty list when declared but unmatched.
+pub fn resolve_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str): [RelationHit] | nil {
+    val parts = _split_rel_path(path);
+    var cur_res = res;
+    var cur_row: {str: str} = _row_copy(row);
+    var last = len(parts.0) - 1;
+    var step = 0;
+    while (step < last) {
+        val rel_opt = _declared_rel(cur_res, parts.0[step]);
+        if (rel_opt == nil) { return nil; }
+        val hits = _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, parts.1[step]);
+        if (len(hits) == 0) { return [] as [RelationHit]; }
+        val h0 = hits[0] as RelationHit;
+        cur_row = _row_copy(h0.row);
+        val nr = reg.find(h0.slug);
+        if (nr == nil) { return nil; }
+        cur_res = nr as AdminResource;
+        step = step + 1;
+    }
+    val rel_opt = _declared_rel(cur_res, parts.0[last]);
+    if (rel_opt == nil) { return nil; }
+    return _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, parts.1[last]);
+}
+
+// Resolve a display relation for infolist entries and table cells: declared
+// relationship metadata first (all matches), legacy slug-path resolution
+// as fallback (single match).
+pub fn resolve_display_relation(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str): RelationHit | nil {
+    val many = resolve_relation_many(reg, db, res, row, path);
+    if (many != nil) {
+        val hits = many as [RelationHit];
+        if (len(hits) > 0) { return hits[0]; }
+        return nil;
+    }
+    val legacy = resolve_relation(reg, db, path, "id", cell_val);
+    if (legacy == nil) { return nil; }
+    val parts = _split_rel_path(path);
+    return RelationHit(legacy as {str: str}, parts.0[len(parts.0) - 1]);
+}
+
+// Collection variant: every declared match, or the single legacy match.
+pub fn resolve_display_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str): [RelationHit] {
+    val out: [RelationHit] = [] as [RelationHit];
+    val many = resolve_relation_many(reg, db, res, row, path);
+    if (many != nil) {
+        iter (h in many as [RelationHit]) { out.append(h); }
+        return out;
+    }
+    val legacy = resolve_relation(reg, db, path, "id", cell_val);
+    if (legacy == nil) { return out; }
+    val parts = _split_rel_path(path);
+    out.append(RelationHit(legacy as {str: str}, parts.0[len(parts.0) - 1]));
+    return out;
+}
+
+// Resolve a dotted relation path ("comments.post.author") against the
+// resource registry. Each segment may be "slug" or "slug:key" — the key
+// overrides the column matched at that step (default: "id" for the first
+// segment's lookup_key argument, then the conventional "<singular>_id"
+// foreign key for subsequent hops). Prefer resolve_display_relation, which
+// consults declared relation metadata first.
+pub fn resolve_relation(reg: ResourceRegistry, db: Database, related_slug: str, lookup_key: str, lookup_val: str): {str: str} | nil {
+    val parts = _split_rel_path(related_slug);
+    val slugs = parts.0;
+    val keys = parts.1;
+
+    if (len(lookup_val) == 0) { return nil; }
+    var step = 0;
+    var current_val = lookup_val;
+    while (step < len(slugs)) {
+        val slug = slugs[step];
+        var current_key = lookup_key;
+        if (step > 0) {
+            // Conventional FK guess from the previous segment's slug.
+            var fk = slugs[step - 1];
+            if (_builtin_string_ends_with(fk, "ies") and len(fk) > 3) {
+                fk = _builtin_substring(fk, 0, len(fk) - 3) + "y";
+            } elif (_builtin_string_ends_with(fk, "s") and len(fk) > 1) {
+                fk = _builtin_substring(fk, 0, len(fk) - 1);
+            }
+            current_key = fk + "_id";
+        }
+        if (len(keys[step]) > 0) { current_key = keys[step]; }
+        val related_opt = reg.find(slug);
+        if (related_opt == nil) { return nil; }
+        val related = related_opt as AdminResource;
+        val is_last = step == len(slugs) - 1;
+        // Real relationship query when the resource declares a backing
+        // table; otherwise fall back to scanning its rows.
+        val tname = related.table_name();
+        if (len(tname) > 0) {
+            val hit = orm.table(db, tname).where_eq(current_key, current_val).first();
+            if (hit == nil) { return nil; }
+            val hrow = hit as {str: str};
+            if (is_last) { return hrow; }
+            current_val = _row_cell(hrow, "id");
+            step = step + 1;
+            continue;
+        }
+        val rows = related.rows_with_trashed(db);
+        if (is_last) {
+            var ri = 0;
+            while (ri < len(rows)) {
+                val row = rows[ri];
+                if (_row_cell(row, current_key) == current_val) {
+                    return row;
+                }
+                ri = ri + 1;
+            }
+            return nil;
+        }
+        var found = false;
+        var found_id = "";
+        var ri2 = 0;
+        while (ri2 < len(rows) and not found) {
+            val row = rows[ri2];
+            if (_row_cell(row, current_key) == current_val) {
+                found_id = _row_cell(row, "id");
+                found = true;
+            }
+            ri2 = ri2 + 1;
+        }
+        if (not found) { return nil; }
+        current_val = found_id;
+        step = step + 1;
+    }
+    return nil;
+}
+
+// Morph-to convention: when a row has "<key>_type" next to "<key>_id" (or
+// key without the _id suffix + "_type"), the type cell holds the related
+// resource slug and overrides the first segment of the relation path.
+fn _morph_type_slug(row: {str: str}, key: str): str {
+    var base = key;
+    if (_builtin_string_ends_with(base, "_id") and len(base) > 3) {
+        base = _builtin_substring(base, 0, len(base) - 3);
+    }
+    return _row_cell(row, base + "_type");
+}
+
+// Relation path with the morph type substituted for its first segment.
+// "users.address" + type "admins" -> "admins.address"; "users" -> "admins".
+fn _morph_rel_path(rel: str, mtype: str): str {
+    if (len(mtype) == 0) { return rel; }
+    val dot = _builtin_string_index_of(rel, ".");
+    if (dot > 0) { return mtype + _builtin_substring(rel, dot, len(rel)); }
+    if (len(rel) == 0) { return mtype; }
+    return mtype;
+}
+
+// Declared-relation-aware variant: when `rel` names a morph_to relation
+// declared on the resource, keep the path unchanged — the declared hop
+// reads <key>_type/<key>_id itself. Otherwise fall back to substitution.
+fn _morph_rel_path_declared(res: AdminResource, rel: str, mtype: str): str {
+    iter (r in res.relations()) {
+        if (r.direction == "morph_to" and r.name == rel) { return rel; }
+    }
+    return _morph_rel_path(rel, mtype);
+}
+
+
+pub fn _infolist_row(label: str, value: str, kind: str, url: str = ""): str {
     var val_html = _esc(value);
     if (kind == "badge") {
         val_html = "<span class=\"" + _badge_class(value) + "\">" + _esc(value) + "</span>";
@@ -108,7 +456,8 @@ pub fn _infolist_row(label: str, value: str, kind: str): str {
         } elif (kind == "color") {
         val_html = _esc(value);
     } elif (kind == "rich_text") {
-        val_html = _esc(value);
+        // Editor-produced markup: render as HTML, not escaped text.
+        val_html = "<div class=\"lyv-infolist-richtext\">" + value + "</div>";
     } elif (kind == "collapsible") {
         val_html = "<details class=\"lyv-infolist-collapsible\"><summary class=\"lyv-infolist-collapsible-summary\">" + _esc(value) + "</summary><div class=\"lyv-infolist-collapsible-body\">" + _esc(value) + "</div></details>";
     } elif (kind == "repeater") {
@@ -116,39 +465,154 @@ pub fn _infolist_row(label: str, value: str, kind: str): str {
     } else {
         val_html = "<div class=\"lyv-infolist-value\">" + _esc(value) + "</div>";
     }
+    if (len(url) > 0 and kind != "link") {
+        val_html = "<a href=\"" + _esc(url) + "\" class=\"lyv-infolist-link\">" + val_html + "</a>";
+    }
     return "<div class=\"lyv-infolist-item\"><dt class=\"lyv-infolist-label\">" + _esc(label) + "</dt><dd>" + val_html + "</dd></div>";
 }
 
+// Infolist row for collection relations (has_many / belongs_to_many):
+// every match renders as its own link, comma-separated.
+fn _infolist_relation_many(label: str, hits: [RelationHit], display_key: str): str {
+    var joined = "";
+    var fi = 0;
+    while (fi < len(hits)) {
+        val h = hits[fi];
+        val hv = _relation_value(h.row, display_key);
+        val rid = _row_cell(h.row, "id");
+        if (fi > 0) { joined = joined + ", "; }
+        if (len(rid) > 0) {
+            joined = joined + "<a href=\"/admin/" + _esc(h.slug) + "/" + _esc(rid) + "\" class=\"lyv-infolist-link\">" + _esc(hv) + "</a>";
+        } else {
+            joined = joined + _esc(hv);
+        }
+        fi = fi + 1;
+    }
+    return "<div class=\"lyv-infolist-item\"><dt class=\"lyv-infolist-label\">" + _esc(label) + "</dt><dd><div class=\"lyv-infolist-value\">" + joined + "</div></dd></div>";
+}
+
+fn _infolist_entries_html(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, entries: [InfolistEntry]): str {
+    var out = "";
+    var ei = 0;
+    while (ei < len(entries)) {
+        val e = entries[ei];
+        if (e.kind != "hidden") {
+            val ek = e.key;
+            val el = e.label;
+            val ekind = e.kind;
+            val erel = e.relation;
+            val erel_key = e.relation_key;
+            val emtype = _morph_type_slug(row, ek);
+            val erel_path = _morph_rel_path_declared(res, erel, emtype);
+            if (len(erel_path) > 0) {
+                val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), erel_path, _row_cell(row, ek));
+                if (len(hits) > 1) {
+                    out = out + _infolist_relation_many(el, hits, erel_key);
+                } else {
+                    var val_str = _row_cell(row, ek);
+                    var eurl = "";
+                    if (len(hits) == 1) {
+                        val hrow = hits[0].row;
+                        val_str = _relation_value(hrow, erel_key);
+                        val rid = _row_cell(hrow, "id");
+                        if (len(rid) > 0) { eurl = "/admin/" + hits[0].slug + "/" + rid; }
+                    }
+                    out = out + _infolist_row(el, val_str, ekind, eurl);
+                }
+            } else {
+                out = out + _infolist_row(el, _row_cell(row, ek), ekind);
+            }
+        }
+        ei = ei + 1;
+    }
+    return out;
+}
+
+fn _infolist_section_body(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, s: InfolistSection): str {
+    var inner = "<dl class=\"lyv-infolist\">" + _infolist_entries_html(reg, db, res, row, s.entries) + "</dl>";
+    if (s.columns > 1) {
+        return "<div class=\"lyv-infolist-grid\" style=\"grid-template-columns:repeat(" + (s.columns as str) + ",minmax(0,1fr))\">" + inner + "</div>";
+    }
+    return inner;
+}
+
+fn _infolist_section_head(s: InfolistSection): str {
+    var h = "<div class=\"lyv-infolist-section-head\"><h3 class=\"lyv-infolist-section-title\">" + _esc(s.title) + "</h3>";
+    if (len(s.description) > 0) {
+        h = h + "<p class=\"lyv-form-section-desc\">" + _esc(s.description) + "</p>";
+    }
+    return h + "</div>";
+}
+
 pub fn _render_infolist(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}): str {
+    val sections = res.infolist_sections();
+    if (len(sections) > 0) {
+        if (sections[0].layout == "tabs") {
+            var head = "";
+            var body = "";
+            var si = 0;
+            while (si < len(sections)) {
+                val s = sections[si];
+                val active = si == 0;
+                var tcls = "lyv-tab-btn";
+                if (active) { tcls = tcls + " is-active"; }
+                head = head + "<button type=\"button\" class=\"" + tcls + "\" data-lyv-tab=\"" + (si as str) + "\">" + _esc(s.title) + "</button>";
+                var pcls = "lyv-tab-panel";
+                if (active) { pcls = pcls + " is-active"; }
+                body = body + "<div class=\"" + pcls + "\" data-lyv-panel=\"" + (si as str) + "\">"
+                    + _infolist_section_head(s)
+                    + _infolist_section_body(reg, db, res, row, s)
+                    + "</div>";
+                si = si + 1;
+            }
+            return "<div class=\"lyv-tabs\" data-lyv-tabs><div class=\"lyv-tab-nav\">" + head + "</div>" + body + "</div>";
+        }
+        var sout = "";
+        iter (s in sections) {
+            if (s.layout == "collapsible") {
+                sout = sout + "<details class=\"lyv-infolist-section lyv-infolist-collapsible\"><summary class=\"lyv-infolist-collapsible-summary\">"
+                    + _esc(s.title)
+                    + "</summary><div class=\"lyv-infolist-collapsible-body\">"
+                    + _infolist_section_body(reg, db, res, row, s)
+                    + "</div></details>";
+            } else {
+                sout = sout + "<section class=\"lyv-infolist-section\">"
+                    + _infolist_section_head(s)
+                    + _infolist_section_body(reg, db, res, row, s)
+                    + "</section>";
+            }
+        }
+        return sout;
+    }
     val entries = res.infolist();
     var out = "<dl class=\"lyv-infolist\">";
     if (len(entries) == 0) {
         iter (c in res.columns()) {
             if (c.kind != "hidden") {
-                out = out + _infolist_row(c.label, _row_cell(row, c.key), c.kind);
+                var val_str = _row_cell(row, c.key);
+                var curl = "";
+                val cmtype = _morph_type_slug(row, c.key);
+                val crel = _morph_rel_path_declared(res, c.relation, cmtype);
+                if (len(crel) > 0) {
+                    val chits = resolve_display_relation_many(reg, db, res, _row_copy(row), crel, val_str);
+                    if (len(chits) > 1) {
+                        out = out + _infolist_relation_many(c.label, chits, c.relation_key);
+                    } else {
+                        if (len(chits) == 1) {
+                            val hrow = chits[0].row;
+                            val_str = _relation_value(hrow, c.relation_key);
+                            val rid = _row_cell(hrow, "id");
+                            if (len(rid) > 0) { curl = "/admin/" + chits[0].slug + "/" + rid; }
+                        }
+                        out = out + _infolist_row(c.label, val_str, c.kind, curl);
+                    }
+                } else {
+                    out = out + _infolist_row(c.label, val_str, c.kind, curl);
+                }
             }
         }
     } else {
-        var ei = 0;
-        while (ei < len(entries)) {
-            val e = entries[ei];
-            if (e.kind != "hidden") {
-                val ek = e.key;
-                val el = e.label;
-                val ekind = e.kind;
-                val erel = e.relation;
-                val erel_key = e.relation_key;
-                if (len(erel) > 0) {
-                    val resolved = resolve_relation(reg, db, erel, "id", _row_cell(row, ek));
-                    var val_str = _row_cell(row, ek);
-                    if (resolved != nil) { val_str = _relation_value(resolved as {str: str}, erel_key); }
-                    out = out + _infolist_row(el, val_str, ekind);
-                } else {
-                    out = out + _infolist_row(el, _row_cell(row, ek), ekind);
-                }
-            }
-            ei = ei + 1;
-        }
+        out = out + _infolist_entries_html(reg, db, res, row, entries);
     }
     out = out + "</dl>";
     return out;
@@ -187,16 +651,84 @@ fn _json_field_value(row: json.Value, key: str): str {
     return "";
 }
 
+fn _repeater_cell_html(sub: FormField, sv: str): str {
+    if (sub.kind == "textarea" or sub.kind == "rich_text") {
+        return "<textarea class=\"lyv-textarea\" rows=\"3\" data-rf=\"" + _esc(sub.key) + "\">" + _esc(sv) + "</textarea>";
+    }
+    if (sub.kind == "repeater" or sub.kind == "builder") {
+        // Nested repeater/builder: renders its own rows + hidden JSON input.
+        // The hidden input carries data-rf so the outer row sync picks the
+        // nested JSON up as this cell's value.
+        return _render_repeater(sub, sv);
+    }
+    if (sub.kind == "select") {
+        var out = "<select class=\"lyv-select\" data-rf=\"" + _esc(sub.key) + "\"><option value=\"\">—</option>";
+        iter (okey, oval in sub.options) {
+            var sel = "";
+            if (okey == sv) { sel = " selected"; }
+            out = out + "<option value=\"" + _esc(okey) + "\"" + sel + ">" + _esc(oval) + "</option>";
+        }
+        out = out + "</select>";
+        return out;
+    }
+    if (sub.kind == "checkbox" or sub.kind == "boolean" or sub.kind == "toggle") {
+        var ck = "";
+        if (_is_truthy(sv)) { ck = " checked"; }
+        return "<input type=\"checkbox\" class=\"lyv-check\" data-rf=\"" + _esc(sub.key) + "\" value=\"1\"" + ck + ">";
+    }
+    return "<input type=\"text\" class=\"lyv-input\" data-rf=\"" + _esc(sub.key) + "\" value=\"" + _esc(sv) + "\">";
+}
+
 fn _repeater_row_html(subs: [FormField], rv: json.Value | nil): str {
     var row_html = "<div class=\"lyv-repeater-row\">";
     iter (sub in subs) {
         var sv = "";
         if (rv != nil) { sv = _json_field_value(rv as json.Value, sub.key); }
         row_html = row_html + "<div class=\"lyv-repeater-cell\"><label class=\"lyv-label\">" + _esc(sub.label) + "</label>";
-        if (sub.kind == "textarea" or sub.kind == "rich_text") {
-            row_html = row_html + "<textarea class=\"lyv-textarea\" rows=\"3\" data-rf=\"" + _esc(sub.key) + "\">" + _esc(sv) + "</textarea>";
-        } else {
-            row_html = row_html + "<input type=\"text\" class=\"lyv-input\" data-rf=\"" + _esc(sub.key) + "\" value=\"" + _esc(sv) + "\">";
+        row_html = row_html + _repeater_cell_html(sub, sv);
+        row_html = row_html + "</div>";
+    }
+    row_html = row_html + "<button type=\"button\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\" data-repeater-remove>Remove</button></div>";
+    return row_html;
+}
+
+// Builder mode: row_fields entries with kind "block" are block types —
+// key = type slug, label = type name, row_fields = that type's inputs.
+// Each row stores "_type" plus the active type's field values.
+fn _has_block_types(subs: [FormField]): bool {
+    iter (s in subs) {
+        if (s.kind == "block") { return true; }
+    }
+    return false;
+}
+
+fn _block_repeater_row_html(blocks: [FormField], rv: json.Value | nil): str {
+    var cur_type = "";
+    if (rv != nil) { cur_type = _json_field_value(rv as json.Value, "_type"); }
+    var first_slug = "";
+    if (len(blocks) > 0) { first_slug = blocks[0].key; }
+    var row_html = "<div class=\"lyv-repeater-row\" data-block-row>";
+    row_html = row_html + "<div class=\"lyv-block-picker\"><label class=\"lyv-label\">Type</label>";
+    row_html = row_html + "<select class=\"lyv-select lyv-select-sm\" data-block-type data-rf=\"_type\">";
+    iter (b in blocks) {
+        var sel = "";
+        if (b.key == cur_type) { sel = " selected"; }
+        row_html = row_html + "<option value=\"" + _esc(b.key) + "\"" + sel + ">" + _esc(b.label) + "</option>";
+    }
+    row_html = row_html + "</select></div>";
+    iter (b in blocks) {
+        var visible = false;
+        if (b.key == cur_type) { visible = true; }
+        elif (len(cur_type) == 0 and b.key == first_slug) { visible = true; }
+        var vis = "none";
+        if (visible) { vis = ""; }
+        row_html = row_html + "<div class=\"lyv-block-fields\" data-block-fields=\"" + _esc(b.key) + "\" style=\"display:" + vis + "\">";
+        iter (sub in b.row_fields) {
+            var sv = "";
+            if (rv != nil) { sv = _json_field_value(rv as json.Value, sub.key); }
+            row_html = row_html + "<div class=\"lyv-repeater-cell\"><label class=\"lyv-label\">" + _esc(sub.label) + "</label>";
+            row_html = row_html + _repeater_cell_html(sub, sv);
+            row_html = row_html + "</div>";
         }
         row_html = row_html + "</div>";
     }
@@ -206,7 +738,14 @@ fn _repeater_row_html(subs: [FormField], rv: json.Value | nil): str {
 
 fn _render_repeater(f: FormField, v: str): str {
     var subs: [FormField] = f.row_fields;
-    if (len(subs) == 0) {
+    var block_mode = _has_block_types(subs);
+    var blocks: [FormField] = [] as [FormField];
+    if (block_mode) {
+        iter (s in subs) {
+            if (s.kind == "block") { blocks.append(s); }
+        }
+    }
+    if (not block_mode and len(subs) == 0) {
         var one = FormField("value", "Value");
         subs.append(one);
     }
@@ -214,15 +753,23 @@ fn _render_repeater(f: FormField, v: str): str {
     val label = _esc(f.label);
     var rows_html = "";
     val items = _parse_json_array(v);
-    iter (item in items) { rows_html = rows_html + _repeater_row_html(subs, item); }
-    if (len(items) == 0) { rows_html = _repeater_row_html(subs, nil); }
+    if (block_mode) {
+        iter (item in items) { rows_html = rows_html + _block_repeater_row_html(blocks, item); }
+        if (len(items) == 0) { rows_html = _block_repeater_row_html(blocks, nil); }
+    } else {
+        iter (item in items) { rows_html = rows_html + _repeater_row_html(subs, item); }
+        if (len(items) == 0) { rows_html = _repeater_row_html(subs, nil); }
+    }
+    var tpl_html = "";
+    if (block_mode) { tpl_html = _block_repeater_row_html(blocks, nil); }
+    else { tpl_html = _repeater_row_html(subs, nil); }
     var out = "<div class=\"lyv-field lyv-field-repeater\"><label class=\"lyv-label\">" + label + "</label>";
     if (len(f.help) > 0) { out = out + "<p class=\"lyv-help\">" + _esc(f.help) + "</p>"; }
     out = out + "<div class=\"lyv-repeater\" data-repeater data-target=\"" + key + "\">";
-    out = out + "<input type=\"hidden\" name=\"" + key + "\" value=\"" + _esc(v) + "\" data-repeater-input>";
+    out = out + "<input type=\"hidden\" name=\"" + key + "\" value=\"" + _esc(v) + "\" data-repeater-input data-rf=\"" + key + "\">";
     out = out + "<div class=\"lyv-repeater-rows\">" + rows_html + "</div>";
     out = out + "<button type=\"button\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\" data-repeater-add>Add row</button>";
-    out = out + "<template data-repeater-template>" + _repeater_row_html(subs, nil) + "</template></div></div>";
+    out = out + "<template data-repeater-template>" + tpl_html + "</template></div></div>";
     return out;
 }
 
@@ -374,7 +921,7 @@ fn _field_opts(reg: ResourceRegistry, db: Database, f: FormField): {str: str} {
     return opts;
 }
 
-fn _section_fields_html(reg: ResourceRegistry, db: Database, s: FormSection, cur: {str: str}): str {
+fn _section_fields_html(reg: ResourceRegistry, db: Database, s: FormSection, cur: {str: str}, scope: str): str {
     var out = "";
     if (len(s.description) > 0) { out = out + "<p class=\"lyv-form-section-desc\">" + _esc(s.description) + "</p>"; }
     var cls = "lyv-form-fields";
@@ -387,7 +934,8 @@ fn _section_fields_html(reg: ResourceRegistry, db: Database, s: FormSection, cur
     }
     out = out + "<div class=\"" + cls + "\"" + style + ">";
     iter (f in s.fields) {
-        out = out + _field_html(f, _row_cell(cur, f.key), _field_opts(reg, db, f));
+        val rf = resolve_field(reg, f, scope);
+        out = out + _field_html(rf, _row_cell(cur, rf.key), _field_opts(reg, db, rf));
     }
     out = out + "</div>";
     return out;
@@ -419,7 +967,7 @@ pub fn _render_form(reg: ResourceRegistry, db: Database, res: AdminResource, id:
                     head = head + "<button type=\"button\" class=\"" + tcls + "\" data-lyv-tab=\"" + (si as str) + "\">" + _esc(s.title) + "</button>";
                     var pcls = "lyv-tab-panel";
                     if (active) { pcls = pcls + " is-active"; }
-                    body = body + "<div class=\"" + pcls + "\" data-lyv-panel=\"" + (si as str) + "\"><fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur) + "</fieldset></div>";
+                    body = body + "<div class=\"" + pcls + "\" data-lyv-panel=\"" + (si as str) + "\"><fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur, res.slug()) + "</fieldset></div>";
                 } else {
                     var wcls = "lyv-wizard-step";
                     if (active) { wcls = wcls + " is-active"; }
@@ -427,7 +975,7 @@ pub fn _render_form(reg: ResourceRegistry, db: Database, res: AdminResource, id:
                     if (si > 0) { nav = nav + "<button type=\"button\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\" data-wizard-prev>Back</button>"; }
                     if (si < len(sections) - 1) { nav = nav + "<button type=\"button\" class=\"lyv-btn lyv-btn-primary lyv-btn-sm\" data-wizard-next>Next</button>"; }
                     nav = nav + "</div>";
-                    body = body + "<div class=\"" + wcls + "\" data-lyv-step=\"" + (si as str) + "\"><fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur) + nav + "</fieldset></div>";
+                    body = body + "<div class=\"" + wcls + "\" data-lyv-step=\"" + (si as str) + "\"><fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur, res.slug()) + nav + "</fieldset></div>";
                 }
                 si = si + 1;
             }
@@ -438,14 +986,15 @@ pub fn _render_form(reg: ResourceRegistry, db: Database, res: AdminResource, id:
             }
         } else {
             iter (s in sections) {
-                out = out + "<fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur) + "</fieldset>";
+                out = out + "<fieldset class=\"lyv-form-section\"><legend class=\"lyv-form-section-title\">" + _esc(s.title) + "</legend>" + _section_fields_html(reg, db, s, cur, res.slug()) + "</fieldset>";
             }
         }
     } else {
         var opts_empty: {str: str} = {} as {str: str};
         out = out + "<div class=\"lyv-form-fields\">";
         iter (f in res.fields()) {
-            out = out + _field_html(f, _row_cell(cur, f.key), _field_opts(reg, db, f));
+            val rf = resolve_field(reg, f, res.slug());
+            out = out + _field_html(rf, _row_cell(cur, rf.key), _field_opts(reg, db, rf));
         }
         out = out + "</div>";
     }
@@ -517,13 +1066,135 @@ pub fn _resource_rows(res: AdminResource, db: Database, st: {str: str}): [{str: 
 
 // Row search + schema filters + tenant/nested scoping + soft-delete view + sort.
 
+fn _norm_date10(s: str): str {
+    if (len(s) > 10) { return _builtin_substring(s, 0, 10); }
+    return s;
+}
+
+// Filter match for one cell. `fop` is the operator state (fo_<key>); when
+// empty it defaults per filter kind. Query-builder kinds: text (contains/
+// eq/ne/empty), number & date (eq/ne/gt/gte/lt/lte/empty), date_range
+// (From/To bounds in fv/fv2), boolean (yes/no). "empty"/"nempty" ops match
+// on cell presence regardless of kind.
+pub fn _filter_match(f: Filter, cell: str, fv: str, fop: str, fv2: str): bool {
+    if (f.kind == "ternary" or f.kind == "boolean") {
+        val truthy = _is_truthy(cell);
+        if (fv == "yes") { return truthy; }
+        if (fv == "no") { return not truthy; }
+        return true;
+    }
+    if (fop == "empty") { return len(_builtin_string_trim(cell)) == 0; }
+    if (fop == "nempty") { return len(_builtin_string_trim(cell)) > 0; }
+    if (f.kind == "date_range") {
+        val cd = _norm_date10(cell);
+        if (len(fv) > 0 and cd < _norm_date10(fv)) { return false; }
+        if (len(fv2) > 0 and cd > _norm_date10(fv2)) { return false; }
+        return true;
+    }
+    if (f.kind == "relationship" or f.kind == "select" or len(f.kind) == 0) {
+        return cell == fv;
+    }
+    var op = fop;
+    if (len(op) == 0) { op = f.op; }
+    if (len(op) == 0) {
+        if (f.kind == "text") { op = "contains"; }
+        else { op = "eq"; }
+    }
+    if (f.kind == "text") {
+        val lc = _builtin_string_to_lower(cell);
+        val lf = _builtin_string_to_lower(fv);
+        if (op == "eq") { return lc == lf; }
+        if (op == "ne") { return lc != lf; }
+        return _builtin_string_contains(lc, lf);
+    }
+    if (f.kind == "number") {
+        if (not _all_numeric(cell) or not _all_numeric(fv)) { return false; }
+        val cv = cell as int;
+        val fv_n = fv as int;
+        if (op == "ne") { return cv != fv_n; }
+        if (op == "gt") { return cv > fv_n; }
+        if (op == "gte") { return cv >= fv_n; }
+        if (op == "lt") { return cv < fv_n; }
+        if (op == "lte") { return cv <= fv_n; }
+        return cv == fv_n;
+    }
+    if (f.kind == "date") {
+        val cd = _norm_date10(cell);
+        val fd = _norm_date10(fv);
+        if (op == "ne") { return cd != fd; }
+        if (op == "gt") { return cd > fd; }
+        if (op == "gte") { return cd >= fd; }
+        if (op == "lt") { return cd < fd; }
+        if (op == "lte") { return cd <= fd; }
+        return cd == fd;
+    }
+    return cell == fv;
+}
+
+fn _op_option(cur: str, code: str, label: str): str {
+    var sel = "";
+    if (cur == code) { sel = " selected"; }
+    return "<option value=\"" + code + "\"" + sel + ">" + _esc(label) + "</option>";
+}
+
+// Operator <select> for query-builder filter kinds, bound to fo_<key>.
+fn _filter_op_select(f: Filter, st: {str: str}): str {
+    val fok = "fo_" + f.key;
+    var cur = "";
+    if (st[fok] != nil) { cur = st[fok]; }
+    if (len(cur) == 0) { cur = f.op; }
+    if (len(cur) == 0) {
+        if (f.kind == "text") { cur = "contains"; }
+        else { cur = "eq"; }
+    }
+    var out = "<select lycan:model.live=\"" + _esc(fok) + "\" class=\"lyv-select lyv-select-sm\" aria-label=\"Operator\">";
+    if (f.kind == "text") {
+        out = out + _op_option(cur, "contains", "contains");
+        out = out + _op_option(cur, "eq", "equals");
+        out = out + _op_option(cur, "ne", "not equals");
+        out = out + _op_option(cur, "empty", "is empty");
+        out = out + _op_option(cur, "nempty", "is not empty");
+    } else {
+        out = out + _op_option(cur, "eq", "=");
+        out = out + _op_option(cur, "ne", "!=");
+        out = out + _op_option(cur, "gt", ">");
+        out = out + _op_option(cur, "gte", ">=");
+        out = out + _op_option(cur, "lt", "<");
+        out = out + _op_option(cur, "lte", "<=");
+        out = out + _op_option(cur, "empty", "is empty");
+        out = out + _op_option(cur, "nempty", "is not empty");
+    }
+    out = out + "</select>";
+    return out;
+}
+
+// Options for a relationship-kind filter: id -> display label pulled from
+// the related resource's rows (same resolution as relationship form fields).
+fn _filter_relation_opts(reg: ResourceRegistry, db: Database, f: Filter): {str: str} {
+    var opts: {str: str} = {} as {str: str};
+    val rel_opt = reg.find(f.relation);
+    if (rel_opt == nil) { return opts; }
+    val rel = rel_opt as AdminResource;
+    iter (r in rel.rows(db)) {
+        val rid = _row_cell(r, "id");
+        var label = rid;
+        if (len(f.relation_key) > 0) {
+            val kv = r[f.relation_key];
+            if (kv != nil and len(kv) > 0) { label = kv as str; }
+        }
+        opts[rid] = label;
+    }
+    return opts;
+}
+
 pub fn _filter_and_sort(res: AdminResource, db: Database, st: {str: str}): [{str: str}] {
     val cols = res.columns();
     val base_rows = _resource_rows(res, db, st);
     var all_rows: [{str: str}] = [] as [{str: str}];
     var tenant = "";
     if (st["_tenant"] != nil) { tenant = st["_tenant"]; }
-    val tenant_key = res.tenant_key();
+    var tenant_key = res.tenant_key();
+    if (len(tenant_key) == 0 and st["_tenant_key"] != nil) { tenant_key = st["_tenant_key"]; }
     var parent_id = "";
     if (st["_parent_id"] != nil) { parent_id = st["_parent_id"]; }
     val parent_key = res.parent_key();
@@ -553,27 +1224,47 @@ pub fn _filter_and_sort(res: AdminResource, db: Database, st: {str: str}): [{str
         if (keep) { filtered.append(row); }
     }
 
-    iter (f in res.filters()) {
-        val fk = "f_" + f.key;
-        var fv = "";
-        if (st[fk] != nil) { fv = st[fk]; }
-        if (len(fv) > 0) {
-            var next: [{str: str}] = [] as [{str: str}];
-            iter (row in filtered) {
-                val cell = _row_cell(row, f.key);
-                var keep = true;
-                if (f.kind == "ternary") {
-                    val truthy = _is_truthy(cell);
-                    if (fv == "yes") { keep = truthy; }
-                    elif (fv == "no") { keep = not truthy; }
-                } else {
-                    keep = cell == fv;
-                }
-                if (keep) { next.append(row); }
+    // Schema filters. Each filter is one condition; conditions combine with
+    // AND by default or OR when state "fmode" == "any". A filter is active
+    // when its value is non-empty, or when its operator is empty/nempty.
+    var fmode = "and";
+    if (st["fmode"] != nil) { fmode = st["fmode"]; }
+    var next: [{str: str}] = [] as [{str: str}];
+    iter (row in filtered) {
+        var keep = true;
+        var any_active = false;
+        var any_match = false;
+        iter (f in res.filters()) {
+            val fk = "f_" + f.key;
+            var fv = "";
+            if (st[fk] != nil) { fv = st[fk]; }
+            var fop = "";
+            val fok = "fo_" + f.key;
+            if (st[fok] != nil) { fop = st[fok]; }
+            var fv2 = "";
+            if (f.kind == "date_range") {
+                val fk2 = "f_" + f.key + "_to";
+                if (st[fk2] != nil) { fv2 = st[fk2]; }
             }
-            filtered = next;
+            var active = len(fv) > 0 or len(fv2) > 0 or fop == "empty" or fop == "nempty";
+            if (f.kind == "date_range") {
+                // Range filter: either bound activates it.
+                active = len(fv) > 0 or len(fv2) > 0;
+            }
+            if (active) {
+                any_active = true;
+                val cell = _row_cell(row, f.key);
+                if (_filter_match(f, cell, fv, fop, fv2)) {
+                    any_match = true;
+                } elif (fmode != "any") {
+                    keep = false;
+                }
+            }
         }
+        if (fmode == "any") { keep = any_active and any_match; }
+        if (keep) { next.append(row); }
     }
+    filtered = next;
 
     val sort_key = st["sort"];
     if (sort_key != nil and len(sort_key) > 0) {
@@ -659,6 +1350,51 @@ pub fn _policy_allows(pmap: PolicyMap, slug: str, ability: str, actor: str, row_
     return pmap.allows(slug, ability, actor, row_json);
 }
 
+const TABLE_PREFS_TABLE: str = "zuma_table_prefs";
+
+/// Load persisted per-user table preferences (column order + visibility)
+/// for an actor/resource pair. Returns a state-fragment dict
+/// ({"order": "...", "hidden": "..."}) — empty when nothing is stored.
+pub fn _load_table_prefs(db: Database, actor: str, slug: str): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    if (len(actor) == 0) { return out; }
+    val row = orm.table(db, TABLE_PREFS_TABLE).where_eq("user_key", actor).where_eq("slug", slug).first();
+    if (row == nil) { return out; }
+    val r = row as {str: str};
+    val o = _row_cell(r, "col_order");
+    val h = _row_cell(r, "hidden_cols");
+    if (len(o) > 0) { out["order"] = o; }
+    if (len(h) > 0) { out["hidden"] = h; }
+    return out;
+}
+
+/// Persist the table's order/hidden state for an actor/resource pair
+/// (upsert into zuma_table_prefs). Called after every table action so
+/// preferences survive across sessions.
+pub fn _save_table_prefs(db: Database, actor: str, slug: str, st: {str: str}): nil {
+    if (len(actor) == 0) { return; }
+    var ord = "";
+    if (st["order"] != nil) { ord = st["order"]; }
+    var hid = "";
+    if (st["hidden"] != nil) { hid = st["hidden"]; }
+    val existing = orm.table(db, TABLE_PREFS_TABLE).where_eq("user_key", actor).where_eq("slug", slug).first();
+    if (existing == nil) {
+        var attrs: {str: str} = {} as {str: str};
+        attrs["user_key"] = actor;
+        attrs["slug"] = slug;
+        attrs["col_order"] = ord;
+        attrs["hidden_cols"] = hid;
+        orm.table(db, TABLE_PREFS_TABLE).create(attrs)? else { return; };
+    } else {
+        var patch: {str: str} = {} as {str: str};
+        patch["col_order"] = ord;
+        patch["hidden_cols"] = hid;
+        val qb = orm.table(db, TABLE_PREFS_TABLE);
+        qb.where_eq("user_key", actor).where_eq("slug", slug);
+        qb.update(patch);
+    }
+}
+
 // Lycan on_action for a resource table: mutates sort/page/q/filter state,
 // toggles bulk selection, and performs single/bulk deletes. Runs inside the
 // /lycan/update pipeline. `actor` is the session-derived user email set by
@@ -686,9 +1422,11 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
         st["sel"] = "";
         st["trash"] = "";
         st["per_page"] = "";
+        st["hidden"] = "";
         if (r != nil) {
             iter (f in (r as AdminResource).filters()) {
                 st["f_" + f.key] = "";
+                st["fo_" + f.key] = "";
             }
         }
     } elif (action == "select_page") {
@@ -720,6 +1458,7 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
             }
             if (allowed) { res.remove(db, param); }
             else { st["_dispatch"] = "zuma:denied"; }
+            if (slug == "field-types") { sync_field_types(reg, db); }
         }
         var sel = "";
         if (st["sel"] != nil) { sel = st["sel"]; }
@@ -747,6 +1486,7 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
             }
             if (allowed) { res.force_remove(db, param); }
             else { st["_dispatch"] = "zuma:denied"; }
+            if (slug == "field-types") { sync_field_types(reg, db); }
         }
         var sel = "";
         if (st["sel"] != nil) { sel = st["sel"]; }
@@ -763,6 +1503,7 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
                     res.remove(db, rid);
                 }
             }
+            if (slug == "field-types") { sync_field_types(reg, db); }
         }
         st["sel"] = "";
         st["_dispatch"] = "zuma:bulk-deleted";
@@ -784,6 +1525,48 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
         st["sel"] = "";
         if (action == "bulk_restore") { st["_dispatch"] = "zuma:bulk-restored"; }
         else { st["_dispatch"] = "zuma:bulk-force-deleted"; }
+    } elif (action == "toggle_col") {
+        // Normalize param in case it arrived wrapped as a JSON array/string.
+        var tpnorm = "";
+        var tpi = 0;
+        while (tpi < len(param)) {
+            val tpc = _builtin_substring(param, tpi, tpi + 1);
+            if (tpc != "[" and tpc != "]" and tpc != "\"" and tpc != "'") {
+                tpnorm = tpnorm + tpc;
+            }
+            tpi = tpi + 1;
+        }
+        param = _builtin_string_trim(tpnorm);
+        var hidden = "";
+        if (st["hidden"] != nil) { hidden = st["hidden"]; }
+        if (_builtin_string_index_of("," + hidden + ",", "," + param + ",") != -1) {
+            // Remove param from the hidden list.
+            var parts: [str] = [] as [str];
+            var cur = "";
+            var i = 0;
+            while (i < len(hidden)) {
+                val ch = _builtin_substring(hidden, i, i + 1);
+                if (ch == ",") {
+                    if (len(cur) > 0) { parts.append(cur); }
+                    cur = "";
+                } else {
+                    cur = cur + ch;
+                }
+                i = i + 1;
+            }
+            if (len(cur) > 0) { parts.append(cur); }
+            var out = "";
+            iter (pp in parts) {
+                if (pp != param) {
+                    if (len(out) == 0) { out = pp; }
+                    else { out = out + "," + pp; }
+                }
+            }
+            st["hidden"] = out;
+        } else {
+            if (len(hidden) == 0) { st["hidden"] = param; }
+            else { st["hidden"] = hidden + "," + param; }
+        }
     } elif (action == "replicate") {
         if (r != nil) {
             val res = r as AdminResource;
@@ -804,6 +1587,157 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
             }
         }
         st["_dispatch"] = "zuma:replicated";
+    } elif (action == "move_col") {
+        // param "<key>:<left|right>" — reorder the column order state.
+        val cparts = string.split(param, ":");
+        if (len(cparts) == 2 and r != nil) {
+            val res = r as AdminResource;
+            val mkey = cparts[0];
+            val mdir = cparts[1];
+            var ord_list: [str] = [] as [str];
+            var have_ord = false;
+            if (st["order"] != nil and len(st["order"]) > 0) { have_ord = true; }
+            if (have_ord) {
+                val oparts = string.split(st["order"], ",");
+                iter (op in oparts) {
+                    if (len(op) > 0) { ord_list.append(op); }
+                }
+            } else {
+                iter (mc in res.columns()) {
+                    if (mc.kind != "hidden") { ord_list.append(mc.key); }
+                }
+            }
+            var midx = -1;
+            var oi = 0;
+            while (oi < len(ord_list)) {
+                if (ord_list[oi] == mkey) { midx = oi; }
+                oi = oi + 1;
+            }
+            var nidx = -1;
+            if (mdir == "left") { nidx = midx - 1; }
+            elif (mdir == "right") { nidx = midx + 1; }
+            if (midx >= 0 and nidx >= 0 and nidx < len(ord_list)) {
+                val tmp = ord_list[midx];
+                ord_list[midx] = ord_list[nidx];
+                ord_list[nidx] = tmp;
+                var joined = "";
+                iter (ord_part in ord_list) {
+                    if (len(joined) > 0) { joined = joined + ","; }
+                    joined = joined + ord_part;
+                }
+                st["order"] = joined;
+            }
+        }
+    } elif (action == "set_order") {
+        // param = comma-separated column keys in desired order (drag & drop).
+        // Unknown/hidden keys are dropped; missing columns keep schema order.
+        if (r != nil) {
+            val res = r as AdminResource;
+            var valid: [str] = [] as [str];
+            iter (vc in res.columns()) {
+                if (vc.kind != "hidden") { valid.append(vc.key); }
+            }
+            var seen_keys: [str] = [] as [str];
+            val parts = string.split(param, ",");
+            iter (p in parts) {
+                var ok_key = false;
+                iter (vk in valid) {
+                    if (vk == p) { ok_key = true; }
+                }
+                var dup = false;
+                iter (sk in seen_keys) {
+                    if (sk == p) { dup = true; }
+                }
+                if (ok_key and not dup) { seen_keys.append(p); }
+            }
+            var out_ord = "";
+            iter (sk2 in seen_keys) {
+                if (len(out_ord) > 0) { out_ord = out_ord + ","; }
+                out_ord = out_ord + sk2;
+            }
+            if (len(out_ord) > 0) { st["order"] = out_ord; }
+        }
+    } elif (action == "bulk_run") {
+        // Form-driven custom bulk action: param is the BulkAction method;
+        // selected ids come from state, field values from bf_<key> keys.
+        if (r != nil) {
+            val res = r as AdminResource;
+            val cbs = res.custom_bulk_actions();
+            var matched = false;
+            iter (ba in cbs) {
+                if (ba.method == param) {
+                    matched = true;
+                    var ids: [str] = [] as [str];
+                    var sel0 = "";
+                    if (st["sel"] != nil) { sel0 = st["sel"]; }
+                    iter (row in res.rows_with_trashed(db)) {
+                        val rid = _row_cell(row, "id");
+                        if (_sel_has(sel0, rid) and _policy_allows(pmap, slug, "update", actor, _attrs_json(row))) {
+                            ids.append(rid);
+                        }
+                    }
+                    var data: {str: str} = {} as {str: str};
+                    iter (bf in ba.fields) {
+                        val bk = "bf_" + bf.key;
+                        if (st[bk] != nil) {
+                            data[bf.key] = st[bk];
+                            st[bk] = "";
+                        }
+                    }
+                    if (ba.dry_run) { data["_dry_run"] = "1"; }
+                    if (ba.method == "__bulk_update") {
+                        // Built-in bulk field update: write the submitted
+                        // bf_<key> values onto each selected row via save().
+                        var n_ok = 0;
+                        var n_bad = 0;
+                        var bad_msg = "";
+                        iter (rid in ids) {
+                            var attrs: {str: str} = {} as {str: str};
+                            var row_bad = "";
+                            iter (bf in ba.fields) {
+                                val bk = "bf_" + bf.key;
+                                if (data[bf.key] != nil) {
+                                    val rfv = resolve_field(reg, bf, slug);
+                                    val fv = data[bf.key];
+                                    if (_builtin_string_contains(rfv.rules, "required") and len(_builtin_string_trim(fv)) == 0) {
+                                        row_bad = rfv.label + " is required";
+                                    }
+                                    attrs[bf.key] = fv;
+                                }
+                            }
+                            if (len(row_bad) > 0) {
+                                n_bad = n_bad + 1;
+                                if (len(bad_msg) == 0) { bad_msg = row_bad; }
+                            } else {
+                                if (res.save(db, rid, _attrs_json(attrs))) { n_ok = n_ok + 1; }
+                                else { n_bad = n_bad + 1; }
+                            }
+                        }
+                        var umsg = "Updated " + (n_ok as str) + " record(s)";
+                        if (n_bad > 0) { umsg = umsg + ", " + (n_bad as str) + " failed (" + bad_msg + ")"; }
+                        st["_dispatch"] = "zuma:bulk-result|" + "{" + "\"message\":\"" + _je(umsg) + "\"}";
+                        break;
+                    }
+                    // Trait dispatch cannot move managed values — hand the
+                    // resource JSON strings it can parse itself.
+                    var ids_json = "[";
+                    var first_id = true;
+                    iter (rid in ids) {
+                        if (not first_id) { ids_json = ids_json + ","; }
+                        first_id = false;
+                        ids_json = ids_json + "\"" + _je(rid) + "\"";
+                    }
+                    ids_json = ids_json + "]";
+                    val msg = res.bulk_action(db, param, ids_json, _attrs_json(data));
+                    var shown = msg;
+                    if (len(shown) == 0) { shown = "Done"; }
+                    st["_dispatch"] = "zuma:bulk-result|" + "{" + "\"message\":\"" + _je(shown) + "\"}";
+                    break;
+                }
+            }
+            if (not matched) { st["_dispatch"] = "zuma:denied"; }
+            st["sel"] = "";
+        }
     } else {
         if (r != nil) {
             val res = r as AdminResource;
@@ -814,6 +1748,7 @@ pub fn _table_action(reg: ResourceRegistry, db: Database, slug: str, raw_state: 
             }
         }
     }
+    _save_table_prefs(db, actor, slug, st);
     return state_to_json(st);
 }
 
@@ -859,11 +1794,18 @@ pub fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: st
     return out;
 }
 
-pub fn _cell_html(reg: ResourceRegistry, db: Database, c: TableColumn, cell: str): str {
+pub fn _cell_html(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, c: TableColumn, cell: str): str {
     if (len(c.relation) > 0) {
-        val resolved = resolve_relation(reg, db, c.relation, "id", cell);
-        if (resolved != nil) {
-            return _esc(_relation_value(resolved as {str: str}, c.relation_key));
+        val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), c.relation, cell);
+        if (len(hits) > 0) {
+            var joined = "";
+            var hi = 0;
+            while (hi < len(hits)) {
+                if (hi > 0) { joined = joined + ", "; }
+                joined = joined + _esc(_relation_value(hits[hi].row, c.relation_key));
+                hi = hi + 1;
+            }
+            return joined;
         }
     }
     if (c.kind == "badge") {
@@ -935,10 +1877,44 @@ pub fn _cell_html(reg: ResourceRegistry, db: Database, c: TableColumn, cell: str
 }
 
 pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, cols: [TableColumn], actions: [Action], rows: [{str: str}], st: {str: str}, total: int, page: int, last_page: int, per_page: int, slug: str, q: str, pmap: PolicyMap, actor: str): str {
+    // Hideable columns: drop any column whose key is in the comma-separated
+    // "hidden" state value. Column reordering removed (hide/show only).
+    var vcols: [TableColumn] = [] as [TableColumn];
+    var hidden_cols = "";
+    if (st["hidden"] != nil) { hidden_cols = st["hidden"]; }
+    iter (cc in cols) {
+        if (cc.kind != "hidden") {
+            if (_builtin_string_index_of("," + hidden_cols + ",", "," + cc.key + ",") == -1) {
+                vcols.append(cc);
+            }
+        }
+    }
+    // Column order state: comma-separated keys; unknown/missing keys keep
+    // their schema position at the end.
+    var ord_state = "";
+    if (st["order"] != nil) { ord_state = st["order"]; }
+    if (len(ord_state) > 0) {
+        var ordered: [TableColumn] = [] as [TableColumn];
+        var oparts = string.split(ord_state, ",");
+        iter (okey in oparts) {
+            iter (vc in vcols) {
+                if (vc.key == okey) { ordered.append(vc); }
+            }
+        }
+        iter (vc2 in vcols) {
+            var seen = false;
+            iter (okey2 in oparts) {
+                if (okey2 == vc2.key) { seen = true; }
+            }
+            if (not seen) { ordered.append(vc2); }
+        }
+        vcols = ordered;
+    }
     var h = "";
     val filters = res.filters();
     val bulk = res.bulk_actions();
-    val has_bulk = len(bulk) > 0 or res.soft_deletes();
+    val custom_bulk = res.custom_bulk_actions();
+    val has_bulk = len(bulk) > 0 or res.soft_deletes() or len(custom_bulk) > 0;
     var sel = "";
     if (st["sel"] != nil) { sel = st["sel"]; }
     val sel_count = _sel_count(sel);
@@ -950,7 +1926,7 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
     var qcol_cur = "";
     if (st["qcol"] != nil) { qcol_cur = st["qcol"]; }
     h = h + "<select lycan:model.live=\"qcol\" class=\"lyv-select lyv-select-sm\" aria-label=\"Search column\"><option value=\"\">All columns</option>";
-    iter (sc in cols) {
+    iter (sc in vcols) {
         if (sc.searchable) {
             var scsel = "";
             if (sc.key == qcol_cur) { scsel = " selected"; }
@@ -960,6 +1936,20 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
     h = h + "</select>";
     h = h + "<button lycan:click=\"reset\" class=\"lyv-btn lyv-btn-secondary\">Reset</button>";
     h = h + "<span class=\"lyv-count\">" + (total as str) + " record(s)</span>";
+    h = h + "<details class=\"lyv-col-toggle\"><summary class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">Columns</summary><div class=\"lyv-col-toggle-panel\">";
+    iter (cc in res.columns()) {
+        if (cc.kind != "hidden") {
+            var is_hidden = false;
+            if (_builtin_string_index_of("," + hidden_cols + ",", "," + cc.key + ",") != -1) { is_hidden = true; }
+            var btn_label = "Hide";
+            if (is_hidden) { btn_label = "Show"; }
+            h = h + "<span class=\"lyv-col-item\" draggable=\"true\" data-col-key=\"" + _esc(cc.key) + "\" title=\"Drag to reorder\">";
+            h = h + "<button lycan:click=\"toggle_col('" + _esc(cc.key) + "')\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(cc.label) + " " + btn_label + "</button> ";
+            h = h + "<button lycan:click=\"move_col('" + _esc(cc.key) + ":left')\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\" title=\"Move left\">&larr;</button>";
+            h = h + "<button lycan:click=\"move_col('" + _esc(cc.key) + ":right')\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\" title=\"Move right\">&rarr;</button> </span>";
+        }
+    }
+    h = h + "</div></details>";
     h = h + "<label class=\"lyv-filter\"><span class=\"lyv-filter-label\">Per page</span><select lycan:model.live=\"per_page\" class=\"lyv-select lyv-select-sm\">";
     val sizes = [5, 10, 15, 25, 50];
     iter (sz in sizes) {
@@ -980,23 +1970,36 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
         if (trash == "only") { h = h + " selected"; }
         h = h + ">Only trashed</option></select></label>";
     }
-    var new_href = "/zuma/" + _esc(slug) + "/new";
+    var new_href = "/admin/" + _esc(slug) + "/new";
     if (st["_parent_id"] != nil and len(st["_parent_id"]) > 0) { new_href = new_href + "?parent_id=" + _esc(st["_parent_id"]); }
     if (_policy_allows(pmap, slug, "create", actor, "")) {
         h = h + "<a href=\"" + new_href + "\" class=\"lyv-btn lyv-btn-primary lyv-push\"><span class=\"lyv-plus\">+</span> New " + _esc(_singular(res.title())) + "</a>";
     }
+    if (res.importable() and _policy_allows(pmap, slug, "create", actor, "")) {
+        h = h + "<a href=\"/admin/" + _esc(slug) + "/import\" class=\"lyv-btn lyv-btn-secondary\">Import CSV</a>";
+    }
     h = h + "</div>";
 
-    // Schema filters: select / ternary, bound to f_<key> state.
+    // Schema filters: select / ternary / query-builder kinds, bound to
+    // f_<key> (+ fo_<key> operator, f_<key>_to range bound) state. "fmode"
+    // toggles AND (all) vs OR (any) across active conditions.
     if (len(filters) > 0) {
         h = h + "<div class=\"lyv-filter-bar\">";
+        var fmode_cur = "and";
+        if (st["fmode"] != nil and st["fmode"] == "any") { fmode_cur = "any"; }
+        h = h + "<label class=\"lyv-filter\"><span class=\"lyv-filter-label\">Match</span><select lycan:model.live=\"fmode\" class=\"lyv-select lyv-select-sm\">";
+        h = h + "<option value=\"and\"";
+        if (fmode_cur == "and") { h = h + " selected"; }
+        h = h + ">All conditions</option><option value=\"any\"";
+        if (fmode_cur == "any") { h = h + " selected"; }
+        h = h + ">Any condition</option></select></label>";
         iter (f in filters) {
             val fk = "f_" + f.key;
             var cur = "";
             if (st[fk] != nil) { cur = st[fk]; }
             h = h + "<label class=\"lyv-filter\"><span class=\"lyv-filter-label\">" + _esc(f.label) + "</span>";
-            h = h + "<select lycan:model.live=\"" + _esc(fk) + "\" class=\"lyv-select lyv-select-sm\">";
-            if (f.kind == "ternary") {
+            if (f.kind == "ternary" or f.kind == "boolean") {
+                h = h + "<select lycan:model.live=\"" + _esc(fk) + "\" class=\"lyv-select lyv-select-sm\">";
                 var all_sel = "";
                 var yes_sel = "";
                 var no_sel = "";
@@ -1006,17 +2009,35 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
                 h = h + "<option value=\"\"" + all_sel + ">All</option>";
                 h = h + "<option value=\"yes\"" + yes_sel + ">Yes</option>";
                 h = h + "<option value=\"no\"" + no_sel + ">No</option>";
+                h = h + "</select></label>";
+            } elif (f.kind == "date_range") {
+                var cur_to = "";
+                val fk_to = "f_" + f.key + "_to";
+                if (st[fk_to] != nil) { cur_to = st[fk_to]; }
+                h = h + "<input type=\"date\" lycan:model.live=\"" + _esc(fk) + "\" value=\"" + _esc(cur) + "\" aria-label=\"From\" class=\"lyv-input lyv-input-sm\">";
+                h = h + "<span class=\"lyv-filter-sep\">to</span>";
+                h = h + "<input type=\"date\" lycan:model.live=\"" + _esc(fk_to) + "\" value=\"" + _esc(cur_to) + "\" aria-label=\"To\" class=\"lyv-input lyv-input-sm\"></label>";
+            } elif (f.kind == "text" or f.kind == "number" or f.kind == "date") {
+                h = h + _filter_op_select(f, st);
+                var inp_type = "text";
+                if (f.kind == "number") { inp_type = "number"; }
+                elif (f.kind == "date") { inp_type = "date"; }
+                h = h + "<input type=\"" + inp_type + "\" lycan:model.live=\"" + _esc(fk) + "\" value=\"" + _esc(cur) + "\" placeholder=\"Value\" class=\"lyv-input lyv-input-sm\"></label>";
             } else {
+                h = h + "<select lycan:model.live=\"" + _esc(fk) + "\" class=\"lyv-select lyv-select-sm\">";
+                var fopts: {str: str} = {} as {str: str};
+                iter (okey, oval in f.options) { fopts[okey] = oval; }
+                if (len(f.relation) > 0) { fopts = _filter_relation_opts(reg, db, f); }
                 var all_sel = "";
                 if (len(cur) == 0) { all_sel = " selected"; }
                 h = h + "<option value=\"\"" + all_sel + ">All</option>";
-                iter (okey, oval in f.options) {
+                iter (okey, oval in fopts) {
                     var osel = "";
                     if (okey == cur) { osel = " selected"; }
                     h = h + "<option value=\"" + _esc(okey) + "\"" + osel + ">" + _esc(oval) + "</option>";
                 }
+                h = h + "</select></label>";
             }
-            h = h + "</select></label>";
         }
         h = h + "</div>";
     }
@@ -1026,7 +2047,9 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
     var can_bulk_delete = _policy_allows(pmap, slug, "delete", actor, "");
     var can_bulk_restore = _policy_allows(pmap, slug, "restore", actor, "");
     var can_bulk_force = _policy_allows(pmap, slug, "force_delete", actor, "");
-    if (has_bulk and (can_bulk_delete or can_bulk_restore or can_bulk_force)) {
+    var can_bulk_update = _policy_allows(pmap, slug, "update", actor, "");
+    var any_bulk_allowed = can_bulk_delete or can_bulk_restore or can_bulk_force or (len(custom_bulk) > 0 and can_bulk_update);
+    if (has_bulk and any_bulk_allowed) {
         var bar_cls = "lyv-bulk-bar";
         if (sel_count > 0) { bar_cls = bar_cls + " is-active"; }
         h = h + "<div class=\"" + bar_cls + "\">";
@@ -1047,6 +2070,19 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
                 h = h + " class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(ba.label) + "</button>";
             }
         }
+        // Form-driven custom bulk actions: fields render into a modal
+        // template; submitted values arrive as bf_<key> state entries.
+        iter (cba in custom_bulk) {
+            if (_policy_allows(pmap, slug, "update", actor, "")) {
+                h = h + "<button lycan:click=\"bulk_run('" + _esc(cba.method) + "')\"";
+                if (len(cba.confirm) > 0) { h = h + " lycan:confirm=\"" + _esc(cba.confirm) + "\""; }
+                if (len(cba.fields) > 0) {
+                    h = h + " lycan:modal=\"" + _esc(cba.label) + "\" lycan:modal-template=\"zuma-bulk-" + _esc(cba.method) + "\"";
+                }
+                if (sel_count == 0) { h = h + " disabled"; }
+                h = h + " class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(cba.label) + "</button>";
+            }
+        }
         if (res.soft_deletes()) {
             var dis_restore = "";
             var dis_force = "";
@@ -1064,6 +2100,19 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
         h = h + "</div>";
     }
 
+    // Modal templates for form-driven bulk actions. Field inputs are named
+    // bf_<key> so submitted values land in dedicated table-state keys.
+    iter (cba2 in custom_bulk) {
+        if (len(cba2.fields) > 0) {
+            h = h + "<template id=\"zuma-bulk-" + _esc(cba2.method) + "\">";
+            iter (bf in cba2.fields) {
+                val pf = resolve_field(reg, clone_field(bf, "bf_" + bf.key, bf.label), slug);
+                h = h + _field_html(pf, "", _field_opts(reg, db, pf));
+            }
+            h = h + "</template>";
+        }
+    }
+
     h = h + "<div class=\"lyv-table-wrap\"><div class=\"lyv-table-scroll\"><table class=\"lyv-table\">";
     h = h + "<thead><tr>";
     if (has_bulk) {
@@ -1076,7 +2125,7 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
         if (all_sel) { ck_attr = " checked"; }
         h = h + "<th class=\"lyv-cell-check\"><input type=\"checkbox\" class=\"lyv-check\" lycan:click=\"select_page\" aria-label=\"Select page\"" + ck_attr + "></th>";
     }
-    iter (c in cols) {
+    iter (c in vcols) {
         if (c.kind != "hidden") {
             val sort_key = st["sort"];
             var arrow = "";
@@ -1118,13 +2167,13 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
             if (_sel_has(sel, rid)) { ck_attr = " checked"; }
             h = h + "<td class=\"lyv-cell-check\"><input type=\"checkbox\" class=\"lyv-check\" lycan:model=\"sel\" value=\"" + _esc(rid) + "\"" + ck_attr + " aria-label=\"Select record\"></td>";
         }
-        iter (c in cols) {
+        iter (c in vcols) {
             if (c.kind != "hidden") {
                 val cell = _row_cell(row, c.key);
                 if (c.key == "id" and c.kind == "text") {
                     h = h + "<td class=\"lyv-cell-id\">" + _esc(cell) + "</td>";
                 } else {
-                    h = h + "<td>" + _cell_html(reg, db, c, cell) + "</td>";
+                    h = h + "<td>" + _cell_html(reg, db, res, row, c, cell) + "</td>";
                 }
             }
         }
@@ -1132,11 +2181,11 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
         iter (a in actions) {
             if (a.method == "view") {
                 if (can_view) {
-                    h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                    h = h + "<a href=\"/admin/" + _esc(slug) + "/" + _esc(rid) + "\" class=\"lyv-btn lyv-btn-ghost lyv-btn-sm\">" + _esc(a.label) + "</a>";
                 }
             } elif (a.method == "edit") {
                 if (can_update) {
-                    h = h + "<a href=\"/zuma/" + _esc(slug) + "/" + _esc(rid) + "/edit\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</a>";
+                    h = h + "<a href=\"/admin/" + _esc(slug) + "/" + _esc(rid) + "/edit\" class=\"lyv-btn lyv-btn-secondary lyv-btn-sm\">" + _esc(a.label) + "</a>";
                 }
             } elif (a.method == "delete") {
                 if (can_delete) {
@@ -1210,8 +2259,51 @@ pub fn _find_row(res: AdminResource, db: Database, id: str): {str: str} | nil {
 
 
 pub fn _singular(title: str): str {
+    if (_builtin_string_ends_with(title, "ies") and len(title) > 3) {
+        return _builtin_substring(title, 0, len(title) - 3) + "y";
+    }
     if (_builtin_string_ends_with(title, "s") and len(title) > 1) {
         return _builtin_substring(title, 0, len(title) - 1);
     }
     return title;
+}
+
+// Lycan-owned dashboard widget rendering. Zuma calls this from the Lycan
+// module so all widget HTML is produced in Lycan, mirroring table/form/
+// infolist rendering.
+
+pub fn _render_widgets(panel: Panel): str {
+    if (len(panel.widgets) == 0) { return ""; }
+    var out = "<div class=\"lyv-widget-grid\" style=\"margin-top: 24px;\">";
+    iter (w in panel.widgets) {
+        out = out + "<div class=\"lyv-card lyv-widget\" data-zuma-widget=\"" + _esc(w.kind) + "\">";
+        out = out + "<p class=\"lyv-kicker\">" + _esc(w.title) + "</p>";
+        if (len(w.chart) > 0) {
+            // Chart.js widget: labels/values serialized into a canvas config.
+            val jb = "{";
+            val jn = "}";
+            var cfg = jb + "\"type\":\"" + _je(w.chart) + "\",\"data\":" + jb + "\"labels\":[";
+            var first_l = true;
+            iter (lb in w.chart_labels) {
+                if (not first_l) { cfg = cfg + ","; }
+                first_l = false;
+                cfg = cfg + "\"" + _je(lb) + "\"";
+            }
+            cfg = cfg + "],\"datasets\":[" + jb + "\"label\":\"" + _je(w.title) + "\",\"data\":[";
+            var first_v = true;
+            iter (vv in w.chart_values) {
+                if (not first_v) { cfg = cfg + ","; }
+                first_v = false;
+                cfg = cfg + (vv as str);
+            }
+            cfg = cfg + "]" + jn + "],\"options\":" + jb + "\"responsive\":true,\"maintainAspectRatio\":false" + jn + jn + jn;
+            out = out + "<div class=\"lyv-widget-chart-wrap\"><canvas class=\"lyv-chart\" data-zuma-chart='" + _esc(cfg) + "'></canvas></div>";
+        } else {
+            out = out + "<div class=\"lyv-widget-value\">" + _esc(w.value) + "</div>";
+        }
+        if (len(w.note) > 0) { out = out + "<p class=\"lyv-muted lyv-widget-note\">" + _esc(w.note) + "</p>"; }
+        out = out + "</div>";
+    }
+    out = out + "</div>";
+    return out;
 }

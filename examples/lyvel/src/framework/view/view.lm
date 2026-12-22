@@ -508,6 +508,9 @@ frame ViewEngine {
 
     // Share a value with every template (View::share).
     pub fn share(key: str, value: str): nil {
+        if (self.shared == nil) {
+            self.shared = {} as {str: str};
+        }
         self.shared[key] = value;
     }
 
@@ -586,8 +589,24 @@ frame ViewEngine {
 
     fn _merged(data: {str: str}): {str: str} {
         var out: {str: str} = {} as {str: str};
-        iter (k, v in self.shared) { out[k] = v; }
-        iter (k, v in data) { out[k] = v; }
+        if (self.shared != nil) {
+            // Snapshot the shared entries first so a concurrent mount/share
+            // cannot mutate the dict while we iterate it.
+            var keys: [str] = [] as [str];
+            var vals: [str] = [] as [str];
+            iter (k, v in self.shared) {
+                keys.append(k);
+                vals.append(v);
+            }
+            var i = 0;
+            while (i < len(keys)) {
+                out[keys[i]] = vals[i];
+                i = i + 1;
+            }
+        }
+        if (data != nil) {
+            iter (k, v in data) { out[k] = v; }
+        }
         return out;
     }
 

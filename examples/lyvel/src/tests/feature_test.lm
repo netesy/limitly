@@ -20,6 +20,7 @@ import src.framework.database.model as orm;
 import src.framework.lycan.lycan show LycanEngine;
 import src.framework.websocket.websocket show WebSocketServer;
 import src.framework.security.security as sec;
+import src.framework.security.user_security as us;
 import src.framework.storage.storage show StorageDisk;
 import src.framework.mail.mailer show Mailer, Mailable;
 import src.framework.logging.logger show Logger;
@@ -38,7 +39,7 @@ import src.framework.http.request show Request;
 import src.framework.auth.auth show AuthIdentity, RequestGuard;
 import src.app.http.requests.user_requests as user_req;
 import src.framework.zuma.schema as zschema;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation;
 import src.framework.zuma.resource show AdminResource;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database;
@@ -115,8 +116,15 @@ frame TestZumaResource: AdminResource {
 
     pub fn filters(): [Filter] { return [] as [Filter]; }
     pub fn bulk_actions(): [Action] { return [] as [Action]; }
+    pub fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
     pub fn infolist(): [InfolistEntry] { return [] as [InfolistEntry]; }
+    pub fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
+
     pub fn relation_managers(): [RelationManager] { return [] as [RelationManager]; }
+    pub fn table_name(): str { return "users"; }
+    pub fn relations(): [ResourceRelation] { return [] as [ResourceRelation]; }
     pub fn per_page(): int { return 1; }
     pub fn soft_deletes(): bool { return false; }
     pub fn rows_with_trashed(db: Database): [{str: str}] { return self.rows(db); }
@@ -230,14 +238,14 @@ pub fn run_suite(): int {
     ft.t.check_str(show_url, "/api/users/42", "Named route URL generation");
 
     val zuma_url = app.router.route_url("zuma.page", {"slug": "users"});
-    ft.t.check_str(zuma_url, "/zuma/users", "Named route with <slug> placeholder builds URL");
+    ft.t.check_str(zuma_url, "/admin/users", "Named route with <slug> placeholder builds URL");
     var saw_angle = false;
     iter (route_line in app.router.list_routes()) {
-        if (_builtin_string_contains(route_line, "/zuma/<slug>")) { saw_angle = true; }
+        if (_builtin_string_contains(route_line, "/admin/<slug>")) { saw_angle = true; }
     }
     ft.t.check_true(saw_angle, "Route patterns use <slug> placeholders");
     val edit_url = app.router.route_url("zuma.form_edit", {"slug": "users", "id": "7"});
-    ft.t.check_str(edit_url, "/zuma/users/7/edit", "Named route with two <param> placeholders builds URL");
+    ft.t.check_str(edit_url, "/admin/users/7/edit", "Named route with two <param> placeholders builds URL");
     val legacy_rt = router_mod.Router();
     legacy_rt.get("/legacy/\{id\}", "x", "legacy");
     val legacy_match = legacy_rt.resolve("GET", "/legacy/5");
@@ -547,21 +555,21 @@ pub fn run_suite(): int {
     ft.t.check_true(stored_up != nil and (stored_up as str) == "lycan_upload_ok", "StorageDisk persisted uploaded file");
 
     // 15b. Zuma admin panel: framework engine, session auth, assets, CRUD
-    val zuma_guest = ft.get("/zuma");
+    val zuma_guest = ft.get("/admin");
     ft.assert_status(zuma_guest, 302, "GET /zuma redirects guests to login");
     var zuma_guest_loc = "";
     if (zuma_guest.headers["Location"] != nil) { zuma_guest_loc = zuma_guest.headers["Location"]; }
-    ft.t.check_str(zuma_guest_loc, "/zuma/login", "Zuma guest redirect Location");
+    ft.t.check_str(zuma_guest_loc, "/admin/login", "Zuma guest redirect Location");
 
-    val zuma_login_page = ft.get("/zuma/login");
+    val zuma_login_page = ft.get("/admin/login");
     ft.assert_status(zuma_login_page, 200, "GET /zuma/login renders sign-in");
     ft.assert_body_contains(zuma_login_page, "Sign in", "Zuma login page renders");
     ft.assert_body_contains(zuma_login_page, "lyv-auth-shell", "Zuma login uses unified auth shell");
     ft.assert_body_contains(zuma_login_page, "/assets/lyvel.css?v=", "AssetManager injects versioned unified stylesheet");
-    ft.assert_body_contains(zuma_login_page, "/zuma/zuma.js?v=", "AssetManager injects versioned Zuma script");
+    ft.assert_body_contains(zuma_login_page, "/admin/zuma.js?v=", "AssetManager injects versioned Zuma script");
 
     app.auth_guard.set_password("admin@lyvel.dev", "secret123");
-    val zuma_login = ft.post("/zuma/login", resp.json_obj({"email": "admin@lyvel.dev", "password": "secret123"}));
+    val zuma_login = ft.post("/admin/login", resp.json_obj({"email": "admin@lyvel.dev", "password": "secret123"}));
     ft.assert_status(zuma_login, 302, "POST /zuma/login succeeds");
     var zuma_set_cookie = "";
     if (zuma_login.headers["Set-Cookie"] != nil) { zuma_set_cookie = zuma_login.headers["Set-Cookie"]; }
@@ -570,19 +578,19 @@ pub fn run_suite(): int {
     var zuma_hdr: {str: str} = {} as {str: str};
     zuma_hdr["Cookie"] = "lyvel_session=" + zuma_sid;
 
-    val zuma_dash = ft.get("/zuma", zuma_hdr);
+    val zuma_dash = ft.get("/admin", zuma_hdr);
     ft.assert_status(zuma_dash, 200, "GET /zuma renders dashboard when signed in");
     ft.assert_body_contains(zuma_dash, "Records at a glance", "Zuma dashboard renders");
     ft.assert_body_contains(zuma_dash, "lyv-admin-shell", "Zuma uses unified admin shell");
     ft.assert_body_contains(zuma_dash, "/lycan/lycan.js", "Zuma pages auto-inject Lycan runtime");
-    ft.assert_body_contains(zuma_dash, "/zuma/zuma.js", "Zuma pages auto-inject zuma.js");
+    ft.assert_body_contains(zuma_dash, "/admin/zuma.js", "Zuma pages auto-inject zuma.js");
 
-    val zuma_users_page = ft.get("/zuma/users", zuma_hdr);
+    val zuma_users_page = ft.get("/admin/users", zuma_hdr);
     ft.assert_status(zuma_users_page, 200, "GET /zuma/users renders table");
     ft.assert_body_contains(zuma_users_page, "Ada Lovelace", "Zuma users table lists seeded users");
     ft.assert_body_contains(zuma_users_page, "lycan:snapshot", "Zuma table mounts as Lycan component");
 
-    val zuma_posts_page = ft.get("/zuma/posts", zuma_hdr);
+    val zuma_posts_page = ft.get("/admin/posts", zuma_hdr);
     ft.assert_status(zuma_posts_page, 200, "GET /zuma/posts renders table");
     ft.assert_body_contains(zuma_posts_page, "Notes on the Analytical Engine", "Zuma posts table lists seeded posts");
 
@@ -613,22 +621,22 @@ pub fn run_suite(): int {
     ft.assert_body_contains(zuma_bulk_res, "First Impressions", "Zuma bulk delete keeps unselected post");
 
     // 15b-ii. Zuma read-only View page with infolist entries
-    val zuma_view = ft.get("/zuma/users/1", zuma_hdr);
+    val zuma_view = ft.get("/admin/users/1", zuma_hdr);
     ft.assert_status(zuma_view, 200, "GET /zuma/users/1 renders View page");
     ft.assert_body_contains(zuma_view, "Ada Lovelace", "Zuma View page shows record name");
     ft.assert_body_contains(zuma_view, "ada@lyvel.dev", "Zuma View page shows record email");
     ft.assert_body_contains(zuma_view, "lyv-infolist", "Zuma View page renders infolist");
     ft.assert_body_contains(zuma_view, "Read-only view with infolist entries.", "Zuma View page states read-only mode");
-    ft.assert_body_contains(zuma_view, "/zuma/users/1/edit", "Zuma View page links to Edit");
+    ft.assert_body_contains(zuma_view, "/admin/users/1/edit", "Zuma View page links to Edit");
 
-    val zuma_view_post = ft.get("/zuma/posts/2", zuma_hdr);
+    val zuma_view_post = ft.get("/admin/posts/2", zuma_hdr);
     ft.assert_status(zuma_view_post, 200, "GET /zuma/posts/2 renders View page");
     ft.assert_body_contains(zuma_view_post, "lyv-infolist-long", "Zuma View page renders long infolist entry");
 
-    val zuma_view_missing = ft.get("/zuma/users/9999", zuma_hdr);
+    val zuma_view_missing = ft.get("/admin/users/9999", zuma_hdr);
     ft.assert_status(zuma_view_missing, 404, "GET /zuma/users/9999 returns 404");
 
-    val zuma_view_guest = ft.get("/zuma/users/1");
+    val zuma_view_guest = ft.get("/admin/users/1");
     ft.assert_status(zuma_view_guest, 302, "Zuma View page redirects guests to login");
 
     val zuma_csrf = app.sessions.csrf_token(zuma_sid);
@@ -640,7 +648,7 @@ pub fn run_suite(): int {
     zuma_new["role"] = "editor";
     var zuma_save_hdr: {str: str} = {} as {str: str};
     zuma_save_hdr["Cookie"] = "lyvel_session=" + zuma_sid;
-    val zuma_save = ft.post("/zuma/users/save", resp.json_obj(zuma_new), zuma_save_hdr);
+    val zuma_save = ft.post("/admin/users/save", resp.json_obj(zuma_new), zuma_save_hdr);
     ft.assert_status(zuma_save, 302, "POST /zuma/users/save creates a user");
     ft.assert_database_has("users", "email", "zuma-created@lyvel.dev");
 
@@ -649,10 +657,10 @@ pub fn run_suite(): int {
     zuma_bad["name"] = "No Token";
     zuma_bad["email"] = "no-token@lyvel.dev";
     zuma_bad["role"] = "user";
-    val zuma_csrf_fail = ft.post("/zuma/users/save", resp.json_obj(zuma_bad), zuma_save_hdr);
+    val zuma_csrf_fail = ft.post("/admin/users/save", resp.json_obj(zuma_bad), zuma_save_hdr);
     ft.assert_status(zuma_csrf_fail, 419, "Zuma save rejects missing CSRF token");
 
-    val zuma_js = ft.get("/zuma/zuma.js");
+    val zuma_js = ft.get("/admin/zuma.js");
     ft.assert_status(zuma_js, 200, "GET /zuma/zuma.js serves panel runtime");
     ft.assert_body_contains(zuma_js, "zuma:deleted", "zuma.js handles delete toast");
     ft.assert_body_contains(zuma_js, "zuma:bulk-deleted", "zuma.js handles bulk delete toast");
@@ -678,7 +686,7 @@ pub fn run_suite(): int {
     app.zuma.register_custom_page(zschema.CustomPage("reports", "Reports", "cube", "", "<p>Quarterly report</p>"));
     app.zuma.register_widget(zschema.Widget("Monthly signups", "12", "Last 30 days"));
 
-    val ops_dash = ft.get("/zuma/p/ops", zuma_hdr);
+    val ops_dash = ft.get("/admin/p/ops", zuma_hdr);
     ft.assert_status(ops_dash, 200, "GET /zuma/p/ops renders second panel");
     ft.assert_body_contains(ops_dash, "Operations", "Second panel renders its title");
     ft.assert_body_contains(ops_dash, "Open incidents", "Second panel renders its widget");
@@ -686,45 +694,45 @@ pub fn run_suite(): int {
     ft.assert_body_contains(ops_dash, "zuma-theme-ocean", "Panel applies its theme class");
     ft.assert_body_contains(ops_dash, "--lyv-accent:#0a7", "Panel applies theme CSS variables");
 
-    val ops_custom = ft.get("/zuma/p/ops/pages/status", zuma_hdr);
+    val ops_custom = ft.get("/admin/p/ops/pages/status", zuma_hdr);
     ft.assert_status(ops_custom, 200, "GET panel custom page renders");
     ft.assert_body_contains(ops_custom, "Systems nominal", "Panel custom page renders its HTML");
 
-    val ops_users = ft.get("/zuma/p/ops/users", zuma_hdr);
+    val ops_users = ft.get("/admin/p/ops/users", zuma_hdr);
     ft.assert_status(ops_users, 200, "GET resource page under a panel renders");
     ft.assert_body_contains(ops_users, "Ada Lovelace", "Panel resource page lists rows");
 
-    val ops_guest = ft.get("/zuma/p/ops");
+    val ops_guest = ft.get("/admin/p/ops");
     ft.assert_status(ops_guest, 302, "Second panel redirects guests to login");
 
-    val reports_page = ft.get("/zuma/pages/reports", zuma_hdr);
+    val reports_page = ft.get("/admin/pages/reports", zuma_hdr);
     ft.assert_status(reports_page, 200, "GET default-panel custom page renders");
     ft.assert_body_contains(reports_page, "Quarterly report", "Default custom page renders its HTML");
     ft.assert_body_contains(reports_page, "Reports", "Default custom page appears in navigation");
 
-    val dash_widget = ft.get("/zuma", zuma_hdr);
+    val dash_widget = ft.get("/admin", zuma_hdr);
     ft.assert_status(dash_widget, 200, "GET /zuma renders dashboard with widgets");
     ft.assert_body_contains(dash_widget, "Monthly signups", "Dashboard renders registered widget");
     ft.assert_body_contains(dash_widget, "Last 30 days", "Dashboard widget renders its note");
 
     app.zuma.set_theme(zschema.Theme("sunset", "#ff6600", "#cc4400", "", "", ""));
-    val themed_dash = ft.get("/zuma", zuma_hdr);
+    val themed_dash = ft.get("/admin", zuma_hdr);
     ft.assert_body_contains(themed_dash, "zuma-theme-sunset", "Default panel theme class applies");
     ft.assert_body_contains(themed_dash, "--lyv-accent:#ff6600", "Default panel theme CSS applies");
 
     app.zuma.notify("Deployment finished", "success");
     ft.t.check_true(app.zuma.unread_notifications() >= 1, "Zuma notification marks unread");
-    val notif_dash = ft.get("/zuma", zuma_hdr);
+    val notif_dash = ft.get("/admin", zuma_hdr);
     ft.assert_body_contains(notif_dash, "Deployment finished", "Dashboard topbar shows notification message");
     ft.assert_body_contains(notif_dash, "Notifications", "Dashboard topbar renders notification control");
     val notif_tok = app.sessions.csrf_token(zuma_sid);
-    val notif_read = ft.post("/zuma/notifications/read", ob + "\"csrf_token\":\"" + notif_tok + "\"" + cb, zuma_save_hdr);
+    val notif_read = ft.post("/admin/notifications/read", ob + "\"csrf_token\":\"" + notif_tok + "\"" + cb, zuma_save_hdr);
     ft.assert_status(notif_read, 302, "POST /zuma/notifications/read marks notifications read");
     ft.t.check_int(app.zuma.unread_notifications(), 0, "Unread notification count resets");
 
     // 15b-iv. Zuma column types, pagination, header actions, form layout + validation
     app.zuma.register(TestZumaResource());
-    val demo_page = ft.get("/zuma/demo", zuma_hdr);
+    val demo_page = ft.get("/admin/demo", zuma_hdr);
     ft.assert_status(demo_page, 200, "GET custom test resource renders");
     ft.assert_body_contains(demo_page, "lyv-link", "Link column renders anchor");
     ft.assert_body_contains(demo_page, "$1", "Money column renders currency prefix");
@@ -738,7 +746,7 @@ pub fn run_suite(): int {
     ft.assert_status(demo_header, 200, "Column header action request succeeds");
     ft.assert_body_contains(demo_header, "zuma:header-demo_export", "Column header action dispatches event");
 
-    val demo_new_page = ft.get("/zuma/demo/new", zuma_hdr);
+    val demo_new_page = ft.get("/admin/demo/new", zuma_hdr);
     ft.assert_status(demo_new_page, 200, "GET demo form renders");
     ft.assert_body_contains(demo_new_page, "lyv-form-section", "Grouped form sections render");
     ft.assert_body_contains(demo_new_page, "type=\"password\"", "Password field kind renders");
@@ -747,9 +755,9 @@ pub fn run_suite(): int {
     ft.assert_body_contains(demo_new_page, "type=\"hidden\"", "Hidden field kind renders");
 
     // 15b-v. Products resource exercises the full Zuma widget range
-    val prod_page = ft.get("/zuma/products", zuma_hdr);
+    val prod_page = ft.get("/admin/products", zuma_hdr);
     ft.assert_status(prod_page, 200, "GET products table renders");
-    val prod_new_page = ft.get("/zuma/products/new", zuma_hdr);
+    val prod_new_page = ft.get("/admin/products/new", zuma_hdr);
     ft.assert_status(prod_new_page, 200, "GET products form renders");
     ft.assert_body_contains(prod_new_page, "Mode", "Mode label renders");
     ft.assert_body_contains(prod_new_page, "lyv-toggle-buttons", "Toggle buttons widget renders");
@@ -773,7 +781,7 @@ pub fn run_suite(): int {
     demo_bad["secret"] = "";
     demo_bad["published"] = "";
     demo_bad["hidden_note"] = "";
-    val demo_bad_res = ft.post("/zuma/demo/save", resp.json_obj(demo_bad), zuma_save_hdr);
+    val demo_bad_res = ft.post("/admin/demo/save", resp.json_obj(demo_bad), zuma_save_hdr);
     ft.assert_status(demo_bad_res, 200, "Invalid form submission stays on form");
     ft.assert_body_contains(demo_bad_res, "must be at least 3 characters", "min length rule reports error");
     ft.assert_body_contains(demo_bad_res, "must be a valid email address", "email rule reports error");
@@ -788,7 +796,7 @@ pub fn run_suite(): int {
     demo_good["secret"] = "x";
     demo_good["published"] = "1";
     demo_good["hidden_note"] = "";
-    val demo_good_res = ft.post("/zuma/demo/save", resp.json_obj(demo_good), zuma_save_hdr);
+    val demo_good_res = ft.post("/admin/demo/save", resp.json_obj(demo_good), zuma_save_hdr);
     ft.assert_status(demo_good_res, 302, "Valid form submission redirects");
 
     // 15b-v. Zuma soft delete, restore, force delete flows
@@ -813,7 +821,7 @@ pub fn run_suite(): int {
     val restore_res = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"restore\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
     ft.assert_status(restore_res, 200, "Restore action returns 200");
     ft.assert_body_contains(restore_res, "zuma:restored", "Restore dispatches restored event");
-    val users_restored = ft.get("/zuma/users", zuma_hdr);
+    val users_restored = ft.get("/admin/users", zuma_hdr);
     ft.assert_body_contains(users_restored, "zuma-created@lyvel.dev", "Restored row returns to active table");
 
     val soft_del2 = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"delete\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
@@ -821,15 +829,14 @@ pub fn run_suite(): int {
     val force_res = ft.post("/lycan/update", ob + "\"snapshot\":" + u_snap + ",\"method\":\"force_delete\",\"param\":\"" + soft_id + "\",\"updates\":" + ob + cb + cb);
     ft.assert_status(force_res, 200, "Force delete action returns 200");
     ft.assert_body_contains(force_res, "zuma:force-deleted", "Force delete dispatches event");
-    val gone_view = ft.get("/zuma/users/" + soft_id, zuma_hdr);
+    val gone_view = ft.get("/admin/users/" + soft_id, zuma_hdr);
     ft.assert_status(gone_view, 404, "Force-deleted record is gone");
 
-    // 15b-vi. Zuma nested resources + relation managers
-    val nested_posts = ft.get("/zuma/users/2/posts", zuma_hdr);
+    val nested_posts = ft.get("/admin/users/2/posts", zuma_hdr);
     ft.assert_status(nested_posts, 200, "GET nested posts resource under user renders");
     ft.assert_body_contains(nested_posts, "First Impressions", "Nested page lists child rows for parent");
     ft.assert_body_contains(nested_posts, "New Post", "Nested page renders new child button");
-    ft.assert_body_contains(nested_posts, "/zuma/posts/new?parent_id=2", "Nested new link carries parent id");
+    ft.assert_body_contains(nested_posts, "/admin/posts/new?parent_id=2", "Nested new link carries parent id");
 
     var nested_post: {str: str} = {} as {str: str};
     nested_post["csrf_token"] = app.sessions.csrf_token(zuma_sid);
@@ -838,13 +845,13 @@ pub fn run_suite(): int {
     nested_post["body"] = "Nested body";
     nested_post["user_id"] = "2";
     nested_post["parent_id"] = "2";
-    val nested_save = ft.post("/zuma/posts/save", resp.json_obj(nested_post), zuma_save_hdr);
+    val nested_save = ft.post("/admin/posts/save", resp.json_obj(nested_post), zuma_save_hdr);
     ft.assert_status(nested_save, 302, "POST nested resource save succeeds");
     ft.assert_database_has("posts", "title", "Nested Post");
-    val nested_after = ft.get("/zuma/users/2/posts", zuma_hdr);
+    val nested_after = ft.get("/admin/users/2/posts", zuma_hdr);
     ft.assert_body_contains(nested_after, "Nested Post", "Nested page shows newly saved child");
 
-    val user_two_view = ft.get("/zuma/users/2", zuma_hdr);
+    val user_two_view = ft.get("/admin/users/2", zuma_hdr);
     ft.assert_status(user_two_view, 200, "GET user view with relation managers renders");
     ft.assert_body_contains(user_two_view, "lyv-relations-card", "Relation manager renders card");
     ft.assert_body_contains(user_two_view, "First Impressions", "Relation manager lists related posts");
@@ -852,12 +859,12 @@ pub fn run_suite(): int {
 
     // 15b-vii. Zuma multitenancy scoping
     app.zuma.set_tenant("2");
-    val tenant_two = ft.get("/zuma/posts", zuma_hdr);
+    val tenant_two = ft.get("/admin/posts", zuma_hdr);
     ft.assert_status(tenant_two, 200, "Tenant-scoped posts page renders");
     ft.assert_body_contains(tenant_two, "First Impressions", "Tenant 2 sees its own post");
     ft.assert_body_contains(tenant_two, "Nested Post", "Tenant 2 sees its nested post");
     app.zuma.set_tenant("1");
-    val tenant_one_before = ft.get("/zuma/posts", zuma_hdr);
+    val tenant_one_before = ft.get("/admin/posts", zuma_hdr);
     ft.t.check_false(_builtin_string_contains(tenant_one_before.body, "First Impressions"), "Tenant 1 does not see tenant 2 post");
 
     var tenant_post: {str: str} = {} as {str: str};
@@ -866,14 +873,14 @@ pub fn run_suite(): int {
     tenant_post["title"] = "Tenant Post";
     tenant_post["body"] = "Tenant body";
     tenant_post["user_id"] = "2";
-    val tenant_save = ft.post("/zuma/posts/save", resp.json_obj(tenant_post), zuma_save_hdr);
+    val tenant_save = ft.post("/admin/posts/save", resp.json_obj(tenant_post), zuma_save_hdr);
     ft.assert_status(tenant_save, 302, "Tenant-scoped save succeeds");
     ft.assert_database_has("posts", "title", "Tenant Post");
-    val tenant_one_after = ft.get("/zuma/posts", zuma_hdr);
+    val tenant_one_after = ft.get("/admin/posts", zuma_hdr);
     ft.assert_body_contains(tenant_one_after, "Tenant Post", "Tenant 1 sees its newly saved post");
     ft.t.check_false(_builtin_string_contains(tenant_one_after.body, "First Impressions"), "Tenant 1 still hides tenant 2 post");
     app.zuma.clear_tenant();
-    val global_posts = ft.get("/zuma/posts", zuma_hdr);
+    val global_posts = ft.get("/admin/posts", zuma_hdr);
     ft.assert_body_contains(global_posts, "First Impressions", "Cleared tenant shows all posts (tenant 2)");
     ft.assert_body_contains(global_posts, "Tenant Post", "Cleared tenant shows all posts (tenant 1)");
 
@@ -911,6 +918,38 @@ pub fn run_suite(): int {
     ft.t.check_true(app.mailer.sent_count() >= 1, "Mailer records sent mail");
     app.logger.info("Lyvel + Lycan suite complete");
     ft.t.check_true(len(app.logger.entries) >= 1, "Logger records structured entries");
+
+    // 18. User security layer
+    val uh = us.hash_password("correct horse");
+    ft.t.check_true(us.verify_password("correct horse", uh), "user_security: password verifies");
+    ft.t.check_false(us.verify_password("wrong", uh), "user_security: wrong password rejected");
+    ft.t.check_false(us.needs_rehash(uh), "user_security: fresh hash not flagged for rehash");
+    val uh2 = us.hash_password("x");
+    // simulate outdated by tampering iterations? check rehash_if_needed returns same when not needed
+    ft.t.check_str(us.rehash_if_needed("correct horse", uh), uh, "user_security: no rehash keeps stored");
+    val ur = us.KeyRing("k1");
+    ur.add("k1", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    val uenv = us.encrypt_field("secret-attr", ur);
+    ft.t.check_true(us.decrypt_field(uenv, ur) == "secret-attr", "user_security: field round-trip");
+    // tamper rejection
+    val umid = len(uenv) / 2;
+    val utampered = _builtin_substring(uenv, 0, umid) + "Z" + _builtin_substring(uenv, umid + 1, len(uenv));
+    ft.t.check_true(us.decrypt_field(utampered, ur) == nil, "user_security: tampering rejected");
+    // key rotation
+    val ur2 = us.KeyRing("k2");
+    ur2.add("k1", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    ur2.add("k2", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    val urot = us.reencrypt_field(uenv, ur2);
+    ft.t.check_true(us.decrypt_field(urot, ur2) == "secret-attr", "user_security: rotated field decrypts");
+    // blind index
+    ft.t.check_true(us.blind_index("alice@example.com", "lookup") == us.blind_index("alice@example.com", "lookup"), "user_security: blind index stable");
+    ft.t.check_false(us.blind_index("alice@example.com", "lookup") == us.blind_index("bob@example.com", "lookup"), "user_security: blind index differs");
+    // sanitize
+    var uattrs: {str: str} = {} as {str: str};
+    uattrs["name"] = "Ada";
+    uattrs["password_hash"] = "x";
+    val uclean = us.sanitize_user(uattrs, ["password_hash"]);
+    ft.t.check_false(uclean["password_hash"] != nil, "user_security: sensitive excluded");
 
     if (ft.summary("Lyvel Feature Test Suite")) {
         return 0;

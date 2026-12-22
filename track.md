@@ -1,148 +1,111 @@
-# Lyvel / Lycan / Zuma — gap analysis against Laravel, Livewire, and Filament
+# Lyvel / Zuma — gap analysis
 
-This document lists only areas where Lyvel, Lycan, and Zuma still lag behind the
-comparison targets. It is not a feature catalog. Where a feature is missing
-entirely, it says No. Where a smaller version exists, it says Partial and explains
-the remaining gap.
+This document lists only areas where Lyvel and Zuma still lag. It is not a
+feature catalog. Gaps are framed for Lymar-native design — typed frames,
+traits, enums dispatched with `match`, staged compile-time work, fallible
+types, and no runtime magic — not as a checklist of the frameworks we take
+inspiration from. Where a feature is missing entirely, it says No. Where a
+smaller version exists, it says Partial and explains the remaining gap.
 
-Targets:
-
-- Laravel 12 — backend framework parity
-- Livewire 3 — reactive server-side component model
-- Filament 4 — admin panel parity for Zuma
+(Lycan has no remaining tracked gaps.)
 
 ---
 
-## 1. Lyvel vs Laravel 12 — remaining gaps
+## 1. Lyvel — remaining gaps
 
 ### 1.1 Core architecture
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Service container | No | Only bind/singleton/instance/has/make. No auto-wiring, contextual binding, tagging, rebinding, or container events. |
-| Service providers | No | Composition root is hard-coded in `bootstrap/app.lm`. No register/boot or deferred providers. |
-| Facades | No | Direct frame/service references only. |
-| Configuration | Partial | One `AppConfig` frame reading env; no config files, config cache, or per-environment config trees. |
-| Middleware | Partial | Global pipeline (CORS, throttle) plus named route middleware on the HTTP kernel exists, but there is still no per-route middleware list with params/priority and arbitrary middleware groups. |
-| CSRF protection | Partial | Kernel checks CSRF on cookie-authenticated writes and `@csrf` exists in templates, but CSRF token generation/validation is not a standalone, configurable middleware contract. |
-| Exception handling | No | Plain not_found/error responses only; no exception renderer, error pages, reportable exceptions, or logging hooks. |
-| Logging | Partial | Text/JSON lines to file only; no channels, rotation, stack drivers, or full PSR-3 level set. |
+| Service container | Partial | Basic `Container` (bind/singleton/instance/make) exists and is populated in bootstrap; bindings are string keys to `any` factories — no typed resolution, compile-time wiring, or container events. |
+| Service providers | No | Composition root is a hard-coded `bootstrap/app.lm`; no `ServiceProvider` trait with `register`/`boot` lifecycle or deferred providers. |
+| Configuration | Partial | Single env-driven `AppConfig`; config is read at runtime — no staged/compile-time config tree or per-environment typed config frames. |
+| Middleware | Partial | Typed `Middleware` frames (before/after) run through `Pipeline` for the global stack; per-route `with_middleware`/group specs are dispatched by the kernel with `name:param` params, named groups, and priority ordering but still as runtime string lists resolved to fn-closures; no terminate(). |
+| CSRF protection | Partial | Token generation/validation is inline kernel logic, not a `Middleware` frame implementation. |
+| Exception handling | No | Error pages exist (`ErrorPages`); no exception-renderer trait, reportable-error types, or logging hooks. |
+| Logging | Partial | Single sink with four levels; needs driver frames behind a trait (file/stdout) and an enum level set instead of ad-hoc strings. |
 
 ### 1.2 Routing and HTTP
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Route model binding | Partial | Explicit `router.bind(...)` only; no implicit type-hint binding from controller signatures. |
-| Request | Partial | Query/JSON/form/multipart parsing, uploaded files, signed URL verification exist; no streaming/raw body helpers or request macros. |
-| Response | Partial | HTML/JSON/text/redirect/download/cookie construction exists; no streams on Response. |
-| Rate limiting | Partial | Global fixed-window limiter keyed by bearer token or anon exists; no per-route/route-group limits or sliding window. |
-| CORS | Partial | Fixed `*` origin CORS middleware only; no configurable allowed origins/headers/methods. |
-| HTTP/2/3 and WebSocket | Partial | Non-blocking HTTP/1.1 loop exists; H2/H3 polling support exists; WebSocket server exists but does not yet have wss, per-path routing, channel auth, keepalive, or event/queue-to-broadcast bridges. |
+| Route model binding | Partial | Routes map string names to handlers; no declared model bindings (typed route params resolved to rows) — would fit a staged route table. |
+| Request | Partial | No raw-body/streaming accessors on `Request`. |
+| Rate limiting | Partial | `RateLimiter` + global `ThrottleMiddleware` only; limits can't be declared per-route/per-group on the route itself, and the window is fixed (no sliding window). |
+| HTTP/2/3 and WebSocket | Partial | `std.wss` has no TLS termination; `WebSocketServer` is a single-handler frame — no typed path routing, channel/room auth, keepalive, or typed event/queue-to-socket bridge. |
 
 ### 1.3 Database and ORM
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Database drivers | No | In-memory table store only; `to_sql()` renders query strings. No SQLite/MySQL/PostgreSQL/SQL Server driver. |
-| Migrations | Partial | Migrations are Lymar modules with `up/down` and CLI commands exist; alter table via add/drop column exists; no batching, foreign keys, or indexes. |
-| Query builder | Partial | `where`, `select`, `order_by`, `limit`, `count`, `paginate`, CRUD exist; no joins, group/having, subqueries, raw expressions, unions, chunks, or upserts. |
-| Eloquent models | Partial | Frame models with basic CRUD and `to_json` exist; no property casting, accessors/mutators, hidden/appends, mass assignment protection, observers, or model events. |
-| Relationships | Partial | `has_many`/`belongs_to`/`has_one`/`belongs_to_many` helpers exist, including eager loading via `with_many`/`with_one`; no polymorphic/through relationships or lazy-loading prevention. |
-| Transactions/locking | No | No transactional or locking support. |
-| Soft deletes | Partial | Soft-delete, restore, force-delete, and scoped queries exist; no global scopes or observer hooks. |
+| Database drivers | Partial | SQLite snapshot persistence exists (whole-store JSON mirror hydrated on boot); the query engine stays in-memory — a real driver would be an FFI-backed driver frame behind a `DatabaseDriver` trait executing actual SQL; no MySQL/PostgreSQL/SQL Server. |
+| Migrations | Partial | Batching, indexes, FK declarations, FK/unique enforcement, and DDL export (`table_ddl`) exist; `Blueprint` emits DDL strings that nothing executes — migrations should run through the driver trait. |
+| Query builder | Partial | No join/having/subquery/union/chunk/upsert builders on `QueryBuilder`. |
+| Models | Partial | Rows are untyped `{str: str}` dicts; no typed model frames with property casting, accessors/mutators, hidden/appends, mass-assignment protection, or lifecycle hooks. |
+| Relationships | Partial | Eager loading covers has_many/belongs_to plus morph_to/morph_many/belongs_to_many (pivot); relations aren't declared on typed model frames, and there's no lazy loading or typed query-constraint API on relation lookups. |
+| Transactions/locking | Partial | Snapshot-based nested transactions plus cooperative row-level locks (`lock_row`/`lock_query`, shared/exclusive, released on commit/rollback); in-process only — no driver-level `SELECT FOR UPDATE` or deadlock detection. |
+| Soft deletes | Partial | `with_trashed`/`only_trashed`/`without_trashed` are per-query opt-ins; no typed global-scope mechanism or model lifecycle hooks around delete/restore. |
 
 ### 1.4 Authentication, authorization, and security
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Guards/providers | Partial | `AuthManager` with `SessionGuard`/`TokenGuard` and custom `RequestGuard` via `use()` exists; credential store is in-memory, not Eloquent providers. |
-| Password hashing | Partial | Salted iterated SHA-256 only; no bcrypt/argon2. |
-| Password reset/email verification | Partial | Broker logic and expiring tokens exist; no routes, mail delivery, or UI flows. |
-| Authorization | Partial | Auth-required routes exist and Zuma has a start of per-resource policy support (including `@can` directives); still no general gate/policy system for arbitrary actions. |
-| Session drivers | No | Sessions are in-memory per process; no database/redis persistence or cookie encryption by default. |
-| Registration/profile/MFA/passkeys/SSO | Partial | Framework pieces exist; Zuma does not yet surface them as admin panel features. |
+| Guards/providers | Partial | `AuthGuard` keeps credentials in memory; no provider frames backed by the users table, and policies are a separate map rather than declared on models/resources. |
+| Password hashing | Partial | Only iterated HMAC-SHA256 (`s2$`) and legacy `pwd$v1$`; no memory-hard KDF (argon2id/bcrypt) — would need FFI or a `std.crypto` addition. |
+| Session drivers | Partial | Memory + file drivers exist; no database/redis persistence, drivers aren't behind a trait, and cookie encryption is opt-in rather than default. |
+| Auth surfaces | Partial | Registration/profile/MFA/passkeys/SSO exist in the framework but aren't exposed as typed Zuma resources/pages. |
 
 ### 1.5 Caching, queues, events, mail, storage, scheduling
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Cache | Partial | In-memory store with TTL, forget, flush, increment, logical clock exists; no tags, lock API, or file/database/redis drivers. |
-| Queue | Partial | In-memory queue plus a durable file-backed queue (JSONL, worked by `artisan queue:work --file`) with pending/failed, max_tries, batch push, retry, prune, rate limiter exists; `work_batch_parallel` currently falls back to sequential `work_all`. No delays, chains, job middleware, or delayed/scheduled dispatch. |
-| Events/listeners | Partial | Synchronous dispatcher and `EventListener` trait exist; no queued listeners, discovery, model events, or broadcasting. |
-| Scheduler | Partial | Interval + 5-field cron, without_overlapping, on_one_server, email_output, fixed timezone offset exist; `schedule:run` evaluates logical clock; no daemon or sub-minute schedules. |
-| Mail | Partial | Log driver and queue job exist; no SMTP/API transports, templates, attachments, or real delivery. |
-| Notifications | Partial | Dashboard/mark-read notifications and optional DB-backed notifications via `use_database_notifications()` exist; no mail/database channels or queued delivery. |
-| File storage | Partial | Local/in-memory storage with sanitized paths exists; no S3/FTP drivers, symbolic links, or `/storage` serving route. |
+| Cache | Partial | Tags and file persistence exist on the concrete `CacheStore`; no atomic lock API and no driver trait for database/redis backends. |
+| Queue | Partial | Durable `FileQueue` + `queue:work --file` exist; jobs are name+payload strings dispatched to fn handlers — no typed `Job` frames, delays, chains, job middleware, or scheduled dispatch; `work_batch_parallel` still falls back to sequential `work_all`. |
+| Events/listeners | Partial | Synchronous name+string dispatcher; no typed event frames, listener traits, queued listeners, discovery, model lifecycle events, or broadcasting. |
+| Scheduler | Partial | `schedule:run` executes due tasks once; no daemon loop command and no sub-minute `ScheduledTask` kinds. |
+| Mail | Partial | Real SMTP/smtps transport exists; `Mailable` is already a frame but has no attachment parts, view-based templates, or API transports; queued `SendMailJob` writes to the mail log only. |
+| Notifications | Partial | No `Notification` frame with channel drivers (mail/database) or queued delivery. |
+| File storage | Partial | Local-disk `Storage` frame only; no driver trait for S3/FTP, no disk roots/symlinks, no `/storage` serving route. |
 
 ### 1.6 Console, testing, and ecosystem
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Artisan CLI | Partial | Registry and commands exist; no interactive prompts or option parser. |
-| Test helpers | Partial | In-process HTTP test helpers and body/status/DB assertions exist; no mocking/fakes, test database refresh, HTTP client tests, or browser tests. |
-| Packages/ecosystem | No | No Sanctum, Passport, Horizon, Telescope, Pulse, Cashier, Scout, Socialite, Dusk, Octane, or any package manager. |
+| Artisan CLI | Partial | Commands parse args via ad-hoc string matching; no typed option/argument parser or interactive prompt helpers. |
+| Test helpers | Partial | `TestCase` provides an HTTP client (get/post/put/delete) plus status/body/database assertions; no test doubles behind traits (fake DB/cache/queue/mail), no database-refresh trait, no browser kit. |
+| Packages/ecosystem | Partial | PluginManager discover→register→boot lifecycle + PluginHost exist; plugins are convention-based — no staged plugin manifests or typed extension points (routes, migrations, panel resources, field types). |
 
 ---
 
-## 2. Lycan vs Livewire 3 — remaining gaps
+## 2. Zuma — remaining gaps
 
-### 2.2 Rendering and frontend integration
+Rendering boundary: all table, form, infolist, and widget rendering lives in
+`src/framework/lycan/render.lm`. The admin engine (Zuma) owns configuration,
+panel settings, and serves at `/admin` (resources at `/admin/<slug>`).
 
-| Area | Status | Remaining gap |
-|---|---|---|
-| Templates | Partial | Custom `.lv` engine supports `{{ }}`, `{!! !!}`, and a set of directives; still not a full Blade-compatible template language. |
-| Blade directives parity | Partial | `@auth`/`@guest`, `@can`, `@csrf`, `@switch`/`@case`, `@push`/`@stack`, `@lang`, `@empty`, and custom directive plugins via `view.directive(name, handler)` and `view.block_directive(name, handler)` exist; block directives (`@name ... @endname`) are now supported. |
-| Stencil/asset pipeline | Partial | CSS/JS minifiers (`minify_css`, `minify_js`), served minified assets, and build manifest loading (`load_manifest`, `manifest_file`) exist; still no Vite dev server or HMR. |
-| Inertia/Livewire starter kits | No | No Inertia, Livewire, or Flux starter kits. |
-
----
-
-## 3. Zuma vs Filament 4 — remaining gaps
-
-### 3.1 Resource and panel model
+### 2.1 Table
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Resource definition | Partial | Resource contract with form/table/infolist schemas, actions, filters, relation managers, panels, custom pages, widgets, and themes exists, and the admin CSS has a system-preference dark mode; still no custom panel paths, branding/colors configuration, panel middleware, or panel auth config. |
-| Authorization model | Partial | Zuma now has a start of per-resource policy support; still no general panel access gates or per-record abilities beyond the current policy-shaped hooks. |
-| Multi-tenancy | Partial | Basic tenant scoping exists in the table/save engine; still no full panel tenancy configuration. |
-| Theming/accessibility | Partial | CSS custom properties and a system-preference dark mode exist; still no user-toggled theme switch or i18n. |
+| Table features | Partial | Drag-and-drop column reordering works (HTML5 DnD in the Columns panel → `set_order` table action); column order/visibility persist per actor in the `zuma_table_prefs` table (`_save_table_prefs` on every table action, applied as mount overrides in `page()`/`nested_page()`); prefs cover only order/hidden — sort, filters, and per-page are not persisted. |
+| Filters | Partial | Query-builder kinds exist (text/number/date/date_range/boolean) with operator selects (`fo_<key>` state, incl. empty/not-empty ops), select/ternary/relationship filters, and an `fmode` all/any toggle for flat AND/OR grouping; no typed `FilterGroup` tree for nested conditions. |
+| Actions | Partial | CSV export and CSV import exist (upload or paste, header→field mapping by key/label, per-row validation, password hashing, tenant stamping, `preview=1` dry-run); files over 100 data rows import in session-resumed chunks (`IMPORT_CHUNK`, `resume=1` + `offset` continue form, cumulative totals); the upload text is still held whole in memory/session — no true streaming parse. |
 
-### 3.2 Table
-
-| Area | Status | Remaining gap |
-|---|---|---|
-| Table features | Partial | Reactive Lycan table with search, per-column search selector, sort, filters, pagination (first/prev/numbered pages/next/last), bulk selection, bulk delete/restore/force-delete, soft deletes, nested resources, and tenant scoping exists; table rendering now lives in shared `src/framework/lycan/render.lm` (`_render_table`, `_cell_html`, `_table_data`, `_table_action`, `_filter_and_sort`) called by Zuma from the Lycan module; still no reorderable or hideable columns. Duplicated helpers (`_esc`, `_row_cell`, `_is_truthy`, `_all_numeric`, `_badge_class`) were deduped: single source in `lycan/render.lm`, imported by `zuma/engine.lm`. |
-| Filters | Partial | Select and ternary filters exist; still no query-builder filter forms. |
-| Bulk actions | Partial | Built-in bulk delete/restore/force-delete exist and custom bulk actions support confirm and modal dialogs; still no form-driven custom bulk actions. |
-| Actions | Partial | View, edit, delete, restore, force-delete, replicate (copies the row without its id), and custom button actions exist with confirm/modal support; still no built-in CSV/import/export endpoint (header actions dispatch an event only). |
-
-### 3.3 Forms
+### 2.2 Relations
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Field coverage | Partial | Field types include text, email, number, date, datetime, password, textarea, select, multiselect, checkbox, hidden, boolean/toggle, file/image upload, rich text, tags, color picker, slider, code editor, key-value, toggle buttons, repeater, and builder; form sections support grid, split, tabs, and wizard layouts. Field-level error rendering and placeholder/help text exist. Form rendering now lives in shared `src/framework/lycan/render.lm` (`_render_form`, `_field_html`, `_section_fields_html`, `_field_opts`, `_render_repeater`); the pass-through `lycan-form` view component registration was dropped as dead (rendering goes through `_render_form` directly). Rich text field now renders a TipTap WYSIWYG editor (loaded from CDN via ESM, Livewire 4-style) syncing to a hidden textarea that round-trips via normal form POST, with a contenteditable toolbar fallback. Code editor field now renders a CodeMirror editor (loaded from CDN, with mode scripts and a theme) with syntax highlighting and line numbers, syncing to its textarea. Still no custom field registry. |
-| Repeater form fields | Partial | Form repeater and builder fields exist with add/remove rows, initial JSON data, and hidden JSON state synced by client JS; the builder shares the repeater UI and has no per-block type switching. |
-| Validation | Partial | Unique/exists DB rules, regex, numeric ranges, date format, date comparison (`date_after`/`date_before`), and field-level errors exist; `file_size`/`file_types` rule helpers exist in the schema, but Zuma form fields do not inspect uploaded file bytes yet. |
+| Relation resolution | Partial | `relations()` declares typed `ResourceRelation`s — belongs_to/has_one/has_many plus `morph_to` (`<key>_type`/`<key>_id`, resolves registry slug or backing `table_name()`) and `belongs_to_many` (`pivot_table` optional — falls back to the conventional alphabetical `<a>_<b>` name, `owner_key_is`); `constrained`/`constrained_op` add eq/ne/gt/gte/lt/lte/null/not_null filters to related lookups; dotted paths expand collections at every hop through real table queries with `slug:key` overrides; resolution is lazy with per-render memoization (`_rel_rows_lookup_c` cache shared across a table render) — there is no eager/batch-fetch API and morph types are registry slugs rather than arbitrary class names. |
 
-### 3.4 Infolists and view pages
+### 2.3 Dashboard and custom pages
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Infolist coverage | Partial | Text, badge, long, date, datetime, boolean, toggle, link, money, rich text, images, repeaters, collapsible sections, and relationship-resolved entries exist. Read-only rendering now lives in shared `src/framework/lycan/render.lm` (`_infolist_row`, `_render_infolist`, `_relation_value`, `resolve_relation`); the pass-through `lycan-infolist` view component registration was dropped as dead (rendering goes through `_render_infolist` directly). It is still server-built HTML, not yet a schema-driven Lycan component. |
-| Relation resolution | Partial | View-page relation managers and column/infolist relation resolution exist; still only the current FK-style resolution is supported, not arbitrary relationship navigation. |
+| Dashboard | Partial | `Widget` renders stat cards and Chart.js charts (`chart_doughnut`/`chart_bar`/`chart_line` → `chart_labels`/`chart_values` serialized into a `data-zuma-chart` canvas config, initialized by zuma.js with Chart.js from CDN); widget data is hand-computed in `seed()` — no typed aggregate-query API over resources. |
+| Custom pages | Partial | `CustomPage` supports typed composition — `PageSection` frames (`Text`/`Html`/`Widgets`/`Table` kinds via `page_section_*` builders, widget grids with column override, live lycan-mounted resource tables) rendered by `_render_page_sections` alongside `view`/`html`/`subnav`; section data is declared statically at registration — no reactive bindings or per-request query API. |
 
-### 3.5 Global search, dashboard, custom pages
-
-| Area | Status | Remaining gap |
-|---|---|---|
-| Global search | Partial | `/zuma/global-search` endpoint exists and returns JSON results across registered resources and searchable columns. |
-| Dashboard | Partial | Resource count cards, widgets, sub-navigation breadcrumbs, and panel system exist; still no charts or advanced widgets. |
-| Custom pages | Partial | View-template-driven and raw HTML custom pages with subnav breadcrumb support exist; still no dynamic page builder. |
-
-### 3.6 Extensibility
+### 2.4 Extensibility
 
 | Area | Status | Remaining gap |
 |---|---|---|
-| Plugin system | Partial | Lymar-native plugin registry with `PluginEntry` and `PluginContext` exists; blog plugin compiles. Runtime plugin dispatch is defined but not yet wired as a complete app-level plugin lifecycle in the bootstrap, and the cross-module function reference typing limitation is tracked in bugs.md. |
-| Dynamic field/column registry | No | No runtime custom field/column registry. |
+| Plugin system | Partial | Discover→register→boot lifecycle is wired in bootstrap via PluginManager; cross-module function reference typing limitation tracked in bugs.md. |

@@ -21,6 +21,7 @@ import src.framework.lycan.lycan show LycanEngine;
 import src.framework.security.security show SessionStore;
 import src.framework.assets.assets show AssetManager, contents, minify_css, minify_js;
 import src.framework.zuma.engine show ZumaEngine;
+import src.framework.zuma.schema show Panel;
 import src.framework.http.errors show ErrorPages;
 import src.app.http.controllers.auth_controller show AuthController;
 
@@ -33,6 +34,41 @@ frame ActionBinding {
     pub init(action: str, handler: (fn(Request): Response) | nil) {
         self.action = action;
         self.handler = handler;
+    }
+}
+
+// Resolved middleware spec: "name:param" split for dispatch ordering.
+frame MwEntry {
+    pub var name: str;
+    pub var param: str;
+    pub var prio: int;
+    pub var order: int;
+
+    pub init(n: str, p: str, pr: int, o: int) {
+        self.name = n;
+        self.param = p;
+        self.prio = pr;
+        self.order = o;
+    }
+}
+
+// Middleware name part of a "name:param" spec (groups match on this too).
+fn _mw_base_name(spec: str): str {
+    val c = _builtin_string_index_of(spec, ":");
+    if (c < 0) { return spec; }
+    return _builtin_substring(spec, 0, c);
+}
+
+// Recursively expand middleware group names into concrete specs.
+fn _mw_expand(specs: [str], groups: {str: [str]}, depth: int, out: [str]): nil {
+    if (depth > 8) { return; }
+    iter (s in specs) {
+        val base = _mw_base_name(s);
+        if (groups[base] != nil) {
+            _mw_expand(groups[base], groups, depth + 1, out);
+        } else {
+            out.append(s);
+        }
     }
 }
 
@@ -53,6 +89,8 @@ frame HttpKernel: DispatchesRequests {
     pub var errors: ErrorPages;
     var auth_ctrl: AuthController | nil;
     var named_middleware: {str: (fn(Request): Response | nil)};
+    var mw_groups: {str: [str]};
+    var mw_priority: {str: int};
 
     pub fn add_middleware(name: str, handler: fn(Request): Response | nil): nil {
         self.named_middleware[name] = handler;
@@ -60,6 +98,69 @@ frame HttpKernel: DispatchesRequests {
 
     pub fn get_middleware(name: str): (fn(Request): Response | nil) | nil {
         return self.named_middleware[name];
+    }
+
+    // Named middleware groups (e.g. "web" -> ["cors", "session"])). A spec
+    // matching a group name expands to its members, recursively (depth 8).
+    pub fn add_middleware_group(name: str, members: [str]): nil {
+        self.mw_groups[name] = members;
+    }
+
+    // Priority ordering: names earlier in the list run first; unlisted
+    // middleware keep declaration order after listed ones.
+    pub fn set_middleware_priority(names: [str]): nil {
+        self.mw_priority = {} as {str: int};
+        var i = 0;
+        iter (n in names) {
+            self.mw_priority[n] = i;
+            i = i + 1;
+        }
+    }
+
+    // Resolve group names, split "name:param" specs, order by priority,
+    // then run each handler. First non-nil Response short-circuits.
+    // The handler reads its param via req.middleware_param.
+    pub fn run_middleware_specs(specs: [str], req: Request): Response | nil {
+        var expanded: [str] = [] as [str];
+        _mw_expand(specs, self.mw_groups, 0, expanded);
+        var entries: [MwEntry] = [] as [MwEntry];
+        var i = 0;
+        iter (s in expanded) {
+            val c = _builtin_string_index_of(s, ":");
+            var nm = s;
+            var pm = "";
+            if (c >= 0) {
+                nm = _builtin_substring(s, 0, c);
+                pm = _builtin_substring(s, c + 1, len(s));
+            }
+            var pr = 1000000;
+            val pv = self.mw_priority[nm];
+            if (pv != nil) { pr = pv; }
+            entries.append(MwEntry(nm, pm, pr, i));
+            i = i + 1;
+        }
+        // Stable insertion sort by (priority, declaration order).
+        var a = 1;
+        while (a < len(entries)) {
+            val e = entries[a];
+            var b = a - 1;
+            while (b >= 0 and (entries[b].prio > e.prio or (entries[b].prio == e.prio and entries[b].order > e.order))) {
+                entries[b + 1] = entries[b];
+                b = b - 1;
+            }
+            entries[b + 1] = e;
+            a = a + 1;
+        }
+        iter (e in entries) {
+            val h = self.named_middleware[e.name];
+            if (h != nil) {
+                req.middleware_param = e.param;
+                val early = (h as (fn(Request): Response | nil))(req);
+                req.middleware_param = "";
+                if (early != nil) { return early as Response; }
+            }
+        }
+        return nil;
     }
 
     pub init(rt: Router, cfg: AppConfig, users: UserController, eng: ViewEngine, cache_store: CacheStore, auth_mgr: AuthManager | nil = nil, lyc: LycanEngine = LycanEngine(ViewEngine()), sess: SessionStore = SessionStore(), zuma_eng: ZumaEngine | nil = nil, assets_mgr: AssetManager | nil = nil, auth_controller: AuthController | nil = nil) {
@@ -84,6 +185,9 @@ frame HttpKernel: DispatchesRequests {
         self.pipeline.push(self.cors);
         self.pipeline.push(self.throttle);
         self.actions = [] as [ActionBinding];
+        self.named_middleware = {} as {str: (fn(Request): Response | nil)};
+        self.mw_groups = {} as {str: [str]};
+        self.mw_priority = {} as {str: int};
 
         val cfg_ref = self.cfg;
         val users_ref = self.users;
@@ -161,6 +265,9 @@ frame HttpKernel: DispatchesRequests {
             self._bind("zuma.custom_page", fn(req: Request): Response { return z.custom_page(req, req.param("slug", "")); });
             self._bind("zuma.notifications_read", fn(req: Request): Response { return z.notifications_read(req); });
             self._bind("zuma.global_search", fn(req: Request): Response { return z.global_search(req); });
+            self._bind("zuma.export", fn(req: Request): Response { return z.export(req, req.param("slug", "")); });
+            self._bind("zuma.import_page", fn(req: Request): Response { return z.import_page(req, req.param("slug", "")); });
+            self._bind("zuma.import", fn(req: Request): Response { return z.import_csv(req, req.param("slug", "")); });
             self._bind("zuma.save", fn(req: Request): Response { return z.save(req, req.param("slug", "")); });
             self._bind("zuma.script", fn(_req: Request): Response {
                 var r = resp.text(minify_js(z.client_js()), 200);
@@ -191,6 +298,7 @@ frame HttpKernel: DispatchesRequests {
     }
 
     pub fn dispatch_request(req: Request): Response {
+        print("DISPATCH " + req.method + " " + req.path);
         val cookie_hdr = req.header("cookie", "");
         val existing_sid = self.sessions.extract_cookie_id(cookie_hdr);
         val sid = self.sessions.start(cookie_hdr);
@@ -219,6 +327,23 @@ frame HttpKernel: DispatchesRequests {
             }
         }
 
+        // Run any middleware declared on the target Zuma panel before
+        // the global pipeline / route dispatch. Panel specs support
+        // groups ("name"), params ("name:param"), and priority ordering.
+        val _psz = self._panel_slug_for_path(req.path);
+        if (len(_psz) > 0 and self.zuma != nil) {
+            val _z = self.zuma as ZumaEngine;
+            val _popt = _z.panel(_psz);
+            if (_popt != nil) {
+                val _panel = _popt as Panel;
+                val _early = self.run_middleware_specs(_panel.middleware, req);
+                if (_early != nil) {
+                    self._finish_middleware(req, _early as Response);
+                    return _early as Response;
+                }
+            }
+        }
+
         val early = self.pipeline.before_all(req);
         if (early != nil) {
             var er = early as Response;
@@ -228,7 +353,7 @@ frame HttpKernel: DispatchesRequests {
         val rt2 = self.router;
         val auth2 = self.auth;
         val acts2 = self.actions;
-        var res = _route_dispatch(rt2, auth2, acts2, req);
+        var res = _route_dispatch(rt2, auth2, acts2, req, self);
         if (res.status_code == 404 and _wants_html(req)) {
             res = self.errors.not_found();
         }
@@ -246,6 +371,41 @@ frame HttpKernel: DispatchesRequests {
         return res;
     }
 
+    fn _panel_slug_for_path(path: str): str {
+        if (self.zuma != nil) {
+            val z = self.zuma as ZumaEngine;
+            iter (p in z.panels) {
+                if (len(p.path) > 0 and _builtin_string_starts_with(path, p.path)) {
+                    return p.slug;
+                }
+            }
+        }
+        if (_builtin_string_starts_with(path, "/admin/p/")) {
+            val rest = _builtin_substring(path, 8, len(path));
+            var idx = _builtin_string_index_of(rest, "/");
+            if (idx < 0) { idx = len(rest); }
+            if (idx > 0) { return _builtin_substring(rest, 0, idx); }
+        }
+        if (_builtin_string_starts_with(path, "/admin")) { return "admin"; }
+        return "";
+    }
+
+    pub fn register_panel_routes(): nil {
+        if (self.zuma == nil) { return; }
+        val z = self.zuma as ZumaEngine;
+        iter (p in z.panels) {
+            if (len(p.path) == 0) { continue; }
+            val slug = p.slug;
+            val base = p.path;
+            self._bind("zuma.panel_index." + slug, fn(req: Request): Response { return z.panel_index(req, slug); });
+            self._bind("zuma.panel_page." + slug, fn(req: Request): Response { return z.panel_page(req, slug, req.param("slug", "")); });
+            self._bind("zuma.panel_custom_page." + slug, fn(req: Request): Response { return z.panel_custom_page(req, slug, req.param("page", "")); });
+            self.router.get(base, "zuma.panel_index." + slug, "zuma.panel_index." + slug);
+            self.router.get(base + "/pages/<page>", "zuma.panel_custom_page." + slug, "zuma.panel_custom_page." + slug);
+            self.router.get(base + "/<slug>", "zuma.panel_page." + slug, "zuma.panel_page." + slug);
+        }
+    }
+
     // After-hooks queue headers on the request (action-produced Responses
     // carry no proven ownership and cannot cross trait dispatch); apply
     // them here via concrete header() calls, which accept any receiver.
@@ -257,6 +417,7 @@ frame HttpKernel: DispatchesRequests {
     }
 }
 
+
 fn _wants_html(req: Request): bool {
     if (_builtin_string_starts_with(req.path, "/api")) { return false; }
     val accept = _builtin_string_to_lower(req.header("accept", ""));
@@ -265,8 +426,10 @@ fn _wants_html(req: Request): bool {
 }
 
 // Route resolution + auth + model binding, run inside the middleware
-// pipeline as the innermost destination.
-fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], req: Request): Response {
+// pipeline as the innermost destination. Route-level named middleware
+// (Route.with_middleware / group middleware) runs after model binding and
+// before the auth gate and action dispatch.
+fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], req: Request, kernel: HttpKernel): Response {
     val rm = rt.resolve(req.method, req.path);
     var res = resp.not_found("Route not found: {req.method} {req.path}");
 
@@ -292,6 +455,13 @@ fn _route_dispatch(rt: Router, auth_mw: AuthMiddleware, acts: [ActionBinding], r
         if (not bound_ok) {
             res = resp.not_found("Route model binding failed");
             blocked = true;
+        }
+        if (not blocked and len(rm.middleware) > 0) {
+            val mw_early = kernel.run_middleware_specs(rm.middleware, req);
+            if (mw_early != nil) {
+                res = mw_early as Response;
+                blocked = true;
+            }
         }
         if (rm.requires_auth and not blocked) {
             val early_auth = auth_mw.before(req);

@@ -6,6 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token }}">
     <title>@yield("title", "Zuma")</title>
     {!! theme_style !!}
+    <script>(function(){var m=null; try{m=localStorage.getItem('zuma-theme');}catch(e){} if(m!=='light'&&m!=='dark'){m=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';} document.documentElement.setAttribute('data-theme', m);})();</script>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         .lyv-gsearch { position: relative; }
@@ -54,7 +55,7 @@
                         <div class="lyv-userchip-role">Administrator</div>
                     </div>
                 </div>
-                <a href="/zuma/logout" class="lyv-signout">
+                <a href="/admin/logout" class="lyv-signout">
                     <span>Sign out</span><span aria-hidden="true">&rarr;</span>
                 </a>
             </div>
@@ -73,6 +74,7 @@
                         <div id="zuma-gsearch-results" class="lyv-gsearch-results" hidden></div>
                     </div>
                     {!! notifications_html !!}
+                    @component("theme_toggle")@endcomponent
                     <span class="lyv-pill lyv-topbar-env"><span class="lyv-dot"></span>{{ env }}</span>
                     <a href="/" class="lyv-btn lyv-btn-ghost lyv-btn-sm">View site &#8599;</a>
                 </div>
@@ -116,5 +118,30 @@
         </div>
     </div>
 @endif
+    <script>
+        (function() {
+            var key = 'zuma-theme';
+            var root = document.documentElement;
+            function apply(mode) {
+                root.setAttribute('data-theme', mode);
+                var btn = document.getElementById('lyvel-theme-toggle');
+                if (btn) { btn.textContent = (mode === 'dark') ? 'Light mode' : 'Dark mode'; }
+            }
+            var mode = null;
+            try { mode = localStorage.getItem(key); } catch (e) { mode = null; }
+            if (mode !== 'light' && mode !== 'dark') {
+                mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            apply(mode);
+            var btn = document.getElementById('lyvel-theme-toggle');
+            if (btn) {
+                btn.addEventListener('click', function() {
+                    var next = (root.getAttribute('data-theme') === 'dark') ? 'light' : 'dark';
+                    try { localStorage.setItem(key, next); } catch (e) { }
+                    apply(next);
+                });
+            }
+        })();
+    </script>
 </body>
 </html>

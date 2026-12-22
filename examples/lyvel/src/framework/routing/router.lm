@@ -114,6 +114,11 @@ frame Router {
     pub var binders: [BinderEntry];
     var prefix_stack: [str];
     var name_stack: [str];
+    // Flat middleware list plus per-group length marks. Nested lists ([[str]])
+    // segfault the VM when iterated as a frame field, so group middleware is
+    // stored flat and truncated on pop_group.
+    var mw_flat: [str];
+    var mw_marks: [int];
     var auth_depth: int;
 
     pub init() {
@@ -121,6 +126,8 @@ frame Router {
         self.binders = [] as [BinderEntry];
         self.prefix_stack = [] as [str];
         self.name_stack = [] as [str];
+        self.mw_flat = [] as [str];
+        self.mw_marks = [] as [int];
         self.auth_depth = 0;
     }
 
@@ -146,10 +153,13 @@ frame Router {
     }
 
     // Route groups: path prefix, optional auth requirement, optional route
-    // name prefix (e.g. push_group("/admin", true, "admin.")).
-    pub fn push_group(prefix: str, requires_auth: bool = false, name_prefix: str = ""): nil {
+    // name prefix (e.g. push_group("/admin", true, "admin.")), and optional
+    // middleware names applied to every route added inside the group.
+    pub fn push_group(prefix: str, requires_auth: bool = false, name_prefix: str = "", mw: [str] = [] as [str]): nil {
         self.prefix_stack.append(prefix);
         self.name_stack.append(name_prefix);
+        self.mw_marks.append(len(self.mw_flat));
+        iter (m in mw) { self.mw_flat.append(m); }
         if (requires_auth) { self.auth_depth = self.auth_depth + 1; }
     }
 
@@ -168,19 +178,32 @@ frame Router {
             }
             self.name_stack = next_n;
         }
+        if (len(self.mw_marks) > 0) {
+            var mark = self.mw_marks[len(self.mw_marks) - 1];
+            var next_m: [str] = [] as [str];
+            iter (i in 0..mark) {
+                next_m.append(self.mw_flat[i]);
+            }
+            self.mw_flat = next_m;
+            var next_marks: [int] = [] as [int];
+            iter (i in 0..(len(self.mw_marks) - 1)) {
+                next_marks.append(self.mw_marks[i]);
+            }
+            self.mw_marks = next_marks;
+        }
         if (requires_auth and self.auth_depth > 0) {
             self.auth_depth = self.auth_depth - 1;
         }
     }
 
-    /// Route group: pushes prefix/auth/name context, runs
+    /// Route group: pushes prefix/auth/name/middleware context, runs
     /// `body` with the router, then pops — groups cannot leak even when
     /// the body early-returns are impossible (closures always complete).
     ///   rt.group("/admin", true, "admin.", fn(r: Router): nil {
     ///       r.get("/users", "admin.users", "users");
-    ///   });
-    pub fn group(prefix: str, requires_auth: bool = false, name_prefix: str = "", body: (fn(Router): nil) | nil = nil): nil {
-        self.push_group(prefix, requires_auth, name_prefix);
+    ///   }, ["auth", "throttle"]);
+    pub fn group(prefix: str, requires_auth: bool = false, name_prefix: str = "", body: (fn(Router): nil) | nil = nil, mw: [str] = [] as [str]): nil {
+        self.push_group(prefix, requires_auth, name_prefix, mw);
         if (body != nil) { (body as (fn(Router): nil))(self); }
         self.pop_group(requires_auth);
     }
@@ -190,6 +213,8 @@ frame Router {
         var full_name = name;
         if (len(name) > 0) { full_name = self._current_name_prefix() + name; }
         val route = Route(method, full, action, full_name, self.auth_depth > 0);
+        // Group middleware applies before any route-level with_middleware.
+        iter (m in self.mw_flat) { route.middleware.append(m); }
         self.routes.append(route);
         return route;
     }

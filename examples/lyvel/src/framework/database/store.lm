@@ -1,7 +1,7 @@
 // src/framework/database/store.lm
 // Relational in-memory table store backing Lyvel's Schema Builder and ORM.
 
-import src.framework.database.schema show Blueprint, ColumnDef, IndexDef;
+import src.framework.database.schema show Blueprint, ColumnDef, IndexDef, ForeignKeyDef, column_sql;
 import std.validation as std_val;
 import std.sqlite as sqlite;
 import std.json as json;
@@ -214,13 +214,17 @@ frame TableData {
     pub var rows: [{str: str}];
     pub var next_id: int;
     pub var indexes: [str];
+    pub var index_defs: [IndexDef];
+    pub var foreigns: [ForeignKeyDef];
 
-    pub init(name: str, columns: [ColumnDef], indexes: [str] = [] as [str]) {
+    pub init(name: str, columns: [ColumnDef], indexes: [str] = [] as [str], index_defs: [IndexDef] = [] as [IndexDef], foreigns: [ForeignKeyDef] = [] as [ForeignKeyDef]) {
         self.name = name;
         self.columns = columns;
         self.rows = [] as [{str: str}];
         self.next_id = 1;
         self.indexes = indexes;
+        self.index_defs = index_defs;
+        self.foreigns = foreigns;
     }
 }
 
@@ -234,6 +238,11 @@ frame Database {
     var _sql: sqlite.Database | nil;
     var _tx_depth: int;
     var _tx_snapshot: str;
+    // Row locks: "table|id" -> "u|owner" (exclusive) or "s|o1,o2" (shared).
+    // Locks are runtime-only and released when the outermost transaction
+    // commits or rolls back.
+    pub var lock_owner: str;
+    var locks: {str: str};
 
     pub init(driver: str = "sqlite", path: str = "") {
         self.tables = {} as {str: TableData};
@@ -245,6 +254,8 @@ frame Database {
         self._sql = nil;
         self._tx_depth = 0;
         self._tx_snapshot = "";
+        self.lock_owner = "";
+        self.locks = {} as {str: str};
         if (len(path) > 0) {
             fsdir.create_dir("storage")? else { };
             val sq = sqlite.Database(path);
@@ -276,6 +287,7 @@ frame Database {
         if (self._tx_depth > 0) { self._tx_depth = self._tx_depth - 1; }
         if (self._tx_depth == 0) {
             self._tx_snapshot = "";
+            self.release_all_locks();
             self._persist();
         }
     }
@@ -286,6 +298,7 @@ frame Database {
             if (self._tx_depth == 0) {
                 if (len(self._tx_snapshot) > 0) { self._apply_snapshot(self._tx_snapshot); }
                 self._tx_snapshot = "";
+                self.release_all_locks();
                 self._persist();
             }
         }
@@ -331,6 +344,29 @@ frame Database {
                 if (not fi) { out = out + ","; }
                 fi = false;
                 out = out + _pjstr(ix);
+            }
+            out = out + "],";
+            out = out + "\"index_defs\":[";
+            fi = true;
+            iter (ixd in tbl.index_defs) {
+                if (not fi) { out = out + ","; }
+                fi = false;
+                out = out + ob + "\"name\":" + _pjstr(ixd.name) + ",\"unique\":" + _pjbool(ixd.unique) + ",\"columns\":[";
+                var fj = true;
+                iter (ic in ixd.columns) {
+                    if (not fj) { out = out + ","; }
+                    fj = false;
+                    out = out + _pjstr(ic);
+                }
+                out = out + "]" + cb;
+            }
+            out = out + "],";
+            out = out + "\"foreigns\":[";
+            fi = true;
+            iter (fk in tbl.foreigns) {
+                if (not fi) { out = out + ","; }
+                fi = false;
+                out = out + ob + "\"column\":" + _pjstr(fk.column) + ",\"ref_table\":" + _pjstr(fk.ref_table) + ",\"ref_column\":" + _pjstr(fk.ref_column) + ",\"on_delete\":" + _pjstr(fk.on_delete) + cb;
             }
             out = out + "],";
             out = out + "\"columns\":[";
@@ -431,7 +467,31 @@ frame Database {
                     if (iv.is_string()) { idx.append(iv.str_val); }
                 }
             }
-            val tbl = TableData(tname, cols, idx);
+            var idefs: [IndexDef] = [] as [IndexDef];
+            val idef_val = _jget(tv, "index_defs");
+            if (idef_val != nil and (idef_val as json.Value).is_array()) {
+                iter (iitem in (idef_val as json.Value).list_val) {
+                    val iv = iitem as json.Value;
+                    var icols: [str] = [] as [str];
+                    val icv = _jget(iv, "columns");
+                    if (icv != nil and (icv as json.Value).is_array()) {
+                        iter (citem in (icv as json.Value).list_val) {
+                            val cv = citem as json.Value;
+                            if (cv.is_string()) { icols.append(cv.str_val); }
+                        }
+                    }
+                    idefs.append(IndexDef(_jstr(iv, "name"), icols, _jbool(iv, "unique", false)));
+                }
+            }
+            var fks: [ForeignKeyDef] = [] as [ForeignKeyDef];
+            val fk_val = _jget(tv, "foreigns");
+            if (fk_val != nil and (fk_val as json.Value).is_array()) {
+                iter (fitem in (fk_val as json.Value).list_val) {
+                    val fv = fitem as json.Value;
+                    fks.append(ForeignKeyDef(_jstr(fv, "column"), _jstr(fv, "ref_table"), _jstr(fv, "ref_column", "id"), _jstr(fv, "on_delete", "CASCADE")));
+                }
+            }
+            val tbl = TableData(tname, cols, idx, idefs, fks);
             tbl.next_id = _jint(tv, "next_id", 1);
             val rows_val = _jget(tv, "rows");
             if (rows_val != nil and (rows_val as json.Value).is_array()) {
@@ -451,11 +511,300 @@ frame Database {
     pub fn create_table(name: str, bp: Blueprint): str {
         if (self.tables[name] == nil) {
             var idx: [str] = [] as [str];
-            iter (ix in bp.indexes) { idx.append(ix.name); }
-            self.tables[name] = TableData(name, bp.columns, idx);
+            var idefs: [IndexDef] = [] as [IndexDef];
+            iter (ix in bp.indexes) {
+                idx.append(ix.name);
+                idefs.append(ix);
+            }
+            var fks: [ForeignKeyDef] = [] as [ForeignKeyDef];
+            iter (f in bp.foreigns) { fks.append(f); }
+            self.tables[name] = TableData(name, bp.columns, idx, idefs, fks);
             self._persist();
         }
         return self.sql_for(bp);
+    }
+
+    // Attach a foreign key to an existing table (alter-style migration).
+    pub fn add_foreign(table_name: str, fk: ForeignKeyDef): bool {
+        if (self.tables[table_name] == nil) { return false; }
+        val tbl = self.tables[table_name] as TableData;
+        tbl.foreigns.append(fk);
+        self._persist();
+        return true;
+    }
+
+    // --- Constraint enforcement -----------------------------------------
+
+    // Every non-empty FK column on `row` must reference an existing row.
+    fn _row_fk_ok(tbl: TableData, row: {str: str}): bool {
+        iter (fk in tbl.foreigns) {
+            var v = "";
+            if (row[fk.column] != nil) { v = row[fk.column]; }
+            if (len(v) > 0) {
+                if (self.tables[fk.ref_table] == nil) { return false; }
+                val refs = self.select_rows(fk.ref_table, [WhereClause(fk.ref_column, WhereOp.Eq, v)], 1);
+                if (len(refs) == 0) { return false; }
+            }
+        }
+        return true;
+    }
+
+    // Every unique index must not collide with another row. Rows whose
+    // index columns are all empty are exempt (SQL NULL semantics).
+    fn _row_unique_ok(tbl: TableData, row: {str: str}, exclude_idx: int): bool {
+        iter (uidx in tbl.index_defs) {
+            if (uidx.unique) {
+                var any_val = false;
+                iter (c in uidx.columns) {
+                    var cv = "";
+                    if (row[c] != nil) { cv = row[c]; }
+                    if (len(cv) > 0) { any_val = true; }
+                }
+                if (any_val) {
+                    var i = 0;
+                    while (i < len(tbl.rows)) {
+                        if (i != exclude_idx) {
+                            val other = tbl.rows[i];
+                            var same = true;
+                            iter (c in uidx.columns) {
+                                var av = "";
+                                var bv = "";
+                                if (row[c] != nil) { av = row[c]; }
+                                if (other[c] != nil) { bv = other[c]; }
+                                if (av != bv) { same = false; }
+                            }
+                            if (same) { return false; }
+                        }
+                        i = i + 1;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    // RESTRICT / NO ACTION dependents block deletion of `row`.
+    fn _restrict_blocked(table_name: str, row: {str: str}): bool {
+        iter (tname2, tdata2 in self.tables) {
+            val tbl2 = tdata2 as TableData;
+            iter (fk in tbl2.foreigns) {
+                if (fk.ref_table == table_name) {
+                    val od = _builtin_string_to_upper(fk.on_delete);
+                    if (od == "RESTRICT" or od == "NO ACTION") {
+                        var rv = "";
+                        if (row[fk.ref_column] != nil) { rv = row[fk.ref_column]; }
+                        if (len(rv) > 0) {
+                            val deps = self.select_rows(tname2, [WhereClause(fk.column, WhereOp.Eq, rv)], 1);
+                            if (len(deps) > 0) { return true; }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // CASCADE / SET NULL actions fired for each dependent of `row`.
+    fn _apply_on_delete(table_name: str, row: {str: str}): nil {
+        iter (tname2, tdata2 in self.tables) {
+            val tbl2 = tdata2 as TableData;
+            iter (fk in tbl2.foreigns) {
+                if (fk.ref_table == table_name) {
+                    val od = _builtin_string_to_upper(fk.on_delete);
+                    if (od == "CASCADE" or od == "SET NULL") {
+                        var rv = "";
+                        if (row[fk.ref_column] != nil) { rv = row[fk.ref_column]; }
+                        if (len(rv) > 0) {
+                            if (od == "CASCADE") {
+                                self.delete_rows(tname2, [WhereClause(fk.column, WhereOp.Eq, rv)]);
+                            } else {
+                                var attrs: {str: str} = {} as {str: str};
+                                attrs[fk.column] = "";
+                                self.update_rows(tname2, [WhereClause(fk.column, WhereOp.Eq, rv)], attrs);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Row locking -----------------------------------------------------
+    // Cooperative in-process locks (SELECT ... FOR UPDATE semantics).
+    // Value format: "u|owner" exclusive, "s|o1,o2" shared owners.
+
+    fn _effective_owner(): str {
+        if (len(self.lock_owner) > 0) { return self.lock_owner; }
+        return "default";
+    }
+
+    fn _lk_mode(v: str): str {
+        val bar = _builtin_string_index_of(v, "|");
+        if (bar <= 0) { return ""; }
+        return _builtin_substring(v, 0, bar);
+    }
+
+    fn _lk_owners(v: str): [str] {
+        var out: [str] = [] as [str];
+        val bar = _builtin_string_index_of(v, "|");
+        if (bar < 0) { return out; }
+        val parts = string.split(_builtin_substring(v, bar + 1, len(v)), ",");
+        iter (p in parts) {
+            if (len(p) > 0) { out.append(p); }
+        }
+        return out;
+    }
+
+    fn _lk_get(key: str): str {
+        val v = self.locks[key];
+        if (v == nil) { return ""; }
+        return v;
+    }
+
+    // Writes are blocked unless the caller is the sole lock owner.
+    fn _write_locked(table_name: str, row: {str: str}): bool {
+        var id = "";
+        if (row["id"] != nil) { id = row["id"]; }
+        if (len(id) == 0) { return false; }
+        val v = self._lk_get(table_name + "|" + id);
+        if (len(v) == 0) { return false; }
+        val owners = self._lk_owners(v);
+        if (len(owners) == 1 and owners[0] == self._effective_owner()) { return false; }
+        return true;
+    }
+
+    pub fn set_lock_owner(owner: str): nil {
+        self.lock_owner = owner;
+    }
+
+    pub fn lock_row(table_name: str, row_id: str, shared: bool = false): bool {
+        val owner = self._effective_owner();
+        val key = table_name + "|" + row_id;
+        val ev = self._lk_get(key);
+        if (len(ev) == 0) {
+            if (shared) { self.locks[key] = "s|" + owner; }
+            else { self.locks[key] = "u|" + owner; }
+            return true;
+        }
+        val mode = self._lk_mode(ev);
+        val owners = self._lk_owners(ev);
+        var has_me = false;
+        iter (o in owners) {
+            if (o == owner) { has_me = true; }
+        }
+        if (has_me) {
+            // Upgrade sole shared lock to exclusive on request.
+            if (not shared and mode == "s" and len(owners) == 1) {
+                self.locks[key] = "u|" + owner;
+            }
+            return true;
+        }
+        if (mode == "s" and shared) {
+            var nv = "s|";
+            iter (o in owners) { nv = nv + o + ","; }
+            self.locks[key] = nv + owner;
+            return true;
+        }
+        return false;
+    }
+
+    pub fn unlock_row(table_name: str, row_id: str): bool {
+        val key = table_name + "|" + row_id;
+        val ev = self._lk_get(key);
+        if (len(ev) == 0) { return false; }
+        val owners = self._lk_owners(ev);
+        val owner = self._effective_owner();
+        var kept: [str] = [] as [str];
+        iter (o in owners) {
+            if (o != owner) { kept.append(o); }
+        }
+        if (len(kept) == 0) {
+            self.locks[key] = "";
+        } else {
+            var nv = self._lk_mode(ev) + "|";
+            iter (o in kept) { nv = nv + o + ","; }
+            self.locks[key] = nv;
+        }
+        return true;
+    }
+
+    // Lock every row matching `wheres`; returns the number locked.
+    pub fn lock_query(table_name: str, wheres: [WhereClause], shared: bool = false): int {
+        val rows = self.select_rows(table_name, wheres, nil);
+        var n = 0;
+        var ri = 0;
+        while (ri < len(rows)) {
+            val r = rows[ri];
+            var rid = "";
+            if (r["id"] != nil) { rid = r["id"]; }
+            if (len(rid) > 0) {
+                val got = self.lock_row(table_name, rid, shared);
+                if (got) { n = n + 1; }
+            }
+            ri = ri + 1;
+        }
+        return n;
+    }
+
+    pub fn unlock_query(table_name: str, wheres: [WhereClause]): int {
+        val rows = self.select_rows(table_name, wheres, nil);
+        var n = 0;
+        var ri = 0;
+        while (ri < len(rows)) {
+            val r = rows[ri];
+            var rid = "";
+            if (r["id"] != nil) { rid = r["id"]; }
+            if (len(rid) > 0 and self.unlock_row(table_name, rid)) { n = n + 1; }
+            ri = ri + 1;
+        }
+        return n;
+    }
+
+    pub fn release_all_locks(): nil {
+        self.locks = {} as {str: str};
+    }
+
+    // --- DDL export -------------------------------------------------------
+    // Renders CREATE TABLE / INDEX statements for a real SQL driver.
+
+    pub fn table_ddl(table_name: str, driver: str = ""): str {
+        if (self.tables[table_name] == nil) { return ""; }
+        val tbl = self.tables[table_name] as TableData;
+        var drv = driver;
+        if (len(drv) == 0) { drv = self.driver; }
+        var sql = "CREATE TABLE IF NOT EXISTS " + table_name + " (";
+        var first = true;
+        iter (c in tbl.columns) {
+            if (not first) { sql = sql + ", "; }
+            first = false;
+            sql = sql + column_sql(c, drv);
+        }
+        iter (fk in tbl.foreigns) {
+            sql = sql + ", FOREIGN KEY (" + fk.column + ") REFERENCES " + fk.ref_table + "(" + fk.ref_column + ") ON DELETE " + fk.on_delete;
+        }
+        sql = sql + ");";
+        iter (ix in tbl.index_defs) {
+            var cols = "";
+            var cf = true;
+            iter (col in ix.columns) {
+                if (not cf) { cols = cols + ", "; }
+                cf = false;
+                cols = cols + col;
+            }
+            sql = sql + "\n";
+            if (ix.unique) { sql = sql + "CREATE UNIQUE INDEX " + ix.name + " ON " + table_name + " (" + cols + ");"; }
+            else { sql = sql + "CREATE INDEX " + ix.name + " ON " + table_name + " (" + cols + ");"; }
+        }
+        return sql;
+    }
+
+    pub fn ddl(driver: str = ""): str {
+        var out = "";
+        iter (tname, tdata in self.tables) {
+            if (len(out) > 0) { out = out + "\n"; }
+            out = out + self.table_ddl(tname, driver);
+        }
+        return out;
     }
 
     // --- Database-agnostic schema alterations (structural in-memory) ---
@@ -626,6 +975,8 @@ frame Database {
             row["id"] = "{nid}";
             tbl.next_id = nid + 1;
         }
+        if (not self._row_fk_ok(tbl, row)) { return err(InsertFailed("foreign key violation")); }
+        if (not self._row_unique_ok(tbl, row, -1)) { return err(InsertFailed("unique constraint violation")); }
         tbl.rows.append(row);
         self._persist();
         return ok(row);
@@ -650,13 +1001,23 @@ frame Database {
         if (self.tables[table_name] == nil) { return 0; }
         val tbl = self.tables[table_name] as TableData;
         var updated = 0;
-        iter (r in tbl.rows) {
-            if (row_matches(r, wheres)) {
-                iter (k, v in attrs) {
-                    r[k] = v;
+        var i = 0;
+        while (i < len(tbl.rows)) {
+            if (row_matches(tbl.rows[i], wheres)) {
+                var blocked = self._write_locked(table_name, tbl.rows[i]);
+                if (not blocked) {
+                    var merged: {str: str} = {} as {str: str};
+                    iter (k, v in tbl.rows[i]) { merged[k] = v; }
+                    iter (k, v in attrs) { merged[k] = v; }
+                    if (self._row_fk_ok(tbl, merged) and self._row_unique_ok(tbl, merged, i)) {
+                        iter (k, v in attrs) {
+                            tbl.rows[i][k] = v;
+                        }
+                        updated = updated + 1;
+                    }
                 }
-                updated = updated + 1;
             }
+            i = i + 1;
         }
         if (updated > 0) { self._persist(); }
         return updated;
@@ -669,7 +1030,12 @@ frame Database {
         var deleted = 0;
         iter (r in tbl.rows) {
             if (row_matches(r, wheres)) {
-                deleted = deleted + 1;
+                if (self._write_locked(table_name, r) or self._restrict_blocked(table_name, r)) {
+                    kept.append(r);
+                } else {
+                    self._apply_on_delete(table_name, r);
+                    deleted = deleted + 1;
+                }
             } else {
                 kept.append(r);
             }

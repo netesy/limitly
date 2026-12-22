@@ -18,8 +18,9 @@ import src.app.services.user_service show UserService;
 import src.framework.view.view show ViewEngine;
 import src.framework.lycan.lycan as lyc;
 import src.framework.lycan.lycan show LycanEngine;
-import src.framework.assets.assets show AssetManager;
+import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.security.security show SessionStore;
+import src.framework.security.user_security show KeyRing, hash_password, blind_index;
 import src.framework.storage.storage show StorageDisk;
 import src.framework.mail.mailer show Mailer, Mailable, SmtpConfig;
 import src.framework.logging.logger show Logger;
@@ -33,16 +34,24 @@ import src.database.migrations.create_users_table as mig_users;
 import src.database.migrations.create_posts_table as mig_posts;
 import src.database.migrations.create_notifications_table as mig_notifications;
 import src.database.migrations.create_products_table as mig_products;
+import src.database.migrations.create_zuma_field_types_table as mig_field_types;
+import src.database.migrations.create_zuma_table_prefs_table as mig_table_prefs;
+import src.database.migrations.create_post_user_table as mig_post_user;
 import src.database.seeders.user_seeder as user_seeder;
 import src.database.seeders.product_seeder as product_seeder;
 import src.routes.web as web_routes;
 import src.routes.api as api_routes;
 import std.env as env;
 import src.framework.zuma.engine show ZumaEngine;
+import src.framework.zuma.schema show Widget;
+import src.framework.zuma.resource show row_attr;
+import src.framework.database.model as orm;
 import src.framework.websocket.websocket show WebSocketServer;
 import src.app.zuma.user_resource as zuma_users;
 import src.app.zuma.post_resource as zuma_posts;
 import src.app.zuma.product_resource as zuma_products;
+import src.app.zuma.field_type_resource as zuma_field_types;
+import src.app.zuma.notification_resource as zuma_notifications;
 import src.app.zuma.user_policy show UserPolicy;
 import src.framework.auth.policy show PolicyMap;
 import src.framework.localization.localization show Translator;
@@ -80,6 +89,8 @@ frame Application {
     pub var auth_guard: AuthGuard;
     pub var auth: AuthManager;
     pub var gate: PolicyMap;
+    pub var key_ring: KeyRing;
+    pub var lookup_key: str;
     pub var plugins: PluginManager;
     pub var plugin_commands: [any];
     pub var event_log: [str];
@@ -106,6 +117,9 @@ frame Application {
         self.view = ViewEngine();
         self.view.set_translator(self.translator);
         self.event_log = [] as [str];
+        self.lookup_key = env.get_or("USER_LOOKUP_KEY", "lyvel-lookup-key");
+        self.key_ring = KeyRing("default");
+        self.key_ring.add("default", env.get_or("USER_FIELD_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
         self.email_log = [] as [str];
         self.schedule_log = [] as [str];
         self.plugin_commands = [] as [any];
@@ -118,7 +132,7 @@ frame Application {
             return true;
         });
 
-        self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log);
+        self.user_svc = UserService(self.db, self.cache, self.events, self.queue, self.email_log, self.key_ring, self.lookup_key);
         self.users_ctrl = UserController(self.user_svc, self.router, self.view);
         self.auth_guard = AuthGuard();
         self.sessions = SessionStore("lyvel_session", self.config.session_driver, self.config.session_dir);
@@ -144,6 +158,9 @@ frame Application {
         self.storage = StorageDisk();
         self.logger = Logger();
         self.assets = AssetManager("", self.config.asset_version);
+        // Unified design system (includes dark-mode variables) for every page,
+        // including the frontend, so the theme toggle applies everywhere.
+        self.assets.style("/assets/lyvel.css", file_version("resources/lyvel/lyvel.css"));
         // Code editor (CodeMirror) from CDN.
         self.assets.style("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css");
         self.assets.script("https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js");
@@ -166,10 +183,12 @@ frame Application {
         // Framework-wide authorization registry, shared by the kernel
         // (HTTP bindings) and the Zuma engine (resource policies).
         self.gate = PolicyMap();
-        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets, self.gate);
+        self.zuma = ZumaEngine(self.view, self.db, self.lycan, self.sessions, self.auth, self.assets, self.gate, self.translator);
         zuma_users.register(self.zuma);
         zuma_posts.register(self.zuma);
         zuma_products.register(self.zuma);
+        zuma_field_types.register(self.zuma);
+        zuma_notifications.register(self.zuma);
         // Panel credentials: provisioned via env, never hardcoded.
         val admin_email = env.get_or("ZUMA_ADMIN_EMAIL", "admin@lyvel.dev");
         val admin_pw = env.get_or("ZUMA_ADMIN_PASSWORD", "");
@@ -181,6 +200,7 @@ frame Application {
         admin_list.append(admin_email);
         self.zuma.policy("users", UserPolicy(self.db, admin_list));
         self.http = HttpKernel(self.router, self.config, self.users_ctrl, self.view, self.cache, self.auth, self.lycan, self.sessions, self.zuma, self.assets, self.auth_ctrl, self.gate);
+
 
         // Named route middleware demo: attaches a request id to responses
         // for routes that opt in via ->with_middleware("request-id").
@@ -194,6 +214,7 @@ frame Application {
         self._register_events();
         self._register_routes();
         self._register_plugins();
+        self.http.register_panel_routes();
         self._register_schedule();
         self._register_view_shares();
     }
@@ -362,6 +383,9 @@ frame Application {
         mig_posts.up(self.db);
         mig_notifications.up(self.db);
         mig_products.up(self.db);
+        mig_field_types.up(self.db);
+        mig_table_prefs.up(self.db);
+        mig_post_user.up(self.db);
     }
 
     pub fn rollback(): nil {
@@ -369,15 +393,86 @@ frame Application {
         mig_users.down(self.db);
         mig_notifications.down(self.db);
         mig_products.down(self.db);
+        mig_field_types.down(self.db);
+        mig_table_prefs.down(self.db);
+        mig_post_user.down(self.db);
+    }
+
+    // Demo rows for declared relations: post_user pivot (belongs_to_many)
+    // and notifications carrying notifiable_type/notifiable_id (morph_to).
+    fn _seed_relations_demo(): nil {
+        var pivots: [[str]] = [] as [[str]];
+        pivots.append(["1", "1", "editor"] as [str]);
+        pivots.append(["1", "2", "reviewer"] as [str]);
+        pivots.append(["2", "2", "editor"] as [str]);
+        iter (pv in pivots) {
+            val ex = orm.table(self.db, "post_user").where_eq("post_id", pv[0]).where_eq("user_id", pv[1]).first();
+            if (ex == nil) {
+                var pa: {str: str} = {} as {str: str};
+                pa["post_id"] = pv[0];
+                pa["user_id"] = pv[1];
+                pa["role"] = pv[2];
+                pa["created_at"] = "2026-01-15 10:00:00";
+                pa["updated_at"] = "2026-01-15 10:00:00";
+                orm.table(self.db, "post_user").create(pa)? else { };
+            }
+        }
+        var notes: [[str]] = [] as [[str]];
+        notes.append(["posts", "1", "post.published", "title:Notes on the Analytical Engine"] as [str]);
+        notes.append(["users", "2", "user.registered", "name:Grace"] as [str]);
+        notes.append(["products", "3", "product.low_stock", "name:Wireless Headphones"] as [str]);
+        iter (nv in notes) {
+            val nex = orm.table(self.db, "notifications")
+                .where_eq("notifiable_type", nv[0])
+                .where_eq("notifiable_id", nv[1])
+                .where_eq("type", nv[2])
+                .first();
+            if (nex == nil) {
+                var na: {str: str} = {} as {str: str};
+                na["type"] = nv[2];
+                na["notifiable_type"] = nv[0];
+                na["notifiable_id"] = nv[1];
+                na["data"] = nv[3];
+                na["read_at"] = "";
+                na["created_at"] = "2026-01-15 10:00:00";
+                na["updated_at"] = "2026-01-15 10:00:00";
+                orm.table(self.db, "notifications").create(na)? else { };
+            }
+        }
     }
 
     pub fn known_migrations(): [str] {
-        return [mig_users.MIGRATION_NAME, mig_posts.MIGRATION_NAME, mig_notifications.MIGRATION_NAME, mig_products.MIGRATION_NAME] as [str];
+        return [mig_users.MIGRATION_NAME, mig_posts.MIGRATION_NAME, mig_notifications.MIGRATION_NAME, mig_products.MIGRATION_NAME, mig_field_types.MIGRATION_NAME, mig_table_prefs.MIGRATION_NAME, mig_post_user.MIGRATION_NAME] as [str];
     }
 
     pub fn seed(): int {
-        val count = user_seeder.run(self.db);
+        val count = user_seeder.run(self.db, self.key_ring, self.lookup_key);
         product_seeder.run(self.db);
+        self._seed_relations_demo();
+        self.zuma.reload_field_types();
+        // Dashboard widgets with real aggregates over the seeded tables.
+        val users_n = len(orm.table(self.db, "users").without_trashed().get());
+        var posts_n = 0;
+        iter (pr in orm.table(self.db, "posts").get()) { posts_n = posts_n + 1; }
+        self.zuma.register_widget(Widget("Total users", "{users_n}", "Registered accounts"));
+        self.zuma.register_widget(Widget("Total posts", "{posts_n}", "Published entries"));
+        var status_labels: [str] = [] as [str];
+        var status_values: [int] = [] as [int];
+        var status_idx: {str: int} = {} as {str: int};
+        iter (row in orm.table(self.db, "products").get()) {
+            var sname = row_attr(row, "status");
+            if (len(sname) == 0) { sname = "unknown"; }
+            if (status_idx[sname] == nil) {
+                status_idx[sname] = len(status_labels);
+                status_labels.append(sname);
+                status_values.append(0);
+            }
+            val si = status_idx[sname];
+            status_values[si] = status_values[si] + 1;
+        }
+        if (len(status_labels) > 0) {
+            self.zuma.register_widget(Widget("Products by status", "", "Share of catalog by lifecycle state").chart_doughnut(status_labels, status_values));
+        }
         self.lycan.mount_all();
         return count;
     }

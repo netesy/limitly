@@ -1,0 +1,31 @@
+// src/database/migrations/create_zuma_field_types_table.lm
+// Migration: creates the `zuma_field_types` table backing the Zuma
+// "Field Types" admin resource. Rows are hydrated into
+// ResourceRegistry.field_types at boot and after each admin edit.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_22_000001_create_zuma_field_types_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("zuma_field_types")
+        .id("id")
+        .string("name", false)
+        .string("kind", false)
+        .string("label", true)
+        .text("options", true)
+        .string("rules", true)
+        .string("help", true)
+        .string("placeholder", true)
+        .timestamps();
+    db.create_table("zuma_field_types", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("zuma_field_types");
+    db.forget_migration(MIGRATION_NAME);
+}

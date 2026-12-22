@@ -3,11 +3,13 @@
 // Implements AdminResource — the compiler enforces every method signature.
 
 import src.framework.zuma.resource show AdminResource, attrs_from_json, row_attr;
-import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager;
-import src.framework.zuma.schema show col, field, act, flt, entry, relation;
+import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, InfolistSection, FormSection, RelationManager, BulkAction, ResourceRelation;
+import src.framework.zuma.schema show col, field, act, flt, entry, relation, res_relation;
 import src.framework.zuma.engine show ZumaEngine;
 import src.framework.database.store show Database, WhereOp;
 import src.framework.database.model as orm;
+import src.framework.security.user_security show hash_password, KeyRing, encrypt_field, blind_index;
+import std.env as env;
 
 pub const USERS_TABLE: str = "users";
 
@@ -68,15 +70,24 @@ frame UserResource: AdminResource {
         return acts;
     }
 
+    pub fn custom_bulk_actions(): [BulkAction] { return [] as [BulkAction]; }
+    pub fn bulk_action(db: Database, method: str, ids_json: str, data_json: str): str { return ""; }
+    pub fn importable(): bool { return false; }
+
     pub fn infolist(): [InfolistEntry] {
         var es: [InfolistEntry] = [] as [InfolistEntry];
         es.append(entry("id", "#"));
         es.append(entry("name", "Full name"));
         es.append(entry("email", "Email address"));
         es.append(entry("role", "Role").badge());
+        es.append(entry("id", "Posts").relation_to("posts", "title"));
+        es.append(entry("id", "Reviewed posts").relation_to("reviewed_posts", "title"));
+        es.append(entry("id", "Active products").relation_to("active_products", "name"));
         es.append(entry("created_at", "Created"));
         return es;
     }
+
+    pub fn infolist_sections(): [InfolistSection] { return [] as [InfolistSection]; }
 
     pub fn relation_managers(): [RelationManager] {
         var out: [RelationManager] = [] as [RelationManager];
@@ -85,6 +96,14 @@ frame UserResource: AdminResource {
     }
 
     pub fn per_page(): int { return 15; }
+    pub fn table_name(): str { return USERS_TABLE; }
+    pub fn relations(): [ResourceRelation] {
+        var rs: [ResourceRelation] = [] as [ResourceRelation];
+        rs.append(res_relation("posts", "posts", "user_id", "id", "has_many"));
+        rs.append(res_relation("reviewed_posts", "posts", "user_id", "post_id", "belongs_to_many").pivot_table("post_user"));
+        rs.append(res_relation("active_products", "products", "user_id", "id", "has_many").constrained("status", "active"));
+        return rs;
+    }
     pub fn parent_slug(): str { return ""; }
     pub fn parent_key(): str { return ""; }
     pub fn tenant_key(): str { return ""; }
@@ -105,6 +124,30 @@ frame UserResource: AdminResource {
 
     pub fn save(db: Database, id: str, attrs_json: str): bool {
         val attrs = attrs_from_json(attrs_json);
+        // Hash passwords before persistence; never store plaintext. The
+        // engine may already have produced an s2$ hash — don't re-hash.
+        if (attrs["password"] != nil) {
+            val pw = attrs["password"];
+            val already_hashed = _builtin_string_starts_with(pw, "pwd$") or _builtin_string_starts_with(pw, "s2$");
+            if (len(pw) > 0 and not already_hashed) {
+                val h = hash_password(pw);
+                attrs["password"] = h;
+                attrs["password_hash"] = h;
+            } elif (len(pw) > 0) {
+                attrs["password_hash"] = pw;
+            }
+        }
+        // Encrypt sensitive fields and maintain a blind index for lookup.
+        val ring = KeyRing("default");
+        ring.add("default", env.get_or("USER_FIELD_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+        val lk = env.get_or("USER_LOOKUP_KEY", "lyvel-lookup-key");
+        if (attrs["email"] != nil) {
+            val em = attrs["email"];
+            if (len(em) > 0) {
+                attrs["email_encrypted"] = encrypt_field(em, ring);
+                attrs["email_blind_index"] = blind_index(em, lk);
+            }
+        }
         val qb = orm.table(db, USERS_TABLE);
         if (len(id) == 0) {
             val res = qb.create(attrs)? else { return false; };

@@ -451,6 +451,12 @@ a { color: inherit; text-decoration: none; }
 
 .lyv-count { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--lyv-faint); }
 
+.lyv-col-toggle { display: inline-flex; flex-direction: column; gap: 8px; }
+.lyv-col-toggle[open] { flex-basis: 100%; }
+.lyv-col-toggle summary { list-style: none; cursor: pointer; }
+.lyv-col-toggle summary::-webkit-details-marker { display: none; }
+.lyv-col-toggle-panel { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border: 1px solid var(--lyv-line); border-radius: 12px; background: var(--lyv-paper); }
+
 .lyv-table-wrap {
   overflow: hidden;
   border: 1px solid var(--lyv-line);
@@ -519,6 +525,26 @@ a { color: inherit; text-decoration: none; }
 .lyv-infolist-label { padding-top: 4px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--lyv-faint); }
 .lyv-infolist-value { margin: 0; font-size: 14px; line-height: 1.65; color: #3A3832; overflow-wrap: anywhere; }
 .lyv-infolist-long { white-space: pre-wrap; }
+.lyv-infolist-richtext { font-size: 14px; line-height: 1.65; color: #3A3832; }
+.lyv-infolist-richtext p { margin: 0 0 10px; }
+.lyv-infolist-richtext p:last-child { margin-bottom: 0; }
+.lyv-infolist-richtext h1, .lyv-infolist-richtext h2, .lyv-infolist-richtext h3 { margin: 14px 0 8px; font-size: 15px; font-weight: 700; color: var(--lyv-ink); }
+.lyv-infolist-richtext ul, .lyv-infolist-richtext ol { margin: 0 0 10px; padding-left: 22px; }
+.lyv-infolist-richtext blockquote { margin: 0 0 10px; padding: 4px 14px; border-left: 3px solid var(--lyv-line); color: var(--lyv-muted); }
+.lyv-infolist-richtext a { color: var(--lyv-accent, #4F46E5); }
+.lyv-infolist-section { margin-bottom: 28px; }
+.lyv-infolist-section-head { margin-bottom: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--lyv-line-soft); }
+.lyv-infolist-section-title { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--lyv-ink); }
+.lyv-infolist-section-head .lyv-form-section-desc { margin: 4px 0 0; font-size: 12px; color: var(--lyv-muted); }
+.lyv-infolist-grid { display: grid; gap: 0 32px; }
+.lyv-infolist-collapsible { border: 1px solid var(--lyv-line-soft); border-radius: 8px; padding: 0 20px; }
+.lyv-infolist-collapsible-summary { cursor: pointer; padding: 14px 0; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--lyv-ink); list-style: none; }
+.lyv-infolist-collapsible-summary::-webkit-details-marker { display: none; }
+.lyv-infolist-collapsible-summary::before { content: "▸ "; color: var(--lyv-faint); }
+.lyv-infolist-collapsible[open] .lyv-infolist-collapsible-summary::before { content: "▾ "; }
+.lyv-infolist-collapsible-body { padding-bottom: 16px; }
+.lyv-widget-chart-wrap { position: relative; height: 220px; margin-top: 8px; }
+.lyv-chart { width: 100% !important; height: 100% !important; }
 
 /* ---------- Badges + avatars ---------- */
 
@@ -1074,7 +1100,7 @@ a { color: inherit; text-decoration: none; }
 /* ---------- Dark mode (system preference) ---------- */
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --lyv-ink: #F4F2EC;
     --lyv-ink-2: #E2DFD5;
     --lyv-bone: #14150F;
@@ -1092,13 +1118,17 @@ a { color: inherit; text-decoration: none; }
     --lyv-red: #F08A6A;
     color-scheme: dark;
   }
-  body, .lyv-body { background: var(--lyv-bone); color: var(--lyv-ink); }
-  .lyv-topbar, .lyv-admin-topbar { background: rgba(20, 21, 15, 0.82); border-bottom-color: rgba(52, 53, 44, 0.8); }
-  .lyv-card, .lyv-form-card, .lyv-table-wrap, .lyv-input, .lyv-select, .lyv-textarea, .lyv-tab-btn.is-active, .lyv-toggle-btn:has(input:checked), .lyv-sidebar-link.is-active { color: var(--lyv-ink); }
-  .lyv-table thead th, .lyv-repeater-row, .lyv-bulk-bar { background: #24251E; }
-  .lyv-table tbody td { color: var(--lyv-muted); }
-  .lyv-table tbody tr:hover { background: #26271F; }
-  .lyv-toast, .zuma-toast { background: var(--lyv-bone); color: var(--lyv-ink); }
+  html:not([data-theme]) body, html:not([data-theme]) .lyv-body { background: var(--lyv-bone); color: var(--lyv-ink); }
+  html:not([data-theme]) .lyv-topbar, html:not([data-theme]) .lyv-admin-topbar { background: rgba(20, 21, 15, 0.82); border-bottom-color: rgba(52, 53, 44, 0.8); }
+  html:not([data-theme]) .lyv-card, html:not([data-theme]) .lyv-form-card, html:not([data-theme]) .lyv-table-wrap, html:not([data-theme]) .lyv-input, html:not([data-theme]) .lyv-select, html:not([data-theme]) .lyv-textarea, html:not([data-theme]) .lyv-tab-btn.is-active, html:not([data-theme]) .lyv-toggle-btn:has(input:checked), html:not([data-theme]) .lyv-sidebar-link.is-active { color: var(--lyv-ink); }
+  html:not([data-theme]) .lyv-table thead th, html:not([data-theme]) .lyv-repeater-row, html:not([data-theme]) .lyv-bulk-bar { background: #24251E; }
+  html:not([data-theme]) .lyv-table tbody td { color: var(--lyv-muted); }
+  html:not([data-theme]) .lyv-table tbody tr:hover { background: #26271F; }
+  html:not([data-theme]) .lyv-toast, html:not([data-theme]) .zuma-toast { background: var(--lyv-bone); color: var(--lyv-ink); }
+  html:not([data-theme]) .lyv-crumb-sep { color: var(--lyv-ghost); }
+  html:not([data-theme]) .lyv-pill { background: rgba(244, 242, 236, 0.08); color: var(--lyv-ink); border-color: var(--lyv-line); }
+  html:not([data-theme]) .lyv-stat-label, html:not([data-theme]) .lyv-infolist-value { color: var(--lyv-muted); }
+  html:not([data-theme]) .lyv-rich-toolbar, html:not([data-theme]) .lyv-step input, html:not([data-theme]) .lyv-repeater-row { background: #24251E; }
 }
 
 @media (max-width: 640px) {
@@ -1118,3 +1148,35 @@ a { color: inherit; text-decoration: none; }
 .lyv-field-multiselect option:hover { background: rgba(20, 21, 15, 0.06); }
 .lyv-tag-add { padding: 4px 12px; border: 1px solid var(--lyv-line); border-radius: 999px; background: var(--lyv-paper); color: var(--lyv-ink); font-family: inherit; font-size: 12px; cursor: pointer; }
 .lyv-tag-add:hover { background: var(--lyv-accent); color: #fff; border-color: var(--lyv-accent); }
+
+/* ---------- User-toggled dark mode ---------- */
+
+html[data-theme="dark"] {
+  --lyv-ink: #F4F2EC;
+  --lyv-ink-2: #E2DFD5;
+  --lyv-bone: #14150F;
+  --lyv-paper: #1E1F19;
+  --lyv-line: #34352C;
+  --lyv-line-soft: #2A2B23;
+  --lyv-muted: #B8B3A6;
+  --lyv-faint: #8A8578;
+  --lyv-ghost: #6B675C;
+  --lyv-green-bg: #16301F;
+  --lyv-green-line: #245C3B;
+  --lyv-green: #7FD1A3;
+  --lyv-red-bg: #331A13;
+  --lyv-red-line: #6A2B1D;
+  --lyv-red: #F08A6A;
+  color-scheme: dark;
+}
+html[data-theme="dark"] body, html[data-theme="dark"] .lyv-body { background: var(--lyv-bone); color: var(--lyv-ink); }
+html[data-theme="dark"] .lyv-topbar, html[data-theme="dark"] .lyv-admin-topbar { background: rgba(20, 21, 15, 0.82); border-bottom-color: rgba(52, 53, 44, 0.8); }
+html[data-theme="dark"] .lyv-card, html[data-theme="dark"] .lyv-form-card, html[data-theme="dark"] .lyv-table-wrap, html[data-theme="dark"] .lyv-input, html[data-theme="dark"] .lyv-select, html[data-theme="dark"] .lyv-textarea, html[data-theme="dark"] .lyv-tab-btn.is-active, html[data-theme="dark"] .lyv-toggle-btn:has(input:checked), html[data-theme="dark"] .lyv-sidebar-link.is-active { color: var(--lyv-ink); }
+html[data-theme="dark"] .lyv-table thead th, html[data-theme="dark"] .lyv-repeater-row, html[data-theme="dark"] .lyv-bulk-bar { background: #24251E; }
+html[data-theme="dark"] .lyv-table tbody td { color: var(--lyv-muted); }
+html[data-theme="dark"] .lyv-table tbody tr:hover { background: #26271F; }
+html[data-theme="dark"] .lyv-toast, html[data-theme="dark"] .zuma-toast { background: var(--lyv-bone); color: var(--lyv-ink); }
+html[data-theme="dark"] .lyv-crumb-sep { color: var(--lyv-ghost); }
+html[data-theme="dark"] .lyv-pill { background: rgba(244, 242, 236, 0.08); color: var(--lyv-ink); border-color: var(--lyv-line); }
+html[data-theme="dark"] .lyv-stat-label, html[data-theme="dark"] .lyv-infolist-value { color: var(--lyv-muted); }
+html[data-theme="dark"] .lyv-rich-toolbar, html[data-theme="dark"] .lyv-step input, html[data-theme="dark"] .lyv-repeater-row { background: #24251E; }

@@ -2,7 +2,7 @@
 # It contains the exact versions and hashes of your dependencies.
 
 packages: [{
-      hash: "sha256:e2f2b964d0803ad6eb69f61a83353bab5ce5c9641c99c8ecc09354dc2daabcbb",
+      hash: "sha256:85b5bf29aac35a2efa41457ab3ab3ce4307334c170edb9b1ca0722b4fce77163",
       name: "blog",
       path: "C:\Projects\limitless\examples\plugins\blog",
       version: "1.0.0"

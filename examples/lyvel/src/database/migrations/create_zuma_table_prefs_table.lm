@@ -1,0 +1,27 @@
+// src/database/migrations/create_zuma_table_prefs_table.lm
+// Migration: per-user persisted table preferences (column order and
+// visibility) keyed by actor + resource slug.
+
+import src.framework.database.schema show Blueprint;
+import src.framework.database.store show Database;
+
+pub const MIGRATION_NAME: str = "2026_12_22_000002_create_zuma_table_prefs_table";
+
+pub fn up(db: Database): nil {
+    if (not db.record_migration(MIGRATION_NAME)) {
+        return;
+    }
+    val bp = Blueprint("zuma_table_prefs")
+        .id("id")
+        .string("user_key", false)
+        .string("slug", false)
+        .string("col_order", true)
+        .string("hidden_cols", true)
+        .timestamps();
+    db.create_table("zuma_table_prefs", bp);
+}
+
+pub fn down(db: Database): nil {
+    db.drop_table("zuma_table_prefs");
+    db.forget_migration(MIGRATION_NAME);
+}

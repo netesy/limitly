@@ -1,0 +1,195 @@
+// src/framework/security/user_security.lm
+// User security layer: password hashing, AEAD field encryption with key ring,
+// blind indexes, and serializer hygiene.
+
+import std.crypto as crypto;
+import std.encoding.base64 as b64;
+import std.http.common as common;
+import std.string as string;
+
+// ---------- Passwords ----------
+
+pub const PASSWORD_ALGO: str = "pbkdf2-sha256";
+pub const PASSWORD_ITERATIONS: int = 2048;
+pub const PASSWORD_VERSION: str = "v1";
+
+fn _const_time_eq(a: str, b: str): bool {
+    if (len(a) != len(b)) { return false; }
+    var diff = 0;
+    var i = 0;
+    while (i < len(a)) {
+        diff = diff | (_builtin_string_byte_at(a, i) ^ _builtin_string_byte_at(b, i));
+        i = i + 1;
+    }
+    return diff == 0;
+}
+
+pub fn hash_password(plain: str): str {
+    val salt = crypto.random_hex(16);
+    var acc = "";
+    var i = 0;
+    while (i < PASSWORD_ITERATIONS) {
+        acc = crypto.hmac_sha256(salt, acc + ":" + plain + ":" + (i as str));
+        i = i + 1;
+    }
+    return "pwd$" + PASSWORD_VERSION + "$" + (PASSWORD_ITERATIONS as str) + "$" + salt + "$" + acc;
+}
+
+pub fn verify_password(plain: str, stored: str): bool {
+    if (len(stored) < 8) { return false; }
+    if (_builtin_substring(stored, 0, 4) != "pwd$") { return false; }
+    val rest = _builtin_substring(stored, 4, len(stored));
+    val vsep = _builtin_string_index_of(rest, "$");
+    if (vsep <= 0) { return false; }
+    val version = _builtin_substring(rest, 0, vsep);
+    if (version != PASSWORD_VERSION) { return false; }
+    val rest2 = _builtin_substring(rest, vsep + 1, len(rest));
+    val isep = _builtin_string_index_of(rest2, "$");
+    if (isep <= 0) { return false; }
+    val iter_s = _builtin_substring(rest2, 0, isep);
+    val rest3 = _builtin_substring(rest2, isep + 1, len(rest2));
+    val ssep = _builtin_string_index_of(rest3, "$");
+    if (ssep <= 0) { return false; }
+    val salt = _builtin_substring(rest3, 0, ssep);
+    val stored_hash = _builtin_substring(rest3, ssep + 1, len(rest3));
+    var iterations = 0;
+    var k = 0;
+    while (k < len(iter_s)) {
+        val code = _builtin_string_byte_at(iter_s, k);
+        if (code >= 48 and code <= 57) { iterations = iterations * 10 + (code - 48); }
+        k = k + 1;
+    }
+    if (iterations <= 0) { iterations = PASSWORD_ITERATIONS; }
+    var acc = "";
+    var i = 0;
+    while (i < iterations) {
+        acc = crypto.hmac_sha256(salt, acc + ":" + plain + ":" + (i as str));
+        i = i + 1;
+    }
+    return _const_time_eq(acc, stored_hash);
+}
+
+pub fn needs_rehash(stored: str): bool {
+    if (len(stored) < 8) { return true; }
+    if (_builtin_substring(stored, 0, 4) != "pwd$") { return true; }
+    val rest = _builtin_substring(stored, 4, len(stored));
+    val vsep = _builtin_string_index_of(rest, "$");
+    if (vsep <= 0) { return true; }
+    val version = _builtin_substring(rest, 0, vsep);
+    if (version != PASSWORD_VERSION) { return true; }
+    val rest2 = _builtin_substring(rest, vsep + 1, len(rest));
+    val isep = _builtin_string_index_of(rest2, "$");
+    if (isep <= 0) { return true; }
+    val iter_s = _builtin_substring(rest2, 0, isep);
+    var iterations = 0;
+    var k = 0;
+    while (k < len(iter_s)) {
+        val code = _builtin_string_byte_at(iter_s, k);
+        if (code >= 48 and code <= 57) { iterations = iterations * 10 + (code - 48); }
+        k = k + 1;
+    }
+    if (iterations != PASSWORD_ITERATIONS) { return true; }
+    return false;
+}
+
+pub fn rehash_if_needed(plain: str, stored: str): str {
+    if (needs_rehash(stored)) { return hash_password(plain); }
+    return stored;
+}
+
+// ---------- Key ring ----------
+
+frame KeyRing {
+    pub var active_key_id: str;
+    pub var keys: {str: str};
+
+    pub init(active: str) {
+        self.active_key_id = active;
+        self.keys = {} as {str: str};
+    }
+
+    pub fn add(key_id: str, key_hex: str): nil {
+        self.keys[key_id] = key_hex;
+    }
+
+    pub fn has(key_id: str): bool {
+        return self.keys[key_id] != nil;
+    }
+}
+
+// ---------- AEAD field encryption ----------
+
+pub fn encrypt_field(plain: str, ring: KeyRing): str {
+    val key_hex = ring.keys[ring.active_key_id];
+    val nonce = crypto.random_hex(12);
+    val enc = crypto.encrypt_gcm(key_hex, nonce, plain);
+    if (enc == nil) { return ""; }
+    val c = enc as crypto.GcmCipher;
+    val ct_b64 = b64.encode_base64(common.str_to_bytes(c.ciphertext));
+    val tag_b64 = b64.encode_base64(common.str_to_bytes(c.tag));
+    return "v1:" + ring.active_key_id + ":" + nonce + ":" + ct_b64 + ":" + tag_b64;
+}
+
+pub fn decrypt_field(envelope: str, ring: KeyRing): str | nil {
+    if (len(envelope) == 0) { return nil; }
+    if (_builtin_substring(envelope, 0, 3) != "v1:") { return nil; }
+    val rest = _builtin_substring(envelope, 3, len(envelope));
+    val s1 = _builtin_string_index_of(rest, ":");
+    if (s1 <= 0) { return nil; }
+    val key_id = _builtin_substring(rest, 0, s1);
+    val rest2 = _builtin_substring(rest, s1 + 1, len(rest));
+    val s2 = _builtin_string_index_of(rest2, ":");
+    if (s2 <= 0) { return nil; }
+    val nonce = _builtin_substring(rest2, 0, s2);
+    val rest3 = _builtin_substring(rest2, s2 + 1, len(rest2));
+    val s3 = _builtin_string_index_of(rest3, ":");
+    if (s3 <= 0) { return nil; }
+    val ct_b64 = _builtin_substring(rest3, 0, s3);
+    val tag_b64 = _builtin_substring(rest3, s3 + 1, len(rest3));
+    val key_hex_opt = ring.keys[key_id];
+    if (key_hex_opt == nil) { return nil; }
+    val key_hex = key_hex_opt as str;
+    val ct = common.bytes_to_str(b64.decode_base64(ct_b64));
+    val tag = common.bytes_to_str(b64.decode_base64(tag_b64));
+    val plain = crypto.decrypt_gcm(key_hex, nonce, ct, tag);
+    if (plain == nil) { return nil; }
+    return plain as str;
+}
+
+pub fn reencrypt_field(envelope: str, ring: KeyRing): str {
+    val plain = decrypt_field(envelope, ring);
+    if (plain == nil) { return envelope; }
+    return encrypt_field(plain as str, ring);
+}
+
+// ---------- Blind index ----------
+
+pub fn blind_index(normalized: str, lookup_key: str): str {
+    return crypto.hmac_sha256(lookup_key, normalized);
+}
+
+// ---------- Serializer hygiene ----------
+
+pub fn sanitize_user(attrs: {str: str}, sensitive: [str]): {str: str} {
+    var out: {str: str} = {} as {str: str};
+    iter (k, v in attrs) {
+        var skip = false;
+        iter (s in sensitive) {
+            if (s == k) { skip = true; }
+        }
+        if (not skip) { out[k] = v; }
+    }
+    return out;
+}
+
+// ---------- CamelCase aliases ----------
+
+pub fn hashPassword(plain: str): str { return hash_password(plain); }
+pub fn verifyPassword(plain: str, storedHash: str): bool { return verify_password(plain, storedHash); }
+pub fn needsRehash(stored: str): bool { return needs_rehash(stored); }
+pub fn rehashIfNeeded(plain: str, stored: str): str { return rehash_if_needed(plain, stored); }
+pub fn encryptField(plain: str, ring: KeyRing): str { return encrypt_field(plain, ring); }
+pub fn decryptField(envelope: str, ring: KeyRing): str | nil { return decrypt_field(envelope, ring); }
+pub fn reencryptField(envelope: str, ring: KeyRing): str { return reencrypt_field(envelope, ring); }
+pub fn blindIndex(normalized: str, lookup_key: str): str { return blind_index(normalized, lookup_key); }
+pub fn sanitizeUser(attrs: {str: str}, sensitive: [str]): {str: str} { return sanitize_user(attrs, sensitive); }

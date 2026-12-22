@@ -11,7 +11,7 @@
             <h1 class="lyv-page-title">Records at a glance</h1>
             <p class="lyv-page-sub">{{ resource_count }} resource(s) wired to Lycan reactive tables, Zuma forms, and compiler-checked contracts.</p>
         </div>
-        <a href="/zuma/users/new" class="lyv-btn lyv-btn-primary"><span class="lyv-plus">+</span> New user</a>
+        <a href="/admin/users/new" class="lyv-btn lyv-btn-primary"><span class="lyv-plus">+</span> New user</a>
     </div>
 
     <div style="margin-top: 32px;">
@@ -24,7 +24,7 @@
                 <p class="lyv-kicker">Across resources</p>
                 <h2 class="lyv-page-title" style="font-size: 32px;">Global search</h2>
             </div>
-            <form method="GET" action="/zuma/global-search" class="lyv-form-fields" style="gap: 8px; margin: 0; flex-direction: row; align-items: flex-end;">
+            <form method="GET" action="/admin/global-search" class="lyv-form-fields" style="gap: 8px; margin: 0; flex-direction: row; align-items: flex-end;">
                 <input type="text" name="q" placeholder="Search users, posts, and more..." class="lyv-input" style="width: 360px;">
                 <button type="submit" class="lyv-btn lyv-btn-primary">Search</button>
             </form>
@@ -32,6 +32,7 @@
     </div>
 
     {!! widgets_html !!}
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
     <div class="lyv-grid-3" style="margin-top: 32px;">
         <div class="lyv-card">

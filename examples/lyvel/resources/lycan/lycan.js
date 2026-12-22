@@ -80,13 +80,14 @@
       if (data.target) {
         // Swap only the targeted island/region instead of morphing the whole component.
         var island = root.querySelector('[lycan\\:island="' + data.target + '"],[data-lycan-island="' + data.target + '"]');
-        if (island) { island.innerHTML = data.html; }
+        if (island) { island.innerHTML = data.html; initRichEditors(island); }
       } else {
         var tmp = document.createElement("div");
         tmp.innerHTML = data.html;
         var nextRoot = tmp.firstElementChild;
         if (nextRoot) {
           morphChildren(root, nextRoot);
+          initRichEditors(root);
         }
       }
     }
@@ -146,10 +147,11 @@
       if (data && data.html) {
         if (data.target) {
           var island = root.querySelector('[lycan\\:island="' + data.target + '"],[data-lycan-island="' + data.target + '"]');
-          if (island) island.innerHTML = data.html;
+          if (island) { island.innerHTML = data.html; initRichEditors(island); }
         } else {
           // Replace the component's inner content (no snapshot wrapper).
           root.innerHTML = data.html;
+          initRichEditors(root);
         }
       }
       if (data && Array.isArray(data.dispatches)) {
@@ -593,34 +595,17 @@
   }, true);
 
   // Rich text editor widgets: TipTap (Livewire 4-style) via ESM, then Quill,
-  // then the built-in contenteditable toolbar.
-  document.querySelectorAll("[data-rich-editor]").forEach(function (editor) {
-    var content = editor.querySelector("[data-rich-content]");
-    var hidden = editor.querySelector(".lyv-rich-hidden");
-    if (!content || !hidden) return;
-    (async function () {
-      // 1. TipTap
-      try {
-        var core = await import("https://esm.sh/@tiptap/core@2");
-        var starter = await import("https://esm.sh/@tiptap/starter-kit@2");
-        if (core && starter) {
-          var Editor = core.Editor;
-          var StarterKit = starter.default || starter.StarterKit;
-          var ed = new Editor({
-            element: content,
-            extensions: [StarterKit],
-            content: hidden.value || "",
-            onUpdate: function (props) { hidden.value = props.editor.getHTML(); }
-          });
-          content.__tiptap = ed;
-          content.editor = ed;
-          hidden.value = ed.getHTML();
-          var tb = editor.querySelector(".lyv-rich-toolbar");
-          if (tb) tb.style.display = "none";
-          return;
-        }
-      } catch (e) {}
-      // 2. Contenteditable toolbar fallback
+  // then the built-in contenteditable toolbar. The fallback toolbar + input
+  // sync bind synchronously so the editor is usable immediately; TipTap is an
+  // async upgrade that preserves whatever is in the content area at mount
+  // time (previously it mounted with the stale hidden value and wiped edits).
+  function initRichEditors(scope) {
+    var root = scope || document;
+    root.querySelectorAll("[data-rich-editor]").forEach(function (editor) {
+      var content = editor.querySelector("[data-rich-content]");
+      var hidden = editor.querySelector(".lyv-rich-hidden");
+      if (!content || !hidden || editor.__richBound) return;
+      editor.__richBound = true;
       function sync() { hidden.value = content.innerHTML; }
       content.addEventListener("input", sync);
       editor.querySelectorAll("[data-rich-cmd]").forEach(function (btn) {
@@ -643,8 +628,34 @@
         });
       });
       sync();
-    })();
-  });
+      if (editor.__richTiptap) return;
+      editor.__richTiptap = true;
+      (async function () {
+        try {
+          var core = await import("https://esm.sh/@tiptap/core@2");
+          var starter = await import("https://esm.sh/@tiptap/starter-kit@2");
+          if (core && starter) {
+            var Editor = core.Editor;
+            var StarterKit = starter.default || starter.StarterKit;
+            var ed = new Editor({
+              element: content,
+              extensions: [StarterKit],
+              content: content.innerHTML || "",
+              onUpdate: function (props) { hidden.value = props.editor.getHTML(); }
+            });
+            content.__tiptap = ed;
+            content.editor = ed;
+            hidden.value = ed.getHTML();
+            var tb = editor.querySelector(".lyv-rich-toolbar");
+            if (tb) tb.style.display = "none";
+            return;
+          }
+        } catch (e) {}
+        // TipTap unavailable: the synchronous fallback above already works.
+      })();
+    });
+  }
+  initRichEditors(document);
 
   document.querySelectorAll("[lycan\\:id]").forEach(function (root) {
     var els = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")));
