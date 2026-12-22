@@ -3,14 +3,10 @@
 // All I/O uses resource-based polling and worker patterns.
 // Includes socket options configuration (TCP_NODELAY, SO_REUSEADDR, keep-alive, buffer tuning).
 
-import std.internal.runtime as rt;
-import std.core as core;
-import std.core show Error;
 import std.time as time;
 import std.resource as res;
-import std.resource show Reader, Writer, Pollable;
-import std.net.conn as conn;
 import std.net.conn show ConnectionMetadata, ConnectionStats;
+import std.net.io as net_io;
 import std.net.socket_options as socket_opts;
 
 // SocketKind - public transport kind so callers never touch std.resource directly
@@ -18,6 +14,242 @@ enum SocketKind {
     Tcp,
     Udp,
     Tls
+}
+
+frame SocketLease {
+    var resource: res.Resource | nil;
+    pub var remote_addr: str;
+    pub var remote_port: int;
+    pub var kind: SocketKind;
+    pub var rx_buf: str;
+    pub var created_at: time.Instant;
+    pub var last_activity: time.Instant;
+    pub var bytes_read: int;
+    pub var bytes_written: int;
+    var closed: bool;
+
+    init(r: res.Resource | nil = nil, addr: str = "", port: int = 0,
+         kind: SocketKind = SocketKind.Tcp, rx: str = "",
+         created: time.Instant = time.Instant.now(),
+         activity: time.Instant = time.Instant.now(),
+         read_bytes: int = 0, written_bytes: int = 0, is_closed: bool = false) {
+        self.resource = r;
+        self.remote_addr = addr;
+        self.remote_port = port;
+        self.kind = kind;
+        self.rx_buf = rx;
+        self.created_at = created;
+        self.last_activity = activity;
+        self.bytes_read = read_bytes;
+        self.bytes_written = written_bytes;
+        self.closed = is_closed;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn has_data(): bool {
+        if (self.resource == nil or self.closed) { return false; }
+        val r = self.resource as res.Resource;
+        match (net_io.ready(r)) {
+            err _e => { return false; },
+            val is_ready => { return is_ready; }
+        }
+    }
+
+    pub fn read(): str | nil {
+        if (self.resource == nil or self.closed) { return nil; }
+        val r = self.resource as res.Resource;
+        val raw = res._call(h=r.handle, op=res.OP_READ, args=[]);
+        if (raw == nil) {
+            return nil;
+        }
+        val chunk = raw as str;
+        if (len(chunk) == 0) {
+            self.closed = true;
+            return nil;
+        }
+        self.bytes_read = self.bytes_read + len(chunk);
+        self.last_activity = time.Instant.now();
+        return chunk;
+    }
+
+    pub fn write(data: str): int | nil {
+        if (self.resource == nil or self.closed) { return nil; }
+        val r = self.resource as res.Resource;
+        val result = res._call(h=r.handle, op=res.OP_WRITE, args=[data]);
+        if (result != nil) {
+            val written = result as int;
+            if (written < 0) { return nil; }
+            self.bytes_written = self.bytes_written + written;
+            self.last_activity = time.Instant.now();
+            return written;
+        }
+        return nil;
+    }
+
+    pub fn send_all(data: str): bool {
+        var sent = 0;
+        while (sent < len(data)) {
+            val written = self.write(_builtin_substring(data, sent, len(data)));
+            if (written == nil) {
+                if (not self.is_open()) { return false; }
+                time.sleep_ms(1);
+                continue;
+            }
+            val count = written as int;
+            if (count <= 0) {
+                if (not self.is_open()) { return false; }
+                time.sleep_ms(1);
+            } else {
+                sent = sent + count;
+            }
+        }
+        return true;
+    }
+
+    pub fn send_line(data: str): bool {
+        return self.send_all(data + "\r\n");
+    }
+
+    pub fn recv_until(delim: str, timeout_ms: int = 10000): str {
+        val start = time.Instant.now();
+        while (true) {
+            val pos = _builtin_string_index_of(self.rx_buf, delim);
+            if (pos >= 0) {
+                val out = _builtin_substring(self.rx_buf, 0, pos + len(delim));
+                self.rx_buf = _builtin_substring(self.rx_buf, pos + len(delim), len(self.rx_buf));
+                return out;
+            }
+            val chunk = self.read();
+            if (chunk != nil) { self.rx_buf = self.rx_buf + (chunk as str); }
+            if (start.elapsed().to_milliseconds() > timeout_ms or not self.is_open()) {
+                val rest = self.rx_buf;
+                self.rx_buf = "";
+                return rest;
+            }
+            time.sleep_ms(2);
+        }
+    }
+
+    pub fn recv_line(timeout_ms: int = 10000): str {
+        val raw = self.recv_until("\n", timeout_ms);
+        var end = len(raw);
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 10) { end = end - 1; }
+        if (end > 0 and _builtin_string_byte_at(raw, end - 1) == 13) { end = end - 1; }
+        return _builtin_substring(raw, 0, end);
+    }
+
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+            self.closed = true;
+        }
+    }
+
+    pub fn is_open(): bool {
+        if (self.resource == nil or self.closed) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
+    }
+
+    pub fn borrow_handle(): int {
+        if (self.resource == nil or self.closed) { return -1; }
+        val r = self.resource as res.Resource;
+        return r.handle;
+    }
+
+    pub fn into_resource(): res.Resource | nil {
+        if (self.resource == nil or self.closed) { return nil; }
+        val r = self.resource as res.Resource;
+        self.resource = nil;
+        self.closed = true;
+        return r;
+    }
+}
+
+frame ConnectionEnvelope {
+    var socket: SocketLease;
+    var input:net_io.Strip;
+    var input_length: int;
+
+    init(lease: SocketLease, buffer:net_io.Strip) {
+        self.socket = lease;
+        self.input = buffer;
+        self.input_length = 0;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn receive(): int | nil {
+        // Flight strips are reclaimed when the worker that acquired them
+        // exits. An envelope drained after the concurrent join therefore
+        // holds a dead strip; re-acquire from the still-open arena so the
+        // connection remains readable on this thread.
+        if (not self.input.is_alive()) {
+            match (net_io.acquire_strip(self.input.arena_handle(),
+                                        self.input.capacity)) {
+                err _e => { return nil; },
+                val fresh => {
+                    self.input = fresh;
+                    self.input_length = 0;
+                }
+            }
+        }
+        val chunk = self.socket.read();
+        if (chunk == nil) { return nil; }
+        val data = chunk as str;
+        if (self.input_length + len(data) > self.input.capacity or
+            not self.input.write(data, self.input_length)) { return nil; }
+        self.input_length = self.input_length + len(data);
+        return len(data);
+    }
+
+    pub fn data(): str | nil {
+        if (self.input_length == 0) { return ""; }
+        return self.input.read(0, self.input_length);
+    }
+
+    pub fn send(data: str): bool {
+        return self.socket.send_all(data);
+    }
+
+    pub fn borrow_handle(): int {
+        return self.socket.borrow_handle();
+    }
+
+    pub fn close(): nil {
+        self.socket.close();
+        self.input.release();
+    }
+}
+
+pub fn accept_envelope_handle(listener_handle: int, arena_handle: int,
+                              address: str, port: int): ConnectionEnvelope | nil {
+    val listener = res.Resource(h=listener_handle, k=res.KIND_SOCKET);
+    match (net_io.ready(listener)) {
+        err _e => { return nil; },
+        val is_ready => { if (not is_ready) { return nil; } }
+    }
+    val fd = res._call(listener_handle, res.OP_ACCEPT, []);
+    if (fd == nil or (fd as int) < 0) { return nil; }
+    val client = res.adopt_socket(fd=fd as int);
+    if (not client.is_open()) { return nil; }
+    match (net_io.acquire_strip(arena_handle, 65536)) {
+        err _e => {
+            client.close();
+            return nil;
+        },
+        val buffer => {
+            val lease = SocketLease(r=client, addr=address, port=port);
+            return ConnectionEnvelope(lease=lease, buffer=buffer);
+        }
+    }
 }
 
 // Socket - non-blocking TCP client socket
@@ -44,6 +276,10 @@ frame Socket {
         self.bytes_written = 0;
         self.closed = false;
         self.options = socket_opts.SocketOptions();
+    }
+
+    pub deinit() {
+        self.close();
     }
     
     pub fn apply_options(opts: socket_opts.SocketOptions): bool {
@@ -82,21 +318,21 @@ frame Socket {
     pub fn has_data(): bool {
         if (self.resource == nil or self.closed) { return false; }
         val r = self.resource as res.Resource;
-        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+        match (net_io.ready(r)) {
+            err _e => { return false; },
+            val is_ready => { return is_ready; }
+        }
     }
     
     // Read data (non-blocking, returns nil if no data available)
     pub fn read(): str | nil {
-        if (not self.has_data()) {
-            return nil;
-        }
+        if (self.resource == nil or self.closed) { return nil; }
         val r = self.resource as res.Resource;
-        var raw = res._call(h=r.handle, op=res.OP_READ, args=[]);
+        val raw = res._call(h=r.handle, op=res.OP_READ, args=[]);
         if (raw == nil) {
-            self.closed = true;
             return nil;
         }
-        var chunk = raw as str;
+        val chunk = raw as str;
         if (len(chunk) == 0) {
             self.closed = true;
             return nil;
@@ -110,13 +346,14 @@ frame Socket {
     pub fn write(data: str): int | nil {
         if (self.resource == nil or self.closed) { return nil; }
         val r = self.resource as res.Resource;
-        var result = res._call(h=r.handle, op=res.OP_WRITE, args=[data]);
-        if (result == true) {
-            self.bytes_written = self.bytes_written + len(data);
+        val result = res._call(h=r.handle, op=res.OP_WRITE, args=[data]);
+        if (result != nil) {
+            val written = result as int;
+            if (written < 0) { return nil; }
+            self.bytes_written = self.bytes_written + written;
             self.last_activity = time.Instant.now();
-            return len(data);
+            return written;
         }
-        self.closed = true;
         return nil;
     }
     
@@ -127,6 +364,18 @@ frame Socket {
             self.resource = nil;
             self.closed = true;
         }
+    }
+
+    pub fn into_lease(): SocketLease {
+        val lease = SocketLease(r=self.resource, addr=self.remote_addr,
+                                port=self.remote_port, kind=self.kind, rx=self.rx_buf,
+                                created=self.created_at, activity=self.last_activity,
+                                read_bytes=self.bytes_read, written_bytes=self.bytes_written,
+                                is_closed=self.closed);
+        self.resource = nil;
+        self.closed = true;
+        self.rx_buf = "";
+        return lease;
     }
     
     pub fn is_open(): bool {
@@ -146,7 +395,11 @@ frame Socket {
         var sent = 0;
         while (sent < len(data)) {
             val w = self.write(_builtin_substring(data, sent, len(data)));
-            if (w == nil) { return false; }
+            if (w == nil) {
+                if (not self.is_open()) { return false; }
+                time.sleep_ms(1);
+                continue;
+            }
             val wn = w as int;
             if (wn <= 0) {
                 if (not self.is_open()) { return false; }
@@ -199,7 +452,7 @@ frame Socket {
 
 // Server - non-blocking TCP server for concurrent connection handling
 frame Server {
-    pub var resource: res.Resource | nil;
+    var resource: res.Resource | nil;
     pub var address: str;
     pub var port: int;
     pub var backlog: int;
@@ -213,6 +466,10 @@ frame Server {
         self.backlog = 128;
         self.options = socket_opts.server_socket_options();
         self.created_at = time.Instant.now();
+    }
+
+    pub deinit() {
+        self.close();
     }
     
     // Apply socket options to the listening socket
@@ -230,32 +487,28 @@ frame Server {
     
     // Bind to an address and port
     pub fn bind(address: str, port: int): bool {
-        match (res.create_socket()) {
-            val r => {
-                // Apply socket options before binding
-                self.options.apply(r);
-                
-                var result = res._call(h=r.handle, op=res.OP_BIND, args=[address, port]);
-                if (result == true) {
-                    self.resource = r;
-                    self.address = address;
-                    self.port = port;
-                    return true;
-                }
-                r.close();
-                return false;
-            },
-            err _e => {
-                return false;
-            }
+        val r = res.create_socket()? else {
+            return false;
+        };
+        self.options.apply(r);
+        val result = res._call(h=r.handle, op=res.OP_BIND, args=[address, port]);
+        if (result == true) {
+            self.resource = r;
+            self.address = address;
+            val bound_port = res._call(h=r.handle, op=res.OP_LOCAL_PORT, args=[]);
+            if (bound_port != nil) { self.port = bound_port as int; }
+            else { self.port = port; }
+            return true;
         }
+        r.close();
+        return false;
     }
     
     // Start listening for connections
     pub fn listen(backlog_size: int = 128): bool {
         if (self.resource == nil) { return false; }
         val r = self.resource as res.Resource;
-        var result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog_size]);
+        val result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog_size]);
         if (result == true) {
             self.backlog = backlog_size;
             return true;
@@ -267,23 +520,51 @@ frame Server {
     pub fn has_pending(): bool {
         if (self.resource == nil) { return false; }
         val r = self.resource as res.Resource;
-        var result = res._call(h=r.handle, op=res.OP_POLL, args=[]);
-        return result == true;
+        match (net_io.ready(r)) {
+            err _e => { return false; },
+            val is_ready => { return is_ready; }
+        }
     }
     
     // Accept a connection (non-blocking, returns nil if none pending)
-    pub fn accept(): conn.Connection | nil {
+    pub fn accept(): SocketLease | nil {
         if (self.resource == nil) { return nil; }
         val r = self.resource as res.Resource;
-        var fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
+        val fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
         if (fd == nil) return nil;
-        var fd_int = fd as int;
+        val fd_int = fd as int;
         if (fd_int == -1) return nil;
         
-        var client_res = res.adopt_socket(fd=fd_int);
+        val client_res = res.adopt_socket(fd=fd_int);
         if (not client_res.is_open()) return nil;
         
-        return conn.Connection(r=client_res, addr=self.address, port=self.port);
+        return SocketLease(r=client_res, addr=self.address, port=self.port);
+    }
+
+    pub fn accept_envelope(arena:net_net_io.StripArena): ConnectionEnvelope | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        return accept_envelope_handle(r.handle, arena._handle(),
+                                      self.address, self.port);
+    }
+
+    pub fn _handle(): int {
+        if (self.resource == nil) { return -1; }
+        val r = self.resource as res.Resource;
+        return r._handle();
+    }
+
+    pub fn into_lease(): ListenerLease {
+        val lease = ListenerLease(r=self.resource, address=self.address,
+                                  port=self.port, backlog=self.backlog,
+                                  options=self.options, created=self.created_at);
+        self.resource = nil;
+        return lease;
+    }
+
+    pub fn serve_channel(output: channel, arena:net_net_io.StripArena): bool? {
+        val listener = self.into_lease();
+        return listener.serve_channel(output, arena);
     }
     
     pub fn close(): nil {
@@ -293,7 +574,160 @@ frame Server {
             self.resource = nil;
         }
     }
-    
+
+    pub fn is_open(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        return r.is_open();
+    }
+}
+
+frame ListenerLease {
+    var resource: res.Resource | nil;
+    pub var address: str;
+    pub var port: int;
+    pub var backlog: int;
+    pub var options: socket_opts.SocketOptions;
+    pub var created_at: time.Instant;
+
+    init(r: res.Resource | nil = nil, address: str = "", port: int = 0,
+         backlog: int = 128, options: socket_opts.SocketOptions = socket_opts.server_socket_options(),
+         created: time.Instant = time.Instant.now()) {
+        self.resource = r;
+        self.address = address;
+        self.port = port;
+        self.backlog = backlog;
+        self.options = options;
+        self.created_at = created;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn bind(address: str, port: int): bool {
+        if (self.is_open()) { return false; }
+        val r = res.create_socket()? else {
+            return false;
+        };
+        self.options.apply(r);
+        val result = res._call(h=r.handle, op=res.OP_BIND, args=[address, port]);
+        if (result == true) {
+            self.resource = r;
+            self.address = address;
+            val bound_port = res._call(h=r.handle, op=res.OP_LOCAL_PORT, args=[]);
+            if (bound_port != nil) { self.port = bound_port as int; }
+            else { self.port = port; }
+            return true;
+        }
+        r.close();
+        return false;
+    }
+
+    pub fn listen(backlog: int = 128): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        val result = res._call(h=r.handle, op=res.OP_LISTEN, args=[backlog]);
+        if (result == true) {
+            self.backlog = backlog;
+            return true;
+        }
+        return false;
+    }
+
+    pub fn has_pending(): bool {
+        if (self.resource == nil) { return false; }
+        val r = self.resource as res.Resource;
+        match (net_io.ready(r)) {
+            err _e => { return false; },
+            val is_ready => { return is_ready; }
+        }
+    }
+
+    pub fn accept(): SocketLease | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        val fd = res._call(h=r.handle, op=res.OP_ACCEPT, args=[]);
+        if (fd == nil) { return nil; }
+        val fd_int = fd as int;
+        if (fd_int == -1) { return nil; }
+        val client = res.adopt_socket(fd=fd_int);
+        if (not client.is_open()) { return nil; }
+        return SocketLease(r=client, addr=self.address, port=self.port);
+    }
+
+    pub fn accept_envelope(arena:net_net_io.StripArena): ConnectionEnvelope | nil {
+        if (self.resource == nil) { return nil; }
+        val r = self.resource as res.Resource;
+        return accept_envelope_handle(r.handle, arena._handle(),
+                                      self.address, self.port);
+    }
+
+    pub fn serve_channel(output: channel, arena:net_net_io.StripArena): bool? {
+        if (self.resource == nil or not self.is_open()) {
+            output.close();
+            return err();
+        }
+        val listener = self.resource as res.Resource;
+        val created = net_io.new_reactor();
+        match (created) {
+            err _e => {
+                output.close();
+                return err();
+            },
+            val reactor => {
+                if (not reactor.register(listener)) {
+                    reactor.close();
+                    output.close();
+                    return err();
+                }
+                while (self.is_open()) {
+                    match (reactor.wait(50)) {
+                        err _e => {
+                            reactor.unregister(listener);
+                            reactor.close();
+                            output.close();
+                            return err();
+                        },
+                        val events => {
+                            var listener_ready = false;
+                            iter (event in events) {
+                                if (event.resource_id == listener.handle and
+                                    (event.readable or event.failed or event.closed)) {
+                                    listener_ready = true;
+                                }
+                            }
+                            if (listener_ready) {
+                                while (true) {
+                                    match (self.accept_envelope(arena)) {
+                                        nil => { break; },
+                                        val envelope => {
+                                            if (not output.offer(envelope)) {
+                                                envelope.close();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                reactor.unregister(listener);
+                reactor.close();
+                output.close();
+                return ok(true);
+            }
+        }
+    }
+
+    pub fn close(): nil {
+        if (self.resource != nil) {
+            val r = self.resource as res.Resource;
+            r.close();
+            self.resource = nil;
+        }
+    }
+
     pub fn is_open(): bool {
         if (self.resource == nil) { return false; }
         val r = self.resource as res.Resource;

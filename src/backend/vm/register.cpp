@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <unordered_set>
+#include <string_view>
 #include "../fiber.hh"
 #include "../../lir/functions.hh"
 #include "../../lir/function_registry.hh"
@@ -19,6 +20,7 @@
 #include "vm_value.hh"
 #include "resource_manager.hh"
 #include "../../profiler.hh"
+#include "../../memory/structured_concurrency.hh"
 
 namespace LM {
 namespace Backend {
@@ -55,8 +57,13 @@ RegisterVM::RegisterVM() : type_system(std::make_unique<TypeSystem>()) {
 
 void RegisterVM::release_resources() {
     auto& manager = ResourceManager::getInstance();
-    for (auto id : owned_resources) manager.destroy(id);
-    owned_resources.clear();
+    std::vector<int64_t> ids;
+    {
+        std::lock_guard<std::mutex> lock(owned_resources_mutex_);
+        ids.assign(owned_resources.begin(), owned_resources.end());
+        owned_resources.clear();
+    }
+    for (auto id : ids) manager.destroy(id);
 }
 
 void RegisterVM::finalize_frame(RegisterValue value) {
@@ -83,35 +90,76 @@ void RegisterVM::finalize_owned_frames(uint64_t region, bool all) {
         for (auto ptr : members->second)
             if (vm_allocations.at(ptr).type == TYPE_FRAME) frames.push_back(ptr);
     }
-    for (auto ptr : frames) finalize_frame(BOX_PTR(ptr));
+    std::exception_ptr failure;
+    for (auto ptr : frames) {
+        try {
+            finalize_frame(BOX_PTR(ptr));
+        } catch (...) {
+            if (!failure) failure = std::current_exception();
+        }
+    }
+    if (failure) std::rethrow_exception(failure);
 }
 
 RegisterVM::~RegisterVM() {
-    try { finalize_owned_frames(0, true); } catch (const std::exception& error) {
-        std::cerr << "VM destructor: " << error.what() << '\n';
-    }
-    revoke_callbacks();
-    release_resources();
-    release_raw_memory();
+    auto& structured = Memory::structured_concurrency_state();
+    std::exception_ptr cleanup_failure;
+    auto run_cleanup = [&](auto&& cleanup) {
+        try {
+            cleanup();
+        } catch (...) {
+            if (!cleanup_failure) cleanup_failure = std::current_exception();
+        }
+    };
+    for (auto it = vm_region_stack.rbegin(); it != vm_region_stack.rend(); ++it)
+        run_cleanup([&] { structured.release_region(it->id); });
+    run_cleanup([&] { structured.release_region(0); });
+    run_cleanup([&] { finalize_owned_frames(0, true); });
+    run_cleanup([&] { revoke_callbacks(); });
+    run_cleanup([&] { release_resources(); });
+    run_cleanup([&] { release_raw_memory(); });
     // Snapshot keys first: PtrMap::begin() scans from slot 0, so repeatedly
     // taking begin() while reclaiming is quadratic on large tables.
     std::vector<uintptr_t> pending;
     pending.reserve(vm_allocations.size());
     for (const auto& entry : vm_allocations) pending.push_back(entry.first);
-    for (auto ptr : pending) reclaim_value(BOX_PTR(ptr));
+    for (auto ptr : pending)
+        run_cleanup([&] { reclaim_value(BOX_PTR(ptr)); });
+    if (cleanup_failure) {
+        try {
+            std::rethrow_exception(cleanup_failure);
+        } catch (const std::exception& error) {
+            std::cerr << "VM destructor: " << error.what() << '\n';
+        } catch (...) {
+            std::cerr << "VM destructor: cleanup failed with a non-standard exception\n";
+        }
+    }
 }
 
 void RegisterVM::reset() {
-    finalize_owned_frames(0, true);
-    revoke_callbacks();
-    release_resources();
-    release_raw_memory();
+    auto& structured = Memory::structured_concurrency_state();
+    std::exception_ptr cleanup_failure;
+    auto run_cleanup = [&](auto&& cleanup) {
+        try {
+            cleanup();
+        } catch (...) {
+            if (!cleanup_failure) cleanup_failure = std::current_exception();
+        }
+    };
+    for (auto it = vm_region_stack.rbegin(); it != vm_region_stack.rend(); ++it)
+        run_cleanup([&] { structured.release_region(it->id); });
+    run_cleanup([&] { structured.release_region(0); });
+    run_cleanup([&] { finalize_owned_frames(0, true); });
+    run_cleanup([&] { revoke_callbacks(); });
+    run_cleanup([&] { release_resources(); });
+    run_cleanup([&] { release_raw_memory(); });
     // Snapshot keys first: PtrMap::begin() scans from slot 0, so repeatedly
     // taking begin() while reclaiming is quadratic on large tables.
     std::vector<uintptr_t> pending;
     pending.reserve(vm_allocations.size());
     for (const auto& entry : vm_allocations) pending.push_back(entry.first);
-    for (auto ptr : pending) reclaim_value(BOX_PTR(ptr));
+    for (auto ptr : pending)
+        run_cleanup([&] { reclaim_value(BOX_PTR(ptr)); });
     vm_region_stack.clear();
     region_instances.clear();
     memory_lifetimes_.reset();
@@ -139,10 +187,15 @@ void RegisterVM::reset() {
     slice_capabilities.clear();
     current_time = 0;
     current_function_ = nullptr;
+    task_effects_ = nullptr;
+    task_cancellation_ = nullptr;
+    task_deadline_ = std::chrono::steady_clock::time_point::max();
+    parallel_execution_ = false;
     shared_variables.clear();
     default_atomic.store(0);
     work_queues.clear();
     work_queue_counter.store(0);
+    if (cleanup_failure) std::rethrow_exception(cleanup_failure);
 }
 
 std::string RegisterVM::to_string(const RegisterValue& value) const {
@@ -232,9 +285,17 @@ void RegisterVM::execute_function(const LIR::LIR_Function& function) {
         while (vm_region_stack.size() > depth) exit_region();
         invocation_parents.pop_back();
     } catch (...) {
-        while (vm_region_stack.size() > depth) exit_region();
+        const auto execution_failure = std::current_exception();
+        while (vm_region_stack.size() > depth) {
+            try {
+                exit_region();
+            } catch (...) {
+                // Continue unwinding the remaining regions; keep the original
+                // execution or first cleanup failure as the visible exception.
+            }
+        }
         invocation_parents.pop_back();
-        throw;
+        std::rethrow_exception(execution_failure);
     }
 }
 
@@ -489,6 +550,9 @@ void RegisterVM::execute_instructions(const LIR::LIR_Function& function, uint64_
             case LIR::LIR_Op::ChannelAlloc: case LIR::LIR_Op::ChannelSend: case LIR::LIR_Op::ChannelOffer:
             case LIR::LIR_Op::ChannelRecv: case LIR::LIR_Op::ChannelPoll: case LIR::LIR_Op::ChannelClose:
             case LIR::LIR_Op::ChannelHasData: case LIR::LIR_Op::ChannelPush: case LIR::LIR_Op::ChannelPop:
+            case LIR::LIR_Op::ChanInit: case LIR::LIR_Op::ChanDrain: case LIR::LIR_Op::ChanCount:
+            case LIR::LIR_Op::StripAcquire: case LIR::LIR_Op::StripRelease:
+            case LIR::LIR_Op::OrderBarrier: case LIR::LIR_Op::LeaseClose:
             case LIR::LIR_Op::SchedulerInit: case LIR::LIR_Op::SchedulerRun:
             case LIR::LIR_Op::SchedulerTick: case LIR::LIR_Op::SchedulerAddTask:
             case LIR::LIR_Op::GetTickCount: case LIR::LIR_Op::DelayUntil:
@@ -970,8 +1034,17 @@ void RegisterVM::promote_graph(RegisterValue value, uint64_t target) {
 void RegisterVM::exit_region() {
     if (vm_region_stack.empty()) throw std::runtime_error("Unbalanced RegionExit");
     auto id = vm_region_stack.back().id;
-    finalize_owned_frames(id);
-    memory_lifetimes_.end_region(id);
+    std::exception_ptr cleanup_failure;
+    auto run_cleanup = [&](auto&& cleanup) {
+        try {
+            cleanup();
+        } catch (...) {
+            if (!cleanup_failure) cleanup_failure = std::current_exception();
+        }
+    };
+    run_cleanup([&] { Memory::structured_concurrency_state().release_region(id); });
+    run_cleanup([&] { finalize_owned_frames(id); });
+    run_cleanup([&] { memory_lifetimes_.end_region(id); });
     vm_region_stack.pop_back();
     // The region stack is strictly LIFO, so the parent is the new stack top.
     active_region_id = vm_region_stack.empty() ? 0 : vm_region_stack.back().id;
@@ -985,11 +1058,13 @@ void RegisterVM::exit_region() {
         region_allocations.erase(members);
         active_alloc_cache_ = nullptr;
         active_alloc_cache_id_ = UINT64_MAX;
-        for (auto ptr : objects) reclaim_value(BOX_PTR(ptr));
+        for (auto ptr : objects)
+            run_cleanup([&] { reclaim_value(BOX_PTR(ptr)); });
         region_allocations.erase(id);
     }
-    release_region_raw_memory(id);
+    run_cleanup([&] { release_region_raw_memory(id); });
     region_instances.erase(id);
+    if (cleanup_failure) std::rethrow_exception(cleanup_failure);
 }
 
 uint64_t RegisterVM::begin_native_call() {
@@ -1059,6 +1134,7 @@ void RegisterVM::export_graph(RegisterValue value) {
     // Steal the set: PtrSet::begin() scans from slot 0, so repeatedly taking
     // begin() while draining is quadratic on large sparse tables.
     PtrSet exported = std::move(region_allocations[0]);
+    std::vector<int64_t> escaped_resources;
     for (auto ptr : exported) {
         auto info = vm_allocations.at(ptr);
         heap_parent_->vm_allocations[ptr] = info;
@@ -1070,6 +1146,26 @@ void RegisterVM::export_graph(RegisterValue value) {
         memory_lifetimes_.revoke(ptr);
         vm_allocations.erase(ptr);
         borrowed_constants.insert(ptr);
+        // A std.resource.Resource frame carries a resource-manager handle in
+        // fields[0]. When such a frame escapes through a channel the resource
+        // must outlive this worker VM, so move the ID into the parent's
+        // ownership set instead of letting teardown destroy it early.
+        if (info.type == TYPE_FRAME) {
+            auto* frame = reinterpret_cast<LmFrame*>(ptr);
+            if (frame->name &&
+                std::string_view(frame->name) == "std.resource.Resource" &&
+                frame->field_count > 0) {
+                const int64_t handle = as_i64(frame->fields[0]);
+                std::lock_guard<std::mutex> lock(owned_resources_mutex_);
+                if (owned_resources.erase(handle) != 0)
+                    escaped_resources.push_back(handle);
+            }
+        }
+    }
+    if (!escaped_resources.empty()) {
+        std::lock_guard<std::mutex> lock(heap_parent_->owned_resources_mutex_);
+        for (auto id : escaped_resources)
+            heap_parent_->owned_resources.insert(id);
     }
 }
 

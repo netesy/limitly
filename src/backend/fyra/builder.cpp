@@ -423,6 +423,8 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
             case LIR::LIR_Op::DictItems:
             case LIR::LIR_Op::ResourceCreate:
             case LIR::LIR_Op::ChannelAlloc:
+            case LIR::LIR_Op::ChanInit:
+            case LIR::LIR_Op::ChanDrain:
             case LIR::LIR_Op::MemoryAlloc:
             case LIR::LIR_Op::MemoryResize:
             case LIR::LIR_Op::LibraryLoad:
@@ -2910,6 +2912,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::MemoryFill: case LIR::LIR_Op::MemoryResize:
             case LIR::LIR_Op::ChannelPush: case LIR::LIR_Op::ChannelSend:
             case LIR::LIR_Op::ChannelOffer: case LIR::LIR_Op::ParallelInit:
+            case LIR::LIR_Op::ChanInit: case LIR::LIR_Op::ChanDrain:
             case LIR::LIR_Op::ParallelSync: case LIR::LIR_Op::SchedulerRun:
             case LIR::LIR_Op::SchedulerTick:
                 may_mutate_lists = true;
@@ -6998,10 +7001,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::FrameGetFieldAtomic: {
-                auto value = builder_->createExternCall("lymar_aot_atomic_load", {
+                ir::Value* word = builder_->createExternCall("lymar_aot_atomic_load", {
                     load_reg(inst.a, LIR::Type::Ptr), context_->getConstantInt(context_->getIntegerType(64), inst.b)},
                     context_->getIntegerType(64));
-                store_reg(inst.dst, value, inst.result_type, true);
+                word = untag_word(word, inst.dst, inst.result_type);
+                const bool float_result = inst.result_type == LIR::Type::F64 || inst.result_type == LIR::Type::F32;
+                const bool dst_erased = lang_type_is_erased(inst.dst);
+                store_reg(inst.dst, word,
+                    float_result && !dst_erased ? inst.result_type : (float_result ? LIR::Type::Ptr : inst.result_type), true);
                 break;
             }
             case LIR::LIR_Op::FrameGetField: {
@@ -7534,6 +7541,38 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     context_->getConstantInt(word,inst.imm)},word),inst.result_type);
                 break;
             }
+            case LIR::LIR_Op::OrderBarrier: {
+                auto* word = context_->getIntegerType(64);
+                const auto mode = LIR::Metadata::order_mode(inst.imm);
+                const auto window = mode == LIR::Metadata::OrderMode::Window
+                    ? load_reg(inst.b, inst.type_b)
+                    : context_->getConstantInt(word, 1);
+                builder_->createExternCall("lymar_aot_scheduler_order", {
+                    load_reg(inst.a, inst.type_a), context_->getConstantInt(word, static_cast<uint32_t>(mode)),
+                    window, context_->getConstantInt(word,
+                        static_cast<uint32_t>(LIR::Metadata::order_error_policy(inst.imm)))}, nullptr);
+                break;
+            }
+            case LIR::LIR_Op::StripAcquire:
+                store_reg(inst.dst, builder_->createExternCall("lymar_aot_strip_acquire", {
+                    load_reg(inst.a, inst.type_a),
+                    load_reg(inst.b, inst.type_b),
+                    context_->getConstantInt(context_->getIntegerType(64), inst.imm)
+                }, context_->getIntegerType(64)), inst.result_type);
+                break;
+            case LIR::LIR_Op::StripRelease:
+                builder_->createExternCall("lymar_aot_strip_release", {
+                    load_reg(inst.a, inst.type_a), load_reg(inst.b, inst.type_b)
+                }, nullptr);
+                break;
+            case LIR::LIR_Op::LeaseClose:
+                builder_->createExternCall("lymar_aot_lease_close", {
+                    load_reg(inst.a, inst.type_a),
+                    inst.b == UINT32_MAX
+                        ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), inst.imm))
+                        : load_reg(inst.b, inst.type_b)
+                }, nullptr);
+                break;
             case LIR::LIR_Op::SchedulerAddTask: {
                 auto* word=context_->getIntegerType(64);
                 // Canonical encoding: a = scheduler, b = task.
@@ -7601,13 +7640,47 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ChannelAlloc:
                 store_reg(inst.dst,builder_->createExternCall("lymar_aot_channel_new",{},context_->getIntegerType(64)),inst.result_type);
                 break;
+            case LIR::LIR_Op::ChanInit: {
+                auto* capacity = inst.a == UINT32_MAX || (inst.imm & 1u) == 0
+                    ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), 0))
+                    : load_reg(inst.a, inst.type_a);
+                store_reg(inst.dst, builder_->createExternCall("lymar_aot_channel_init", {
+                    context_->getConstantInt(context_->getIntegerType(64), (inst.imm & 1u) ? 0 : 1),
+                    capacity,
+                    context_->getConstantInt(context_->getIntegerType(64), inst.imm >> 1)
+                }, context_->getIntegerType(64)), inst.result_type);
+                break;
+            }
+            case LIR::LIR_Op::ChanDrain:
+                store_reg(inst.dst, builder_->createExternCall("lymar_aot_channel_drain", {
+                    load_reg(inst.a, inst.type_a),
+                    inst.b == UINT32_MAX
+                        ? static_cast<ir::Value*>(context_->getConstantInt(context_->getIntegerType(64), 0))
+                        : load_reg(inst.b, inst.type_b),
+                    context_->getConstantInt(context_->getIntegerType(64), inst.imm)
+                }, context_->getIntegerType(64)), inst.result_type);
+                break;
+            case LIR::LIR_Op::ChanCount:
+                store_reg(inst.dst, builder_->createExternCall("lymar_aot_channel_count", {
+                    load_reg(inst.a, inst.type_a),
+                    context_->getConstantInt(context_->getIntegerType(64), inst.imm)
+                }, context_->getIntegerType(64)), inst.result_type);
+                break;
             case LIR::LIR_Op::ChannelSend:
-            case LIR::LIR_Op::ChannelOffer:
             case LIR::LIR_Op::ChannelPush: {
                 auto* channel = (inst.a != UINT32_MAX) ? load_reg(inst.a,LIR::Type::Ptr) : load_reg(inst.dst,LIR::Type::Ptr);
                 auto* value = (inst.b != UINT32_MAX) ? tag_word(load_reg(inst.b,inst.type_b), inst.b, inst.type_b) : tag_word(load_reg(inst.a,inst.type_a), inst.a, inst.type_a);
                 builder_->createExternCall("lymar_aot_channel_push",{channel,value},nullptr);
                 if(inst.dst != UINT32_MAX && inst.dst != inst.a) store_reg(inst.dst,context_->getConstantInt(context_->getIntegerType(64),1),inst.result_type);
+                break;
+            }
+            case LIR::LIR_Op::ChannelOffer: {
+                auto* channel = load_reg(inst.a,LIR::Type::Ptr);
+                auto* value = (inst.b != UINT32_MAX)
+                    ? tag_word(load_reg(inst.b,inst.type_b), inst.b, inst.type_b)
+                    : context_->getConstantInt(context_->getIntegerType(64), 2);
+                store_reg(inst.dst,builder_->createExternCall("lymar_aot_channel_offer",
+                    {channel,value},context_->getIntegerType(64)),inst.result_type);
                 break;
             }
             case LIR::LIR_Op::ChannelRecv:

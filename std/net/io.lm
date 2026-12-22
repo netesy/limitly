@@ -1,0 +1,240 @@
+// Shared reactor and generation-checked byte strips for network transports.
+
+import std.resource as res;
+import std.time as time;
+
+frame ReadyEvent {
+    pub var resource_id: int;
+    pub var readable: bool;
+    pub var writable: bool;
+    pub var failed: bool;
+    pub var closed: bool;
+
+    pub init(resource_id: int, flags: int) {
+        self.resource_id = resource_id;
+        self.readable = (flags & 1) != 0;
+        self.writable = (flags & 2) != 0;
+        self.failed = (flags & 4) != 0;
+        self.closed = (flags & 8) != 0;
+    }
+}
+
+frame Reactor {
+    var resource: res.Resource;
+
+    init(r: res.Resource) {
+        self.resource = r;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn register(socket: res.Resource, readable: bool = true,
+                     writable: bool = false): bool {
+        if (not self.resource.is_open() or not socket.is_open()) { return false; }
+        val raw_handle = res._call(socket.handle, res.OP_NATIVE_HANDLE, []);
+        if (raw_handle == nil) { return false; }
+        var interest = 0;
+        if (readable) { interest = interest | 1; }
+        if (writable) { interest = interest | 2; }
+        if (interest == 0) { return false; }
+        return res._call(self.resource.handle, res.OP_REACTOR_REGISTER,
+                         [socket.handle, raw_handle as int, interest]);
+    }
+
+    pub fn unregister(socket: res.Resource): bool {
+        if (not self.resource.is_open()) { return false; }
+        return res._call(self.resource.handle, res.OP_REACTOR_UNREGISTER,
+                         [socket.handle]);
+    }
+
+    pub fn wait(timeout_ms: int = 0): [ReadyEvent]? {
+        if (timeout_ms < 0 or not self.resource.is_open()) { return err(); }
+        val started = time.Instant.now();
+        while (true) {
+            val raw = res._call(self.resource.handle, res.OP_REACTOR_WAIT, []);
+            if (raw == nil) { return err(); }
+            val ready = raw as [(int, int)];
+            if (len(ready) > 0) {
+                val events: [ReadyEvent] = [] as [ReadyEvent];
+                iter (entry in ready) {
+                    events.append(ReadyEvent(resource_id=entry.0, flags=entry.1));
+                }
+                return events;
+            }
+            if (timeout_ms == 0 or
+                started.elapsed().to_milliseconds() >= timeout_ms) {
+                return [] as [ReadyEvent];
+            }
+            time.sleep_ms(1);
+        }
+    }
+
+    pub fn close(): nil {
+        if (self.resource.is_open()) {
+            res._call(self.resource.handle, res.OP_CLOSE, []);
+            self.resource.close();
+        }
+    }
+}
+
+frame Strip {
+    var arena: res.Resource;
+    var token: int;
+    var active: bool;
+    pub var slab_id: int;
+    pub var offset: int;
+    pub var capacity: int;
+    pub var generation: int;
+
+    init(r: res.Resource, token: int, slab: int, start: int,
+         size: int, generation_token: int) {
+        self.arena = r;
+        self.token = token;
+        self.active = true;
+        self.slab_id = slab;
+        self.offset = start;
+        self.capacity = size;
+        self.generation = generation_token;
+    }
+
+    pub deinit() {
+        self.release();
+    }
+
+    pub fn write(data: str, at: int = 0): bool {
+        if (not self.active or at < 0 or at + len(data) > self.capacity) {
+            return false;
+        }
+        return res._call(self.arena.handle, res.OP_STRIP_WRITE,
+                         [self.token, at, data]);
+    }
+
+    pub fn read(at: int = 0, count: int = -1): str | nil {
+        if (not self.active or at < 0 or at > self.capacity) { return nil; }
+        var size = count;
+        if (size == -1) { size = self.capacity - at; }
+        if (size < 0 or at + size > self.capacity) { return nil; }
+        val result = res._call(self.arena.handle, res.OP_STRIP_READ,
+                               [self.token, at, size]);
+        if (result == nil) { return nil; }
+        return result as str;
+    }
+
+    pub fn is_alive(): bool {
+        if (not self.active) { return false; }
+        return res._call(self.arena.handle, res.OP_STRIP_DESCRIBE,
+                         [self.token]) != nil;
+    }
+
+    pub fn arena_handle(): int {
+        return self.arena.handle;
+    }
+
+    pub fn release(): bool {
+        if (not self.active) { return false; }
+        val result = res._call(self.arena.handle, res.OP_STRIP_RELEASE,
+                               [self.token]);
+        if (result == true) {
+            self.active = false;
+            return true;
+        }
+        return false;
+    }
+}
+
+frame StripArena {
+    var resource: res.Resource;
+
+    init(r: res.Resource) {
+        self.resource = r;
+    }
+
+    pub deinit() {
+        self.close();
+    }
+
+    pub fn acquire(length: int, deadline_ns: int = 0): Strip? {
+        if (length <= 0 or deadline_ns < 0 or not self.resource.is_open()) {
+            return err();
+        }
+        return acquire_strip(self.resource.handle, length, deadline_ns);
+    }
+
+    pub fn _handle(): int {
+        return self.resource.handle;
+    }
+
+    pub fn close(): nil {
+        if (self.resource.is_open()) {
+            res._call(self.resource.handle, res.OP_CLOSE, []);
+            self.resource.close();
+        }
+    }
+}
+
+pub fn acquire_strip(arena_handle: int, length: int, deadline_ns: int = 0): Strip? {
+    if (arena_handle < 0 or length <= 0 or deadline_ns < 0) { return err(); }
+    val arena = res.Resource(h=arena_handle, k=res.KIND_STRIP_ARENA);
+    val raw_token = res._call(arena_handle, res.OP_STRIP_ACQUIRE,
+                              [length, deadline_ns]);
+    if (raw_token == nil) { return err(); }
+    val token = raw_token as int;
+    val raw_descriptor = res._call(arena_handle, res.OP_STRIP_DESCRIBE,
+                                   [token]);
+    if (raw_descriptor == nil) {
+        res._call(arena_handle, res.OP_STRIP_RELEASE, [token]);
+        return err();
+    }
+    val descriptor = raw_descriptor as [int];
+    return Strip(r=arena, token=token, slab=descriptor[0],
+                 start=descriptor[1], size=descriptor[2],
+                 generation_token=descriptor[3]);
+}
+
+pub fn new_reactor(): Reactor? {
+    match (res.create_reactor()) {
+        val resource => { return Reactor(r=resource); },
+        err _e => { return err(); }
+    }
+}
+
+pub fn new_strip_arena(): StripArena? {
+    match (res.create_strip_arena()) {
+        val resource => { return StripArena(r=resource); },
+        err _e => { return err(); }
+    }
+}
+
+pub fn ready(resource: res.Resource, timeout_ms: int = 0): bool? {
+    val created = new_reactor();
+    match (created) {
+        err _e => { return err(); },
+        val reactor => {
+            if (not reactor.register(resource)) {
+                reactor.close();
+                return err();
+            }
+            match (reactor.wait(timeout_ms)) {
+                err _e => {
+                    reactor.unregister(resource);
+                    reactor.close();
+                    return err();
+                },
+                val events => {
+                    var is_ready = false;
+                    iter (event in events) {
+                        if (event.resource_id == resource.handle and
+                            (event.readable or event.closed or event.failed)) {
+                            is_ready = true;
+                        }
+                    }
+                    reactor.unregister(resource);
+                    reactor.close();
+                    return is_ready;
+                }
+            }
+        }
+    }
+}

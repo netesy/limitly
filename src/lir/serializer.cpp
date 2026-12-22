@@ -843,7 +843,7 @@ LIR_Function Serializer::deserialize(const std::vector<uint8_t>& buffer) {
         // deterministic loc{} rather than uninitialized memory.
         inst.loc = LIR_SourceLoc{"", 0, 0};
         auto opcode = r.u32();
-        if (opcode > static_cast<uint32_t>(LIR_Op::RefMove))
+        if (opcode > static_cast<uint32_t>(LIR_Op::ChanCount))
             throw std::runtime_error("LIR deserialize: invalid opcode");
         inst.op = static_cast<LIR_Op>(opcode);
         auto read_type = [&]() {

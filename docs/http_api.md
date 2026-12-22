@@ -1,5 +1,13 @@
 # HTTP/1.1 API Reference
 
+> **Status:** This reference describes an aspirational API and does not match
+> the current `std.http` implementation (`Server(host_=..., port_=...)`,
+> `listen(backlog): int?ServerError`, `serve(handler)`,
+> `concurrent_serve()`, `stop_graceful()`). Treat the snippets below as
+> design intent, not callable code. For the implemented concurrent server
+> contract see [concurrent_network_api.md](concurrent_network_api.md) and
+> `std/http/server.lm`.
+
 Lymar's production-ready HTTP/1.1 implementation provides concurrent, non-blocking client and server operations with middleware support, automatic error handling, and RFC 7230 compliance.
 
 ---

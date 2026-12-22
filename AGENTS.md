@@ -311,6 +311,14 @@ frame Vector {
 - **Concurrent Block**: `concurrent(cores=2) { ... }` handles channel-based execution.
 - **Tasks**: `task(i in 1..10) { ... }` spawns parallel tasks.
 - **Workers**: `worker(data in stream) { ... }` processes streams.
+- **Prefer bounded channels for new code**: use `channel(Bounded(n), Block)`,
+  `channel(Bounded(n), Reject)`, or `channel(Bounded(n), DropOldest)` with a
+  positive capacity. `channel()` remains unbounded for compatibility; use
+  `channel(Unbounded)` only when an unbounded queue is intentional.
+- **Avoid bounded-Block join deadlocks**: if producers can fill a channel before
+  the parent drains it after `concurrent` joins, size capacity for the maximum
+  output or run a consumer concurrently. Use `offer` when acceptance must be
+  observed, and account for `rejected_count()` / `dropped_count()` after join.
 
 ### **8. Inferred Effects and Capabilities**
 

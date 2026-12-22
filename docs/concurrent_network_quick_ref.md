@@ -1,147 +1,78 @@
-# Concurrent Network API - Quick Reference
+# Concurrent Network Quick Reference
 
-## Import
+## Imports
 
 ```lymar
-import std.net.concurrent as concurrent;
+import std.net.io as net_io;
 import std.net.tcp as tcp;
+import std.net.udp as udp;
 ```
 
-## Core Types
+There is no `std.net.concurrent` module. TCP, UDP, and HTTP/3 share
+`std.net.io` reactor readiness and strip-backed envelopes.
 
-| Type | Purpose |
-|------|---------|
-| `ConnectionEnvelope` | Wraps accepted TCP connection |
-| `DatagramEnvelope` | Wraps UDP datagram |
-| `DNSRequest` | DNS query |
-| `DNSResponse` | DNS response |
-
-## Handler Traits
-
-| Trait | Method |
-|-------|--------|
-| `ConnectionHandler` | `fn handle(envelope: ConnectionEnvelope): nil` |
-| `DatagramHandler` | `fn handle(envelope: DatagramEnvelope): nil` |
-| `DNSHandler` | `fn handle(request: DNSRequest): DNSResponse` |
-
-## ConcurrentTCPServer (In Development)
+## Envelope flow
 
 ```lymar
-// Create server
-var server = concurrent.ConcurrentTCPServer();
+val arena = net_io.new_strip_arena()?;
+val incoming = channel(Bounded(64), Reject);
+val envelope = listener.accept_envelope(arena);
 
-// Bind to address/port
-server.bind("0.0.0.0", 8080)?;
-server.listen(128)?;
-
-// Define handler
-fn handle_conn(socket: tcp.Socket, addr: str, port: int): nil {
-    print("Connected: {addr}:{port}");
-    socket.close();
-}
-
-// Start concurrent listening
-server.listen_concurrent(handle_conn, 4);  // 4 worker cores
-
-// Shutdown
-server.shutdown_async();
-```
-
-## Concurrent Handler Pattern
-
-```lymar
-concurrent(cores=4, on_error=Continue) {
-    iter (item in items) {
-        // Process in parallel
-        handler(item);
-    }
+if (envelope != nil) {
+    val connection = envelope as tcp.ConnectionEnvelope;
+    // Process the connection while this envelope owns its socket and strip.
+    connection.close();
 }
 ```
 
-## Common Parameters
+Use `Reject` for channels carrying owning lease envelopes. Close a rejected
+envelope immediately; do not use `DropOldest` for owning envelopes because it
+does not return the evicted value to the sender for cleanup.
 
-| Parameter | Type | Purpose |
-|-----------|------|---------|
-| `cores` | `int` | Number of worker threads (default 4) |
-| `timeout_ms` | `int` | Auto-shutdown after delay (0 = no timeout) |
-| `on_error` | enum | Error handling (Continue = skip, Stop = halt) |
+## Transport frames
 
-## Performance Tips
+| Module | Frames | Purpose |
+|---|---|---|
+| `std.net.io` | `Reactor`, `ReadyEvent`, `StripArena`, `Strip` | Readiness and leased byte ranges |
+| `std.net.tcp` | `SocketLease`, `ListenerLease`, `ConnectionEnvelope` | TCP ownership and accepted streams |
+| `std.net.udp` | `DatagramSocketLease`, `DatagramEnvelope` | UDP ownership and borrowed packet payload |
+| `std.http.server` | `Server`, `ServerRequest`, `ServerResponse` | HTTP framing, bounded admission, response handling |
 
-1. **Set cores to CPU count**
-   ```lymar
-   concurrent(cores=4)  // For 4-core system
-   ```
+`Strip.release()` invalidates the generation-checked descriptor. Strips are
+reclaimed when the acquiring thread/region exits; `Strip.is_alive()` reports
+validity and `ConnectionEnvelope.receive()` re-acquires from the arena when
+the borrowed strip has been reclaimed. Envelopes release their strips and
+close their sockets on `close()` or scope cleanup. Close the `StripArena`
+after all consumers finish.
 
-2. **Use on_error=Continue for resilience**
-   ```lymar
-   concurrent(cores=4, on_error=Continue)
-   ```
+## HTTP server defaults
 
-3. **Handler must close resources**
-   ```lymar
-   socket.close();
-   ```
+`Server.concurrent_serve()` is a reactor loop: when the listener reports
+readiness, up to four `task` bodies accept connections into a
+`channel(Bounded(4), Block)` under `order=Window(4)`; live connections are
+then multiplexed on the serve thread with non-blocking envelope reads, so
+slow clients cannot head-of-line block later requests. `max_connections`
+sheds excess connections with `503 Service Unavailable` and
+`Retry-After: 1`. The current path handles one request per connection and
+replies with `Connection: close`.
 
-4. **No shared mutable state in concurrent block**
-   ```lymar
-   // ❌ WRONG: counter = counter + 1;
-   // ✓ RIGHT: Use channels for data passing
-   ```
+## WSS server
 
-## Example: Echo Server Pattern
+`wss.Server.concurrent_serve(handler, cores, halt)` accepts and performs
+the RFC 6455 handshake on concurrent tasks, then pumps buffered frames to
+`handler(handle, payload)` on worker threads — only raw socket handles
+cross the worker channels. Pass `halt` (a `fn(): bool`) to stop from a
+sibling task; `stop()` cannot be called inside a task.
 
-```lymar
-import std.net.tcp as tcp;
-import std.net.concurrent as concurrent;
+## Guarantees and limits
 
-fn echo_handler(socket: tcp.Socket, addr: str, port: int): nil {
-    print("Echo client: {addr}:{port}");
-    
-    // Read data
-    match (socket.recv()) {
-        err e => print("Error: {e}"),
-        val data => {
-            // Echo back
-            socket.send(data)?;
-        }
-    }
-    
-    socket.close();
-}
+`parallel` accepts statically bounded `iter` loops with disjoint slice
+capabilities. `concurrent` accepts `task` and `worker`, not parallel-style
+`iter`; channels are the communication boundary. `Strict`, `Window(k)`, and
+`Unordered` affect task effect ordering as documented in
+[Concurrency](concurrency.md).
 
-fn main(): int {
-    var server = tcp.Server();
-    server.bind("0.0.0.0", 9999)?;
-    server.listen(128)?;
-    
-    // Listen concurrently with 4 workers
-    concurrent(cores=4) {
-        while (server.poll_listen()) {
-            match (server.try_accept()?) {
-                nil => {},
-                val socket => {
-                    echo_handler(socket, socket.peer_addr, socket.peer_port);
-                }
-            }
-        }
-    }
-    
-    return 0;
-}
-```
-
-## Troubleshooting Quick Links
-
-- **Connection refused** → Check bind/listen
-- **Slow performance** → Profile handler, check I/O-bound vs CPU-bound
-- **Data race error** → Use channels, not outer variable mutation
-- **Handler timeout** → Implement timeout_ms parameter
-- **Memory leak** → Ensure resources closed in handlers
-
-## See Also
-
-- Full documentation: `docs/concurrent_network_api.md`
-- Examples: `examples/concurrent_handler_pattern.lm`
-- TCP API: `std/net/tcp`
-- Concurrency guide: `docs/concurrency.md`
+`concurrent`/`parallel` scheduling has AOT parity, but these networking
+paths are VM-only: AOT worker threads cannot host managed frame/resource
+lifecycles. Do not infer AOT support from VM results. See
+[Concurrent Network API](concurrent_network_api.md).

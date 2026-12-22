@@ -31,15 +31,38 @@ std::string type_to_string(Type type);
 
 namespace Metadata {
     enum class ErrorPolicy : uint8_t { Stop = 0, Continue = 1, Partial = 2 };
+    enum class OrderMode : uint8_t { Strict = 0, Window = 1, Unordered = 2 };
+    enum class ChannelDrainMode : uint32_t {
+        BatchNonBlock = 0,
+        BlockingUntilClose = 1
+    };
+
+    // OrderBarrier: bits 0-1 carry OrderMode; bits 2-3 carry ErrorPolicy.
+    // Operand a is the scheduler, b is the optional Window width.
+    inline uint32_t make_order_imm(OrderMode mode, ErrorPolicy policy) {
+        return static_cast<uint32_t>(mode) |
+               (static_cast<uint32_t>(policy) << 2);
+    }
+    inline OrderMode order_mode(uint32_t imm) {
+        return static_cast<OrderMode>(imm & 0x3u);
+    }
+    inline ErrorPolicy order_error_policy(uint32_t imm) {
+        return static_cast<ErrorPolicy>((imm >> 2) & 0x3u);
+    }
 
     // Concurrency configuration stored in imm: 24-bit grace milliseconds,
-    // then two bits each for error and timeout policies. Cores and timeout are
-    // carried by operands a and b on ParallelInit/SchedulerInit.
+    // then two bits each for error and timeout policies. Bit 28 marks
+    // ParallelInit blocks, which always take the unordered scheduler path.
+    // Cores and timeout are carried by operands a and b.
+    inline constexpr uint32_t CONCURRENCY_PARALLEL_FLAG = 1u << 28;
     inline uint32_t make_concurrency_imm(uint32_t grace_ms, ErrorPolicy error,
                                          ErrorPolicy timeout = ErrorPolicy::Stop) {
         return (grace_ms & 0x00FFFFFFu) |
                (static_cast<uint32_t>(error) << 24) |
                (static_cast<uint32_t>(timeout) << 26);
+    }
+    inline bool concurrency_is_parallel(uint32_t imm) {
+        return (imm & CONCURRENCY_PARALLEL_FLAG) != 0;
     }
     inline uint32_t concurrency_grace_ms(uint32_t imm) { return imm & 0x00FFFFFFu; }
     inline ErrorPolicy concurrency_error_policy(uint32_t imm) {
@@ -91,7 +114,7 @@ enum class ResourceType : uint32_t {
     FILE = 0, SOCKET = 1, WINDOW = 2, SURFACE = 3, PROCESS = 4, CHANNEL = 5,
     TIMER = 6, TASK = 7, LIBRARY = 8, STDOUT = 9, STDERR = 10, MEMORY = 11,
     ENTROPY = 12, DNS_RESOLVER = 13, UDP_SOCKET = 14, WEBSOCKET = 15, HASH_ENGINE = 16,
-    GRAPHICS = 17, OS = 18
+    GRAPHICS = 17, OS = 18, REACTOR = 19, STRIP_ARENA = 20
 };
 
 enum class ResourceOperation : uint32_t {
@@ -114,7 +137,12 @@ enum class ResourceOperation : uint32_t {
     PROC_ARGS = 62, PROC_EXIT = 63, PROC_ID = 64, PROC_RSS = 65,
     PROC_PEAK_RSS = 66, PROC_COMMAND = 67,
     // Graphics: external native window attach/detach (see resource_types.hh)
-    ATTACH_WINDOW = 68, DETACH_WINDOW = 69
+    ATTACH_WINDOW = 68, DETACH_WINDOW = 69, DRAW_SHADOW = 70,
+    TIME_NOW = 71, TIME_MONOTONIC = 72, TIME_SLEEP = 73,
+    NATIVE_HANDLE = 74, REACTOR_REGISTER = 75, REACTOR_UNREGISTER = 76,
+    REACTOR_WAIT = 77, STRIP_ACQUIRE = 78, STRIP_DESCRIBE = 79,
+    STRIP_WRITE = 80, STRIP_READ = 81, STRIP_RELEASE = 82, LOCAL_PORT = 83,
+    RECV_ENVELOPE = 84
 };
 
 enum class LIR_Op : uint8_t {
@@ -213,6 +241,22 @@ enum class LIR_Op : uint8_t {
     RefRelease,         // End capability a; a second release is an error
     OwnershipConsume,   // Invalidate old capabilities for a; refuse live borrows
     RefMove,            // dst = moved capability a in ancestor lexical region imm (0 caller)
+
+    // Appended to preserve serialized opcode values.
+    // ChanInit: dst=channel, a=capacity register (or UINT32_MAX),
+    // imm bit 0=bounded, bits 1..=full policy.
+    // ChanDrain: dst=list, a=channel, b=max-items register,
+    // imm=Metadata::ChannelDrainMode. A zero max means an empty batch in
+    // BatchNonBlock mode and unbounded drain in BlockingUntilClose mode.
+    // StripAcquire: dst=generation token, a=arena/lease handle, b=length,
+    // call_args[0]=absolute monotonic deadline in nanoseconds when present;
+    // otherwise imm carries the low 32 bits (0 means no deadline).
+    // StripRelease: a=arena/lease handle, b=generation token.
+    // LeaseClose: a=resource handle, b=grace nanoseconds (or UINT32_MAX to
+    // use imm); registers cleanup for the current region.
+    // OrderBarrier: a=scheduler, b=Window(k) width (otherwise unset),
+    // imm=OrderMode and task error policy.
+    ChanInit, ChanDrain, StripAcquire, StripRelease, OrderBarrier, LeaseClose, ChanCount,
 };
 
 // ============================================================================
@@ -288,6 +332,7 @@ enum class LIR_Op : uint8_t {
     X(RegionEnter) X(RegionExit) X(RegionMove) \
     /* === Algebraic Effects === */ \
     X(RefCreate) X(RefResolve) X(RefRelease) X(OwnershipConsume) X(RefMove) \
+    X(ChanInit) X(ChanDrain) X(StripAcquire) X(StripRelease) X(OrderBarrier) X(LeaseClose) X(ChanCount)
 
 struct LIR_SourceLoc {
     std::string file;

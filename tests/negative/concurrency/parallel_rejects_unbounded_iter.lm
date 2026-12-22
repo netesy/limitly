@@ -1,0 +1,9 @@
+// @error:race_condition
+// Parallel iteration requires a statically bounded range.
+
+val values = [1, 2, 3];
+parallel(cores=2) {
+    iter(value in values) {
+        print(value);
+    }
+}

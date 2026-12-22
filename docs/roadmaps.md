@@ -46,12 +46,12 @@ These facts shape the remaining active items and are the ground truth the plan a
   (ready/suspend/resume), and a `Fiber`-parking `Channel` exist, but the interpreter never
   creates or runs fibers — `RegisterVM::get_current_fiber()` returns `nullptr`
   unconditionally.
-- **Channels are consumed by polling, not blocking.** `iter (x in ch)`, `worker`, and the
-  scheduler consumer all emit `ChannelPoll` (non-blocking; `iter` exits on first empty).
-  The blocking ops `ChannelSend` (when full) and `ChannelRecv` (when empty) call
-  `current_fiber->suspend()` and therefore would null-deref — not reachable in current
-  tests only because consumption uses poll and no test drives real producer/consumer
-  blocking.
+- **VM channels support blocking producer/consumer behavior.** Bounded `Block` sends
+  wait for capacity, `recv` waits for an item or close, and channel iteration and
+  workers drain until close. `poll` and `drain_batch(max)` remain non-blocking.
+  Blocking waits use the channel runtime's synchronization primitives; this does not
+  imply that the VM drives the separate `Fiber` substrate described above. AOT parity
+  is deferred.
 - **Algebraic-effect ops (`EffectPerform`/`EffectHandle`/`EffectResume`) are inert:** on
   the VM they are guarded by the always-null fiber; on Fyra they only pass the payload
   through. The frontend never emits them.

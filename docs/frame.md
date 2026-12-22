@@ -96,16 +96,19 @@ frame Service {
 
 ## **3. Concurrency Models**
 
+> The examples in this document are illustrative. For the implemented syntax
+> and guarantees see [concurrency.md](concurrency.md).
+
 ### **Parallel Block — Linear Slice Access (CPU-Bound)**
 
 ```lymar
 parallel(
- cores = Auto | Int, // CPU cores (default: Auto)
- timeout = Duration?, // max execution time
- grace = Duration?, // graceful shutdown
- on_error = Stop | Continue | Partial
+ cores = Auto, // CPU cores (default: Auto)
+ timeout = 30s, // max execution time
+ grace = 500ms, // graceful shutdown
+ on_error = Stop // Stop | Continue | Partial
 ) {
- // Direct code only - NO "task" or "worker" keyword
+ // iter only - "task" and "worker" are compile errors here
  iter(i in 0..999) {
  results[i] = compute(data[i]) // capability-checked slice operations
  }
@@ -114,132 +117,87 @@ parallel(
 
 **Characteristics**:
 - [x] Fork-join parallelism (CPU-bound)
-- [x] Direct code execution with `iter()`
-- [x] exclusive slice capabilities for mutable access
-- [x] Synchronous parallel execution
+- [x] `iter` over statically bounded ranges only
+- [x] Disjoint slice capabilities for mutable access
 - [x] No channels required
 
 ---
 
-### **Concurrent Block — Batch Mode (Bounded Tasks)**
+### **Concurrent Block — Tasks (Bounded Jobs)**
 
 ```lymar
 concurrent(
- ch = ch, // output channel (required)
- mode = batch, // batch processing mode
- cores = Auto | Int, // worker threads (default: Auto)
- timeout = Duration?, // max execution time (default: 20s)
- grace = Duration?, // graceful shutdown (default: 500ms)
- on_error = Stop | Continue | Retry,
- on_timeout = Partial | Stop
+ ch = ch, // optional channel for task communication
+ cores = Auto, // worker threads (default: Auto)
+ order = Window(4), // Strict | Window(k) | Unordered
+ timeout = 20s, // max execution time
+ grace = 500ms, // graceful shutdown
+ on_error = Stop, // Stop | Continue | Partial
+ on_timeout = Partial // Partial | Stop | Continue
 ) {
- task(i in range) {
- // Bounded concurrent tasks with channel output
+ task(i in 0..100) {
  var result = process(i)
  ch.send(result)
  }
 }
+ch.close(); // required so iter/worker drain terminates
 ```
 
 **Characteristics**:
-- [x] Bounded concurrency (fixed iteration range)
-- [x] Task-based syntax: `task(i in range)`
-- [x] Channel-based output
-- [x] Atomic operations on shared state
-- [x] Auto-closes channel when complete
-- [x] Good for parallelizing bounded work over I/O
+- [x] `task(i in range)` creates one job per item in a bounded range
+- [x] Channel-based output; channels are **not** auto-closed — call `close()`
+- [x] Shared frame/scalar mutation is rejected; use channels or `atomic`
+- [x] `order` controls commit visibility and failure prefixes
 
 **Example**:
 
 ```lymar
-frame BatchProcessor : Processor {
- pub var shared_counter: int = 0
- pub var results: array[int] = []
- 
- concurrent(ch=result_channel, mode=batch, cores=4, 
+var result_channel = channel(Bounded(100), Block);
+var shared_counter: atomic = 0;
+
+concurrent(ch=result_channel, cores=4, order=Window(4),
  timeout=20s, on_error=Stop) {
  task(i in 1..100) {
  var computed = heavy_io_operation(i) // I/O bound
- self.shared_counter += 1 // atomic increment
+ shared_counter += 1 // atomic increment
  result_channel.send(computed)
  }
- } // result_channel auto-closes
- 
- pub fn process(): array[int] {
- self.concurrent.run()
- 
- // Collect results from channel
- iter(result in result_channel) {
+}
+result_channel.close();
+
+iter(result in result_channel) {
  results.push(result)
- }
- 
- return results
- }
 }
 ```
 
 ---
 
-### **Concurrent Block — Stream Mode (Unbounded Workers)**
+### **Concurrent Block — Workers (Stream Drain)**
+
+There is no `mode=stream` or `events:` parameter. Unbounded input is a
+channel that a `worker` drains until it closes:
 
 ```lymar
 concurrent(
- events: <EventType>, // event source/stream
- ch = ch, // output channel (required)
- mode = stream, // stream processing mode
- cores = Auto | Int, // worker threads (default: Auto)
- timeout = Duration?, // max execution time (default: 15s)
- grace = Duration?, // graceful shutdown (default: 500ms)
- on_error = Stop | Continue | Retry,
- on_timeout = Partial | Stop
+ ch = out_ch, // optional output channel
+ cores = Auto,
+ order = Unordered,
+ timeout = 60s,
+ on_error = Continue,
+ on_timeout = Partial
 ) {
- worker(event) {
- // Process incoming events indefinitely
+ worker(event from in_ch) {
  var result = handle(event)
- ch.send(result)
+ out_ch.send(result)
  }
 }
 ```
 
 **Characteristics**:
-- [x] Unbounded concurrency (event stream)
-- [x] Worker-based syntax: `worker(event)`
+- [x] `worker(item from source)` drains a channel or iterable
+- [x] The source must be closed for the worker to terminate
 - [x] Channel-based input/output
-- [x] Event-driven processing
-- [x] Runs until stream exhausted or timeout
 - [x] Good for continuous I/O streams
-
-**Example**:
-
-```lymar
-frame StreamProcessor : EventHandler {
- pub var events_processed: int = 0
- var event_stream: Stream // private by default
- 
- pub init(stream: Stream) {
- event_stream = stream
- }
- 
- concurrent(events: event_stream, ch=output_channel, 
- mode=stream, cores=8, timeout=60s, on_error=Continue) {
- worker(event) {
- // Process each incoming event
- var processed = handle_event(event)
- self.events_processed += 1 // atomic
- output_channel.send(processed)
- }
- } // output_channel auto-closes
- 
- pub fn run() {
- self.concurrent.start()
- 
- // Consume output stream
- iter(result in output_channel) {
- log_result(result)
- }
- }
-}
-```
 
 ---
 
@@ -659,7 +617,7 @@ frame ResourcePool {
 - `deinit` called automatically on destruction
 - `deinit` **guaranteed to run**, even if concurrency blocks panic
 - Cascades to composed frames (children first)
-- Channels auto-closed when concurrent blocks complete
+- Channels are **not** auto-closed; close them explicitly so drains terminate
 
 ---
 
@@ -738,8 +696,8 @@ var processors: array[&Processor] = [
 | Context | Can Access | Cannot Access | Syntax |
 | ------------------------- | ------------------ | ------------- | ------ |
 | `parallel` block | `pub`, `prot` vars | (default) private | `iter()` |
-| `concurrent` (batch) | `pub`, `prot` vars | (default) private | `task()` |
-| `concurrent` (stream) | `pub`, `prot` vars | (default) private | `worker()` |
+| `concurrent` (tasks) | `pub`, `prot` vars | (default) private | `task()` |
+| `concurrent` (workers) | `pub`, `prot` vars | (default) private | `worker()` |
 
 **Example**:
 
@@ -820,15 +778,15 @@ frame Service : Configurable {
 
 | Model | Syntax | Memory Model | Use Case | Bounded? | Input |
 |-------|--------|--------------|----------|----------|-------|
-| **Parallel** | `iter(i in range)` | linear slices | CPU-bound computation | [x] Yes | Range/array |
-| **Concurrent (batch)** | `task(i in range)` | Channels + atomic | I/O-bound batch work | [x] Yes | Range/array |
-| **Concurrent (stream)** | `worker(event)` | Channels + atomic | Continuous I/O streams | [ ] No | Event stream |
+| **Parallel** | `iter(i in range)` | linear slices | CPU-bound computation | [x] Yes | Static range |
+| **Concurrent tasks** | `task(i in range)` | Channels + atomic | I/O-bound batch work | [x] Yes | Static range |
+| **Concurrent workers** | `worker(item from ch)` | Channels + atomic | Continuous I/O streams | [ ] No | Channel/iterable |
 
 **When to use each:**
 
 - **Parallel**: Heavy CPU computation, data parallelism, matrix operations
  ```lymar
- parallel { iter(i in 0..1000000) { compute_pi(i) } }
+ parallel(cores=Auto) { iter(i in 0..1000000) { compute_pi(i) } }
  ```
 
 - **Concurrent (batch)**: Database queries, file I/O, network requests over known dataset
@@ -836,9 +794,9 @@ frame Service : Configurable {
  concurrent(mode=batch) { task(id in user_ids) { fetch_user(id) } }
  ```
 
-- **Concurrent (stream)**: WebSocket handlers, message queues, real-time data processing
+- **Concurrent (workers)**: WebSocket handlers, message queues, real-time data processing
  ```lymar
- concurrent(events: websocket, mode=stream) { worker(msg) { handle_ws(msg) } }
+ concurrent(ch=out_ch) { worker(msg from ws_ch) { handle_ws(msg) } }
  ```
 
 ---
@@ -849,10 +807,10 @@ frame Service : Configurable {
 1. **Composition over inheritance** (no frame hierarchies)
 2. **Traits for polymorphism** (flexible contracts)
 3. **Default private visibility** (no need for `private` keyword)
-4. **Three concurrency models:**
- - **Parallel**: Direct `iter()` with linear slices (CPU-bound)
- - **Concurrent (batch)**: `task()` with channels (bounded I/O)
- - **Concurrent (stream)**: `worker()` with channels (unbounded I/O)
+4. **Three concurrency forms:**
+ - **Parallel**: `iter()` over static bounds with linear slices (CPU-bound)
+ - **Concurrent tasks**: `task()` over a bounded range, channel output
+ - **Concurrent workers**: `worker()` draining a channel until it closes
 5. **Guaranteed cleanup** (deterministic destruction)
 6. **Sequential by default** (opt-in concurrency)
 

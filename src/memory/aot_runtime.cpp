@@ -1,5 +1,6 @@
 // Private standalone-AOT ownership helpers. No public object/header fields.
 #include "memory.hh"
+#include "structured_concurrency.hh"
 #include "region_instances.hh"
 #include "reference_flags.hh"
 #include "aot_value_kind.hh"
@@ -37,6 +38,7 @@
 #include <mutex>
 #include <thread>
 #include <atomic>
+#include <condition_variable>
 #include <condition_variable>
 #include <functional>
 #include <cmath>
@@ -196,8 +198,11 @@ struct ConcurrentRegions : LM::Memory::RegionInstances<Region> {
     }
 };
 struct ReferenceOwner { std::thread::id thread; Word region; };
-struct SchedulerConfiguration { Word cores, timeout, config; };
 void heap_shutdown();
+struct SchedulerConfiguration {
+    Word cores, timeout, config;
+    Word order_mode = 0, order_window = 1;
+};
 struct SharedHeap {
     SharedHeap() {
         // Main-thread teardown hook: runs while TLS storage is still valid,
@@ -324,6 +329,10 @@ struct RuntimeSuspend {
         runtime_lock_depth = depth;
     }
 };
+void release_structured_region(uint64_t region) {
+    RuntimeSuspend suspend;
+    LM::Memory::structured_concurrency_state().release_region(region);
+}
 static inline uint64_t current_monotonic_ms() {
 #ifdef _WIN32
     return GetTickCount64();
@@ -333,6 +342,15 @@ static inline uint64_t current_monotonic_ms() {
     return static_cast<uint64_t>(ts.tv_sec) * 1000 + static_cast<uint64_t>(ts.tv_nsec / 1000000);
 #endif
 }
+
+// Deferred channel effect recorded by an ordered concurrent task. Committed
+// in task-declaration order once the task's scheduler batch completes, matching
+// the VM's ConcurrentTaskEffects commit semantics. kind: 0 = send, 1 = close.
+struct AotDeferredAction {
+    Word channel;
+    Word value;
+    uint8_t kind;
+};
 
 struct Heap {
     LM::Memory::DefaultAllocator& allocator = shared_heap().allocator;
@@ -348,6 +366,11 @@ struct Heap {
     std::atomic<bool>* cancellation = nullptr;
     uint64_t deadline_ms = 0;
     bool timed = false, timed_out = false;
+    // Ordered-concurrency deferral: while set, channel sends/closes are
+    // recorded into *defer_sink (values promoted into defer_region so they
+    // survive worker region cleanup) instead of hitting the channel at once.
+    std::vector<AotDeferredAction>* defer_sink = nullptr;
+    Word defer_region = 0;
     std::unordered_map<Word, Allocation>& allocations = shared_heap().allocations;
     std::unordered_map<Word, std::vector<Word>>& page_map = shared_heap().page_map;
     ConcurrentRegions& regions = shared_heap().regions;
@@ -1489,6 +1512,38 @@ uint64_t lymar_aot_region_current() {
         return 0;
     }
 }
+uint64_t lymar_aot_strip_acquire(uint64_t arena, uint64_t length, uint64_t deadline_ns) {
+    try {
+    RuntimeGuard runtime_guard;
+    return LM::Memory::structured_concurrency_state().acquire(arena, length, deadline_ns, heap().active);
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return 0;
+    }
+}
+void lymar_aot_strip_release(uint64_t arena, uint64_t token) {
+    try {
+    RuntimeGuard runtime_guard;
+    LM::Memory::structured_concurrency_state().release(arena, token);
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+void lymar_aot_resource_destroy(uint64_t id);
+void lymar_aot_lease_close(uint64_t lease, uint64_t grace_ns) {
+    try {
+    RuntimeGuard runtime_guard;
+    LM::Memory::structured_concurrency_state().register_lease(lease, grace_ns, heap().active,
+        [lease] { lymar_aot_resource_destroy(lease); });
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
 void lymar_aot_region_enter(uint64_t lexical) {
     try {
     RuntimeGuard runtime_guard;
@@ -1515,6 +1570,7 @@ void lymar_aot_region_exit(uint64_t lexical) {
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) promote_frame_roots();
+    release_structured_region(id);
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -1629,6 +1685,7 @@ void lymar_aot_region_exit_scratch(uint64_t lexical) {
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) promote_frame_roots();
+    release_structured_region(id);
     h.cleanup(id);
     h.active = parent;
     h.regions.erase(id);
@@ -1940,6 +1997,10 @@ static uint64_t format_argument(uint64_t value, bool printable) {
                 }
                 return text + "}";
             }
+            // Channels share the list type id (1) but allocate a 64-byte
+            // header (head pointer at +56) vs the 32-byte list header. The VM
+            // formats channel values as "<unknown>"; match that here.
+            if (type == 1 && allocation.size >= 64) return "<unknown>";
             if (type == 1 || type == 3) {
                 elements = read_word(word, 8); count = read_word(word, 16);
                 text = type == 1 ? "[" : "(";
@@ -2904,10 +2965,9 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
         }
     }
 
-    // Cache the child's allocation lookup so promote() and the edge bookkeeping
-    // do not each repeat allocations.find/containing on the same pointer.
+    // Cache the child's allocation lookup so the edge bookkeeping does not
+    // repeat allocations.find/containing on the same pointer.
     auto ptr_container = ptr ? h.containing(ptr) : h.allocations.end();
-    if (ptr) h.promote(ptr, 0);
     if (container == h.allocations.end()) return;
     auto offset = address - container->first;
     container->second.edges.erase(offset);
@@ -3323,7 +3383,6 @@ void lymar_aot_set_finalizer(uint64_t pointer, void (*callback)(uint64_t)) {
     RuntimeGuard runtime_guard;
 
     heap().allocations.at(pointer).finalizer = callback;
-
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
@@ -3736,7 +3795,7 @@ uint64_t lymar_aot_resource_call(uint64_t id, uint64_t operation, uint64_t count
         if(operation==23) { // BIND
             const char* host = args.empty() ? "0.0.0.0" : string_data(args[0]);
             int64_t port = args.size() > 1 ? integer_number(args[1]).value_or(0) : 0;
-            if (port <= 0 || sock < 0) return VAL_FALSE;
+            if (port < 0 || port > 65535 || sock < 0) return VAL_FALSE;
             struct sockaddr_in addr;
             std::memset(&addr, 0, sizeof(addr));
             addr.sin_family = AF_INET;
@@ -3956,6 +4015,7 @@ void lymar_aot_reset() {
 
     auto& h = heap();
     if (h.active || !h.invocations.empty()) throw std::runtime_error("AOT reset with active invocation");
+    release_structured_region(0);
     h.cleanup(0);
     h.lifetimes.reset();
     while (!h.files.handles.empty()) lymar_aot_resource_destroy(h.files.handles.begin()->first);
@@ -3977,8 +4037,9 @@ uint64_t lymar_aot_worker_failed() {
         std::snprintf(h.worker_error,sizeof(h.worker_error),"Concurrent block exceeded its timeout");
         if(h.cancellation) h.cancellation->store(true);
     }
-    if (h.cancellation && h.cancellation->load(std::memory_order_acquire) && !h.worker_error[0])
-        std::snprintf(h.worker_error, sizeof(h.worker_error), "Worker cancelled");
+    // Cancellation is cooperative at blocking channel operations only; compute
+    // tasks run to completion so ordered batches can commit their effects,
+    // matching the VM scheduler's failure-prefix semantics.
     return h.worker_error[0] != 0;
 }
 void lymar_aot_call_abort() {
@@ -3988,6 +4049,7 @@ void lymar_aot_call_abort() {
     const auto region = h.invocations.back().region;
     while (h.active != region) {
         auto current = h.active, parent = h.regions.at(current).parent;
+        release_structured_region(current);
         h.cleanup(current); h.regions.erase(current); h.active = parent;
     }
     h.invocations.pop_back();}
@@ -4010,20 +4072,26 @@ void lymar_aot_assert(uint64_t condition, uint64_t message) {
 
 static void checked_queue(Word pointer) {
     auto found = heap().allocations.find(pointer);
-    if (found == heap().allocations.end() || found->second.size < 32 || (read_word(pointer) & 0xffffffff) != 1)
+    if (found == heap().allocations.end() || found->second.size < 64 || (read_word(pointer) & 0xffffffff) != 1)
         throw std::runtime_error("Invalid or expired channel");
     auto size = read_word(pointer,16), capacity = read_word(pointer,24), data = read_word(pointer,8);
+    auto head = read_word(pointer,56);
     auto buffer = heap().allocations.find(data);
-    if (size > capacity || buffer == heap().allocations.end() || capacity > buffer->second.size / 8)
+    if (!capacity || size > capacity || head >= capacity ||
+        buffer == heap().allocations.end() || capacity > buffer->second.size / 8)
         throw std::runtime_error("Invalid channel storage");
 }
 uint64_t lymar_aot_channel_new() {
     try {
     RuntimeGuard guard;
-    auto pointer = lymar_aot_alloc(32), data = lymar_aot_alloc(128);
+    auto pointer = lymar_aot_alloc(64), data = lymar_aot_alloc(128);
     *reinterpret_cast<Word*>(pointer) = 1;
     *reinterpret_cast<Word*>(pointer+8) = data;
     *reinterpret_cast<Word*>(pointer+24) = 16;
+    *reinterpret_cast<Word*>(pointer+32) = 0;
+    *reinterpret_cast<Word*>(pointer+40) = 0;
+    *reinterpret_cast<Word*>(pointer+48) = 0;
+    *reinterpret_cast<Word*>(pointer+56) = 0;
     lymar_aot_edge(pointer+8,data);
     return pointer;
 
@@ -4033,47 +4101,140 @@ uint64_t lymar_aot_channel_new() {
         return 0;
     }
 }
-void lymar_aot_channel_push(uint64_t pointer, uint64_t value) {
+uint64_t lymar_aot_channel_init(uint64_t capacity_kind, uint64_t capacity, uint64_t policy) {
     try {
-        RuntimeGuard guard; checked_queue(pointer);
-        if (shared_heap().closed_channels.count(pointer)) throw std::runtime_error("Send to closed channel");
-        auto length = read_word(pointer,16), capacity = read_word(pointer,24), data = read_word(pointer,8);
-        if (length == capacity) {
-            if (capacity > UINT64_MAX / 16) throw std::overflow_error("Channel capacity overflow");
-            data = lymar_aot_resize(data, capacity * 16);
-            *reinterpret_cast<Word*>(pointer+8) = data;
-            *reinterpret_cast<Word*>(pointer+24) = capacity * 2;
-            lymar_aot_edge(pointer+8,data);
+        RuntimeGuard guard;
+        const bool bounded = capacity_kind == 0;
+        if (capacity_kind > 1 || policy > 2 || (bounded && capacity == 0))
+            throw std::invalid_argument("invalid bounded channel configuration");
+        const auto pointer = lymar_aot_channel_new();
+        if (!pointer) throw std::runtime_error("failed to allocate channel");
+        *reinterpret_cast<Word*>(pointer+32) = (bounded ? 1ULL : 0ULL) | (policy << 1);
+        if (bounded) {
+            if (capacity > UINT64_MAX / 8) throw std::overflow_error("Channel capacity overflow");
+            auto data = read_word(pointer,8);
+            if (capacity > 16) {
+                data = lymar_aot_resize(data, capacity * 8);
+                *reinterpret_cast<Word*>(pointer+8) = data;
+                lymar_aot_edge(pointer+8,data);
+            }
+            *reinterpret_cast<Word*>(pointer+24) = capacity;
         }
-        auto address = data + length * 8;
-        *reinterpret_cast<Word*>(address) = value;
-        // `value` arrives already tagged by the builder's tag_word; edge
-        // publishes it without re-encoding so the slot keeps the LmValue word.
-        lymar_aot_edge(address,value);
-        *reinterpret_cast<Word*>(pointer+16) = length + 1;
-        shared_heap().work_available.notify_all();
+        return pointer;
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
+        return 0;
     }
+}
+static uint64_t aot_channel_push(uint64_t pointer, uint64_t value, bool nonblocking) {
+    try {
+        auto& h = heap();
+        for (;;) {
+            bool wait_for_space = false;
+            {
+                RuntimeGuard guard;
+                checked_queue(pointer);
+                if (!nonblocking && h.defer_sink) {
+                    if (shared_heap().closed_channels.count(pointer))
+                        throw std::runtime_error("Send to closed channel");
+                    if (is_heap_word(value)) h.promote(value, h.defer_region);
+                    h.defer_sink->push_back({pointer, value, 0});
+                    return 1;
+                }
+                if (shared_heap().closed_channels.count(pointer)) throw std::runtime_error("Send to closed channel");
+                auto length = read_word(pointer,16);
+                auto capacity = read_word(pointer,24);
+                auto data = read_word(pointer,8);
+                auto head = read_word(pointer,56);
+                const auto metadata = read_word(pointer,32);
+                const bool bounded = (metadata & 1) != 0;
+                const auto policy = (metadata >> 1) & 3;
+                if (bounded && length >= capacity) {
+                    if (policy == 2) {
+                        head = (head + 1) % capacity;
+                        *reinterpret_cast<Word*>(pointer+56) = head;
+                        *reinterpret_cast<Word*>(pointer+16) = --length;
+                        *reinterpret_cast<Word*>(pointer+48) = read_word(pointer,48) + 1;
+                    } else if (policy == 1 || nonblocking) {
+                        *reinterpret_cast<Word*>(pointer+40) = read_word(pointer,40) + 1;
+                        return 0;
+                    } else if (h.cancellation &&
+                               h.cancellation->load(std::memory_order_acquire)) {
+                        if (!h.worker_error[0])
+                            std::snprintf(h.worker_error, sizeof(h.worker_error), "Worker cancelled");
+                        return 0;
+                    } else {
+                        wait_for_space = true;
+                    }
+                }
+                if (!wait_for_space) {
+                    if (length == capacity && !bounded) {
+                        if (capacity > UINT64_MAX / 16) throw std::overflow_error("Channel capacity overflow");
+                        const auto grown_capacity = capacity * 2;
+                        data = lymar_aot_alloc(grown_capacity * 8);
+                        for (Word index = 0; index < length; ++index) {
+                            const auto value = read_word(read_word(pointer,8),
+                                ((head + index) % capacity) * 8);
+                            const auto address = data + index * 8;
+                            *reinterpret_cast<Word*>(address) = value;
+                            lymar_aot_edge(address,value);
+                        }
+                        *reinterpret_cast<Word*>(pointer+8) = data;
+                        *reinterpret_cast<Word*>(pointer+24) = grown_capacity;
+                        *reinterpret_cast<Word*>(pointer+56) = 0;
+                        head = 0;
+                        lymar_aot_edge(pointer+8,data);
+                        capacity = grown_capacity;
+                    }
+                    auto address = data + ((head + length) % capacity) * 8;
+                    *reinterpret_cast<Word*>(address) = value;
+                    lymar_aot_edge(address,value);
+                    *reinterpret_cast<Word*>(pointer+16) = length + 1;
+                    shared_heap().work_available.notify_all();
+                    return 1;
+                }
+            }
+            std::unique_lock<std::recursive_mutex> lock(shared_heap().mutex);
+            shared_heap().work_available.wait(lock, [&] {
+                return shared_heap().closed_channels.count(pointer) != 0 ||
+                       read_word(pointer,16) < read_word(pointer,24) ||
+                       (h.cancellation &&
+                        h.cancellation->load(std::memory_order_acquire));
+            });
+        }
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
+        return 0;
+    }
+}
+void lymar_aot_channel_push(uint64_t pointer, uint64_t value) {
+    (void)aot_channel_push(pointer,value,false);
+}
+uint64_t lymar_aot_channel_offer(uint64_t pointer, uint64_t value) {
+    return aot_channel_push(pointer,value,true) ? 1 : 0;
+}
+static bool aot_channel_pop_locked(uint64_t pointer, Word& value) {
+    const auto length = read_word(pointer,16);
+    if (!length) return false;
+    const auto data = read_word(pointer,8);
+    const auto capacity = read_word(pointer,24);
+    const auto head = read_word(pointer,56);
+    const auto address = data + head * 8;
+    value = read_word(address);
+    *reinterpret_cast<Word*>(address) = 0;
+    lymar_aot_edge(address,0);
+    *reinterpret_cast<Word*>(pointer+16) = length-1;
+    *reinterpret_cast<Word*>(pointer+56) = (head + 1) % capacity;
+    shared_heap().work_available.notify_all();
+    return true;
 }
 uint64_t lymar_aot_channel_pop(uint64_t pointer) {
     try {
         RuntimeGuard guard; checked_queue(pointer);
-        auto length = read_word(pointer,16), data = read_word(pointer,8);
-        if (!length) return 2; // VAL_NIL
-        // Channel slots hold tagged LmValue words; the popped word is
-        // self-describing and needs no kind sidecar.
-        auto value = read_word(data);
-        for (Word index = 1; index < length; ++index) {
-            auto old_address = data + index * 8, address = old_address - 8;
-            auto element = read_word(old_address);
-            *reinterpret_cast<Word*>(address) = element;
-            lymar_aot_edge(address,element);
-        }
-        lymar_aot_edge(data+(length-1)*8,0);
-        *reinterpret_cast<Word*>(pointer+16) = length-1;
-        return value;
+        Word value = VAL_NIL;
+        return aot_channel_pop_locked(pointer,value) ? value : VAL_NIL;
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
@@ -4085,29 +4246,94 @@ uint64_t lymar_aot_channel_pop(uint64_t pointer) {
 // keeps using the non-blocking lymar_aot_channel_pop.
 uint64_t lymar_aot_channel_recv(uint64_t pointer) {
     try {
+        auto& h = heap();
         for (;;) {
             {
                 RuntimeGuard guard; checked_queue(pointer);
-                auto length = read_word(pointer,16), data = read_word(pointer,8);
-                if (length) {
-                    auto value = read_word(data);
-                    for (Word index = 1; index < length; ++index) {
-                        auto old_address = data + index * 8, address = old_address - 8;
-                        auto element = read_word(old_address);
-                        *reinterpret_cast<Word*>(address) = element;
-                        lymar_aot_edge(address,element);
-                    }
-                    lymar_aot_edge(data+(length-1)*8,0);
-                    *reinterpret_cast<Word*>(pointer+16) = length-1;
-                    return value;
-                }
+                Word value = VAL_NIL;
+                if (aot_channel_pop_locked(pointer,value)) return value;
                 if (shared_heap().closed_channels.count(pointer)) return 2; // VAL_NIL
+                if (h.cancellation && h.cancellation->load(std::memory_order_acquire)) {
+                    if (!h.worker_error[0])
+                        std::snprintf(h.worker_error, sizeof(h.worker_error), "Worker cancelled");
+                    return 2; // VAL_NIL
+                }
             }
             std::unique_lock<std::recursive_mutex> lock(shared_heap().mutex);
             shared_heap().work_available.wait(lock, [&] {
-                return read_word(pointer,16) != 0 || shared_heap().closed_channels.count(pointer);
+                return read_word(pointer,16) != 0 ||
+                       shared_heap().closed_channels.count(pointer) ||
+                       (h.cancellation &&
+                        h.cancellation->load(std::memory_order_acquire));
             });
         }
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
+        return 0;
+    }
+}
+uint64_t lymar_aot_channel_drain(uint64_t pointer, uint64_t max_items, uint64_t blocking) {
+    try {
+        RuntimeGuard guard;
+        checked_queue(pointer);
+        const auto capacity = std::max<uint64_t>(1, max_items);
+        if (capacity > UINT64_MAX / 8) throw std::overflow_error("Channel drain size overflow");
+        const auto list = lymar_aot_alloc(32);
+        const auto data = lymar_aot_alloc(capacity * 8);
+        *reinterpret_cast<Word*>(list) = 1;
+        *reinterpret_cast<Word*>(list+8) = data;
+        *reinterpret_cast<Word*>(list+16) = 0;
+        *reinterpret_cast<Word*>(list+24) = capacity;
+        lymar_aot_edge(list+8,data);
+        auto append = [&](Word value) {
+            const auto length = read_word(list,16);
+            const auto address = data + length * 8;
+            *reinterpret_cast<Word*>(address) = value;
+            lymar_aot_edge(address,value);
+            *reinterpret_cast<Word*>(list+16) = length + 1;
+        };
+        Word value = VAL_NIL;
+        auto& h = heap();
+        if (blocking && max_items > 0) {
+            bool received = false;
+            while (!(received = aot_channel_pop_locked(pointer,value))) {
+                if (shared_heap().closed_channels.count(pointer)) break;
+                if (h.cancellation && h.cancellation->load(std::memory_order_acquire)) {
+                    if (!h.worker_error[0])
+                        std::snprintf(h.worker_error, sizeof(h.worker_error), "Worker cancelled");
+                    break;
+                }
+                RuntimeSuspend suspend;
+                {
+                    std::unique_lock<std::recursive_mutex> lock(shared_heap().mutex);
+                    shared_heap().work_available.wait(lock, [&] {
+                        return read_word(pointer,16) != 0 ||
+                               shared_heap().closed_channels.count(pointer) != 0 ||
+                               (h.cancellation &&
+                                h.cancellation->load(std::memory_order_acquire));
+                    });
+                }
+            }
+            if (received) append(value);
+        }
+        while (read_word(list,16) < max_items &&
+               aot_channel_pop_locked(pointer,value)) {
+            append(value);
+        }
+        return list;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
+        return 0;
+    }
+}
+uint64_t lymar_aot_channel_count(uint64_t pointer, uint64_t kind) {
+    try {
+        RuntimeGuard guard;
+        checked_queue(pointer);
+        if (kind > 1) throw std::invalid_argument("invalid channel counter");
+        return read_word(pointer, kind == 0 ? 40 : 48);
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
@@ -4123,7 +4349,15 @@ uint64_t lymar_aot_channel_has_data(uint64_t pointer) {
     }
 }
 void lymar_aot_channel_close(uint64_t pointer) {
-    try { RuntimeGuard guard; checked_queue(pointer); shared_heap().closed_channels.insert(pointer); shared_heap().work_available.notify_all(); }
+    try {
+        RuntimeGuard guard; checked_queue(pointer);
+        auto& h = heap();
+        if (h.defer_sink) {
+            h.defer_sink->push_back({pointer, 0, 1});
+            return;
+        }
+        shared_heap().closed_channels.insert(pointer); shared_heap().work_available.notify_all();
+    }
     catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error,sizeof(heap().worker_error),"%s",failure.what());
@@ -4133,7 +4367,7 @@ uint64_t lymar_aot_scheduler_new(uint64_t cores, uint64_t timeout, uint64_t conf
     try {
     RuntimeGuard guard;
     auto pointer = lymar_aot_channel_new();
-    shared_heap().schedulers[pointer] = {std::max(Word(1),cores),timeout,config};
+    shared_heap().schedulers[pointer] = {std::max(Word(1),cores),timeout,config,0,1};
     return pointer;
 
     } catch (const std::exception& failure) {
@@ -4142,9 +4376,30 @@ uint64_t lymar_aot_scheduler_new(uint64_t cores, uint64_t timeout, uint64_t conf
         return 0;
     }
 }
+void lymar_aot_scheduler_order(uint64_t pointer, uint64_t mode,
+                               uint64_t window, uint64_t policy) {
+    try {
+        RuntimeGuard guard;
+        auto scheduler = shared_heap().schedulers.find(pointer);
+        if (scheduler == shared_heap().schedulers.end() || mode > 2 ||
+            policy > 2 || (mode == 1 && window == 0)) {
+            throw std::invalid_argument("invalid concurrent order barrier");
+        }
+        const auto configured_policy = (scheduler->second.config >> 24) & 3;
+        if (configured_policy != policy) {
+            throw std::invalid_argument("concurrent order policy does not match scheduler policy");
+        }
+        scheduler->second.order_mode = mode;
+        scheduler->second.order_window = mode == 1 ? window : 1;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0])
+            std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+    }
+}
 void lymar_aot_scheduler_run(uint64_t pointer) {
     RuntimeSuspend release_parent_lock;
-    struct Job { Word context, item; };
+    struct Job { Word context, item; size_t order; };
     std::vector<Job> jobs;
     std::vector<Word> streams;
     Word parent_region;
@@ -4159,76 +4414,170 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
             if (found == heap().allocations.end() || found->second.size < 64 || !read_word(context,32))
                 throw std::runtime_error("Invalid native task context");
             if (read_word(context,24)==1) { checked_queue(read_word(context,8)); streams.push_back(context); }
-            else jobs.push_back({context,read_word(context,8)});
+            else {
+                const auto item = read_word(context,8);
+                jobs.push_back({context,item,jobs.size()});
+            }
         }
     }
     if (jobs.empty() && streams.empty()) return;
     const Word policy = (configuration.config >> 24) & 3;
     const Word timeout_policy = (configuration.config >> 26) & 3;
+    // Ordered modes (Strict/Window) defer channel sends/closes per task and
+    // commit them in declaration order, in hard batches of `order_window`
+    // tasks, matching the VM's ConcurrentTaskEffects semantics. Worker
+    // streams or order=Unordered take the immediate-send path instead.
+    // Bit 28 of the concurrency imm marks ParallelInit blocks (see
+    // Metadata::CONCURRENCY_PARALLEL_FLAG in lir.hh); they never defer.
+    const bool ordered = streams.empty() && configuration.order_mode != 2 &&
+        (configuration.config & (1ULL << 28)) == 0;
+    const size_t order_window = configuration.order_mode == 1
+        ? static_cast<size_t>(std::max<Word>(1, configuration.order_window)) : 1;
     const auto deadline_ms = current_monotonic_ms() + configuration.timeout;
     std::atomic<bool> stop{false};
+    std::atomic<bool> cancel{false};
     std::mutex selection;
-    size_t next=0, active_producers=0;
+    size_t next=0;
     std::string failure;
     std::vector<std::thread> workers;
+    // Ordered-batch coordination state (unused on the unordered path).
+    std::mutex batch_mutex;
+    std::condition_variable batch_cv;
+    std::atomic<size_t> batch_limit{0};
+    std::atomic<size_t> jobs_finished{0};
+    std::atomic<bool> orchestrator_done{false};
+    std::vector<std::vector<AotDeferredAction>> task_effects(jobs.size());
+    std::vector<std::string> job_errors(jobs.size());
+    std::vector<uint8_t> job_status(jobs.size(), 0); // 0 ok, 1 failed, 2 timed out
+    struct ItemOutcome { bool failed; bool timed_out; std::string error; };
+    auto run_item = [&](Word context, Word item, std::vector<AotDeferredAction>* sink) -> ItemOutcome {
+        auto& h = heap();
+        h.defer_sink = sink;
+        h.defer_region = parent_region;
+        h.worker_error[0]=0;h.timed_out=false;
+        auto callback = reinterpret_cast<Word(*)(Word,Word)>(read_word(context,32));
+        callback(context,item);
+        h.defer_sink=nullptr; h.defer_region=0;
+        ItemOutcome outcome{h.worker_error[0]!=0,h.timed_out,h.worker_error};
+        {
+            RuntimeGuard guard;
+            while (!h.invocations.empty()) lymar_aot_call_abort();
+            while (h.active != parent_region) {
+                auto current=h.active, parent=h.regions.at(current).parent;
+                release_structured_region(current);
+                h.cleanup(current);h.regions.erase(current);h.active=parent;
+            }
+        }
+        return outcome;
+    };
+    auto record_failure = [&](const ItemOutcome& outcome) {
+        if (!outcome.failed || outcome.error == "Worker cancelled") return;
+        std::lock_guard lock(selection);
+        if (outcome.timed_out) {
+            if (timeout_policy != 2 && failure.empty()) failure=outcome.error;
+            if (timeout_policy != 1) { stop.store(true); cancel.store(true); }
+        } else {
+            if (policy != 2 && failure.empty()) failure=outcome.error;
+            if (policy != 1) { stop.store(true); cancel.store(true); }
+        }
+        shared_heap().work_available.notify_all();
+    };
     auto worker = [&] {
-        auto& h = heap(); h.worker=true; h.base=h.active=parent_region; h.cancellation=&stop; h.deadline_ms=deadline_ms; h.timed=configuration.timeout && timeout_policy!=1;
+        auto& h = heap(); h.worker=true; h.base=h.active=parent_region; h.cancellation=&cancel; h.deadline_ms=deadline_ms; h.timed=configuration.timeout && timeout_policy!=1;
         for (;;) {
-            Job job{}; bool producer=false, pending=false;
-            {
+            Job job{};
+            if (ordered) {
+                {
+                    std::unique_lock lock(batch_mutex);
+                    batch_cv.wait(lock,[&]{
+                        return orchestrator_done.load(std::memory_order_acquire) ||
+                               stop.load(std::memory_order_acquire) ||
+                               next < batch_limit.load(std::memory_order_acquire); });
+                    if (orchestrator_done.load(std::memory_order_acquire) ||
+                        stop.load(std::memory_order_acquire)) break;
+                    if (next >= batch_limit.load(std::memory_order_acquire)) continue;
+                    const size_t index = next++;
+                    job = jobs[index]; job.order = index;
+                }
+            } else {
                 std::lock_guard lock(selection);
                 if (stop.load()) break;
                 if (configuration.timeout && current_monotonic_ms() >= deadline_ms && timeout_policy != 1) {
                     if (failure.empty() && timeout_policy != 2) failure="Concurrent block exceeded its timeout";
-                    stop.store(true); break;
+                    stop.store(true); cancel.store(true); break;
                 }
-                if (next < jobs.size()) { job=jobs[next++]; ++active_producers; producer=true; }
-                else {
-                    RuntimeGuard guard;
-                    for (auto context : streams) {
-                        auto queue = read_word(context,8);
-                        if (read_word(queue,16)) { auto value=lymar_aot_channel_pop(queue); job={context,value}; break; }
-                    }
-                    pending = active_producers != 0;
-                }
+                if (next >= jobs.size()) break;
+                const size_t index=next++; job=jobs[index]; job.order=index;
             }
-            if (!job.context) {
-                if (!pending) break;
-                std::unique_lock lock(shared_heap().mutex);
-                lock.unlock();
-#ifdef _WIN32
-                Sleep(1);
-#else
-                usleep(1000);
-#endif
-                continue;
-            }
-            h.worker_error[0]=0;h.timed_out=false;
-            auto callback = reinterpret_cast<Word(*)(Word,Word)>(read_word(job.context,32));
-            callback(job.context,job.item);
-            const bool failed = h.worker_error[0]!=0;
-            {
-                RuntimeGuard guard;
-                while (!h.invocations.empty()) lymar_aot_call_abort();
-                while (h.active != parent_region) {
-                    auto current=h.active, parent=h.regions.at(current).parent;
-                    h.cleanup(current);h.regions.erase(current);h.active=parent;
-                }
-            }
+            auto outcome = run_item(job.context,job.item,
+                ordered ? &task_effects[job.order] : nullptr);
+            const bool failed = outcome.failed;
+            const bool timed_out = outcome.timed_out;
+            const std::string& error = outcome.error;
             {
                 std::lock_guard lock(selection);
-                if (producer) --active_producers;
-                if (failed && std::strcmp(h.worker_error,"Worker cancelled")!=0) {
-                    if (h.timed_out) {
-                        if (timeout_policy != 2 && failure.empty()) failure=h.worker_error;
-                        stop.store(true);
-                    } else {
-                        if (policy != 2 && failure.empty()) failure=h.worker_error;
-                        if (policy != 1) stop.store(true);
+                if (ordered) {
+                    if (failed) {
+                        job_status[job.order] = timed_out ? 2 : 1;
+                        job_errors[job.order] = error;
+                        // Wake recv-blocked siblings; compute tasks run to
+                        // completion and their deferred effects still commit.
+                        cancel.store(true);
                     }
+                    ++jobs_finished;
+                    batch_cv.notify_all();
                 }
-                shared_heap().work_available.notify_all();
             }
+            if (!ordered) record_failure(outcome);
+        }
+        h.cancellation=nullptr; h.defer_sink=nullptr;
+        h.shutdown();
+    };
+    // Worker streams each get a dedicated thread: the VM assigns every
+    // `worker` statement context to a single thread for the stream's whole
+    // lifetime, so items must be consumed in channel order. Pool workers
+    // polling every stream concurrently would reorder items nondeterministically.
+    auto stream_worker = [&](Word context) {
+        auto& h = heap(); h.worker=true; h.base=h.active=parent_region; h.cancellation=&cancel; h.deadline_ms=deadline_ms; h.timed=configuration.timeout && timeout_policy!=1;
+        const auto queue = read_word(context,8);
+        try {
+        for (;;) {
+            if (stop.load(std::memory_order_acquire) ||
+                cancel.load(std::memory_order_acquire)) break;
+            Word item = VAL_NIL;
+            {
+                RuntimeGuard guard; checked_queue(queue);
+                if (!aot_channel_pop_locked(queue,item)) {
+                    if (shared_heap().closed_channels.count(queue)) break;
+                    std::unique_lock<std::recursive_mutex> lock(shared_heap().mutex);
+                    shared_heap().work_available.wait(lock,[&]{
+                        return read_word(queue,16) != 0 ||
+                               shared_heap().closed_channels.count(queue) ||
+                               (h.cancellation &&
+                                h.cancellation->load(std::memory_order_acquire)) ||
+                               (configuration.timeout && timeout_policy != 1 &&
+                                current_monotonic_ms() >= deadline_ms); });
+                    if (configuration.timeout && timeout_policy != 1 &&
+                        current_monotonic_ms() >= deadline_ms) {
+                        std::lock_guard clock(selection);
+                        if (failure.empty() && timeout_policy != 2)
+                            failure="Concurrent block exceeded its timeout";
+                        stop.store(true); cancel.store(true);
+                        break;
+                    }
+                    continue;
+                }
+            }
+            record_failure(run_item(context,item,nullptr));
+        }
+        } catch (const std::exception& stream_failure) {
+            std::lock_guard lock(selection);
+            if (failure.empty()) failure=stream_failure.what();
+            stop.store(true); cancel.store(true);
+        } catch (...) {
+            std::lock_guard lock(selection);
+            if (failure.empty()) failure="Worker stream failure";
+            stop.store(true); cancel.store(true);
         }
         h.cancellation=nullptr;
         h.shutdown();
@@ -4237,10 +4586,84 @@ void lymar_aot_scheduler_run(uint64_t pointer) {
     // may outlive captured regions, borrowed references or the scheduler.
     lymar_aot_mark_multithreaded();
     try {
-        const auto count=std::min<Word>(configuration.cores,std::max(size_t(1),jobs.size()+streams.size()));
-        for (Word index=0; index<count; ++index) workers.emplace_back(worker);
+        Word concurrency = configuration.cores;
+        if (streams.empty() && configuration.order_mode == 0) concurrency = 1;
+        else if (streams.empty() && configuration.order_mode == 1)
+            concurrency = std::min(concurrency, configuration.order_window);
+        const auto pool_count=std::min<Word>(concurrency,static_cast<Word>(jobs.size()));
+        for (Word index=0; index<pool_count; ++index) workers.emplace_back(worker);
+        for (auto context : streams) workers.emplace_back(stream_worker,context);
     } catch (...) {
-        stop.store(true); for(auto& thread:workers) thread.join(); throw;
+        stop.store(true); cancel.store(true); orchestrator_done.store(true);
+        batch_cv.notify_all();
+        for(auto& thread:workers) thread.join(); throw;
+    }
+    if (ordered) {
+        // Run the scheduler as batch orchestrator: release each window of jobs,
+        // wait for it to drain, commit deferred channel effects in task order,
+        // then apply the error policy before releasing the next batch.
+        size_t batch_begin = 0;
+        while (batch_begin < jobs.size() && failure.empty()) {
+            const size_t batch_end = std::min(batch_begin + order_window, jobs.size());
+            if (configuration.timeout && current_monotonic_ms() >= deadline_ms && timeout_policy != 1) {
+                if (timeout_policy != 2 && failure.empty())
+                    failure = "Concurrent block exceeded its timeout";
+                break;
+            }
+            cancel.store(false);
+            {
+                std::lock_guard lock(batch_mutex);
+                batch_limit.store(batch_end);
+            }
+            batch_cv.notify_all();
+            {
+                std::unique_lock lock(batch_mutex);
+                batch_cv.wait(lock,[&]{ return jobs_finished.load() >= batch_end; });
+            }
+            bool batch_failed = false, batch_timeout = false;
+            try {
+                for (size_t i = batch_begin; i < batch_end; ++i) {
+                    for (auto& action : task_effects[i]) {
+                        if (action.kind == 1) {
+                            {
+                                RuntimeGuard guard; checked_queue(action.channel);
+                                if (!shared_heap().closed_channels.count(action.channel)) {
+                                    shared_heap().closed_channels.insert(action.channel);
+                                    shared_heap().work_available.notify_all();
+                                }
+                            }
+                            continue;
+                        }
+                        {
+                            RuntimeGuard guard; checked_queue(action.channel);
+                            if (shared_heap().closed_channels.count(action.channel))
+                                throw std::runtime_error("Send to closed channel");
+                        }
+                        aot_channel_push(action.channel, action.value, false);
+                    }
+                }
+            } catch (const std::exception& commit_failure) {
+                if (failure.empty()) failure = commit_failure.what();
+            }
+            for (size_t i = batch_begin; i < batch_end; ++i) {
+                if (!job_status[i]) continue;
+                batch_failed = true;
+                if (job_status[i] == 2) {
+                    batch_timeout = true;
+                    if (timeout_policy != 2 && failure.empty()) failure = job_errors[i];
+                } else if (policy != 2 && job_errors[i] != "Worker cancelled" && failure.empty()) {
+                    failure = job_errors[i];
+                }
+            }
+            if (batch_timeout || (batch_failed && policy != 1)) {
+                stop.store(true); cancel.store(true);
+                break;
+            }
+            batch_begin = batch_end;
+        }
+        stop.store(true); cancel.store(true);
+        orchestrator_done.store(true);
+        batch_cv.notify_all();
     }
     for(auto& thread:workers) thread.join();
     if (!failure.empty()) {

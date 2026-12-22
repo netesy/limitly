@@ -110,3 +110,41 @@ for NULL columns — `== ""` checks silently exclude rows.
 **Workaround:** treat `""` and `"nil"` as empty (see
 `blog_posts.is_deleted`). Arguably `model.lm`'s row decoder should
 normalize NULL -> `""` for `{str: str}` rows.
+
+## 9. Optimized AOT comparisons over concurrent task indices (FIXED)
+
+**Status:** Fixed — VM and AOT now agree at `-O0`, `-O1`, and `-O2`.
+
+Two distinct bugs were involved:
+
+1. **Optimizer terminator bug (the reported symptom).** Fyra transforms
+   treated only `Ret`/`Jmp`/`Br` as terminators, missing `Jz`, `Jnz`, and
+   `Hlt`. `InstructionScheduler` could therefore reschedule branch
+   terminators into non-terminator positions, letting conditional blocks
+   execute unconditionally and comparisons read garbage. Fixed in
+   `vendor/fyra/src/transforms/InstructionScheduler.cpp`,
+   `CFGBuilder.cpp`, and `DeadInstructionElimination.cpp`.
+
+2. **Missing ordered channel-effect semantics in the AOT scheduler.**
+   `lymar_aot_scheduler_run` executed channel sends immediately and wired
+   `h.cancellation` to the stop flag, so `worker_failed` aborted in-flight
+   compute tasks — losing their sends and breaking `Partial` failure-prefix
+   behavior. The scheduler now mirrors the VM: ordered modes
+   (`Strict`/`Window(k)`) defer channel sends/closes per task and commit
+   them in declaration order per window-sized batch; `ParallelInit` blocks
+   (flagged via bit 28 of the concurrency imm) and worker streams stay on
+   the immediate path; cancellation only interrupts blocking channel
+   receives, so in-flight compute tasks finish and their deferred effects
+   commit. Deferred values are promoted into the scheduler's parent region
+   so they survive worker region cleanup.
+
+Verified: all 13 `tests/concurrency/*.lm` files pass VM-vs-AOT parity at
+`-O0`/`-O1`/`-O2` via `tests/build_tests.py`, including
+`partial_task_failure`, `order_modes`, and `bounded_channels`, plus
+`aot_concurrency_param_r0_parity_test` and
+`aot_concurrent_channel_stress_parity_test`. Remaining known parity gaps
+(unrelated): printing a channel object shows its address instead of
+`<unknown>`, `task_worker_test` output order is inherently racy, and
+`parallel_blocks` exceeds the 30s parity build timeout. Networking inside
+AOT worker threads remains unsupported (managed frame/resource lifecycles
+crash there) — tracked separately from this bug.

@@ -1332,6 +1332,64 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
     if (!expr) return nullptr;
     bool inferred_construction = false;
 
+    if (auto callee = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(expr->callee);
+        callee && callee->name == "channel") {
+        if (!expr->namedArgs.empty()) {
+            add_error("channel constructors do not accept named arguments", expr->line);
+            expr->inferred_type = type_system.CHANNEL_TYPE;
+            return type_system.CHANNEL_TYPE;
+        }
+        if (expr->arguments.empty()) {
+            expr->inferred_type = type_system.CHANNEL_TYPE;
+            return type_system.CHANNEL_TYPE;
+        }
+
+        auto unbounded = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(
+            expr->arguments[0]);
+        if (unbounded && unbounded->name == "Unbounded") {
+            if (expr->arguments.size() != 1) {
+                add_error("channel(Unbounded) takes exactly one argument", expr->line);
+            }
+            expr->inferred_type = type_system.CHANNEL_TYPE;
+            return type_system.CHANNEL_TYPE;
+        }
+
+        auto bounded = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(
+            expr->arguments[0]);
+        auto bounded_name = bounded
+            ? std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(bounded->callee)
+            : nullptr;
+        if (!bounded || !bounded_name || bounded_name->name != "Bounded" ||
+            bounded->arguments.size() != 1 || expr->arguments.size() != 2) {
+            add_error("channel requires Unbounded or Bounded(n) with an explicit full policy",
+                      expr->line);
+            expr->inferred_type = type_system.CHANNEL_TYPE;
+            return type_system.CHANNEL_TYPE;
+        }
+
+        TypePtr capacity_type = check_expression(bounded->arguments.front());
+        long long capacity = 0;
+        double float_capacity = 0.0;
+        bool capacity_is_integer = false;
+        if (!capacity_type ||
+            (capacity_type->tag != TypeTag::Int && capacity_type->tag != TypeTag::Int64) ||
+            !evaluate_const_expr(bounded->arguments.front(), capacity,
+                                 float_capacity, capacity_is_integer, this) ||
+            !capacity_is_integer || capacity <= 0) {
+            add_error("bounded channel capacity must be a positive compile-time integer",
+                      bounded->line);
+        }
+        auto policy = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(
+            expr->arguments[1]);
+        if (!policy || (policy->name != "Block" && policy->name != "Reject" &&
+                        policy->name != "DropOldest")) {
+            add_error("bounded channel policy must be Block, Reject, or DropOldest",
+                      expr->line);
+        }
+        expr->inferred_type = type_system.CHANNEL_TYPE;
+        return type_system.CHANNEL_TYPE;
+    }
+
     // Direct staged frame constructor: `Option(int)(true, 42)` or `core.Option(int)(true, 42)`
     if (auto inner_call = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(expr->callee)) {
         std::string tmpl_name;
@@ -2610,6 +2668,15 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
 
     if (callee_type->tag == TypeTag::Function) {
         if (auto* func_type = std::get_if<FunctionType>(&callee_type->extra)) {
+            if (concurrent_scope_depth_ > 0) {
+                if (auto member = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(expr->callee);
+                    member && member->name == "drain_batch" && member->object &&
+                    member->object->inferred_type &&
+                    member->object->inferred_type->tag == TypeTag::Channel) {
+                    add_error("channel drain_batch is only allowed after the concurrent block joins",
+                              expr->line);
+                }
+            }
             // Validate argument count considering optional parameters
             size_t min_args = 0;
             size_t max_args = func_type->paramTypes.size();
@@ -2932,6 +2999,12 @@ TypePtr TypeChecker::check_member_expr(std::shared_ptr<LM::Frontend::AST::Member
         
         if (method_name == "offer") {
             return type_system.createFunctionType({type_system.ANY_TYPE}, type_system.BOOL_TYPE);
+        } else if (method_name == "drain_batch") {
+            return type_system.createFunctionType(
+                {type_system.INT_TYPE},
+                type_system.createTypedListType(type_system.ANY_TYPE));
+        } else if (method_name == "rejected_count" || method_name == "dropped_count") {
+            return type_system.createFunctionType({}, type_system.INT64_TYPE);
         } else if (method_name == "poll") {
             return type_system.createFunctionType({}, type_system.ANY_TYPE);
         } else if (method_name == "send") {

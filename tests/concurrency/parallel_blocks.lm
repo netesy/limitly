@@ -4,13 +4,14 @@ print("=== Parallel Block Tests ===");
 // ==========================================
 //  Simple parallel block with iter
 // ==========================================
-val results = channel();
+val results = channel(Bounded(99), Block);
 
 parallel(cores=4) {
     iter(i in 0..99) {
         results.send(i * 2);
     }
 }
+results.close();
 
 print("Parallel processing complete");
 
@@ -32,13 +33,14 @@ assert(result_sum == 9702, "Sum should be 2 * sum(0..98) = 9702");
 // ==========================================
 //  Parallel block with multiple cores
 // ==========================================
-val results2 = channel();
+val results2 = channel(Bounded(199), Block);
 
 parallel(cores=8) {
     iter(i in 0..199) {
         results2.send(i * 3);
     }
 }
+results2.close();
 
 print("Second parallel block complete");
 
@@ -59,13 +61,14 @@ assert(sum == 59103, "Sum should be sum of i*3 for i=0..198 = 59103");
 // ==========================================
 //  Parallel block with smaller range
 // ==========================================
-val results3 = channel();
+val results3 = channel(Bounded(9), Block);
 
 parallel(cores=2) {
     iter(i in 0..9) {
         results3.send(i * 10);
     }
 }
+results3.close();
 
 print("Third parallel block complete");
 

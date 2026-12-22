@@ -4,6 +4,8 @@
 import std.resource as res;
 import std.time as time;
 import std.http.common as common;
+import std.net.udp as udp;
+import std.net.io as net_io;
 
 // RFC 9114 HTTP/3 Frame Types
 pub const H3_FRAME_DATA: int = 0x00;
@@ -460,101 +462,77 @@ pub fn encode_server_response(conn_id: str, stream_id: int, status: int, headers
 
 // --- Client UDP Exchange ---
 
-fn _udp_bind(bind_host: str, port: int): res.Resource | nil {
-    match (res.create_udp_socket()) {
-        val r => {
-            if (res._call(h=r.handle, op=res.OP_BIND, args=[bind_host, port]) == true) {
-                return r;
-            }
-            r.close();
-            return nil;
-        },
-        err _e => {
-            return nil;
-        }
-    }
-}
-
-frame BoundUdp {
-    pub var r: res.Resource | nil = nil;
-    pub var port: int = -1;
-}
-
-fn _bind_ephemeral(bind_host: str): BoundUdp {
-    var port = 52100;
-    var tries = 0;
-    while (tries < 64) {
-        val r = _udp_bind(bind_host, port);
-        if (r != nil) {
-            return BoundUdp(r=r, port=port);
-        }
-        port = port + 1;
-        tries = tries + 1;
-    }
-    return BoundUdp(r=nil, port=-1);
-}
-
 pub fn exchange_over_udp(host: str, port: int, method: str, path: str, headers: {str: str}, body: str, timeout_ms: int = 800): H3Response? {
     var bind_host = "0.0.0.0";
     if (host == "127.0.0.1" or host == "localhost") {
         bind_host = "127.0.0.1";
     }
-    val bres = _bind_ephemeral(bind_host);
-    if (bres.r == nil or bres.port <= 0) {
+    val socket = udp.Socket();
+    if (not socket.bind(bind_host, 0) or socket.local_port <= 0) {
         return err();
     }
-    val sock = bres.r as res.Resource;
-    val local_port = bres.port;
+    val lease = socket.into_lease();
+    val arena_result = net_io.new_strip_arena();
+    match (arena_result) {
+        err _e => {
+            lease.close();
+            return err();
+        },
+        val arena => {
+            val local_port = lease.local_port;
 
-    val conn_id = "h3_" + (local_port as str) + "_" + (port as str);
-    val frames: [H3Frame] = [] as [H3Frame];
+            val conn_id = "h3_" + (local_port as str) + "_" + (port as str);
+            val frames: [H3Frame] = [] as [H3Frame];
 
-    // SETTINGS frame
-    val sf = H3Frame();
-    sf.frame_type = H3_FRAME_SETTINGS;
-    frames.append(sf);
+            val sf = H3Frame();
+            sf.frame_type = H3_FRAME_SETTINGS;
+            frames.append(sf);
 
-    // HEADERS frame
-    val hf = H3Frame();
-    hf.frame_type = H3_FRAME_HEADERS;
-    hf.payload = encode_qpack_request(method, path, "https", host + ":" + (port as str), headers);
-    frames.append(hf);
+            val hf = H3Frame();
+            hf.frame_type = H3_FRAME_HEADERS;
+            hf.payload = encode_qpack_request(method, path, "https", host + ":" + (port as str), headers);
+            frames.append(hf);
 
-    // DATA frame
-    if (len(body) > 0) {
-        val df = H3Frame();
-        df.frame_type = H3_FRAME_DATA;
-        df.payload = common.str_to_bytes(body);
-        frames.append(df);
-    }
-
-    val packet = encode_quic_h3_packet(conn_id, bind_host, local_port, PKT_INITIAL, 0, frames);
-    var target_host = host;
-    if (host == "localhost") { target_host = "127.0.0.1"; }
-    val sent = res._call(h=sock.handle, op=res.OP_SEND_TO, args=[target_host, port, packet]);
-    if (sent == nil or not sent) {
-        sock.close();
-        return err();
-    }
-
-    var elapsed = 0;
-    while (elapsed < timeout_ms) {
-        if (res._call(h=sock.handle, op=res.OP_POLL, args=[]) == true) {
-            val raw = res._call(h=sock.handle, op=res.OP_RECV_FROM, args=[]);
-            if (raw != nil) {
-                val resp_opt = decode_quic_h3_response(raw as str);
-                if (resp_opt != nil) {
-                    sock.close();
-                    return ok(resp_opt as H3Response);
-                }
+            if (len(body) > 0) {
+                val df = H3Frame();
+                df.frame_type = H3_FRAME_DATA;
+                df.payload = common.str_to_bytes(body);
+                frames.append(df);
             }
-        }
-        time.sleep_ms(5);
-        elapsed = elapsed + 5;
-    }
 
-    sock.close();
-    return err();
+            val packet = encode_quic_h3_packet(conn_id, bind_host, local_port, PKT_INITIAL, 0, frames);
+            var target_host = host;
+            if (host == "localhost") { target_host = "127.0.0.1"; }
+            if (lease.send_to(target_host, port, packet) == nil) {
+                lease.close();
+                arena.close();
+                return err();
+            }
+
+            var elapsed = 0;
+            while (elapsed < timeout_ms) {
+                val received = lease.recv_envelope(arena);
+                if (received != nil) {
+                    val envelope = received as udp.DatagramEnvelope;
+                    val payload = envelope.payload();
+                    envelope.release();
+                    if (payload != nil) {
+                        val response = decode_quic_h3_response(payload as str);
+                        if (response != nil) {
+                            lease.close();
+                            arena.close();
+                            return ok(response as H3Response);
+                        }
+                    }
+                }
+                time.sleep_ms(5);
+                elapsed = elapsed + 5;
+            }
+            lease.close();
+            arena.close();
+            return err();
+        }
+    }
 }
 
 // --- Server UDP Endpoint Wrapper (isolates udp.Server from http.server.Server) ---
@@ -563,49 +541,83 @@ frame H3Endpoint {
     pub var resource: res.Resource | nil;
     pub var host: str;
     pub var port: int;
+    var socket: udp.Server | nil;
+    var arena: net_io.StripArena | nil;
 
     pub init(host: str = "127.0.0.1", port: int = 8080) {
         self.resource = nil;
         self.host = host;
         self.port = port;
+        self.socket = nil;
+        self.arena = nil;
     }
 
     pub fn bind(host: str, port: int): bool {
-        val r = _udp_bind(host, port);
-        if (r == nil) return false;
-        self.resource = r;
-        self.host = host;
-        self.port = port;
-        return true;
+        val server = udp.Server();
+        if (not server.bind(host, port)) { return false; }
+        match (net_io.new_strip_arena()) {
+            err _e => {
+                server.close();
+                return false;
+            },
+            val strip_arena => {
+                self.socket = server;
+                self.arena = strip_arena;
+                self.resource = res.Resource(h=server._handle(),
+                                              k=res.KIND_UDP_SOCKET);
+                self.host = host;
+                self.port = server.port;
+                return true;
+            }
+        }
     }
 
     pub fn has_pending(): bool {
-        if (self.resource == nil) return false;
-        val r = self.resource as res.Resource;
-        return res._call(h=r.handle, op=res.OP_POLL, args=[]) == true;
+        if (self.socket == nil) { return false; }
+        val server = self.socket as udp.Server;
+        return server.has_pending();
     }
 
     pub fn recv_request(): H3Request | nil {
-        if (not self.has_pending()) return nil;
-        val r = self.resource as res.Resource;
-        val raw = res._call(h=r.handle, op=res.OP_RECV_FROM, args=[]);
-        if (raw == nil) return nil;
-        return decode_quic_h3_request(raw as str);
+        if (self.socket == nil or self.arena == nil) { return nil; }
+        val server = self.socket as udp.Server;
+        val strip_arena = self.arena as net_io.StripArena;
+        val received = server.recv_envelope(strip_arena);
+        if (received == nil) { return nil; }
+        val envelope = received as udp.DatagramEnvelope;
+        val raw = envelope.payload();
+        if (raw == nil) {
+            envelope.release();
+            return nil;
+        }
+        val decoded = decode_quic_h3_request(raw as str);
+        if (decoded != nil) {
+            val request = decoded as H3Request;
+            request.reply_host = envelope.remote_addr;
+            request.reply_port = envelope.remote_port;
+        }
+        envelope.release();
+        return decoded;
     }
 
     pub fn send_response(conn_id: str, reply_host: str, reply_port: int, stream_id: int, status: int, headers: {str: str}, body: str): bool {
-        if (self.resource == nil or reply_port <= 0) return false;
-        val r = self.resource as res.Resource;
+        if (self.socket == nil or reply_port <= 0) { return false; }
+        val server = self.socket as udp.Server;
         val pkt = encode_server_response(conn_id, stream_id, status, headers, body);
-        val sent = res._call(h=r.handle, op=res.OP_SEND_TO, args=[reply_host, reply_port, pkt]);
-        return sent != nil and sent != false;
+        return server.send_to(reply_host, reply_port, pkt) != nil;
     }
 
     pub fn close(): nil {
-        if (self.resource != nil) {
-            val r = self.resource as res.Resource;
-            r.close();
-            self.resource = nil;
+        if (self.socket != nil) {
+            val server = self.socket as udp.Server;
+            server.close();
+            self.socket = nil;
         }
+        if (self.arena != nil) {
+            val strip_arena = self.arena as net_io.StripArena;
+            strip_arena.close();
+            self.arena = nil;
+        }
+        self.resource = nil;
     }
 }

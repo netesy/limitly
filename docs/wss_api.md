@@ -1,5 +1,13 @@
 # WebSocket API Reference
 
+> **Status:** This reference describes an aspirational API and does not match
+> the current `std.wss` implementation (`client.Client().connect(url)`,
+> `server.Server(host_=..., port_=...).start()/.accept()/.concurrent_serve()`
+> with `Connection`/`Room` frames in `std/wss/server.lm` and `client.lm`).
+> Treat the snippets below as design intent, not callable code. For the
+> implemented concurrent serving contract see
+> [concurrent_network_api.md](concurrent_network_api.md).
+
 Lymar's production-ready WebSocket implementation provides bidirectional, full-duplex communication over HTTP/1.1 connections with RFC 6455 compliance, binary/text frame support, and automatic reconnection.
 
 ---

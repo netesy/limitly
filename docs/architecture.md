@@ -98,4 +98,4 @@ Lymar implements a **region-based, deterministic memory model**:
 Lymar enforces **Structured Concurrency**:
 - **`parallel` blocks**: Fork/join data parallelism across CPU cores, operating on compiler-verified disjoint slice capabilities.
 - **`concurrent` blocks**: Cooperative asynchronous concurrency for I/O operations and workers.
-- **Typed Channels**: Communication primitive (`channel()`, `.send()`, `.receive()`) ensuring tasks communicate without unsynchronized shared mutable memory.
+- **Typed Channels**: Communication primitive (`channel()`, `.send()`, `.recv()`) ensuring tasks communicate without unsynchronized shared mutable memory.

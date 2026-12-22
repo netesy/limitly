@@ -1,0 +1,95 @@
+fn main() {
+    val reject = channel(Bounded(1), Reject);
+    reject.send(10);
+    assert(reject.offer(20) == false, "full Reject channel must refuse an offer");
+    assert(reject.rejected_count() == 1, "Reject channel must count refused offers");
+    assert(reject.recv() == 10, "Reject channel changed its queued value");
+
+    val drop = channel(Bounded(2), DropOldest);
+    drop.send(1);
+    drop.send(2);
+    drop.send(3);
+    assert(drop.dropped_count() == 1, "DropOldest channel must count evictions");
+    assert(drop.recv() == 2, "DropOldest must evict the oldest item");
+    assert(drop.recv() == 3, "DropOldest must retain the newest item");
+
+    val ordered_reject = channel(Bounded(1), Reject);
+    concurrent(ch=ordered_reject, cores=2, order=Window(2)) {
+        task(i in 0..3) {
+            ordered_reject.send(i);
+        }
+    }
+    assert(ordered_reject.rejected_count() == 2,
+           "ordered Reject sends must account for overflow");
+    assert(ordered_reject.recv() == 0,
+           "ordered Reject sends must admit the earliest task first");
+
+    val ordered_drop = channel(Bounded(2), DropOldest);
+    concurrent(ch=ordered_drop, cores=2, order=Window(2)) {
+        task(i in 0..4) {
+            ordered_drop.send(i);
+        }
+    }
+    assert(ordered_drop.dropped_count() == 2,
+           "ordered DropOldest sends must count each committed eviction");
+    assert(ordered_drop.recv() == 2,
+           "ordered DropOldest sends must preserve the newest ordered values");
+    assert(ordered_drop.recv() == 3,
+           "ordered DropOldest sends must preserve FIFO order");
+
+    val blocking = channel(Bounded(1), Block);
+    blocking.send(11);
+    assert(blocking.offer(12) == false, "offer must not block on a full Block channel");
+    assert(blocking.rejected_count() == 1, "Block channel must count refused offers");
+    assert(blocking.recv() == 11, "Block channel must preserve its queued value");
+
+    val blocking_send = channel(Bounded(1), Block);
+    blocking_send.send(21);
+    concurrent(ch=blocking_send, cores=2, order=Unordered) {
+        task(i in 0..2) {
+            if (i == 0) {
+                blocking_send.send(22);
+            } else {
+                val first = blocking_send.recv();
+            }
+        }
+    }
+    assert(blocking_send.recv() == 22, "Block send must resume when a receiver frees space");
+
+    val unbounded = channel(Unbounded);
+    unbounded.send(42);
+    assert(unbounded.recv() == 42, "Unbounded channel must preserve messages");
+
+    val batched = channel(Bounded(3), Reject);
+    batched.send(7);
+    batched.send(8);
+    batched.send(9);
+    val drained = batched.drain_batch(2);
+    assert(drained.len() == 2, "drain_batch must respect its item limit");
+    assert(drained[0] == 7, "drain_batch must preserve FIFO order");
+    assert(drained[1] == 8, "drain_batch must preserve FIFO order");
+    assert(batched.recv() == 9, "drain_batch must leave remaining items queued");
+
+    val empty = batched.drain_batch(0);
+    assert(empty.len() == 0, "drain_batch(0) must return an empty list");
+
+    val joined = channel(Bounded(4), Reject);
+    concurrent(ch=joined, cores=2) {
+        task(i in 0..4) {
+            joined.send(i);
+        }
+    }
+    val after_join = joined.drain_batch(4);
+    assert(after_join.len() == 4, "post-join drain_batch must see producer output");
+    val range_values = channel(Bounded(3), Block);
+    concurrent(ch=range_values, cores=1) {
+        task(i in 2..5) {
+            range_values.send(i);
+        }
+    }
+    val range_output = range_values.drain_batch(8);
+    assert(len(range_output) == 3, "task range iteration must use an exclusive upper bound");
+    assert(range_output[0] == 2, "task range must include its lower bound");
+    assert(range_output[2] == 4, "task range must stop before its upper bound");
+    print("bounded_channels OK");
+}

@@ -210,7 +210,8 @@ public:
         std::string& onError,
         std::string& timeout,
         std::string& grace,
-        std::string& onTimeout
+        std::string& onTimeout,
+        std::string& order
     );
 
     // Type parsing methods

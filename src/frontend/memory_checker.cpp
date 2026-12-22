@@ -172,6 +172,25 @@ void MemoryChecker::check_statement(std::shared_ptr<LM::Frontend::AST::Statement
     } else if (auto parallel_stmt = std::dynamic_pointer_cast<LM::Frontend::AST::ParallelStatement>(stmt)) {
         active_parallel_slices.clear();
         parallel_stmt->slice_capabilities.clear();
+        if (parallel_stmt->body) {
+            for (const auto& child : parallel_stmt->body->statements) {
+                auto iteration = std::dynamic_pointer_cast<AST::IterStatement>(child);
+                if (!iteration) {
+                    add_memory_error("Concurrency Violation", "",
+                                     "parallel blocks accept only statically bounded iter statements; task and worker belong in concurrent blocks",
+                                     child ? child->line : parallel_stmt->line);
+                    continue;
+                }
+                auto range = std::dynamic_pointer_cast<AST::RangeExpr>(iteration->iterable);
+                if (iteration->loopVars.size() != 1 || !range || range->step ||
+                    !is_constant_expression(range->start) ||
+                    !is_constant_expression(range->end)) {
+                    add_memory_error("Capability Violation", "",
+                                     "parallel iter requires one loop variable and a statically bounded range without a step",
+                                     iteration->line);
+                }
+            }
+        }
         infer_parallel_capabilities(parallel_stmt);
         if (parallel_stmt->body) check_statement(parallel_stmt->body);
         active_parallel_slices.clear();
@@ -182,6 +201,16 @@ void MemoryChecker::check_statement(std::shared_ptr<LM::Frontend::AST::Statement
         }
         if (task_stmt->body) check_statement(task_stmt->body);
     } else if (auto concurrent_stmt = std::dynamic_pointer_cast<LM::Frontend::AST::ConcurrentStatement>(stmt)) {
+        if (concurrent_stmt->body) {
+            for (const auto& child : concurrent_stmt->body->statements) {
+                if (!std::dynamic_pointer_cast<AST::TaskStatement>(child) &&
+                    !std::dynamic_pointer_cast<AST::WorkerStatement>(child)) {
+                    add_memory_error("Concurrency Violation", "",
+                                     "concurrent blocks accept task and worker statements; drain channels after the block joins",
+                                     child ? child->line : concurrent_stmt->line);
+                }
+            }
+        }
         validate_concurrent_isolation(concurrent_stmt->body);
         if (concurrent_stmt->body) check_statement(concurrent_stmt->body);
     } else if (auto worker_stmt = std::dynamic_pointer_cast<LM::Frontend::AST::WorkerStatement>(stmt)) {
@@ -563,6 +592,12 @@ void MemoryChecker::infer_parallel_capabilities(
                 inspect(expression->expression);
             } else if (auto assignment = std::dynamic_pointer_cast<AST::AssignExpr>(node)) {
                 if (!assignment->object && !assignment->member && !assignment->index) {
+                    if (assignment->name == "self") {
+                        add_memory_error("Capability Violation", "self",
+                                         "Parallel iteration cannot rebind or mutate self",
+                                         assignment->line);
+                        return;
+                    }
                     if (!assignment->name.empty() && !is_local(assignment->name) &&
                         !atomic_variables.count(assignment->name)) {
                         add_memory_error("Data race", assignment->name,
@@ -573,6 +608,12 @@ void MemoryChecker::infer_parallel_capabilities(
                 }
                 if (assignment->member && !assignment->index) {
                     auto target = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->object);
+                    if (target && target->name == "self") {
+                        add_memory_error("Capability Violation", "self",
+                                         "Parallel iteration cannot mutate fields through self",
+                                         assignment->line);
+                        return;
+                    }
                     std::string target_name = target ? target->name : std::string("<shared object>");
                     if (!target || !is_local(target->name)) {
                         add_memory_error("Capability Violation", target ? target->name : target_name,
@@ -671,6 +712,14 @@ void MemoryChecker::validate_concurrent_isolation(
         return;
     }
     if (auto assignment = std::dynamic_pointer_cast<AST::AssignExpr>(node)) {
+        auto assigned_object = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->object);
+        if (assignment->name == "self" ||
+            (assigned_object && assigned_object->name == "self")) {
+            add_memory_error("Capability Violation", "self",
+                             "Concurrent task or worker cannot mutate self; pass an explicit shard or lease",
+                             assignment->line);
+            return;
+        }
         std::string target = assignment->name;
         if (target.empty()) {
             if (auto object = std::dynamic_pointer_cast<AST::VariableExpr>(assignment->object)) {

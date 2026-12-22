@@ -1,0 +1,10 @@
+import std.http.server as http;
+
+val server = http.Server(host_="127.0.0.1", port_=18765);
+match (server.listen()) {
+    val _handle => {
+        print("HTTP_REACTOR_READY");
+        server.concurrent_serve();
+    },
+    err _e => { assert(false, "HTTP reactor server should bind"); }
+}

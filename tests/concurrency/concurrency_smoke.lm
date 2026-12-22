@@ -2,19 +2,20 @@
 print("=== Concurrency Smoke Test ===");
 
 // Channel for communication
-val results = channel();
+val results = channel(Bounded(4), Block);
 
 print("Testing concurrent task iteration");
 
 // Fixed iteration block using channels only.
 concurrent(ch=results, cores=2, on_error=Stop) {
-    task(i in 1..4) {
+    task(i in 1..5) {
         print("Task {i} running");
         results.send("Task {i} completed");  // Channel communication only
     }
 }
 
 // Collect results
+results.close();
 var task_count = 0;
 iter (result in results) {
     print("Received: {result}");
@@ -28,19 +29,20 @@ print("Final task count: {task_count}");
 print("=== Concurrency Smoke Test ===");
 
 // Channel for communication
-val results = channel();
+val results = channel(Bounded(4), Block);
 
 print("Testing concurrent task iteration");
 
 // Fixed iteration block using channels only.
 concurrent(ch=results, cores=2, on_error=Stop) {
-    task(i in 1..4) {
+    task(i in 1..5) {
         print("Task {i} running");
         results.send("Task {i} completed");  // Channel communication only
     }
 }
 
 // Collect results
+results.close();
 var task_count = 0;
 iter (result in results) {
     print("Received: {result}");
@@ -54,19 +56,20 @@ print("Final task count: {task_count}");
 // Test worker statements
 print("=== Testing Worker Statements ===");
 
-val worker_results = channel();
+val worker_results = channel(Unbounded);
+val worker_jobs = channel(Unbounded);
+worker_jobs.send("data1");
+worker_jobs.send("data2");
+worker_jobs.close();
 
 concurrent(ch=worker_results, cores=2) {
-    worker(datas) {
+    worker(datas from worker_jobs) {
         var processed = "Worker processed: {datas}";
         worker_results.send(processed);  // Channel communication only
     }
 }
 
-// Feed data to workers
-worker_results.send("data1");
-worker_results.send("data2");
-
+worker_results.close();
 var worker_count = 0;
 iter (result in worker_results) {
     print("Worker result: {result}");

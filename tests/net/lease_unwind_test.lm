@@ -1,0 +1,26 @@
+import std.net as net;
+import std.resource as res;
+
+val cleanup_handles = channel();
+
+concurrent(ch = cleanup_handles, cores = 1, on_error = Partial) {
+    task(i in 1..2) {
+        var server = net.Server();
+        if (not server.bind("127.0.0.1", 0)) {
+            cleanup_handles.send(0);
+        } else {
+            val resource_id = server._handle();
+            val lease = server.into_lease();
+            cleanup_handles.send(resource_id);
+            assert(false, "force task unwind after acquiring listener lease");
+        }
+    }
+}
+
+val handles = cleanup_handles.drain_batch(1);
+assert(len(handles) == 1, "failed task should report its listener handle");
+val handle = handles[0] as int;
+assert(handle > 0, "listener should bind before the task fails");
+assert(res._call(h=handle, op=res.OP_POLL, args=[]) == nil,
+       "lease should close its listener while unwinding a failed task");
+print("Lease unwind test passed");

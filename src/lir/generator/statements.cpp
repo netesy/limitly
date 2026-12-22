@@ -1910,9 +1910,9 @@ void Generator::emit_iter_over_value(LM::Frontend::AST::IterStatement& stmt, Reg
             add_block_edge(get_current_block(), header_block);
 
             set_current_block(header_block);
-            // Non-blocking channel poll
+            // Channel iteration is a blocking drain; close() supplies EOF.
             Reg poll_reg = allocate_register();
-            emit_instruction(LIR_Inst(LIR_Op::ChannelPoll, poll_reg, iterable_reg, 0));
+            emit_instruction(LIR_Inst(LIR_Op::ChannelRecv, poll_reg, iterable_reg, 0));
             set_register_type(poll_reg, std::make_shared<::Type>(::TypeTag::Any));
             
             // Create nil constant for comparison
@@ -1927,7 +1927,7 @@ void Generator::emit_iter_over_value(LM::Frontend::AST::IterStatement& stmt, Reg
             emit_instruction(LIR_Inst(LIR_Op::CmpEQ, is_nil_reg, poll_reg, nil_reg));
             set_register_type(is_nil_reg, std::make_shared<::Type>(::TypeTag::Bool));
             
-            // Jump to exit if poll result is nil (channel empty/closed)
+            // Jump to exit when the channel is closed and drained.
             emit_instruction(LIR_Inst(LIR_Op::JumpIf, 0, is_nil_reg, 0, exit_block->id));
             add_block_edge(header_block, body_block);
             add_block_edge(header_block, exit_block);
@@ -3254,7 +3254,7 @@ void Generator::emit_iter_stmt_linear(LM::Frontend::AST::IterStatement& stmt) {
         return;
     }
 
-    // Channel iteration (matches the CFG channel path: exit when poll yields nil).
+    // Channel iteration blocks until an item arrives or the closed channel drains.
     if (stmt.loopVars.size() != 1) {
         report_error("channel iteration requires exactly one loop variable");
         return;
@@ -3270,7 +3270,7 @@ void Generator::emit_iter_stmt_linear(LM::Frontend::AST::IterStatement& stmt) {
         []() {},
         [&]() -> Reg {
             poll_reg = allocate_register();
-            emit_instruction(LIR_Inst(LIR_Op::ChannelPoll, poll_reg, iterable_reg, 0));
+            emit_instruction(LIR_Inst(LIR_Op::ChannelRecv, poll_reg, iterable_reg, 0));
             set_register_type(poll_reg, any_type);
 
             Reg nil_reg = allocate_register();

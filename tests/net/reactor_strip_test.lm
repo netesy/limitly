@@ -1,0 +1,59 @@
+import std.net.io as net_io;
+import std.net.udp as udp;
+import std.resource as res;
+
+fn test_strip_reuse(): bool? {
+    val arena = net_io.new_strip_arena()? else { return false; };
+    val first = arena.acquire(16)? else { return false; };
+    assert(first.capacity == 16, "strip descriptor should retain requested capacity");
+    val first_offset = first.offset;
+    val first_generation = first.generation;
+    assert(first.write("strip-data"), "strip write should succeed");
+    assert(first.read(0, 10) == "strip-data", "strip read should preserve payload");
+    assert(first.release(), "strip release should succeed");
+    val second = arena.acquire(10)? else { return false; };
+    assert(second.offset == first_offset, "released strip storage should be reused");
+    assert(second.generation > first_generation, "reused strip generation should advance");
+    second.release();
+    arena.close();
+    return true;
+}
+
+fn test_udp_reactor_envelope(): bool? {
+    val receiver = udp.Socket();
+    if (not receiver.bind("127.0.0.1", 0) or receiver.local_port <= 0) { return false; }
+    val sender = udp.Socket();
+    if (not sender.bind("127.0.0.1", 0)) { return false; }
+
+    val reactor = net_io.new_reactor()? else { return false; };
+    val resource = res.Resource(h=receiver._handle(), k=res.KIND_UDP_SOCKET);
+    if (not reactor.register(resource)) { return false; }
+    if (sender.send_to("127.0.0.1", receiver.local_port, "payload") == nil) { return false; }
+    val events = reactor.wait(100)? else { return false; };
+    if (len(events) != 1 or events[0].resource_id != resource.handle or
+        not events[0].readable) { return false; }
+
+    val arena = net_io.new_strip_arena()? else { return false; };
+    val envelope = receiver.recv_envelope(arena);
+    if (envelope == nil) { return false; }
+    val packet = envelope as udp.DatagramEnvelope;
+    val payload_ok = packet.remote_addr == "127.0.0.1" and
+        packet.remote_port == sender.local_port and packet.payload() == "payload";
+    packet.release();
+    arena.close();
+    reactor.unregister(resource);
+    reactor.close();
+    receiver.close();
+    sender.close();
+    return payload_ok;
+}
+
+match (test_strip_reuse()) {
+    val passed => { assert(passed, "strip arena should reuse storage with a new generation"); },
+    err _e => { assert(false, "strip arena acquisition should not fail"); }
+}
+match (test_udp_reactor_envelope()) {
+    val passed => { assert(passed, "reactor should deliver a leased UDP envelope"); },
+    err _e => { assert(false, "UDP reactor envelope should not fail"); }
+}
+print("VM reactor and strip tests passed");

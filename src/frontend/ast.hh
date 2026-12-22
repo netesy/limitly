@@ -602,6 +602,7 @@ namespace AST {
         std::string on_error;  // Error handling strategy (Stop, Continue, Partial)
         std::string grace;    // Grace period for cleanup
         std::string onTimeout; // Action on timeout
+        std::string order = "Strict"; // Task commit order: Strict, Window(k), or Unordered
         std::shared_ptr<BlockStatement> body;
     };
 

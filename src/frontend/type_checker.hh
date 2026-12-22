@@ -102,6 +102,7 @@ private:
     TypePtr current_return_type = nullptr;
     bool in_loop = false;
     bool in_unsafe_block = false;
+    uint32_t concurrent_scope_depth_ = 0;
     VerificationPolicy verification_policy_ = VerificationPolicy::Hybrid;
     
     // Source context for error reporting
