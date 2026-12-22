@@ -43,7 +43,7 @@ import src.routes.web as web_routes;
 import src.routes.api as api_routes;
 import std.env as env;
 import src.framework.zuma.engine show ZumaEngine;
-import src.framework.zuma.schema show Widget;
+import src.framework.zuma.schema show Widget, CustomPage, PageSection, PageSectionKind, page_section_text, page_section_html, page_section_widgets, page_section_table;
 import src.framework.zuma.resource show row_attr;
 import src.framework.database.model as orm;
 import src.framework.websocket.websocket show WebSocketServer;
@@ -473,6 +473,27 @@ frame Application {
         if (len(status_labels) > 0) {
             self.zuma.register_widget(Widget("Products by status", "", "Share of catalog by lifecycle state").chart_doughnut(status_labels, status_values));
         }
+        // Composed custom page: typed sections (prose + widget grid) fed by
+        // the same real aggregates as the dashboard.
+        var notes_n = 0;
+        iter (nr in orm.table(self.db, "notifications").get()) { notes_n = notes_n + 1; }
+        var page_stats: [Widget] = [] as [Widget];
+        page_stats.append(Widget("Total users", (users_n as str), "Registered accounts"));
+        page_stats.append(Widget("Total posts", (posts_n as str), "Published entries"));
+        page_stats.append(Widget("Notifications", (notes_n as str), "In-panel alerts"));
+        var page_chart: [Widget] = [] as [Widget];
+        if (len(status_labels) > 0) {
+            page_chart.append(Widget("Products by status", "", "Catalog lifecycle").chart_doughnut(status_labels, status_values));
+        }
+        var page_sections: [PageSection] = [] as [PageSection];
+        page_sections.append(page_section_text("Overview", "Live aggregates across the admin tables. Sections are typed PageSection frames — prose, raw HTML, or widget grids — composed onto a CustomPage."));
+        page_sections.append(page_section_widgets("Key metrics", page_stats, 3));
+        if (len(page_chart) > 0) {
+            page_sections.append(page_section_widgets("Distribution", page_chart, 1));
+        }
+        page_sections.append(page_section_html("Notes", "<p>Raw HTML sections are available for bespoke markup; Text sections escape their body.</p>"));
+        page_sections.append(page_section_table("Latest products", "products"));
+        self.zuma.register_custom_page(CustomPage("analytics", "Analytics", "chart").with_sections(page_sections).with_subnav(["Home", "Analytics"] as [str]));
         self.lycan.mount_all();
         return count;
     }

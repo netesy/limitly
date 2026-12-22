@@ -14,7 +14,7 @@ import src.framework.zuma.resource show AdminResource, ResourceRegistry, resolve
 import src.framework.auth.policy show Policy, PolicyMap;
 import src.framework.zuma.schema show TableColumn, FormField, Action, Filter, InfolistEntry, FormSection, RelationManager, Widget, Theme, CustomPage, Panel, Notification;
 import src.framework.localization.localization show Translator;
-import src.framework.lycan.render show _infolist_row, _render_infolist, _relation_value, resolve_relation, resolve_display_relation, RelationHit, _row_copy, _render_form, _load_table_prefs, _esc, _row_cell, _is_truthy, _all_numeric, _badge_class, _sel_has, _sel_add, _sel_remove, _sel_count, _per_page, _row_trashed, _resource_rows, _filter_and_sort, _page_rows, _sort_rows, _je, _attrs_json, _policy_allows, _find_row, _cell_html, _render_table, _table_action, _table_data, _singular, _render_widgets;
+import src.framework.lycan.render show _infolist_row, _render_infolist, _relation_value, resolve_relation, resolve_display_relation, RelationHit, _row_copy, _render_form, _load_table_prefs, _esc, _row_cell, _is_truthy, _all_numeric, _badge_class, _sel_has, _sel_add, _sel_remove, _sel_count, _per_page, _row_trashed, _resource_rows, _filter_and_sort, _page_rows, _sort_rows, _je, _attrs_json, _policy_allows, _find_row, _cell_html, _render_table, _table_action, _table_data, _singular, _render_widgets, _render_page_sections;
 import src.framework.assets.assets show AssetManager, file_version;
 import src.framework.lycan.lycan show LycanEngine, state_to_json, parse_state;
 import src.framework.view.view show ViewEngine;
@@ -1039,7 +1039,15 @@ frame ZumaEngine {
         data["user_initial"] = _initial(email);
         data["active_label"] = page.title;
         data["page_heading"] = page.title;
-        data["page_html"] = page.html;
+        var page_body = _render_page_sections(page.sections, fn(tslug: str): str {
+            return self.lycan.mount("zuma-table-" + tslug, nil);
+        });
+        if (len(page_body) > 0 and len(page.html) > 0) {
+            page_body = page_body + "<div style=\"margin-top: 24px;\">" + page.html + "</div>";
+        } elif (len(page_body) == 0) {
+            page_body = page.html;
+        }
+        data["page_html"] = page_body;
         if (len(page.subnav) > 0) {
             var out = "<ol class=\"lyv-breadcrumb\">";
             var first = true;
@@ -1582,7 +1590,7 @@ frame ZumaEngine {
                 if (not first) { csv = csv + ","; }
                 var cell_val = _row_cell(row, c.key);
                 if (len(c.relation) > 0) {
-                    val hit = resolve_display_relation(self.registry, self.db, res, _row_copy(row), c.relation, cell_val);
+                    val hit = resolve_display_relation(self.registry, self.db, res, _row_copy(row), c.relation, cell_val, {} as {str: [{str: str}]});
                     if (hit != nil) { cell_val = _relation_value((hit as RelationHit).row, c.relation_key); }
                 }
                 csv = csv + _csv_cell(cell_val);

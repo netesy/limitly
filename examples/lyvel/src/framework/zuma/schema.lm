@@ -397,8 +397,9 @@ frame InfolistSection {
 /// direction "belongs_to_many": `pivot` names the join table; its
 /// `foreign_key` column holds this row's "id" and its `related_key` column
 /// holds the related row's key.
-/// `constraints` adds equality filters applied to every related lookup
-/// (e.g. `.constrained("status", "active")`).
+/// `constraints` adds filters applied to every related lookup —
+/// `.constrained(k, v)` for equality, `.constrained_op(k, op, v)` for
+/// eq/ne/gt/gte/lt/lte/null/not_null.
 frame ResourceRelation {
     pub var name: str;
     pub var related_slug: str;
@@ -406,6 +407,7 @@ frame ResourceRelation {
     pub var related_key: str;
     pub var direction: str;
     pub var pivot: str;
+    pub var owner_key: str;
     pub var constraints: {str: str};
 
     pub init(name: str, related_slug: str, foreign_key: str = "", related_key: str = "id", direction: str = "belongs_to") {
@@ -415,11 +417,19 @@ frame ResourceRelation {
         self.related_key = related_key;
         self.direction = direction;
         self.pivot = "";
+        self.owner_key = "";
         self.constraints = {} as {str: str};
     }
 
     pub fn pivot_table(p: str): ResourceRelation { self.pivot = p; return self; }
+    /// belongs_to_many: column on THIS resource matched against the
+    /// pivot's foreign_key (default "id").
+    pub fn owner_key_is(k: str): ResourceRelation { self.owner_key = k; return self; }
+    /// Equality constraint on the related lookup.
     pub fn constrained(key: str, cval: str): ResourceRelation { self.constraints[key] = cval; return self; }
+    /// Constraint with an explicit operator: eq, ne, gt, gte, lt, lte,
+    /// null, not_null (stored as "op:value"; bare values mean eq).
+    pub fn constrained_op(key: str, op: str, cval: str): ResourceRelation { self.constraints[key] = op + ":" + cval; return self; }
 }
 
 /// Dashboard widget card. `chart` selects a Chart.js renderer
@@ -476,9 +486,45 @@ frame Theme {
     }
 }
 
+/// Typed section kinds for composed custom pages.
+enum PageSectionKind {
+    Text,
+    Html,
+    Widgets,
+    Table,
+}
+
+/// A typed section of a custom page. `Text` renders escaped prose,
+/// `Html` renders raw markup, `Widgets` renders a grid of `Widget`
+/// cards (stat or Chart.js). Pages compose sections via `with_sections`.
+frame PageSection {
+    pub var kind: PageSectionKind;
+    pub var title: str;
+    pub var body: str;
+    pub var widgets: [Widget];
+    pub var columns: int;
+    pub var resource_slug: str;
+
+    pub init(kind: PageSectionKind, title: str = "") {
+        self.kind = kind;
+        self.title = title;
+        self.body = "";
+        self.widgets = [] as [Widget];
+        self.columns = 0;
+        self.resource_slug = "";
+    }
+    pub fn with_body(b: str): PageSection { self.body = b; return self; }
+    pub fn with_widgets(ws: [Widget]): PageSection { self.widgets = ws; return self; }
+    /// Widget grid columns (0 = auto). 1-4.
+    pub fn grid(n: int): PageSection { self.columns = n; return self; }
+    /// Table sections embed a live mounted resource table by slug.
+    pub fn table(slug: str): PageSection { self.resource_slug = slug; return self; }
+}
+
 /// A custom page shown in a panel sidebar.
-/// Supports either a view template name or raw HTML content.
-/// When `subnav` is set, it shows breadcrumb links above the page content.
+/// Supports either a view template name, raw HTML content, or typed
+/// `PageSection` composition. When `subnav` is set, it shows breadcrumb
+/// links above the page content.
 frame CustomPage {
     pub var slug: str;
     pub var title: str;
@@ -486,6 +532,7 @@ frame CustomPage {
     pub var view: str;
     pub var html: str;
     pub var subnav: [str];  // breadcrumb trail labels for the page
+    pub var sections: [PageSection];
 
     pub init(slug: str, title: str, icon: str = "cube", view: str = "", html: str = "") {
         self.slug = slug;
@@ -494,8 +541,10 @@ frame CustomPage {
         self.view = view;
         self.html = html;
         self.subnav = [] as [str];
+        self.sections = [] as [PageSection];
     }
     pub fn with_subnav(labels: [str]): CustomPage { self.subnav = labels; return self; }
+    pub fn with_sections(sections: [PageSection]): CustomPage { self.sections = sections; return self; }
 }
 
 /// A Zuma panel: own resources, pages, widgets, and theme.
@@ -571,3 +620,16 @@ pub fn bulk_act(label: str, method: str): BulkAction { return BulkAction(label, 
 /// writes the submitted `bf_<key>` values onto every selected row via
 /// `AdminResource.save` (absent keys keep their current value).
 pub fn bulk_update(label: str): BulkAction { return BulkAction(label, "__bulk_update"); }
+pub fn page_section_text(title: str, body: str): PageSection {
+    return PageSection(PageSectionKind.Text, title).with_body(body);
+}
+pub fn page_section_html(title: str, html: str): PageSection {
+    return PageSection(PageSectionKind.Html, title).with_body(html);
+}
+pub fn page_section_widgets(title: str, widgets: [Widget], columns: int = 0): PageSection {
+    return PageSection(PageSectionKind.Widgets, title).with_widgets(widgets).grid(columns);
+}
+/// Live resource table embedded in a page (mounted by the engine).
+pub fn page_section_table(title: str, resource_slug: str): PageSection {
+    return PageSection(PageSectionKind.Table, title).table(resource_slug);
+}

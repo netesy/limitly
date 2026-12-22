@@ -3,7 +3,7 @@
 // so Zuma calls them from the Lycan namespace. Extracted from engine.lm.
 
 import src.framework.zuma.resource show AdminResource, ResourceRegistry, resolve_field, sync_field_types;
-import src.framework.zuma.schema show TableColumn, InfolistEntry, InfolistSection, FormField, FormSection, Action, Filter, Widget, Panel, BulkAction, clone_field, ResourceRelation;
+import src.framework.zuma.schema show TableColumn, InfolistEntry, InfolistSection, FormField, FormSection, Action, Filter, Widget, Panel, BulkAction, clone_field, ResourceRelation, PageSection, PageSectionKind;
 import src.framework.database.store show Database;
 import src.framework.database.model as orm;
 import src.framework.auth.policy show PolicyMap;
@@ -133,28 +133,94 @@ fn _declared_rel(res: AdminResource, seg: str): ResourceRelation | nil {
     return nil;
 }
 
+// Split a constraint value ("op:cval" or bare "cval") into operator and
+// operand. Unknown/missing operators mean equality.
+fn _rel_constraint_op(cval: str): (str, str) {
+    val ops: [str] = ["eq", "ne", "gt", "gte", "lt", "lte", "null", "not_null"] as [str];
+    iter (op in ops) {
+        val prefix = op + ":";
+        if (_builtin_string_starts_with(cval, prefix)) {
+            return (op, _builtin_substring(cval, len(prefix), len(cval)));
+        }
+    }
+    return ("eq", cval);
+}
+
+// Row-scan counterpart of the constraint operators (for virtual
+// resources without a backing table).
+fn _rel_constraint_match(row: {str: str}, key: str, op: str, cval: str): bool {
+    val rv = _row_cell(row, key);
+    if (op == "null") { return len(rv) == 0; }
+    if (op == "not_null") { return len(rv) > 0; }
+    if (op == "eq") { return rv == cval; }
+    if (op == "ne") { return rv != cval; }
+    if (op == "gt") { return rv > cval; }
+    if (op == "gte") { return rv >= cval; }
+    if (op == "lt") { return rv < cval; }
+    if (op == "lte") { return rv <= cval; }
+    return rv == cval;
+}
+
+// Apply one parsed constraint to a query builder.
+fn _rel_qb_constraint(qb: orm.QueryBuilder, key: str, op: str, cval: str): orm.QueryBuilder {
+    if (op == "ne") { return qb.where_ne(key, cval); }
+    if (op == "gt") { return qb.where_gt(key, cval); }
+    if (op == "gte") { return qb.where_gte(key, cval); }
+    if (op == "lt") { return qb.where_lt(key, cval); }
+    if (op == "lte") { return qb.where_lte(key, cval); }
+    if (op == "null") { return qb.where_null(key); }
+    if (op == "not_null") { return qb.where_not_null(key); }
+    return qb.where_eq(key, cval);
+}
+
 // Multi-row lookup on a resource: real table query when it declares a
-// backing table, row scan otherwise. `constraints` are extra equality
-// filters from the relation declaration. `with_trashed` semantics match
-// the legacy scanner (deleted rows still resolve).
+// backing table, row scan otherwise. `constraints` are extra filters from
+// the relation declaration ("op:value" or bare equality). `with_trashed`
+// semantics match the legacy scanner (deleted rows still resolve).
 fn _rel_rows_lookup(db: Database, res: AdminResource, key: str, match_val: str, constraints: {str: str}): [{str: str}] {
     var out: [{str: str}] = [] as [{str: str}];
     val tname = res.table_name();
     if (len(tname) > 0) {
         var qb = orm.table(db, tname).where_eq(key, match_val);
-        iter (ck, cv in constraints) { qb = qb.where_eq(ck, cv); }
+        iter (ck, cv in constraints) {
+            val cop = _rel_constraint_op(cv);
+            qb = _rel_qb_constraint(qb, ck, cop.0, cop.1);
+        }
         return qb.get();
     }
     iter (row in res.rows_with_trashed(db)) {
         if (_row_cell(row, key) == match_val) {
             var all_ok = true;
             iter (ck, cv in constraints) {
-                if (_row_cell(row, ck) != cv) { all_ok = false; }
+                val cop = _rel_constraint_op(cv);
+                if (not _rel_constraint_match(row, ck, cop.0, cop.1)) { all_ok = false; }
             }
             if (all_ok) { out.append(row); }
         }
     }
     return out;
+}
+
+// Serialize a constraint dict into a stable cache-key fragment.
+fn _constraints_key(constraints: {str: str}): str {
+    var k = "";
+    iter (ck, cv in constraints) {
+        if (len(k) > 0) { k = k + ";"; }
+        k = k + ck + "=" + cv;
+    }
+    return k;
+}
+
+// Cached variant of _rel_rows_lookup: memoizes related-row fetches for the
+// lifetime of one caller-supplied cache (a table render passes one shared
+// dict, so N rows resolving the same FK cost one lookup — the loading
+// strategy is lazy resolution with per-render memoization).
+fn _rel_rows_lookup_c(db: Database, res: AdminResource, key: str, match_val: str, constraints: {str: str}, cache: {str: [{str: str}]}): [{str: str}] {
+    val ckey = res.slug() + "|" + key + "|" + match_val + "|" + _constraints_key(constraints);
+    if (cache[ckey] != nil) { return cache[ckey]; }
+    val rows = _rel_rows_lookup(db, res, key, match_val, constraints);
+    cache[ckey] = rows;
+    return rows;
 }
 
 fn _rel_row_lookup(db: Database, res: AdminResource, key: str, match_val: str): {str: str} | nil {
@@ -163,24 +229,42 @@ fn _rel_row_lookup(db: Database, res: AdminResource, key: str, match_val: str): 
     return hits[0];
 }
 
+// Conventional pivot name for belongs_to_many when none is declared:
+// alphabetical singularized slugs joined by "_" (posts+users -> post_user).
+fn _pivot_name(a: str, b: str): str {
+    var sa = a;
+    var sb = b;
+    if (_builtin_string_ends_with(sa, "s") and len(sa) > 1) { sa = _builtin_substring(sa, 0, len(sa) - 1); }
+    if (_builtin_string_ends_with(sb, "s") and len(sb) > 1) { sb = _builtin_substring(sb, 0, len(sb) - 1); }
+    if (sa < sb) { return sa + "_" + sb; }
+    return sb + "_" + sa;
+}
+
 // Resolve one relation hop against `cur_row`, returning every matching
 // related row as a RelationHit. Handles all declared directions:
 // belongs_to / has_one / has_many / morph_to / belongs_to_many (pivot).
-fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur_row: {str: str}, rel: ResourceRelation, okey: str): [RelationHit] {
+fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur_row: {str: str}, rel: ResourceRelation, okey: str, rcache: {str: [{str: str}]}): [RelationHit] {
     var out: [RelationHit] = [] as [RelationHit];
     if (rel.direction == "morph_to") {
-        // <foreign_key>_type holds the related resource slug,
-        // <foreign_key>_id holds its key value.
+        // <foreign_key>_type holds the related resource slug (or backing
+        // table name), <foreign_key>_id holds its key value.
         val mtype = _row_cell(cur_row, rel.foreign_key + "_type");
         val mval = _row_cell(cur_row, rel.foreign_key + "_id");
         if (len(mtype) == 0 or len(mval) == 0) { return out; }
+        var mtgt: AdminResource | nil = nil;
         val mtgt_opt = reg.find(mtype);
-        if (mtgt_opt == nil) { return out; }
-        val mtgt = mtgt_opt as AdminResource;
+        if (mtgt_opt != nil) {
+            mtgt = mtgt_opt;
+        } else {
+            iter (cand in reg.all()) {
+                if ((cand as AdminResource).table_name() == mtype) { mtgt = cand as AdminResource; }
+            }
+        }
+        if (mtgt == nil) { return out; }
         var rkey2 = "id";
         if (len(okey) > 0) { rkey2 = okey; }
-        iter (h in _rel_rows_lookup(db, mtgt, rkey2, mval, rel.constraints)) {
-            out.append(RelationHit(h, mtgt.slug()));
+        iter (h in _rel_rows_lookup_c(db, mtgt as AdminResource, rkey2, mval, rel.constraints, rcache)) {
+            out.append(RelationHit(h, (mtgt as AdminResource).slug()));
         }
         return out;
     }
@@ -193,22 +277,26 @@ fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur
         if (len(okey) > 0) { rkey = okey; }
         val fk = _row_cell(cur_row, rel.foreign_key);
         if (len(fk) == 0) { return out; }
-        iter (h in _rel_rows_lookup(db, target, rkey, fk, rel.constraints)) {
+        iter (h in _rel_rows_lookup_c(db, target, rkey, fk, rel.constraints, rcache)) {
             out.append(RelationHit(h, rel.related_slug));
         }
     } elif (rel.direction == "belongs_to_many") {
-        // Join table `pivot`: foreign_key column holds this row's id,
-        // related_key column holds the related row's key.
-        if (len(rel.pivot) == 0) { return out; }
-        val owner_val = _row_cell(cur_row, "id");
+        // Join table `pivot` (or the conventional <a>_<b> name): its
+        // foreign_key column holds this row's key, related_key column
+        // holds the related row's key.
+        var piv = rel.pivot;
+        if (len(piv) == 0) { piv = _pivot_name(cur_res.slug(), rel.related_slug); }
+        var okey2 = "id";
+        if (len(rel.owner_key) > 0) { okey2 = rel.owner_key; }
+        val owner_val = _row_cell(cur_row, okey2);
         if (len(owner_val) == 0) { return out; }
         var rkey3 = "id";
         if (len(okey) > 0) { rkey3 = okey; }
-        val pivots = orm.table(db, rel.pivot).where_eq(rel.foreign_key, owner_val).get();
+        val pivots = orm.table(db, piv).where_eq(rel.foreign_key, owner_val).get();
         iter (prow in pivots) {
             val rval = _row_cell(prow, rel.related_key);
             if (len(rval) > 0) {
-                iter (h in _rel_rows_lookup(db, target, rkey3, rval, rel.constraints)) {
+                iter (h in _rel_rows_lookup_c(db, target, rkey3, rval, rel.constraints, rcache)) {
                     out.append(RelationHit(h, rel.related_slug));
                 }
             }
@@ -217,7 +305,7 @@ fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur
         // has_one/has_many: the related row's FK points back at us.
         val pv = _row_cell(cur_row, rel.related_key);
         if (len(pv) == 0) { return out; }
-        iter (h in _rel_rows_lookup(db, target, rel.foreign_key, pv, rel.constraints)) {
+        iter (h in _rel_rows_lookup_c(db, target, rel.foreign_key, pv, rel.constraints, rcache)) {
             out.append(RelationHit(h, rel.related_slug));
         }
         if (rel.direction == "has_one" and len(out) > 1) {
@@ -233,7 +321,7 @@ fn _resolve_hop(db: Database, reg: ResourceRegistry, cur_res: AdminResource, cur
 // match per hop (single-result semantics for chaining). Returns nil when
 // any hop is undeclared or unmatched — callers fall back to the legacy
 // slug-based resolve_relation.
-pub fn resolve_relation_row(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str): RelationHit | nil {
+pub fn resolve_relation_row(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, rcache: {str: [{str: str}]}): RelationHit | nil {
     val parts = _split_rel_path(path);
     var cur_res = res;
     var cur_row: {str: str} = _row_copy(row);
@@ -244,7 +332,7 @@ pub fn resolve_relation_row(reg: ResourceRegistry, db: Database, res: AdminResou
         val okey = parts.1[step];
         val rel_opt = _declared_rel(cur_res, seg);
         if (rel_opt == nil) { return nil; }
-        val hits = _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, okey);
+        val hits = _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, okey, rcache);
         if (len(hits) == 0) { return nil; }
         cur_row = _row_copy((hits[0] as RelationHit).row);
         val nxt = reg.find((hits[0] as RelationHit).slug);
@@ -256,38 +344,38 @@ pub fn resolve_relation_row(reg: ResourceRegistry, db: Database, res: AdminResou
     return RelationHit(cur_row, cur_slug);
 }
 
-// Resolve a relation path returning EVERY match at the final hop —
-// collections (has_many / belongs_to_many) display all related rows.
-// Intermediate hops still collapse to the first match. Returns nil when
-// the path is undeclared; an empty list when declared but unmatched.
-pub fn resolve_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str): [RelationHit] | nil {
+// Resolve a relation path returning EVERY match — collections
+// (has_many / belongs_to_many) expand at every hop, so dotted paths
+// through collections produce the full result set. Returns nil when a
+// segment is undeclared (callers fall back to legacy resolution); an
+// empty list when declared but unmatched.
+pub fn resolve_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, rcache: {str: [{str: str}]}): [RelationHit] | nil {
     val parts = _split_rel_path(path);
-    var cur_res = res;
-    var cur_row: {str: str} = _row_copy(row);
-    var last = len(parts.0) - 1;
+    var frontier: [RelationHit] = [] as [RelationHit];
+    frontier.append(RelationHit(_row_copy(row), res.slug()));
     var step = 0;
-    while (step < last) {
-        val rel_opt = _declared_rel(cur_res, parts.0[step]);
-        if (rel_opt == nil) { return nil; }
-        val hits = _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, parts.1[step]);
-        if (len(hits) == 0) { return [] as [RelationHit]; }
-        val h0 = hits[0] as RelationHit;
-        cur_row = _row_copy(h0.row);
-        val nr = reg.find(h0.slug);
-        if (nr == nil) { return nil; }
-        cur_res = nr as AdminResource;
+    while (step < len(parts.0)) {
+        var next: [RelationHit] = [] as [RelationHit];
+        iter (fh in frontier) {
+            val cres_opt = reg.find(fh.slug);
+            if (cres_opt == nil) { return nil; }
+            val rel_opt = _declared_rel(cres_opt as AdminResource, parts.0[step]);
+            if (rel_opt == nil) { return nil; }
+            val hits = _resolve_hop(db, reg, cres_opt as AdminResource, _row_copy(fh.row), rel_opt as ResourceRelation, parts.1[step], rcache);
+            iter (h in hits) { next.append(h); }
+        }
+        if (len(next) == 0) { return [] as [RelationHit]; }
+        frontier = next;
         step = step + 1;
     }
-    val rel_opt = _declared_rel(cur_res, parts.0[last]);
-    if (rel_opt == nil) { return nil; }
-    return _resolve_hop(db, reg, cur_res, cur_row, rel_opt as ResourceRelation, parts.1[last]);
+    return frontier;
 }
 
 // Resolve a display relation for infolist entries and table cells: declared
 // relationship metadata first (all matches), legacy slug-path resolution
 // as fallback (single match).
-pub fn resolve_display_relation(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str): RelationHit | nil {
-    val many = resolve_relation_many(reg, db, res, row, path);
+pub fn resolve_display_relation(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str, rcache: {str: [{str: str}]}): RelationHit | nil {
+    val many = resolve_relation_many(reg, db, res, row, path, rcache);
     if (many != nil) {
         val hits = many as [RelationHit];
         if (len(hits) > 0) { return hits[0]; }
@@ -300,9 +388,9 @@ pub fn resolve_display_relation(reg: ResourceRegistry, db: Database, res: AdminR
 }
 
 // Collection variant: every declared match, or the single legacy match.
-pub fn resolve_display_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str): [RelationHit] {
+pub fn resolve_display_relation_many(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, path: str, cell_val: str, rcache: {str: [{str: str}]}): [RelationHit] {
     val out: [RelationHit] = [] as [RelationHit];
-    val many = resolve_relation_many(reg, db, res, row, path);
+    val many = resolve_relation_many(reg, db, res, row, path, rcache);
     if (many != nil) {
         iter (h in many as [RelationHit]) { out.append(h); }
         return out;
@@ -505,7 +593,7 @@ fn _infolist_entries_html(reg: ResourceRegistry, db: Database, res: AdminResourc
             val emtype = _morph_type_slug(row, ek);
             val erel_path = _morph_rel_path_declared(res, erel, emtype);
             if (len(erel_path) > 0) {
-                val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), erel_path, _row_cell(row, ek));
+                val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), erel_path, _row_cell(row, ek), {} as {str: [{str: str}]});
                 if (len(hits) > 1) {
                     out = out + _infolist_relation_many(el, hits, erel_key);
                 } else {
@@ -594,7 +682,7 @@ pub fn _render_infolist(reg: ResourceRegistry, db: Database, res: AdminResource,
                 val cmtype = _morph_type_slug(row, c.key);
                 val crel = _morph_rel_path_declared(res, c.relation, cmtype);
                 if (len(crel) > 0) {
-                    val chits = resolve_display_relation_many(reg, db, res, _row_copy(row), crel, val_str);
+                    val chits = resolve_display_relation_many(reg, db, res, _row_copy(row), crel, val_str, {} as {str: [{str: str}]});
                     if (len(chits) > 1) {
                         out = out + _infolist_relation_many(c.label, chits, c.relation_key);
                     } else {
@@ -1794,9 +1882,9 @@ pub fn _table_data(reg: ResourceRegistry, db: Database, slug: str, raw_state: st
     return out;
 }
 
-pub fn _cell_html(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, c: TableColumn, cell: str): str {
+pub fn _cell_html(reg: ResourceRegistry, db: Database, res: AdminResource, row: {str: str}, c: TableColumn, cell: str, rcache: {str: [{str: str}]}): str {
     if (len(c.relation) > 0) {
-        val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), c.relation, cell);
+        val hits = resolve_display_relation_many(reg, db, res, _row_copy(row), c.relation, cell, rcache);
         if (len(hits) > 0) {
             var joined = "";
             var hi = 0;
@@ -2150,6 +2238,9 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
     h = h + "</tr></thead>";
 
     h = h + "<tbody>";
+    // Per-render memoization for relation lookups: repeated FK resolutions
+    // across rows share one cache (lazy resolution, batched fetches).
+    var rcache: {str: [{str: str}]} = {} as {str: [{str: str}]};
     if (len(rows) == 0) {
         h = h + "<tr><td colspan=\"20\" class=\"lyv-empty\"><div class=\"lyv-empty-icon\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" class=\"lyv-icon\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg></div><p class=\"lyv-empty-title\">No records found</p><p class=\"lyv-empty-note\">Try a different search or create the first record.</p></td></tr>";
     }
@@ -2173,7 +2264,7 @@ pub fn _render_table(reg: ResourceRegistry, db: Database, res: AdminResource, co
                 if (c.key == "id" and c.kind == "text") {
                     h = h + "<td class=\"lyv-cell-id\">" + _esc(cell) + "</td>";
                 } else {
-                    h = h + "<td>" + _cell_html(reg, db, res, row, c, cell) + "</td>";
+                    h = h + "<td>" + _cell_html(reg, db, res, row, c, cell, rcache) + "</td>";
                 }
             }
         }
@@ -2272,10 +2363,11 @@ pub fn _singular(title: str): str {
 // module so all widget HTML is produced in Lycan, mirroring table/form/
 // infolist rendering.
 
-pub fn _render_widgets(panel: Panel): str {
-    if (len(panel.widgets) == 0) { return ""; }
-    var out = "<div class=\"lyv-widget-grid\" style=\"margin-top: 24px;\">";
-    iter (w in panel.widgets) {
+// Renders a list of widget cards (stat or Chart.js). Shared by the panel
+// dashboard (`_render_widgets`) and composed custom pages.
+pub fn _render_widget_cards(widgets: [Widget]): str {
+    var out = "";
+    iter (w in widgets) {
         out = out + "<div class=\"lyv-card lyv-widget\" data-zuma-widget=\"" + _esc(w.kind) + "\">";
         out = out + "<p class=\"lyv-kicker\">" + _esc(w.title) + "</p>";
         if (len(w.chart) > 0) {
@@ -2304,6 +2396,40 @@ pub fn _render_widgets(panel: Panel): str {
         if (len(w.note) > 0) { out = out + "<p class=\"lyv-muted lyv-widget-note\">" + _esc(w.note) + "</p>"; }
         out = out + "</div>";
     }
-    out = out + "</div>";
+    return out;
+}
+
+pub fn _render_widgets(panel: Panel): str {
+    if (len(panel.widgets) == 0) { return ""; }
+    return "<div class=\"lyv-widget-grid\" style=\"margin-top: 24px;\">" + _render_widget_cards(panel.widgets) + "</div>";
+}
+
+// Renders typed custom-page sections: escaped prose, raw HTML blocks,
+// widget grids (stat/Chart.js cards), and live resource tables. `mount_table`
+// is the engine-supplied lycan mount for Table sections (nil → placeholder).
+pub fn _render_page_sections(sections: [PageSection], mount_table: (fn(str): str) | nil): str {
+    var out = "";
+    iter (s in sections) {
+        out = out + "<section class=\"lyv-page-section\" style=\"margin-top: 24px;\">";
+        if (len(s.title) > 0) {
+            out = out + "<h2 class=\"lyv-section-title\">" + _esc(s.title) + "</h2>";
+        }
+        if (s.kind == PageSectionKind.Text) {
+            out = out + "<div class=\"lyv-card\"><div class=\"lyv-prose\">" + _esc(s.body) + "</div></div>";
+        } elif (s.kind == PageSectionKind.Html) {
+            out = out + "<div class=\"lyv-card\">" + s.body + "</div>";
+        } elif (s.kind == PageSectionKind.Widgets) {
+            var style = "";
+            if (s.columns > 0) { style = " style=\"grid-template-columns: repeat(" + (s.columns as str) + ", 1fr);\""; }
+            out = out + "<div class=\"lyv-widget-grid\"" + style + ">" + _render_widget_cards(s.widgets) + "</div>";
+        } elif (s.kind == PageSectionKind.Table) {
+            if (mount_table != nil and len(s.resource_slug) > 0) {
+                out = out + (mount_table as fn(str): str)(s.resource_slug);
+            } else {
+                out = out + "<div class=\"lyv-card\" data-zuma-page-table=\"" + _esc(s.resource_slug) + "\">Table: " + _esc(s.resource_slug) + "</div>";
+            }
+        }
+        out = out + "</section>";
+    }
     return out;
 }
