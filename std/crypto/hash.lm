@@ -78,8 +78,10 @@ pub fn _open_lib(): int {
             
             // Try bin/liblymar_ssl.dll relative to executable
             var exe_bin_path = exe_parent_dir + "bin\\liblymar_ssl.dll";
-            if (os_id.is_macos() or os_id.is_linux()) {
-                exe_bin_path = exe_parent_dir + "bin/liblymar_ssl.dll";
+            if (os_id.is_macos()) {
+                exe_bin_path = exe_parent_dir + "bin/liblymar_ssl.dylib";
+            } elif (os_id.is_linux()) {
+                exe_bin_path = exe_parent_dir + "bin/liblymar_ssl.so";
             }
             
             var h_exe = ffi.library_load(exe_bin_path);

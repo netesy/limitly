@@ -558,6 +558,7 @@ private:
     bool is_visible(LM::Frontend::AST::VisibilityLevel level, const std::string& frame_name);
     void collect_trait_signatures(LM::Frontend::AST::Program& program);
     void collect_trait_signature(std::shared_ptr<LM::Frontend::AST::TraitDeclaration> trait_decl, const std::string& name_override = "");
+    std::string resolve_canonical_trait_name(const std::string& trait_name);
     void collect_frame_signatures(LM::Frontend::AST::Program& program);
     void collect_frame_signature(std::shared_ptr<LM::Frontend::AST::FrameDeclaration> frame_decl, const std::string& name_override = "");
     void calculate_frame_layout(FrameInfo& frame_info);

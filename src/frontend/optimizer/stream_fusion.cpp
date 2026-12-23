@@ -376,6 +376,7 @@ static std::shared_ptr<Expression> substituteExpr(std::shared_ptr<Expression> ex
         auto copy = std::make_shared<ErrorConstructExpr>();
         copy->errorType = errCons->errorType;
         for (auto& arg : errCons->arguments) copy->arguments.push_back(substituteExpr(arg, subMap));
+        if (errCons->payload) copy->payload = substituteExpr(errCons->payload, subMap);
         copy->line = errCons->line;
         copy->inferred_type = errCons->inferred_type;
         return copy;

@@ -59,7 +59,6 @@ MemoryCheckResult MemoryChecker::check_program(std::shared_ptr<LM::Frontend::AST
         } else if (auto func = std::dynamic_pointer_cast<LM::Frontend::AST::FunctionDeclaration>(stmt)) {
             insert_memory_operations(stmt);
         }
-        // TODO: Add other statement types that represent region boundaries
     }
     
     for (const auto& stmt : program->statements) {

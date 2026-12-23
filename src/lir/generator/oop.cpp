@@ -721,6 +721,55 @@ TypePtr Generator::resolve_underlying_type(TypePtr type) {
 }
 
 
+std::string Generator::resolve_canonical_trait_name(const std::string& trait_name) {
+    if (trait_name.empty()) return trait_name;
+
+    auto& manager = LM::Frontend::ModuleManager::getInstance();
+
+    // Already module-qualified spellings are canonical and must not be
+    // re-qualified (doing so would double the module path). A spelling is
+    // module-qualified when it begins with a known module path followed by a
+    // dot, not merely when its first path segment names a module.
+    for (const auto& [path, module] : manager.get_all_modules()) {
+        if (path.empty()) continue;
+        if (trait_name.compare(0, path.size() + 1, path + ".") == 0) return trait_name;
+    }
+
+    // Find the trait declaration behind any spelling (bare name, alias, or
+    // module-qualified name), then recover the module-qualified identifier that
+    // matches the lowered trait default function name (<module>.<Trait>).
+    std::shared_ptr<LM::Frontend::AST::TraitDeclaration> decl;
+    auto tit = trait_table_.find(trait_name);
+    if (tit != trait_table_.end()) decl = tit->second.declaration;
+    if (!decl) {
+        size_t caller_dot = trait_name.rfind('.');
+        std::string short_name = caller_dot == std::string::npos
+            ? trait_name : trait_name.substr(caller_dot + 1);
+        for (const auto& [key, info] : trait_table_) {
+            if (!info.declaration) continue;
+            size_t dot = key.rfind('.');
+            std::string key_short = dot == std::string::npos ? key : key.substr(dot + 1);
+            if (key_short == short_name) {
+                decl = info.declaration;
+                break;
+            }
+        }
+    }
+    if (!decl) return trait_name;
+
+    for (const auto& [path, module] : manager.get_all_modules()) {
+        if (path == "root" || !module || !module->ast) continue;
+        for (const auto& stmt : module->ast->statements) {
+            if (auto td = std::dynamic_pointer_cast<LM::Frontend::AST::TraitDeclaration>(stmt);
+                td && td.get() == decl.get()) {
+                return path + "." + td->name;
+            }
+        }
+    }
+    return trait_name;
+}
+
+
 std::string Generator::find_frame_or_trait_method(const std::string& frame_name, const std::string& method_name) {
     // 1. Check if method is defined directly on the frame
     auto frame_it = frame_table_.find(frame_name);
@@ -741,11 +790,13 @@ std::string Generator::find_frame_or_trait_method(const std::string& frame_name,
             
             if (searched.count(trait_name)) continue;
             searched.insert(trait_name);
-            
+
+            std::string trait_key = resolve_canonical_trait_name(trait_name);
             auto trait_it = trait_table_.find(trait_name);
+            if (trait_it == trait_table_.end()) trait_it = trait_table_.find(trait_key);
             if (trait_it != trait_table_.end()) {
                 // Check if this trait has a default implementation
-                std::string default_method_name = trait_name + "." + method_name;
+                std::string default_method_name = trait_key + "." + method_name;
                 if (function_table_.count(default_method_name)) {
                     return default_method_name;
                 }

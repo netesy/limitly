@@ -335,7 +335,7 @@ frame Server {
                 self.running = true;
                 return ok(self.handle);
             },
-            err e => return err(Error(code="SocketError", message="failed to create socket"))
+            err e => return err(Error(code=e as str, message="failed to create socket"))
         }
     }
 
@@ -375,7 +375,7 @@ frame Server {
                 return ok(conn);
             },
             err e => {
-                return err(Error(code="SocketError", message="failed to create WebSocket resource"));
+                return err(Error(code=e as str, message="failed to create WebSocket resource"));
             }
         }
     }
@@ -498,7 +498,7 @@ frame Server {
                             halt: (fn(): bool) | nil = nil): nil?Error {
         if (not self.running) {
             match (self.start()) {
-                err e => { return err(Error(code=e.code, message=e.message)); },
+                err e => { return err(Error(code=e as str, message="failed to start WebSocket server")); },
                 val _h => {}
             }
         }

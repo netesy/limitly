@@ -687,20 +687,13 @@ std::shared_ptr<LM::Frontend::AST::Expression> Parser::primary() {
         auto errorExpr = std::make_shared<LM::Frontend::AST::ErrorConstructExpr>();
         errorExpr->line = previous().line; consume(TokenType::LEFT_PAREN, "Expected '(' after 'err'.");
         if (check(TokenType::RIGHT_PAREN)) { errorExpr->errorType = "DefaultError"; consume(TokenType::RIGHT_PAREN, "Expected ')' after 'err()'."); return errorExpr; }
-        if (!check(TokenType::IDENTIFIER)) { error("Expected error type name."); return nullptr; }
-        // Reject bare error names and string literals: require `err(ErrorType(payload))`.
-        TokenType nextType = TokenType::EOF_TOKEN;
-        if (current + 1 < (int)scanner.getTokens().size()) nextType = scanner.getTokens()[current + 1].type;
-        if (nextType != TokenType::LEFT_PAREN) {
-            error("Bare error names are not allowed; use 'err(ErrorType(payload))'.");
-            return nullptr;
-        }
-        errorExpr->errorType = advance().lexeme;
-        if (match({TokenType::LEFT_PAREN})) {
-            if (!check(TokenType::RIGHT_PAREN)) { do { errorExpr->arguments.push_back(expression()); } while (match({TokenType::COMMA}) && !check(TokenType::RIGHT_PAREN)); }
-            consume(TokenType::RIGHT_PAREN, "Expected ')' after error constructor arguments.");
-        }
-        consume(TokenType::RIGHT_PAREN, "Expected ')' after error construction."); return errorExpr;
+        // `err(<expr>)`: the expression's value becomes the error payload.
+        // `err(Error(code=..., message=...))` parses the constructor call as an
+        // ordinary expression, producing a real Error frame; `err(e)`
+        // propagates an existing error value unchanged.
+        errorExpr->payload = expression();
+        consume(TokenType::RIGHT_PAREN, "Expected ')' after error payload.");
+        return errorExpr;
     }
     if (match({TokenType::OK})) {
         auto okExpr = std::make_shared<LM::Frontend::AST::OkConstructExpr>();

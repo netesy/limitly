@@ -12,6 +12,7 @@
 #include <iostream>
 #include <unordered_map>
 #include <vector>
+#include <functional>
 
 namespace LM::Backend::Fyra {
 void lower_region_ownership(ir::Module& module, const std::unordered_map<std::string, uint64_t>& candidates) {
@@ -86,6 +87,8 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_ref_create", 2, i64);
     declare("lymar_aot_ref_create_checked", 2, i64);
     declare("lymar_aot_nil", 0, i64);
+    declare("lymar_aot_peak_rss_kb", 0, i64);
+    declare("lymar_aot_live_allocations", 0, i64);
     declare("lymar_aot_print_float", 1, void_type, ctx->getDoubleType());
     declare("lymar_aot_scalar_to_string", 1, i64);
     declare("lymar_aot_bool_to_string", 1, i64);
@@ -439,15 +442,95 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 auto& first_block = *fn->getBasicBlocks().front();
                 emit(&first_block, first_block.getInstructions().begin(), "lymar_aot_frame_root_begin", {});
             }
+            // Detect loop-body basic blocks so loop-carried slot values are not
+            // promoted to the parent region on per-iteration region exit. Such
+            // values stay in the scratch region and are freed on rewind/exit.
+            std::unordered_set<ir::BasicBlock*> loop_body_blocks;
+            {
+                // CFG is not materialized yet; build successor/predecessor
+                // maps from terminator instructions.
+                std::unordered_map<ir::BasicBlock*, std::vector<ir::BasicBlock*>> succ_map, pred_map;
+                for (auto& bo : fn->getBasicBlocks()) {
+                    std::vector<ir::BasicBlock*> ss;
+                    if (!bo->getInstructions().empty()) {
+                        auto* term = bo->getInstructions().back().get();
+                        if (term->getOpcode() == ir::Instruction::Jmp ||
+                            term->getOpcode() == ir::Instruction::Jz ||
+                            term->getOpcode() == ir::Instruction::Jnz ||
+                            term->getOpcode() == ir::Instruction::Br) {
+                            for (auto& op : term->getOperands())
+                                if (auto* bb = dynamic_cast<ir::BasicBlock*>(op->get())) ss.push_back(bb);
+                        }
+                    }
+                    succ_map[bo.get()] = ss;
+                }
+                for (auto& bo : fn->getBasicBlocks())
+                    for (auto* s : succ_map[bo.get()]) pred_map[s].push_back(bo.get());
+                std::unordered_map<ir::BasicBlock*, int> disc;
+                std::unordered_set<ir::BasicBlock*> on_stack;
+                int timer = 0;
+                std::function<void(ir::BasicBlock*)> dfs = [&](ir::BasicBlock* b) {
+                    disc[b] = ++timer;
+                    on_stack.insert(b);
+                    // Build successors from terminator instruction (CFG not yet materialized).
+                    std::vector<ir::BasicBlock*> succs;
+                    if (!b->getInstructions().empty()) {
+                        auto* term = b->getInstructions().back().get();
+                        if (term->getOpcode() == ir::Instruction::Jmp ||
+                            term->getOpcode() == ir::Instruction::Jz ||
+                            term->getOpcode() == ir::Instruction::Jnz ||
+                            term->getOpcode() == ir::Instruction::Br) {
+                            for (auto& op : term->getOperands()) {
+                                if (auto* bb = dynamic_cast<ir::BasicBlock*>(op->get())) succs.push_back(bb);
+                            }
+                        }
+                    }
+                    for (ir::BasicBlock* s : succs) {
+                        if (disc.find(s) == disc.end()) {
+                            dfs(s);
+                        } else if (on_stack.count(s)) {
+                            // back edge b -> s: natural loop body = blocks
+                            // reachable from s AND able to reach b.
+                            std::unordered_set<ir::BasicBlock*> fwd;
+                            std::vector<ir::BasicBlock*> w; w.push_back(s); fwd.insert(s);
+                            while (!w.empty()) { auto* x = w.back(); w.pop_back(); auto it=succ_map.find(x); if (it==succ_map.end()) continue; for (auto* y : it->second) if (!fwd.count(y)) { fwd.insert(y); w.push_back(y); } }
+                            std::unordered_set<ir::BasicBlock*> bwd;
+                            w.push_back(b); bwd.insert(b);
+                            while (!w.empty()) { auto* x = w.back(); w.pop_back(); auto it=pred_map.find(x); if (it==pred_map.end()) continue; for (auto* p : it->second) if (!bwd.count(p)) { bwd.insert(p); w.push_back(p); } }
+                            for (auto* blk : fwd) if (bwd.count(blk)) loop_body_blocks.insert(blk);
+                        }
+                    }
+                    on_stack.erase(b);
+                };
+                if (!fn->getBasicBlocks().empty())
+                    dfs(fn->getBasicBlocks().front().get());
+            }
+            // Slots stored to inside a loop body are loop-carried and must not
+            // be frame roots, otherwise their per-iteration values get promoted
+            // to the parent region and accumulate.
+            std::unordered_set<ir::Instruction*> loop_carried_slots;
+            for (auto& block_owner : fn->getBasicBlocks()) {
+                if (!loop_body_blocks.count(block_owner.get())) continue;
+                for (auto& inst_up : block_owner->getInstructions()) {
+                    auto* inst = inst_up.get();
+                    if (inst->getOpcode() != ir::Instruction::Store &&
+                        inst->getOpcode() != ir::Instruction::Stored) continue;
+                    if (inst->getOperands().size() < 2) continue;
+                    auto* addr = dynamic_cast<ir::Instruction*>(inst->getOperands()[1]->get());
+                    if (addr && addr->getName().starts_with("slot_"))
+                        loop_carried_slots.insert(addr);
+                }
+            }
             // Register managed slot addresses with the frame-root table so
             // their (possibly re-assigned) handles stay rooted across region
-            // teardown without a per-store call.
+            // teardown without a per-store call. Loop-carried slots are skipped.
             for (auto& block_owner : fn->getBasicBlocks()) {
                 for (auto it = block_owner->getInstructions().begin();
                      it != block_owner->getInstructions().end(); ++it) {
                     auto* inst = it->get();
                     if (inst->getOpcode() != ir::Instruction::Alloc) continue;
                     if (!inst->getName().starts_with("slot_")) continue;
+                    if (loop_carried_slots.count(inst)) continue;
                     auto after = std::next(it);
                     emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
                 }

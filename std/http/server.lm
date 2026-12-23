@@ -876,7 +876,7 @@ frame Server {
                 self.h3_endpoint = ep;
             } elif (self.policy.is_locked() and self.policy.version == common.HttpVersion.Http3) {
                 val bind_msg = "failed to bind UDP socket for HTTP/3 on " + self.host + ":" + (self.port as str);
-                return err(BindError(bind_msg));
+                return err(Error(code="BindError", message=bind_msg));
             }
         }
 

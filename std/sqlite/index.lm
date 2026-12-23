@@ -44,11 +44,13 @@ fn _open_lib(): int {
     if (_lib_tried) { return _lib; }
     _lib_tried = true;
     unsafe {
+        // On POSIX, a failed library_load returns nil, not 0. Treat both as
+        // missing so the next candidate name is tried.
         var h = ffi.library_load("winsqlite3.dll");
-        if (h == 0) { h = ffi.library_load("sqlite3.dll"); }
-        if (h == 0) { h = ffi.library_load("libsqlite3.so"); }
-        if (h == 0) { h = ffi.library_load("libsqlite3.dylib"); }
-        if (h == 0) { h = ffi.library_load("sqlite3"); }
+        if (h == 0 or h == nil) { h = ffi.library_load("sqlite3.dll"); }
+        if (h == 0 or h == nil) { h = ffi.library_load("libsqlite3.so"); }
+        if (h == 0 or h == nil) { h = ffi.library_load("libsqlite3.dylib"); }
+        if (h == 0 or h == nil) { h = ffi.library_load("sqlite3"); }
         _lib = h;
     }
     return _lib;
@@ -56,7 +58,7 @@ fn _open_lib(): int {
 
 fn _sym(name: str): int {
     val lib = _open_lib();
-    if (lib == 0) { return 0; }
+    if (lib == 0 or lib == nil) { return 0; }
     unsafe {
         return ffi.library_get_symbol(lib, name) as int;
     }
@@ -85,7 +87,7 @@ frame Database {
         self._db = 0;
         self._open = false;
         val lib = _open_lib();
-        if (lib == 0) { return; }
+        if (lib == 0 or lib == nil) { return; }
         unsafe {
             val fn_open = _sym("sqlite3_open_v2");
             if (fn_open != 0) {

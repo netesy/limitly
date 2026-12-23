@@ -28,6 +28,13 @@
 #if !defined(_WIN32)
 #include <dirent.h>
 #endif
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
 #include <string>
 #include <map>
 #include <stdexcept>
@@ -35,6 +42,7 @@
 #include <unordered_set>
 #include <deque>
 #include <vector>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <atomic>
@@ -60,6 +68,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #endif
 
 namespace {
@@ -180,7 +189,7 @@ struct Files {
 #if defined(_WIN32)
                 closesocket(sock);
 #else
-                close(sock);
+                ::close(sock);
 #endif
             }
         }
@@ -352,6 +361,8 @@ struct AotDeferredAction {
     uint8_t kind;
 };
 
+Word read_word(Word address, size_t offset = 0);
+static inline bool is_heap_word(Word value);
 struct Heap {
     LM::Memory::DefaultAllocator& allocator = shared_heap().allocator;
     LM::Memory::LifetimeRegistry& lifetimes = shared_heap().lifetimes;
@@ -425,7 +436,39 @@ struct Heap {
             regions.at(allocation.owner).members.erase(found->first);
             regions.at(target).members.insert(found->first);
             allocation.owner = target;
-            for (auto [offset, child] : allocation.edges) pending.push_back(child);
+            // Promote reachable children by scanning the object's payload instead
+            // of consulting a per-object edge map. Header fields are skipped for
+            // typed objects; raw buffers are scanned in full.
+            Word base = found->first;
+            if (allocation.raw_memory) {
+                for (size_t off = 0; off + sizeof(Word) <= allocation.size; off += sizeof(Word)) {
+                    Word word = read_word(base + off);
+                    if (is_heap_word(word)) pending.push_back(word);
+                }
+            } else {
+                Word type_tag = read_word(base) & 0xffffffff;
+                bool is_dict = allocation.dictionary;
+                for (size_t off = 0; off + sizeof(Word) <= allocation.size; off += sizeof(Word)) {
+                    bool header_field = (off == 0) ||
+                        (type_tag == 1 && (off == 16 || off == 24)) ||
+                        (type_tag == 3 && (off == 16 || off == 24)) ||
+                        (type_tag == 15 && off == 24) ||
+                        (type_tag == 11 && (off == 8 || off == 16)) ||
+                        (is_dict && (off == 0 || off == 8)) ||
+                        (allocation.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
+                        (allocation.size == 32 && type_tag == 0x454E554D && off == 8);
+                    if (header_field) continue;
+                    Word word = read_word(base + off);
+                    if (is_heap_word(word)) pending.push_back(word);
+                }
+            }
+            // Also promote children recorded via edges (covers fields that the
+            // payload scan skips as headers, e.g. offset 0).
+            for (const auto& edge : allocation.edges) {
+                if (is_heap_word(edge.second)) {
+                    pending.push_back(edge.second);
+                }
+            }
         }
     }
     void finalize(Word pointer) {
@@ -471,6 +514,7 @@ struct Heap {
         // Fast path: an empty region has no objects to finalize or release.
         auto& rgn = regions.at(region);
         if (rgn.members.empty()) {
+
             if (!shared_heap().reference_owners.empty()) {
                 for (auto position = shared_heap().reference_owners.begin(); position != shared_heap().reference_owners.end();) {
                     if (position->second.region == region) position = shared_heap().reference_owners.erase(position); else ++position;
@@ -491,6 +535,73 @@ struct Heap {
             if(position->second.region==region) position=shared_heap().reference_owners.erase(position); else ++position;
         lifetimes.end_region(region);
         while (!regions.at(region).members.empty()) release(*regions.at(region).members.begin());
+        lifetimes.end_region(region);
+    }
+    // Targeted escape for region exit: walk the object graph reachable from
+    // allocations that survive the exit and promote any member of `id`
+    // found there into `target`. Members nothing references are left for
+    // the caller to finalize/release — no blanket promote of every member.
+    void escape_region(Word id, Word target) {
+        if (regions.at(id).members.empty()) return;
+        std::vector<Word> pending;
+        std::unordered_set<Word> seen;
+        auto enqueue_refs = [&](Word container, const Allocation& alloc) {
+            if (alloc.raw_memory) {
+                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
+                    Word w = read_word(container + off);
+                    if (is_heap_word(w)) pending.push_back(w);
+                }
+            } else {
+                Word type_tag = read_word(container) & 0xffffffff;
+                bool is_dict = alloc.dictionary;
+                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
+                    bool header_field = (off == 0) ||
+                        (type_tag == 1 && (off == 16 || off == 24)) ||
+                        (type_tag == 3 && (off == 16 || off == 24)) ||
+                        (type_tag == 15 && off == 24) ||
+                        (type_tag == 11 && (off == 8 || off == 16)) ||
+                        (is_dict && (off == 0 || off == 8)) ||
+                        (alloc.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
+                        (alloc.size == 32 && type_tag == 0x454E554D && off == 8);
+                    if (header_field) continue;
+                    Word w = read_word(container + off);
+                    if (is_heap_word(w)) pending.push_back(w);
+                }
+                for (const auto& edge : alloc.edges) {
+                    if (is_heap_word(edge.second)) pending.push_back(edge.second);
+                }
+            }
+        };
+        for (auto& survivor_entry : allocations) {
+            if (survivor_entry.second.owner == id) continue;
+            enqueue_refs(survivor_entry.first, survivor_entry.second);
+        }
+        // Visit every reachable allocation; if it lives in the exiting region,
+        // promote it (and let promote handle its non-raw subtree), then keep
+        // scanning its refs for raw/nested values that promote skipped.
+        std::vector<Word> scan_stack;
+        for (Word w : pending) {
+            if (is_heap_word(w)) scan_stack.push_back(w & ~7ULL);
+        }
+        pending.clear();
+        while (!scan_stack.empty()) {
+            Word base = scan_stack.back();
+            scan_stack.pop_back();
+            auto it = allocations.find(base);
+            if (it == allocations.end()) continue;
+            if (!seen.insert(base).second) continue;
+            if (it->second.owner == id) {
+                promote(base, target);
+                // promote changed owner; refresh iterator
+                it = allocations.find(base);
+                if (it == allocations.end()) continue;
+            }
+            enqueue_refs(base, it->second);
+            for (Word w : pending) {
+                if (is_heap_word(w)) scan_stack.push_back(w & ~7ULL);
+            }
+            pending.clear();
+        }
     }
     // Explicit teardown, invoked while this thread's TLS storage is still
     // valid: at the end of every scheduler worker and via std::atexit on the
@@ -537,7 +648,7 @@ struct Heap {
 Heap& heap() { static thread_local Heap* value = new Heap(); return *value; }
 void heap_shutdown() { heap().shutdown(); }
 Files& files() { return heap().files; }
-Word read_word(Word address, size_t offset = 0) {
+Word read_word(Word address, size_t offset) {
     Word value;
     std::memcpy(&value, reinterpret_cast<void*>(address + offset), sizeof(value));
     return value;
@@ -729,6 +840,8 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
     uint64_t w0 = read_word(pointer);
     auto nm_ptr = (w0 == 15) ? read_word(pointer, 8) : 0;
     std::string nm = (nm_ptr > 4096 && (read_word(nm_ptr) & 0xffffffff) == 11) ? std::string((const char*)(nm_ptr + 24), read_word(nm_ptr, 8)) : "<none>";
+    static std::set<std::string> seen;
+
     if (!in_alloc || alloc_sz < 40 || (w0 & 0xffffffff) != 15) {
         if ((w0 & 0xffffffff) == 15) {
             h.allocations[pointer] = Allocation{40, h.active, {}};
@@ -746,9 +859,13 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
     auto array = h.allocations.find(fields);
     if (array == h.allocations.end()) {
         size_t fbytes = (count > 0 ? count : 2) * sizeof(Word);
-        h.allocations[fields] = Allocation{fbytes, h.active, {}};
+        Allocation a{fbytes, h.active, {}};
+        a.raw_memory = true;
+        h.allocations[fields] = a;
         h.regions.at(h.active).members.insert(fields);
         h.note_allocation(fields);
+    } else {
+        array->second.raw_memory = true;
     }
     return fields + index * sizeof(Word);
 
@@ -762,9 +879,11 @@ uint64_t lymar_aot_frame_get_field(uint64_t pointer, uint64_t index) {
     if (pointer <= 4096) return 2; // VAL_NIL
     auto addr = lymar_aot_frame_field_address(pointer, index);
     if (!addr) return 2;
+    Word val = *reinterpret_cast<const Word*>(addr);
+    (void)val;
     // Slot holds a tagged LmValue; builder-side untag_word decodes it and
     // erased consumers read the self-describing word directly.
-    return *reinterpret_cast<const Word*>(addr);
+    return val;
 }
 void lymar_aot_frame_set_field(uint64_t pointer, uint64_t index, uint64_t value) {
     if (pointer <= 4096) return;
@@ -772,6 +891,24 @@ void lymar_aot_frame_set_field(uint64_t pointer, uint64_t index, uint64_t value)
     if (!addr) return;
     *reinterpret_cast<Word*>(addr) = value;
     lymar_aot_edge(addr, value);
+    if (is_heap_word(value)) {
+        try {
+            RuntimeGuard runtime_guard;
+            auto& h = heap();
+            auto frame_container = h.containing(pointer);
+            if (frame_container != h.allocations.end()) {
+                auto value_container = h.containing(value);
+                if (value_container != h.allocations.end()) {
+                    Word target = frame_container->second.owner;
+                    if (h.regions.at(value_container->second.owner).depth >
+                        h.regions.at(target).depth) {
+                        h.promote(value, target);
+                    }
+                }
+            }
+        } catch (...) {
+        }
+    }
 }
 uint64_t lymar_aot_frame_matches(uint64_t pointer, uint64_t expected, uint64_t length) {
     if (pointer <= 4096) return 0;
@@ -1570,6 +1707,9 @@ void lymar_aot_region_exit(uint64_t lexical) {
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) promote_frame_roots();
+    // Targeted escape: promote only values reachable from surviving
+    // allocations; everything left dies with the region in cleanup().
+    h.escape_region(id, parent ? parent : 0);
     release_structured_region(id);
     h.cleanup(id);
     h.active = parent;
@@ -1685,8 +1825,19 @@ void lymar_aot_region_exit_scratch(uint64_t lexical) {
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) promote_frame_roots();
+    // Targeted escape, same as a real RegionExit: promote only members
+    // reachable from surviving allocations into the parent region.
+    h.escape_region(id, parent ? parent : 0);
+    // Everything left is loop scratch: free it without running destructors
+    // and without promoting it into the parent (the old workaround leaked
+    // every member into the parent and finalized all of them here).
     release_structured_region(id);
-    h.cleanup(id);
+    for (auto position = shared_heap().reference_owners.begin(); position != shared_heap().reference_owners.end();) {
+        if (position->second.region == id) position = shared_heap().reference_owners.erase(position); else ++position;
+    }
+    h.lifetimes.end_region(id);
+    while (!h.regions.at(id).members.empty()) h.release(*h.regions.at(id).members.begin());
+    h.lifetimes.end_region(id);
     h.active = parent;
     h.regions.erase(id);
 
@@ -1763,9 +1914,11 @@ uint64_t lymar_aot_box_i64(int64_t v) {
     }
 }
 uint64_t lymar_aot_tag_int(int64_t v) {
-    // Raw VAL_NIL (2) is the tagged nil sentinel, never a normal integer;
-    // preserve it instead of re-encoding as SMI 2.
-    if (v == static_cast<int64_t>(VAL_NIL)) return VAL_NIL;
+    // `v` is a raw int64: every value in [MIN_SMI, MAX_SMI] — including 2,
+    // which equals the tagged VAL_NIL word — is a legitimate integer and
+    // must encode as a SMI. Nil is a tagged-space sentinel and never enters
+    // this function; callers holding a possibly-nil *word* must check
+    // word == VAL_NIL before untagging instead of relying on tag_int.
     if (v >= MIN_SMI && v <= MAX_SMI) {
         return (static_cast<uint64_t>(v) << 3) | TAG_INT;
     }
@@ -2052,6 +2205,14 @@ uint64_t lymar_aot_mark_dictionary(uint64_t pointer) {
     if (found == heap().allocations.end() || found->second.size != 32)
         throw std::runtime_error("Invalid dictionary allocation");
     found->second.dictionary = true;
+    for (uint64_t off : {uint64_t(16), uint64_t(24)}) {
+        Word array = read_word(pointer, off);
+        auto it = heap().allocations.find(array);
+        if (it != heap().allocations.end()) {
+            it->second.raw_memory = true;
+            lymar_aot_edge(pointer + off, array);
+        }
+    }
     return pointer;
 }
 void lymar_aot_print_value(uint64_t value) {
@@ -2125,6 +2286,7 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
         return read_word(pointer,8);
     }
     if(type==1) return lymar_aot_ffi_list_size(pointer);
+    if(type==3) return read_word(pointer, 16);
     if(type==15) {
         if(record.size<40) return fail("Invalid frame header");
         auto* name=string_data(read_word(pointer,8));
@@ -2140,9 +2302,12 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
     uint64_t w8 = read_word(pointer, 8);
     uint64_t w16 = read_word(pointer, 16);
     uint64_t w24 = read_word(pointer, 24);
-    HMODULE hMod = GetModuleHandleA(NULL);
+    uint64_t rva = 0;
     void* retAddr = __builtin_return_address(0);
-    uint64_t rva = (uint64_t)retAddr - (uint64_t)hMod;
+#ifdef _WIN32
+    HMODULE hMod = GetModuleHandleA(NULL);
+    rva = (uint64_t)retAddr - (uint64_t)hMod;
+#endif
     snprintf(msg, sizeof(msg), "len: unsupported object type (type=%llu ptr=%llx sz=%llu w0=%llx w8=%llx w16=%llx w24=%llx RVA=+0x%llx caller=%p)",
              (unsigned long long)type, (unsigned long long)pointer, (unsigned long long)record.size,
              (unsigned long long)w0, (unsigned long long)w8, (unsigned long long)w16, (unsigned long long)w24,
@@ -2523,6 +2688,7 @@ extern "C" uint64_t _builtin_list_reserve(uint64_t list_val, uint64_t new_cap) {
         if (found == h.allocations.end() || found->second.size < 32) return 0;
         auto* words = reinterpret_cast<uint64_t*>(list_ptr);
         if ((words[0] & 0xffffffff) != 1) return 0;
+        uint64_t elem_kind = words[0] >> 32;
         uint64_t cur_cap = words[3];
         if (new_cap > cur_cap) {
             uint64_t old_data = words[1];
@@ -2539,6 +2705,18 @@ extern "C" uint64_t _builtin_list_reserve(uint64_t list_val, uint64_t new_cap) {
                 lymar_aot_edge(list_ptr + 8, new_data);
                 if (found->second.owner != h.active) {
                     h.promote(new_data, found->second.owner);
+                }
+                // Re-publish ownership edges for existing heap elements.
+                // Only tagged (kind 0) lists store heap references; typed
+                // primitive lists hold raw values that are never ownable.
+                if (old_data && elem_kind == 0) {
+                    auto* old_words = reinterpret_cast<uint64_t*>(old_data);
+                    for (uint64_t i = 0; i < cur_len; ++i) {
+                        uint64_t elem = old_words[i];
+                        if (elem && h.allocations.find(elem & ~7ULL) != h.allocations.end()) {
+                            lymar_aot_edge(new_data + i * sizeof(uint64_t), elem);
+                        }
+                    }
                 }
             }
         }
@@ -2582,6 +2760,7 @@ extern "C" void lymar_aot_list_append(uint64_t list_val, uint64_t val) {
             uint64_t old_data = words[1];
             uint64_t new_data = lymar_aot_alloc(new_cap * sizeof(uint64_t));
             if (!new_data) return;
+            heap().allocations.at(new_data).raw_memory = true;
             if (old_data && len > 0) {
                 std::memcpy(reinterpret_cast<void*>(new_data),
                             reinterpret_cast<const void*>(old_data),
@@ -2592,6 +2771,17 @@ extern "C" void lymar_aot_list_append(uint64_t list_val, uint64_t val) {
             lymar_aot_edge(list_ptr + 8, new_data);
             if (found->second.owner != h.active) {
                 h.promote(new_data, found->second.owner);
+            }
+            // Re-publish ownership edges for heap elements already in the list,
+            // since the backing buffer was replaced during growth.
+            if (old_data && elem_kind == 0) {
+                auto* old_words = reinterpret_cast<uint64_t*>(old_data);
+                for (uint64_t i = 0; i < len; ++i) {
+                    uint64_t elem = old_words[i];
+                    if (elem && h.allocations.find(elem & ~7ULL) != h.allocations.end()) {
+                        lymar_aot_edge(new_data + i * sizeof(uint64_t), elem);
+                    }
+                }
             }
         }
         auto* data = reinterpret_cast<uint64_t*>(words[1]);
@@ -2750,6 +2940,17 @@ extern "C" void lymar_aot_list_append_tagged(uint64_t list_val, uint64_t tagged)
             if (found->second.owner != h.active) {
                 h.promote(new_data, found->second.owner);
             }
+            // Re-publish ownership edges for existing heap elements.
+            // Only kind-0 (tagged) lists store ownable references.
+            if (old_data && elem_kind == 0) {
+                auto* old_words = reinterpret_cast<uint64_t*>(old_data);
+                for (uint64_t i = 0; i < len; ++i) {
+                    uint64_t elem = old_words[i];
+                    if (elem && h.allocations.find(elem & ~7ULL) != h.allocations.end()) {
+                        lymar_aot_edge(new_data + i * sizeof(uint64_t), elem);
+                    }
+                }
+            }
         }
         auto* data = reinterpret_cast<uint64_t*>(words[1]);
         uint64_t stored = lymar_aot_list_elem_encode(tagged, elem_kind);
@@ -2780,6 +2981,8 @@ extern "C" void lymar_aot_dict_grow(uint64_t dict_ptr) {
         uint64_t new_keys = lymar_aot_alloc(new_cap * sizeof(uint64_t));
         uint64_t new_vals = lymar_aot_alloc(new_cap * sizeof(uint64_t));
         if (!new_keys || !new_vals) return;
+        heap().allocations.at(new_keys).raw_memory = true;
+        heap().allocations.at(new_vals).raw_memory = true;
 
         std::memset(reinterpret_cast<void*>(new_keys), 0, new_cap * sizeof(uint64_t));
         std::memset(reinterpret_cast<void*>(new_vals), 0, new_cap * sizeof(uint64_t));
@@ -2940,6 +3143,8 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
 
     auto container = h.containing(address);
     if (container != h.allocations.end() && !container->second.raw_memory && child != 0) {
+        Word _w0 = read_word(container->first) & 0xffffffff;
+        if (_w0 > 15) return;
         auto offset = address - container->first;
         uint64_t w0 = read_word(container->first) & 0xffffffff;
         bool is_header_field = (offset == 0) ||
@@ -2973,7 +3178,9 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
     container->second.edges.erase(offset);
     if (ptr && ptr_container != h.allocations.end()) {
         container->second.edges[offset] = ptr;
-        h.promote(ptr, container->second.owner);
+        // Skip promotion when the child is already in the container's region.
+        if (ptr_container->second.owner != container->second.owner)
+            h.promote(ptr, container->second.owner);
     }
 
     } catch (const std::exception& failure) {
@@ -2992,8 +3199,11 @@ void lymar_aot_pin(uint64_t address, uint64_t child) {
     // edge bookkeeping is performed. Used for non-escaping local (slot_*)
     // stores so managed handles stay alive across recursive frames without
     // the graph/barrier overhead of a full edge.
+    // Only pin slot values into the permanent region for global slots.
+    // Pinning every slot store to region 0 kept frame locals alive forever
+    // and leaked across calls/iterations.
     Word ptr = is_heap_word(child) ? child : 0;
-    if (ptr) h.promote(ptr, 0);
+    if (ptr && h.active == 0) h.promote(ptr, 0);
     (void)address;
 
     } catch (const std::exception& failure) {
@@ -4701,9 +4911,12 @@ uint64_t lymar_aot_ffi_list_item(uint64_t value,uint64_t index) {
     RuntimeGuard guard;
     auto sz = lymar_aot_ffi_list_size(value);
     if(index>=sz) {
+        uint64_t rva = 0;
+#ifdef _WIN32
         HMODULE hMod = GetModuleHandleA(NULL);
         void* ra = __builtin_return_address(0);
-        uint64_t rva = (uint64_t)ra - (uint64_t)hMod;
+        rva = (uint64_t)ra - (uint64_t)hMod;
+#endif
         char msg[256];
         snprintf(msg, sizeof(msg), "FFI argument index out of bounds (index=%llu size=%llu val=%llx hdr=%llx RVA=+0x%llx)",
                  (unsigned long long)index, (unsigned long long)sz, (unsigned long long)value,
@@ -4959,3 +5172,23 @@ uint64_t lymar_aot_bitwise(uint64_t left,uint64_t right,uint64_t operation) {
 
 }
 
+
+extern "C" uint64_t lymar_aot_peak_rss_kb() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        return static_cast<uint64_t>(pmc.PeakWorkingSetSize) / 1024ULL;
+    }
+    return 0;
+#else
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) {
+#ifdef __APPLE__
+        return static_cast<uint64_t>(ru.ru_maxrss) / 1024ULL;
+#else
+        return static_cast<uint64_t>(ru.ru_maxrss);
+#endif
+    }
+    return 0;
+#endif
+}

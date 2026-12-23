@@ -732,6 +732,18 @@ void LIRBuiltinFunctions::registerUtilityFunctions() {
         }
     ));
     registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_peak_rss_kb", std::vector<TypeTag>{}, TypeTag::Int,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Int), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
+        "_builtin_live_allocations", std::vector<TypeTag>{}, TypeTag::Int,
+        [](const std::vector<ValuePtr>& args) -> ValuePtr {
+            return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Int), nullptr);
+        }
+    ));
+    registerFunction(std::make_shared<LIRBuiltinFunction>(
         "_builtin_list_pop", std::vector<TypeTag>{TypeTag::List}, TypeTag::Any,
         [](const std::vector<ValuePtr>& args) -> ValuePtr {
             return std::make_shared<Value>(std::make_shared<::Type>(TypeTag::Nil), nullptr);

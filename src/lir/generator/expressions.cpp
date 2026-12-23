@@ -2605,6 +2605,7 @@ Reg Generator::emit_call_expr(LM::Frontend::AST::CallExpr& expr) {
             }
 
             if (!trait_name.empty()) {
+                trait_name = resolve_canonical_trait_name(trait_name);
                 TypePtr call_result_type = expr.inferred_type;
                 if (!call_result_type) {
                     // Trait default bodies are not type-checked, so calls inside
@@ -2904,7 +2905,17 @@ Reg Generator::emit_assign_expr(LM::Frontend::AST::AssignExpr& expr) {
                 report_error("Unsupported compound assignment operator");
                 return value;
             }
-            emit_instruction(LIR_Inst(bin_op, abi_type, dst, dst, value));
+            // Compute into a temporary, then Mov into dst — the same shape a
+            // plain `dst = dst op rhs` assignment produces. Writing the binop
+            // result directly into dst skips the domain conversion the Mov
+            // performs: an `any`-typed rhs makes the binop yield a tagged
+            // LmValue word, which must be untagged before it lands in an
+            // int-typed local's raw-int64 slot.
+            Reg folded = allocate_register();
+            emit_instruction(LIR_Inst(bin_op, abi_type, folded, dst, value));
+            set_register_type(folded, expr.inferred_type
+                ? expr.inferred_type : get_register_type(value));
+            emit_instruction(LIR_Inst(LIR_Op::Mov, abi_type, dst, folded, 0));
         } else {
             // Simple assignment - just move the value
             // Set type BEFORE emitting so it's available during emit_instruction
@@ -4068,7 +4079,7 @@ Reg Generator::emit_lambda_expr(LM::Frontend::AST::LambdaExpr& expr) {
 
 Reg Generator::emit_error_construct_expr(LM::Frontend::AST::ErrorConstructExpr& expr) {
     Reg dst = allocate_register();
-    
+
     // For the unified Type? system, err() creates a generic error
     TypePtr result_type = expr.inferred_type ? expr.inferred_type : std::make_shared<::Type>(::TypeTag::ErrorUnion);
     set_register_type(dst, result_type);

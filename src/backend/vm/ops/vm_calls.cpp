@@ -12,6 +12,33 @@
 #include "../constant_utils.hh"
 #include "../compiled_resolver.hh"
 #include "../../../profiler.hh"
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
+
+static uint64_t platform_peak_rss_kb() {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        return static_cast<uint64_t>(pmc.PeakWorkingSetSize) / 1024ULL;
+    }
+    return 0;
+#else
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) {
+#ifdef __APPLE__
+        return static_cast<uint64_t>(ru.ru_maxrss) / 1024ULL;
+#else
+        return static_cast<uint64_t>(ru.ru_maxrss);
+#endif
+    }
+    return 0;
+#endif
+}
 
 namespace LM {
 namespace Backend {
@@ -275,6 +302,14 @@ void RegisterVM::execute_calls(const LIR::LIR_Inst* pc) {
                         }
                     }
                     if (pc->dst != UINT32_MAX && pc->dst < registers.size()) registers[pc->dst] = VAL_NIL;
+                    handled = true;
+                } else if (fname == "_builtin_peak_rss_kb") {
+                    if (pc->dst != UINT32_MAX && pc->dst < registers.size())
+                        registers[pc->dst] = make_i64(static_cast<int64_t>(platform_peak_rss_kb()));
+                    handled = true;
+                } else if (fname == "_builtin_live_allocations") {
+                    if (pc->dst != UINT32_MAX && pc->dst < registers.size())
+                        registers[pc->dst] = make_i64(static_cast<int64_t>(this->live_allocation_count()));
                     handled = true;
                 } else if (fname == "_builtin_list_reserve" && pc->call_args.size() >= 2) {
                     RegisterValue list_val = registers[pc->call_args[0]];

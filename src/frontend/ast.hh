@@ -929,8 +929,12 @@ namespace AST {
 
     // Error construction expression (err() calls)
     struct ErrorConstructExpr : public Expression {
-        std::string errorType;                   // Error type name
-        std::vector<std::shared_ptr<Expression>> arguments;  // Constructor arguments
+        std::string errorType;                   // Error type name (inferred for diagnostics)
+        std::vector<std::shared_ptr<Expression>> arguments;  // Constructor arguments (legacy)
+        // `err(<expr>)` value form: the evaluated expression becomes the error
+        // union's payload verbatim -- typically an `Error(...)`/`BindError(...)`
+        // frame construction or an already-bound error value for propagation.
+        std::shared_ptr<Expression> payload;
     };
 
     // Success value construction (ok() calls)

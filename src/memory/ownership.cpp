@@ -601,8 +601,13 @@ class Analyzer {
             if (cast->targetType && cast->targetType->typeName == "any" && value.managed) {
                 consume(flow, value.source, *cast); value.source = 0;
             } else if (managed(cast->inferred_type)) {
-                if (value.source) value.references[value.source] = flow.states[value.source].generation;
-                value.unknown |= !value.managed; value.managed = true; value.source = 0;
+                // An opaque/unknown source (for example a union fn-call result)
+                // gets a checked runtime reference. Do not also alias it to the
+                // source binding: that binding may be a loop-local redefined on
+                // every iteration, which would make the outer holder stale.
+                const bool opaque_source = value.unknown || !value.managed;
+                if (!opaque_source && value.source) value.references[value.source] = flow.states[value.source].generation;
+                value.unknown |= opaque_source; value.managed = true; value.source = 0;
             } else {
                 value.managed = false;
                 value.unknown = false;
@@ -693,6 +698,7 @@ class Analyzer {
             expression(range->start, flow); expression(range->end, flow); expression(range->step, flow);
         } else if (auto error_value = std::dynamic_pointer_cast<A::ErrorConstructExpr>(e)) {
             for (auto& argument : error_value->arguments) expression(argument, flow);
+            if (error_value->payload) expression(error_value->payload, flow);
         } else if (auto closure = std::dynamic_pointer_cast<A::CallClosureExpr>(e)) {
             A::CallExpr call_expr; call_expr.memory_info = closure->memory_info; call_expr.line = closure->line;
             call_expr.inferred_type = closure->inferred_type; call_expr.callee = closure->closure;

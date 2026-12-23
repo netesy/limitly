@@ -290,6 +290,9 @@ bool TypeChecker::is_type_compatible(TypePtr expected, TypePtr actual) {
                 if (fit != frame_declarations.end() && tit != trait_declarations.end()) {
                     for (const auto& imp : fit->second.declaration->implements) if (get_base(imp) == get_base(target_trait)) return true;
                     for (const auto& tm : tit->second.declaration->methods) {
+                        // Trait methods with a body are default implementations;
+                        // a frame does not need to provide them itself.
+                        if (tm->body) continue;
                         bool found = false;
                         for (const auto& fm : fit->second.declaration->methods) if (fm->name == tm->name) { found = true; break; }
                         if (!found) return false;
@@ -890,12 +893,59 @@ std::vector<std::string> TypeChecker::infer_function_error_types(const std::shar
     return errorTypes;
 }
 
+static std::string error_type_name_from_frame_type(const TypePtr& type) {
+    if (!type || type->tag != TypeTag::Frame) return "";
+    if (const auto* frameType = std::get_if<FrameType>(&type->extra)) {
+        std::string name = frameType->name;
+        size_t dot = name.find_last_of('.');
+        if (dot != std::string::npos) name = name.substr(dot + 1);
+        return name;
+    }
+    return "";
+}
+
 std::vector<std::string> TypeChecker::infer_expression_error_types(const std::shared_ptr<LM::Frontend::AST::Expression>& expr) {
     std::vector<std::string> errorTypes;
     
     if (auto errorConstruct = std::dynamic_pointer_cast<LM::Frontend::AST::ErrorConstructExpr>(expr)) {
-        // Direct error construction
-        errorTypes.push_back(errorConstruct->errorType);
+        // Direct error construction: `err(Type(...))` stores the constructor
+        // call in payload, so recover the error frame name from it.
+        if (!errorConstruct->errorType.empty()) {
+            errorTypes.push_back(errorConstruct->errorType);
+        } else if (errorConstruct->payload) {
+            const auto& payload = errorConstruct->payload;
+            bool resolved_constructor = false;
+            // A frame constructor call names the error frame directly.
+            if (auto callExpr = std::dynamic_pointer_cast<LM::Frontend::AST::CallExpr>(payload)) {
+                if (auto varExpr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(callExpr->callee)) {
+                    errorTypes.push_back(varExpr->name);
+                    resolved_constructor = true;
+                } else if (auto memberExpr = std::dynamic_pointer_cast<LM::Frontend::AST::MemberExpr>(callExpr->callee)) {
+                    errorTypes.push_back(memberExpr->name);
+                    resolved_constructor = true;
+                }
+            }
+            if (!resolved_constructor) {
+                // Variable/member payload like `err(e)`: use the payload's
+                // static type, not the variable name.
+                TypePtr payload_type = payload->inferred_type;
+                if (!payload_type) {
+                    if (auto varExpr = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(payload)) {
+                        payload_type = lookup_variable(varExpr->name);
+                    }
+                }
+                if (payload_type && payload_type->tag == TypeTag::ErrorUnion) {
+                    if (const auto* eu = std::get_if<ErrorUnionType>(&payload_type->extra)) {
+                        for (const auto& errorName : eu->errorTypes) {
+                            if (!errorName.empty()) errorTypes.push_back(errorName);
+                        }
+                    }
+                } else if (payload_type) {
+                    std::string errorName = error_type_name_from_frame_type(payload_type);
+                    if (!errorName.empty()) errorTypes.push_back(errorName);
+                }
+            }
+        }
         
     } else if (auto fallibleExpr = std::dynamic_pointer_cast<LM::Frontend::AST::FallibleExpr>(expr)) {
         // Fallible expression with ? operator - propagates errors from inner expression

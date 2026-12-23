@@ -29,10 +29,16 @@ struct alignas(std::max_align_t) AllocationHeader {
     void* base;
 };
 
+struct MemoryChunk {
+    void* base;
+    size_t count;
+    size_t free_count;
+};
+
 class MemoryPool {
 private:
     std::vector<void*> freeBlocks;
-    std::vector<void*> allocatedChunks;  // Track chunks for cleanup
+    std::vector<MemoryChunk> allocatedChunks;  // Track chunks for cleanup
     size_t blockSize;
     size_t freeCount;
     // TEMP DIAGNOSTIC (LYMAR_POOL_DIAG): catch double-free / foreign-free at
@@ -61,8 +67,8 @@ public:
     }
 
     ~MemoryPool() {
-        for (void* chunk : allocatedChunks) {
-            std::free(chunk);
+        for (auto& chunk : allocatedChunks) {
+            std::free(chunk.base);
         }
     }
 
@@ -72,7 +78,7 @@ public:
         void* chunk = std::malloc(chunkSize);
         if (!chunk) return;
 
-        allocatedChunks.push_back(chunk);
+        allocatedChunks.push_back(MemoryChunk{chunk, count, count});
 
         // Subdivide the chunk into blocks
         char* ptr = static_cast<char*>(chunk);
@@ -102,6 +108,14 @@ public:
         void* block = freeBlocks.back();
         freeBlocks.pop_back();
         freeCount--;
+        // Account for reuse so a chunk is only freed when truly empty.
+        for (auto& ch : allocatedChunks) {
+            char* base = static_cast<char*>(ch.base);
+            if (block >= base && block < base + blockSize * ch.count) {
+                if (ch.free_count > 0) ch.free_count--;
+                break;
+            }
+        }
         if (diag) diag_inflight.insert(block);
 
         spinUnlock();
@@ -123,6 +137,33 @@ public:
         try { freeBlocks.push_back(ptr); }
         catch (...) { spinUnlock(); throw; }
         freeCount++;
+
+        // Find the chunk that owns ptr and bump its free count. When a chunk
+        // becomes entirely free and at least one other chunk remains, release
+        // the chunk's backing memory to the OS to keep peak RSS bounded.
+        for (auto it = allocatedChunks.begin(); it != allocatedChunks.end(); ++it) {
+            char* base = static_cast<char*>(it->base);
+            if (ptr >= base && ptr < base + blockSize * it->count) {
+                it->free_count++;
+                if (it->free_count == it->count && allocatedChunks.size() > 1) {
+                    // Remove this chunk's blocks from freeBlocks.
+                    void* chunk_base = it->base;
+                    size_t chunk_count = it->count;
+                    freeBlocks.erase(
+                        std::remove_if(freeBlocks.begin(), freeBlocks.end(),
+                            [chunk_base, chunk_count, this](void* b) {
+                                char* cb = static_cast<char*>(chunk_base);
+                                return b >= cb && b < cb + blockSize * chunk_count;
+                            }),
+                        freeBlocks.end());
+                    std::free(chunk_base);
+                    freeCount -= chunk_count;
+                    allocatedChunks.erase(it);
+                }
+                break;
+            }
+        }
+
         spinUnlock();
     }
 

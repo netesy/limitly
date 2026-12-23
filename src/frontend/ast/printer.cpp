@@ -836,6 +836,10 @@ void ASTPrinter::printNode(const std::shared_ptr<LM::Frontend::AST::Node>& node,
                 printNode(arg, indent + 2);
             }
         }
+        if (errorExpr->payload) {
+            std::cout << indentation << "  Payload:" << std::endl;
+            printNode(errorExpr->payload, indent + 2);
+        }
     }
     else if (auto okExpr = std::dynamic_pointer_cast<LM::Frontend::AST::OkConstructExpr>(node)) {
         std::cout << indentation << "OkConstruct:" << std::endl;

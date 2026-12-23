@@ -6,9 +6,11 @@
 #include "lymar.hh"
 #include "frontend/scanner.hh"
 #include "frontend/parser.hh"
+#ifdef _WIN32
 #include <windows.h>
 #ifdef DELETE
 #undef DELETE
+#endif
 #endif
 #include "frontend/ast.hh"
 #include "frontend/type_checker.hh"
@@ -361,6 +363,7 @@ void collect_referenced_vars(const std::shared_ptr<Frontend::AST::Node>& node, s
             }
         }
         for (const auto& arg : err_expr->arguments) collect_referenced_vars(arg, used, assigned);
+        if (err_expr->payload) collect_referenced_vars(err_expr->payload, used, assigned);
         return;
     }
 

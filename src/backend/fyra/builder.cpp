@@ -1478,6 +1478,7 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
     // 3. Build the top-level main function body
     build_function_body(main_fn, lir_func);
 
+
     // GPU stage manifest: ir::Function carries no attribute/metadata channel,
     // so stage kind, workgroup size, and mesh limits are encoded here for the
     // vendor/fyra lowering to recover. One line per gpu function:
@@ -1930,20 +1931,39 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
         }
         // Alias closure: the param plus every Mov/Copy destination reachable
         // from it. Mutations or escapes through any alias disqualify FLAT.
+        // `alias` tracks registers that denote the frame param itself
+        // (Mov/Copy). `derived` tracks registers produced by reading a field
+        // from an aliased frame (FrameGetField) plus Mov/Copy of those. A
+        // mutation performed through a `derived` register mutates the frame's
+        // field and must turn FLAT into INOUT.
         std::unordered_set<uint32_t> alias{p};
+        std::unordered_set<uint32_t> derived;
         bool grew = true;
         while (grew) {
             grew = false;
             for (const auto& in : f->instructions) {
                 if ((in.op == LIR::LIR_Op::Mov || in.op == LIR::LIR_Op::Copy) &&
-                    in.a != UINT32_MAX && alias.count(in.a) && in.dst != UINT32_MAX &&
-                    !alias.count(in.dst)) {
-                    alias.insert(in.dst);
+                    in.a != UINT32_MAX && in.dst != UINT32_MAX) {
+                    if (alias.count(in.a) && !alias.count(in.dst)) {
+                        alias.insert(in.dst);
+                        grew = true;
+                    }
+                    if (derived.count(in.a) && !derived.count(in.dst)) {
+                        derived.insert(in.dst);
+                        grew = true;
+                    }
+                }
+                if (in.op == LIR::LIR_Op::FrameGetField &&
+                    in.a != UINT32_MAX && in.dst != UINT32_MAX &&
+                    alias.count(in.a) && !derived.count(in.dst)) {
+                    derived.insert(in.dst);
                     grew = true;
                 }
             }
         }
-        bool mutates = false;
+        auto uses_derived = [&](uint32_t r) {
+            return r != UINT32_MAX && derived.count(r);
+        };
         for (const auto& in : f->instructions) {
             auto uses_alias = [&](uint32_t r) { return r != UINT32_MAX && alias.count(r); };
             switch (in.op) {
@@ -1956,7 +1976,21 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
                     // Field read; the index operand is a constant, not a reg.
                     break;
                 case LIR::LIR_Op::FrameSetField:
-                    if (uses_alias(in.dst)) mutates = true;
+                case LIR::LIR_Op::FrameSetFieldAtomic:
+                    // Mutating a field means this frame param cannot stay a
+                    // flattened (per-field) value; use the boxed pointer ABI.
+                    if (uses_alias(in.dst) || uses_derived(in.dst)) return 0;
+                    break;
+                case LIR::LIR_Op::ListAppend:
+                    // Target list register is `a`.
+                    if (uses_derived(in.a) || uses_alias(in.a)) return 0;
+                    if (uses_alias(in.b)) return 0;
+                    break;
+                case LIR::LIR_Op::ListSet:
+                case LIR::LIR_Op::DictSet:
+                    // Target container register is `dst`.
+                    if (uses_derived(in.dst) || uses_alias(in.dst)) return 0;
+                    if (uses_alias(in.b)) return 0;
                     break;
                 case LIR::LIR_Op::Mov: case LIR::LIR_Op::Copy:
                     break; // alias propagation already accounted for
@@ -1993,7 +2027,7 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
                 }
             }
         }
-        return mutates ? 2 : 1;
+        return 1;
     };
 
     out.param_elem_domains.assign(f->param_count, {});
@@ -3520,6 +3554,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             return builder_->createExternCall("time.now", {}, context_->getIntegerType(64));
         if (name == "lymar_aot_nil" && args.empty())
             return context_->getConstantInt(context_->getIntegerType(64), 2);
+        if (name == "_builtin_peak_rss_kb" && args.empty())
+            return builder_->createExternCall("lymar_aot_peak_rss_kb", {},
+                context_->getIntegerType(64));
+        if (name == "_builtin_live_allocations" && args.empty())
+            return builder_->createExternCall("lymar_aot_live_allocations", {},
+                context_->getIntegerType(64));
         if (name == "_builtin_string_hash_bytes" && args.size() == 1)
             return builder_->createExternCall("lymar_aot_string_hash", {erased_word(args[0])},
                 context_->getIntegerType(64));
@@ -5342,6 +5382,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
                     break;
                 }
+                if (name == "_builtin_peak_rss_kb" && args.empty()) {
+                    auto* res = builder_->createExternCall("lymar_aot_peak_rss_kb", {}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
+                    break;
+                }
+                if (name == "_builtin_live_allocations" && args.empty()) {
+                    auto* res = builder_->createExternCall("lymar_aot_live_allocations", {}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
+                    break;
+                }
 
                 if (auto* value = lower_runtime_builtin(name, args)) {
                     if (inst.dst != UINT32_MAX) {
@@ -5816,6 +5866,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
                     break;
                 }
+                if (name == "_builtin_peak_rss_kb" && args.empty()) {
+                    auto* res = builder_->createExternCall("lymar_aot_peak_rss_kb", {}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
+                    break;
+                }
+                if (name == "_builtin_live_allocations" && args.empty()) {
+                    auto* res = builder_->createExternCall("lymar_aot_live_allocations", {}, context_->getIntegerType(64));
+                    if (inst.dst != UINT32_MAX) store_reg(inst.dst, res, inst.result_type);
+                    break;
+                }
 
                 if (auto* value = lower_runtime_builtin(name, args)) {
                     if (inst.dst != UINT32_MAX) {
@@ -6056,6 +6116,24 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     value_arg = builder_->createExternCall("lymar_aot_untag_bool",
                         {value_arg}, context_->getIntegerType(64));
                     value_arg = FyraBuiltinFunctions::emit_bool_to_str_inline(current_module_.get(), builder_.get(), value_arg);
+                } else if (b_type == LIR::Type::I64 || b_type == LIR::Type::I32 || b_type == LIR::Type::I16 || b_type == LIR::Type::I8 ||
+                           b_type == LIR::Type::U64 || b_type == LIR::Type::U32 || b_type == LIR::Type::U16 || b_type == LIR::Type::U8 ||
+                           (lir_func.register_language_types.count(inst.b) && lir_func.register_language_types.at(inst.b) &&
+                            (lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::Int ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::Int8 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::Int16 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::Int32 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::Int64 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt8 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt16 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt32 ||
+                             lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt64))) {
+                    ir::Value* tagged = tag_word(value_arg, inst.b, inst.type_b);
+                    ir::Value* raw = builder_->createExternCall("lymar_aot_untag_int", {tagged}, context_->getIntegerType(64));
+                    ir::Value* tmp_slot = builder_->createAlloc(context_->getConstantInt(context_->getIntegerType(64), 8), context_->getIntegerType(64));
+                    builder_->createStore(raw, tmp_slot);
+                    value_arg = builder_->createLoadl(tmp_slot);
                 } else {
                     value_arg = builder_->createExternCall("lymar_aot_format_argument",
                         {tag_word(value_arg, inst.b, inst.type_b)},
@@ -6758,9 +6836,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::TupleSet: {
                 if (vtuples.count(inst.dst)) {
                     int64_t idx = const_index_of(inst.a);
-                    if (std::getenv("LYMAR_DEBUG_VT") && inst.dst == 2)
-                        std::cerr << "[VT] TupleSet dst=r" << inst.dst << " idx=" << idx
-                                  << " a=" << inst.a << " b=" << inst.b << "\n";
+
                     if (idx >= 0 && static_cast<size_t>(idx) < vtuples[inst.dst].size()) {
                         // A tuple-typed value stored into a tuple is itself a
                         // pointer-domain element; materialize nested vtuples.
@@ -6777,10 +6853,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                 load_reg(inst.b, inst.type_b));
                             break;
                         }
-                        if (std::getenv("LYMAR_DEBUG_VT") && inst.dst == 2)
-                            std::cerr << "[VT]   dom=" << dom << " stable=" << elem_src_stable(inst.b)
-                                      << " type_b=" << (int)inst.type_b << "\n";
-                        if (dom != VDOM_INVALID && elem_src_stable(inst.b)) {
+
+                        if (false && dom != VDOM_INVALID && elem_src_stable(inst.b)) {
                             auto& slot = vtuples[inst.dst][static_cast<size_t>(idx)];
                             slot.src_reg = inst.b;
                             slot.src_type = (inst.type_b != LIR::Type::Void) ? inst.type_b

@@ -394,7 +394,10 @@ void bind_all_vars(Generator* gen, std::shared_ptr<LM::Frontend::AST::Expression
         }
     }
     if (auto var = std::dynamic_pointer_cast<LM::Frontend::AST::VariableExpr>(pattern)) {
-        if (var->name != "_") gen->bind_variable(var->name, val_reg);
+        if (var->name != "_") {
+            gen->bind_variable(var->name, val_reg);
+            if (var->inferred_type) gen->set_register_language_type(val_reg, var->inferred_type);
+        }
     } else if (auto val_p = std::dynamic_pointer_cast<LM::Frontend::AST::ValPatternExpr>(pattern)) {
         Reg payload = gen->allocate_register();
         gen->emit_instruction(LIR_Inst(LIR_Op::Unwrap, Type::Ptr, payload, val_reg, 0, 1));
@@ -1899,7 +1902,7 @@ void Generator::emit_iter_over_value(LM::Frontend::AST::IterStatement& stmt, Reg
 
             enter_scope();
             enter_loop();
-            set_loop_labels(header_block->id, exit_block->id, 0);
+            set_loop_labels(header_block->id, exit_block->id, header_block->id);
 
             // Bind loop variable
             Reg loop_var_reg = allocate_register();
@@ -1944,8 +1947,10 @@ void Generator::emit_iter_over_value(LM::Frontend::AST::IterStatement& stmt, Reg
             }
             
             // Jump back to header
-            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-            add_block_edge(get_current_block(), header_block);
+            if (get_current_block() && !get_current_block()->has_terminator()) {
+                emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+                add_block_edge(get_current_block(), header_block);
+            }
 
             set_current_block(exit_block);
             exit_loop();
@@ -1965,11 +1970,12 @@ void Generator::emit_dict_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
 
     LIR_BasicBlock* header_block = create_basic_block("dict_iter_header");
     LIR_BasicBlock* body_block = create_basic_block("dict_iter_body");
+    LIR_BasicBlock* increment_block = create_basic_block("dict_iter_increment");
     LIR_BasicBlock* exit_block = create_basic_block("dict_iter_exit");
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
     // Create the dict
     Reg dict_reg = emit_dict_expr(dict_expr);
@@ -2032,7 +2038,14 @@ void Generator::emit_dict_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
         emit_stmt(*stmt.body);
     }
     
+    // Fall through to the increment block; `continue` jumps here directly.
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+        add_block_edge(get_current_block(), increment_block);
+    }
+
     // Increment index
+    set_current_block(increment_block);
     Reg one_reg = allocate_register();
     Backend::Value one_val = make_i64(1);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, one_val));
@@ -2043,8 +2056,10 @@ void Generator::emit_dict_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
     emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, new_index_reg, 0));
     
     // Jump back to header
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     set_current_block(exit_block);
     exit_loop();
@@ -2062,11 +2077,12 @@ void Generator::emit_list_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
 
     LIR_BasicBlock* header_block = create_basic_block("list_iter_header");
     LIR_BasicBlock* body_block = create_basic_block("list_iter_body");
+    LIR_BasicBlock* increment_block = create_basic_block("list_iter_increment");
     LIR_BasicBlock* exit_block = create_basic_block("list_iter_exit");
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
     // Create the list
     Reg list_reg = emit_list_expr(list_expr);
@@ -2133,7 +2149,14 @@ void Generator::emit_list_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
         emit_stmt(*stmt.body);
     }
     
+    // Fall through to the increment block; `continue` jumps here directly.
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+        add_block_edge(get_current_block(), increment_block);
+    }
+
     // Increment index
+    set_current_block(increment_block);
     Reg one_reg = allocate_register();
     Backend::Value one_val = make_i64(1);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, one_val));
@@ -2144,8 +2167,10 @@ void Generator::emit_list_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM::
     emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, new_index_reg, 0));
     
     // Jump back to header
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     set_current_block(exit_block);
     exit_loop();
@@ -2163,11 +2188,12 @@ void Generator::emit_tuple_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM:
 
     LIR_BasicBlock* header_block = create_basic_block("tuple_iter_header");
     LIR_BasicBlock* body_block = create_basic_block("tuple_iter_body");
+    LIR_BasicBlock* increment_block = create_basic_block("tuple_iter_increment");
     LIR_BasicBlock* exit_block = create_basic_block("tuple_iter_exit");
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
     // Create the tuple
     Reg tuple_reg = emit_tuple_expr(tuple_expr);
@@ -2227,7 +2253,14 @@ void Generator::emit_tuple_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM:
         emit_stmt(*stmt.body);
     }
     
+    // Fall through to the increment block; `continue` jumps here directly.
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+        add_block_edge(get_current_block(), increment_block);
+    }
+
     // Increment index
+    set_current_block(increment_block);
     Reg one_reg = allocate_register();
     Backend::Value one_val = make_i64(1);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, one_val));
@@ -2238,8 +2271,10 @@ void Generator::emit_tuple_iter_stmt(LM::Frontend::AST::IterStatement& stmt, LM:
     emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, new_index_reg, 0));
     
     // Jump back to header
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     set_current_block(exit_block);
     exit_loop();
@@ -2261,11 +2296,12 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
 
         LIR_BasicBlock* header_block = create_basic_block("dict_var_iter_header");
         LIR_BasicBlock* body_block = create_basic_block("dict_var_iter_body");
+        LIR_BasicBlock* increment_block = create_basic_block("dict_var_iter_increment");
         LIR_BasicBlock* exit_block = create_basic_block("dict_var_iter_exit");
 
         enter_scope();
         enter_loop();
-        set_loop_labels(header_block->id, exit_block->id, 0);
+        set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
         Reg key_reg = allocate_register();
         Reg val_reg = allocate_register();
@@ -2336,7 +2372,14 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
             emit_stmt(*stmt.body);
         }
 
+        // Fall through to the increment block; `continue` jumps here directly.
+        if (get_current_block() && !get_current_block()->has_terminator()) {
+            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+            add_block_edge(get_current_block(), increment_block);
+        }
+
         // index++
+        set_current_block(increment_block);
         Reg one_reg = allocate_register();
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, make_i64(1)));
         set_register_type(one_reg, int_type);
@@ -2345,8 +2388,10 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         set_register_type(next_reg, int_type);
         emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, next_reg, 0));
 
-        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-        add_block_edge(get_current_block(), header_block);
+        if (get_current_block() && !get_current_block()->has_terminator()) {
+            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+            add_block_edge(get_current_block(), header_block);
+        }
 
         set_current_block(exit_block);
         exit_loop();
@@ -2360,11 +2405,12 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
 
         LIR_BasicBlock* header_block = create_basic_block("dict_key_iter_header");
         LIR_BasicBlock* body_block = create_basic_block("dict_key_iter_body");
+        LIR_BasicBlock* increment_block = create_basic_block("dict_key_iter_increment");
         LIR_BasicBlock* exit_block = create_basic_block("dict_key_iter_exit");
 
         enter_scope();
         enter_loop();
-        set_loop_labels(header_block->id, exit_block->id, 0);
+        set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
         Reg key_reg = allocate_register();
         bind_variable(key_var, key_reg);
@@ -2417,7 +2463,14 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
             emit_stmt(*stmt.body);
         }
 
+        // Fall through to the increment block; `continue` jumps here directly.
+        if (get_current_block() && !get_current_block()->has_terminator()) {
+            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+            add_block_edge(get_current_block(), increment_block);
+        }
+
         // index++
+        set_current_block(increment_block);
         Reg one_reg = allocate_register();
         emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, make_i64(1)));
         set_register_type(one_reg, int_type);
@@ -2426,8 +2479,10 @@ void Generator::emit_dict_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         set_register_type(next_reg, int_type);
         emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, next_reg, 0));
 
-        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-        add_block_edge(get_current_block(), header_block);
+        if (get_current_block() && !get_current_block()->has_terminator()) {
+            emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+            add_block_edge(get_current_block(), header_block);
+        }
 
         set_current_block(exit_block);
         exit_loop();
@@ -2454,11 +2509,12 @@ void Generator::emit_list_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
 
     LIR_BasicBlock* header_block = create_basic_block("list_var_iter_header");
     LIR_BasicBlock* body_block = create_basic_block("list_var_iter_body");
+    LIR_BasicBlock* increment_block = create_basic_block("list_var_iter_increment");
     LIR_BasicBlock* exit_block = create_basic_block("list_var_iter_exit");
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
     // Bind loop variable
     Reg loop_var_reg = allocate_register();
@@ -2523,7 +2579,14 @@ void Generator::emit_list_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
         emit_stmt(*stmt.body);
     }
     
+    // Fall through to the increment block; `continue` jumps here directly.
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+        add_block_edge(get_current_block(), increment_block);
+    }
+
     // Increment index
+    set_current_block(increment_block);
     Reg one_reg = allocate_register();
     Backend::Value one_val = make_i64(1);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, one_val));
@@ -2534,8 +2597,10 @@ void Generator::emit_list_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt, 
     emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, new_index_reg, 0));
     
     // Jump back to header
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     set_current_block(exit_block);
     exit_loop();
@@ -2565,7 +2630,7 @@ void Generator::emit_string_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, header_block->id);
 
     Reg loop_var_reg = allocate_register();
     set_register_type(loop_var_reg, int_type);
@@ -2613,8 +2678,10 @@ void Generator::emit_string_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt
         emit_stmt(*stmt.body);
     }
 
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     // Exit block
     set_current_block(exit_block);
@@ -2633,11 +2700,12 @@ void Generator::emit_tuple_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt,
 
     LIR_BasicBlock* header_block = create_basic_block("tuple_var_iter_header");
     LIR_BasicBlock* body_block = create_basic_block("tuple_var_iter_body");
+    LIR_BasicBlock* increment_block = create_basic_block("tuple_var_iter_increment");
     LIR_BasicBlock* exit_block = create_basic_block("tuple_var_iter_exit");
 
     enter_scope();
     enter_loop();
-    set_loop_labels(header_block->id, exit_block->id, 0);
+    set_loop_labels(header_block->id, exit_block->id, increment_block->id);
 
     // Bind loop variable
     Reg loop_var_reg = allocate_register();
@@ -2694,7 +2762,14 @@ void Generator::emit_tuple_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt,
         emit_stmt(*stmt.body);
     }
     
+    // Fall through to the increment block; `continue` jumps here directly.
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, increment_block->id));
+        add_block_edge(get_current_block(), increment_block);
+    }
+
     // Increment index
+    set_current_block(increment_block);
     Reg one_reg = allocate_register();
     Backend::Value one_val = make_i64(1);
     emit_instruction(LIR_Inst(LIR_Op::LoadConst, Type::I64, one_reg, one_val));
@@ -2705,8 +2780,10 @@ void Generator::emit_tuple_var_iter_stmt(LM::Frontend::AST::IterStatement& stmt,
     emit_instruction(LIR_Inst(LIR_Op::Mov, index_reg, new_index_reg, 0));
     
     // Jump back to header
-    emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
-    add_block_edge(get_current_block(), header_block);
+    if (get_current_block() && !get_current_block()->has_terminator()) {
+        emit_instruction(LIR_Inst(LIR_Op::Jump, 0, 0, 0, header_block->id));
+        add_block_edge(get_current_block(), header_block);
+    }
 
     set_current_block(exit_block);
     exit_loop();

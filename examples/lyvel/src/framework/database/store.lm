@@ -228,6 +228,19 @@ frame TableData {
     }
 }
 
+// Normalize NULL or missing schema cells to empty strings. The store's row
+// model is {str: str} and treats "" as SQL NULL.
+fn _normalize_row(tbl: TableData, row: {str: str}): nil {
+    iter (c in tbl.columns) {
+        val v = row[c.name];
+        if (v == nil) {
+            row[c.name] = "";
+        } elif (v == "nil") {
+            row[c.name] = "";
+        }
+    }
+}
+
 frame Database {
     pub var tables: {str: TableData};
     pub var executed_migrations: [str];
@@ -497,7 +510,9 @@ frame Database {
             if (rows_val != nil and (rows_val as json.Value).is_array()) {
                 iter (ritem in (rows_val as json.Value).list_val) {
                     val rv = ritem as json.Value;
-                    tbl.rows.append(_jobj_to_map(rv));
+                    val loaded_row = _jobj_to_map(rv);
+                    _normalize_row(tbl, loaded_row);
+                    tbl.rows.append(loaded_row);
                 }
             }
             self.tables[tname] = tbl;
@@ -816,6 +831,7 @@ frame Database {
             if (c.name == col.name) { return false; }
         }
         tbl.columns.append(col);
+        iter (r in tbl.rows) { _normalize_row(tbl, r); }
         self._persist();
         return true;
     }
@@ -975,6 +991,7 @@ frame Database {
             row["id"] = "{nid}";
             tbl.next_id = nid + 1;
         }
+        _normalize_row(tbl, row);
         if (not self._row_fk_ok(tbl, row)) { return err(InsertFailed("foreign key violation")); }
         if (not self._row_unique_ok(tbl, row, -1)) { return err(InsertFailed("unique constraint violation")); }
         tbl.rows.append(row);
@@ -988,6 +1005,7 @@ frame Database {
         var out: [{str: str}] = [] as [{str: str}];
         iter (r in tbl.rows) {
             if (row_matches(r, wheres)) {
+                _normalize_row(tbl, r);
                 out.append(r);
                 if (limit != nil and len(out) >= (limit as int)) {
                     return out;
@@ -1009,10 +1027,12 @@ frame Database {
                     var merged: {str: str} = {} as {str: str};
                     iter (k, v in tbl.rows[i]) { merged[k] = v; }
                     iter (k, v in attrs) { merged[k] = v; }
+                    _normalize_row(tbl, merged);
                     if (self._row_fk_ok(tbl, merged) and self._row_unique_ok(tbl, merged, i)) {
                         iter (k, v in attrs) {
                             tbl.rows[i][k] = v;
                         }
+                        _normalize_row(tbl, tbl.rows[i]);
                         updated = updated + 1;
                     }
                 }

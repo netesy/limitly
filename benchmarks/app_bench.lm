@@ -5,7 +5,7 @@ import std.resource as res;
 // Reserve the dataset's working set through the RT_MEMORY resource and report
 // the measured allocation in KB (cross-platform, replacing the Linux-only
 // /proc/self/statm read).
-fn measure_footprint_kb(footprint_bytes: int): int {
+fn reserved_footprint_kb(footprint_bytes: int): int {
     var mem = res.create_memory(footprint_bytes)? else {
         return 0;
     };
@@ -59,11 +59,13 @@ fn main(): int {
 
     var t1 = clock();
     var dur_ms = (t1 - t0) * 1000.0;
-    var rss = measure_footprint_kb(len(data) * 8);
+    var rss = _builtin_peak_rss_kb();
+    var reserved = reserved_footprint_kb(len(data) * 8);
 
     print("LYMAR_APP_RUNTIME_MS={dur_ms}");
     print("LYMAR_APP_HASH={hash}");
     print("LYMAR_APP_RSS_KB={rss}");
+    print("LYMAR_APP_RESERVED_KB={reserved}");
 
     return 0;
 }

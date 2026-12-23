@@ -9,6 +9,7 @@ import std.time as time;
 import src.bootstrap.app as bootstrap;
 import src.framework.http.request as request;
 import src.framework.http.response as resp;
+import src.routes.bench show BenchHandler;
 
 // Per-connection incremental state for the non-blocking event loop.
 frame HttpConnectionState {
@@ -29,7 +30,10 @@ fn serve_once(application: bootstrap.Application, method: str, path: str, body: 
     return "HTTP {res.status_code}: {res.body}";
 }
 
-fn dispatch_via_router(r: Router, application: bootstrap.Application, sreq: ServerRequest): ServerResponse {
+fn dispatch_via_router(r: Router, application: bootstrap.Application, bench: BenchHandler, sreq: ServerRequest): ServerResponse {
+    if (sreq.path == "/health" or sreq.path == "/feed" or sreq.path == "/items") {
+        return bench.handle(sreq);
+    }
     if (sreq.path == "/ping" and r.can_handle(sreq.method, sreq.path)) {
         return ServerResponse(status=200, status_text="OK", body="pong");
     }
@@ -39,7 +43,7 @@ fn dispatch_via_router(r: Router, application: bootstrap.Application, sreq: Serv
 
 // Serve every complete HTTP/1.1 request currently buffered on one
 // connection. Returns true while the connection stays open.
-fn serve_buffered(srv: Server, r: Router, application: bootstrap.Application, state: HttpConnectionState): bool {
+fn serve_buffered(srv: Server, r: Router, application: bootstrap.Application, bench: BenchHandler, state: HttpConnectionState): bool {
     while (true) {
         val total = http1_request_length(state.buffer);
         if (total == 0) { return true; }
@@ -52,7 +56,7 @@ fn serve_buffered(srv: Server, r: Router, application: bootstrap.Application, st
         state.buffer = _builtin_substring(state.buffer, total, len(state.buffer));
         val sreq = parse_server_request(raw);
         val keep = not request_wants_close(sreq);
-        val sresp = dispatch_via_router(r, application, sreq);
+        val sresp = dispatch_via_router(r, application, bench, sreq);
         srv.send_handle(state.handle, sresp, keep, false, 0);
         if (not keep) {
             state.closed = true;
@@ -65,6 +69,7 @@ fn main(): int {
     val app = bootstrap.create_app();
     app.migrate();
     app.seed();
+    val bench = BenchHandler("storage/bench.sqlite");
 
     val r = router();
     r.get("/ping", fn(_req: RouteRequest): RouteResponse {
@@ -97,23 +102,25 @@ fn main(): int {
             // its own bytes and only complete requests are dispatched. A
             // slow/partial client never blocks other connected clients.
             var conns: [HttpConnectionState] = [] as [HttpConnectionState];
+            var idle_spins = 0;
             while (srv.is_running) {
                 app.websocket.poll();
                 if (srv.poll_h3()) {
                     val h3_opt = srv.read_h3_request();
                     if (h3_opt != nil) {
                         val h3_req = h3_opt as ServerRequest;
-                        val sresp = dispatch_via_router(r, app, h3_req);
+                        val sresp = dispatch_via_router(r, app, bench, h3_req);
                         srv.send_h3_response(h3_req, sresp);
                     }
                 }
 
-                var accepted = 0;
+                var did_work = false;
+                idle_spins = 0;
                 while (srv.poll_listen() and len(conns) < 1024) {
                     val h = srv.try_accept_handle();
                     if (h < 0) { break; }
                     conns.append(HttpConnectionState(h));
-                    accepted = accepted + 1;
+                    did_work = true;
                 }
 
                 var alive: [HttpConnectionState] = [] as [HttpConnectionState];
@@ -129,11 +136,15 @@ fn main(): int {
                                 open = false;
                             } else {
                                 state.buffer = state.buffer + data;
+                                did_work = true;
                             }
                         }
                     }
                     if (open) {
-                        open = serve_buffered(srv, r, app, state);
+                        if (len(state.buffer) > 0 and http1_request_length(state.buffer) != 0) {
+                            did_work = true;
+                        }
+                        open = serve_buffered(srv, r, app, bench, state);
                     }
                     if (open) {
                         alive.append(state);
@@ -143,8 +154,12 @@ fn main(): int {
                 }
                 conns = alive;
 
-                if (accepted == 0) {
-                    time.sleep_ms(1);
+                if (not did_work) {
+                    if (idle_spins < 64) {
+                        idle_spins = idle_spins + 1;
+                    } else {
+                        time.sleep_ms(1);
+                    }
                 }
             }
         }

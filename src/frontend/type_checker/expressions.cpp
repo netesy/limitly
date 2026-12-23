@@ -3633,6 +3633,12 @@ bool TypeChecker::should_capture_variable(const std::string& name) const {
 
 TypePtr TypeChecker::check_error_construct_expr(std::shared_ptr<LM::Frontend::AST::ErrorConstructExpr> expr) {
     if (!expr) return nullptr;
+
+    // Type-check the payload expression so its inferred type is available for
+    // error-type inference (e.g. `err(e)` needs the static type of `e`).
+    if (expr->payload) {
+        check_expression(expr->payload);
+    }
     
     // For err() constructs, we need to infer the Type? from the function's return type context
     // If we're in a function that returns Type?, then err() should return that same Type?
@@ -3743,6 +3749,12 @@ TypePtr TypeChecker::check_fallible_expr(std::shared_ptr<LM::Frontend::AST::Fall
     if (!success_type) {
         add_error("Failed to extract payload type", expr->line);
         return type_system.NIL_TYPE;
+    }
+
+    // Type-check the `? else { ... }` fallback body so its expressions get
+    // inferred types for LIR lowering (self method calls, list.append, etc.).
+    if (expr->elseHandler) {
+        check_statement(expr->elseHandler);
     }
 
     // Bare `?` propagation of an optional returns nil, so the enclosing

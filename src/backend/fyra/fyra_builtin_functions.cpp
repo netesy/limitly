@@ -1239,6 +1239,8 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         // header[3] = vals
         ir::Value* vals_slot = builder->createAdd(header, ctx->getConstantInt(i64, 24));
         builder->createStore(vals, vals_slot);
+        builder->createExternCall("lymar_aot_edge", {keys_slot, keys}, void_ty);
+        builder->createExternCall("lymar_aot_edge", {vals_slot, vals}, void_ty);
 
         ir::Instruction* i_slot = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
         builder->createStore(ctx->getConstantInt(i64, 0), i_slot);
@@ -1310,6 +1312,7 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         builder->setInsertPoint(b_update);
         ir::Value* v_addr_upd = builder->createAdd(vals, k_off);
         builder->createStore(val, v_addr_upd);
+        builder->createExternCall("lymar_aot_edge", {v_addr_upd, val}, void_ty);
         builder->createRet(nullptr);
 
         builder->setInsertPoint(b_next);
@@ -1338,6 +1341,8 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         ir::Value* ins_v_addr = builder->createAdd(cur_vals, ins_off);
         builder->createStore(key, ins_k_addr);
         builder->createStore(val, ins_v_addr);
+        builder->createExternCall("lymar_aot_edge", {ins_k_addr, key}, void_ty);
+        builder->createExternCall("lymar_aot_edge", {ins_v_addr, val}, void_ty);
 
         ir::Value* new_cnt = builder->createAdd(count, ctx->getConstantInt(i64, 1));
         builder->createStore(new_cnt, dict_ptr);

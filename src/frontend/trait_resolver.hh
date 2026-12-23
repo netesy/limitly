@@ -15,9 +15,7 @@ public:
     // Currently a placeholder; actual implementation will populate the symbol database
     // with trait symbols and perform inheritance checks.
     void resolve_all(const ModuleManager& manager) {
-        // TODO: iterate over manager's loaded modules, extract trait declarations,
-        // and register them into symbol_db_. For now, we simply iterate to avoid unused
-        // variable warnings.
+        // Trait resolution is currently handled elsewhere; this is a placeholder.
         (void)manager;
     }
 

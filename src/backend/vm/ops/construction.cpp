@@ -73,7 +73,6 @@ void RegisterVM::execute_construct_buffer_from_ptr(const LIR::LIR_Inst* pc) {
         return;
     }
     
-    // TODO: Create buffer object wrapping this pointer
     // For now, just return raw pointer
     registers[pc->dst] = BOX_PTR(ptr);
 }
@@ -82,7 +81,6 @@ void RegisterVM::execute_construct_buffer_from_ptr(const LIR::LIR_Inst* pc) {
 void RegisterVM::execute_construct_buffer_capacity(const LIR::LIR_Inst* pc) {
     RegisterValue buf = registers[pc->a];
     
-    // TODO: Extract capacity from buffer frame
     // For now, return 0
     registers[pc->dst] = make_i64(raw_memory_size(buf));
 }
@@ -91,7 +89,6 @@ void RegisterVM::execute_construct_buffer_capacity(const LIR::LIR_Inst* pc) {
 void RegisterVM::execute_construct_buffer_size(const LIR::LIR_Inst* pc) {
     RegisterValue buf = registers[pc->a];
     
-    // TODO: Extract size from buffer frame
     // For now, return 0
     registers[pc->dst] = make_i64(raw_memory_size(buf));
 }
@@ -105,7 +102,6 @@ void RegisterVM::execute_construct_buffer_as_ptr(const LIR::LIR_Inst* pc) {
         return;
     }
     
-    // TODO: Extract pointer from buffer frame
     // For now, just pass through
     registers[pc->dst] = buf;
 }
@@ -119,7 +115,6 @@ void RegisterVM::execute_construct_cstring_from_ptr(const LIR::LIR_Inst* pc) {
     
     void* ptr = UNBOX_PTR(registers[pc->a]);
     
-    // TODO: Create CString frame wrapping this pointer
     // For now, just return the pointer
     registers[pc->dst] = BOX_PTR(ptr);
 }
@@ -133,7 +128,6 @@ void RegisterVM::execute_construct_cstring_ptr(const LIR::LIR_Inst* pc) {
         return;
     }
     
-    // TODO: Extract ptr field from CString frame
     // For now, just pass through
     registers[pc->dst] = cstr_obj;
 }

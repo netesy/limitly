@@ -670,7 +670,8 @@ void serExpr(const std::shared_ptr<AST::Expression>& e, Writer& w) {
     }
     if(auto x=std::dynamic_pointer_cast<AST::ErrorConstructExpr>(e)){
         serExprHead(*x,K_ERROR_CONSTRUCT,w); w.str(x->errorType);
-        w.u32((uint32_t)x->arguments.size()); for(auto&a:x->arguments) serExpr(a,w); return;
+        w.u32((uint32_t)x->arguments.size()); for(auto&a:x->arguments) serExpr(a,w);
+        w.u8(x->payload?1:0); if(x->payload) serExpr(x->payload,w); return;
     }
     if(auto x=std::dynamic_pointer_cast<AST::OkConstructExpr>(e)){
         serExprHead(*x,K_OK_CONSTRUCT,w); if(x->value){w.u8(1);serExpr(x->value,w);}else w.u8(0); return;
@@ -1055,7 +1056,7 @@ std::shared_ptr<AST::Expression> deserExpr(Reader& r) {
     }
     case K_TYPE_LITERAL: { auto e=std::make_shared<AST::TypeLiteralExpr>(); e->annotation=deserTypeAnn(r); e->resolvedType=deserType(r); out=e; break;}
     case K_FALLIBLE: { auto e=std::make_shared<AST::FallibleExpr>(); e->expression=deserExpr(r); if(r.u8()) e->elseHandler=deserStmt(r); e->elseVariable=r.str(); out=e; break;}
-    case K_ERROR_CONSTRUCT: { auto e=std::make_shared<AST::ErrorConstructExpr>(); e->errorType=r.str(); uint32_t n=r.u32(); e->arguments.resize(n); for(auto&a:e->arguments) a=deserExpr(r); out=e; break;}
+    case K_ERROR_CONSTRUCT: { auto e=std::make_shared<AST::ErrorConstructExpr>(); e->errorType=r.str(); uint32_t n=r.u32(); e->arguments.resize(n); for(auto&a:e->arguments) a=deserExpr(r); if(r.u8()) e->payload=deserExpr(r); out=e; break;}
     case K_OK_CONSTRUCT: { auto e=std::make_shared<AST::OkConstructExpr>(); if(r.u8()) e->value=deserExpr(r); out=e; break;}
     case K_SOME: { auto e=std::make_shared<AST::SomeConstructExpr>(); if(r.u8()) e->value=deserExpr(r); out=e; break;}
     case K_NONE: out=std::make_shared<AST::NoneConstructExpr>(); break;

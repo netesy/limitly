@@ -331,10 +331,7 @@ on the focused component — reuse, don't rewrite.
   fails with `unresolved function __lir_internal_ok__.<method>`. `T | nil`
   returns don't coerce Frame→Union either. → Optional-trait channels use
   `any` (`child_at`, `find_widget`); cast back with `as Component`.
-- **Implicit Frame→Trait coercion ignores trait default methods** —
-  `is_type_compatible` requires every trait method name present in the
-  frame's own method list. → Shared leaf behavior lives on `Placed`
-  (promoted via `embed`), not as trait defaults.
+- **Implicit Frame→Trait coercion ignores trait default methods — FIXED**: coercion now skips trait methods that carry a default implementation, so frames relying on defaults convert correctly.
 - **Staged fns fold intra-module only** — a cross-module staged call
   yields `nil` at runtime. → staged helpers use the d3 pattern:
   private `staged fn` + `pub const` pre-folds + `pub fn` runtime twins.

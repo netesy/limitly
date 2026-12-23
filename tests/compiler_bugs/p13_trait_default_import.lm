@@ -1,0 +1,25 @@
+import tests.compiler_bugs.p13_trait_default_module_lib show Widget, Registry;
+
+frame Box: Widget {
+    pub fn name(): str { return "box"; }
+}
+
+fn call_icon(w: Widget): str { return w.icon(); }
+
+fn main() {
+    val b = Box();
+    val via_param = call_icon(b);
+    val reg = Registry();
+    reg.register(b);
+    val via_registry = reg.icon_of_first();
+    if (via_param != "cube:box") {
+        print("FAIL param: " + via_param);
+        return 1;
+    }
+    if (via_registry != "cube:box") {
+        print("FAIL registry: " + via_registry);
+        return 1;
+    }
+    print("ok");
+    return 0;
+}

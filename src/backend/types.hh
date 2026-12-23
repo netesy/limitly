@@ -1809,7 +1809,7 @@ public:
         }
 
         case TypeTag::TraitObject:
-            // TODO: implement checks for these
+            // TraitObject checks are not implemented yet.
             return false;
         }
 

@@ -412,6 +412,7 @@ tests/compiler_bugs/p12_fallible.lm
 tests/compiler_bugs/p12c.lm
 tests/compiler_bugs/p12f.lm
 tests/compiler_bugs/p12g.lm
+tests/compiler_bugs/p13_trait_default_import.lm
 tests/compiler_bugs/p1_semicolon.lm
 tests/compiler_bugs/p2b.lm
 tests/compiler_bugs/p4_sqrt.lm

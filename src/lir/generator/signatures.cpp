@@ -591,7 +591,7 @@ void Generator::collect_trait_signature(std::shared_ptr<LM::Frontend::AST::Trait
         // Only register if it has a body (default implementation)
         if (method->body && !method->body->statements.empty()) {
             FunctionInfo func_info;
-            func_info.name = trait_decl->name + "." + method->name;
+            func_info.name = trait_name + "." + method->name;
             func_info.param_count = method->params.size() + 1; // +1 for 'this'
             func_info.visibility = LM::Frontend::AST::VisibilityLevel::Public;
             func_info.has_closure = false;

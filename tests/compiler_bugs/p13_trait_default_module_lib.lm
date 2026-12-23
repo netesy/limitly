@@ -1,0 +1,17 @@
+trait Widget {
+    fn name(): str;
+    fn icon(): str { return "cube:" + self.name(); }
+}
+
+frame Registry {
+    var items: [Widget];
+
+    pub init() { self.items = [] as [Widget]; }
+
+    pub fn register(r: Widget): nil { self.items.append(r); }
+
+    pub fn icon_of_first(): str {
+        iter (r in self.items) { return r.icon(); }
+        return "";
+    }
+}
