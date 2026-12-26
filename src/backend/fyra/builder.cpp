@@ -2583,6 +2583,94 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
         }
     }
+    // Virtual (tag, payload) SSA pairs for local ConstructOk/ConstructError
+    // whose only uses are IsError/Unwrap/UnwrapOr/RegionMove/CmpEQ-nil: avoids
+    // the 32-byte heap allocation and lymar_aot_union_is_error/unwrap calls.
+    struct VirtualErrorUnion {
+        bool is_err = false;
+        ir::Value* payload = nullptr;
+        ir::Instruction* payload_slot = nullptr;
+    };
+    std::unordered_set<uint32_t> nil_const_regs;
+    std::unordered_set<uint32_t> virtual_eu_candidates;
+    std::unordered_map<uint32_t, VirtualErrorUnion> virtual_eus;
+    {
+        std::unordered_map<uint32_t, uint32_t> eu_defs;
+        std::unordered_map<uint32_t, uint32_t> all_defs;
+        std::unordered_set<uint32_t> eu_bad;
+        for (const auto& inst : lir_func.instructions) {
+            if (inst.dst != UINT32_MAX &&
+                inst.op != LIR::LIR_Op::FrameSetField && inst.op != LIR::LIR_Op::TupleSet &&
+                inst.op != LIR::LIR_Op::ListSet && inst.op != LIR::LIR_Op::DictSet &&
+                inst.op != LIR::LIR_Op::ListAppend && inst.op != LIR::LIR_Op::RegionMove &&
+                inst.op != LIR::LIR_Op::RegionEnter && inst.op != LIR::LIR_Op::RegionExit &&
+                inst.op != LIR::LIR_Op::Nop && inst.op != LIR::LIR_Op::Label &&
+                inst.op != LIR::LIR_Op::Jump && inst.op != LIR::LIR_Op::JumpIf &&
+                inst.op != LIR::LIR_Op::JumpIfFalse && inst.op != LIR::LIR_Op::Return &&
+                inst.op != LIR::LIR_Op::Ret) {
+                all_defs[inst.dst]++;
+                if (inst.op == LIR::LIR_Op::LoadConst && IS_NIL(inst.const_val)) {
+                    nil_const_regs.insert(inst.dst);
+                } else if (inst.op == LIR::LIR_Op::ConstructOk || inst.op == LIR::LIR_Op::ConstructError) {
+                    eu_defs[inst.dst]++;
+                    virtual_eu_candidates.insert(inst.dst);
+                } else {
+                    eu_bad.insert(inst.dst);
+                }
+            }
+        }
+        for (auto it = nil_const_regs.begin(); it != nil_const_regs.end();) {
+            if (all_defs[*it] != 1) it = nil_const_regs.erase(it);
+            else ++it;
+        }
+        for (const auto& inst : lir_func.instructions) {
+            auto mark_bad = [&](uint32_t r) { if (r != UINT32_MAX) eu_bad.insert(r); };
+            if (inst.op == LIR::LIR_Op::ConstructOk || inst.op == LIR::LIR_Op::ConstructError) {
+                mark_bad(inst.a);
+            } else if (inst.op == LIR::LIR_Op::IsError || inst.op == LIR::LIR_Op::Unwrap) {
+                // Unary ops: only inst.a is read (and it may be the virtual EU).
+            } else if (inst.op == LIR::LIR_Op::UnwrapOr) {
+                mark_bad(inst.b);
+            } else if (inst.op == LIR::LIR_Op::CmpEQ || inst.op == LIR::LIR_Op::CmpNEQ) {
+                if (nil_const_regs.count(inst.b) && !nil_const_regs.count(inst.a)) {
+                    // Safe to compare virtual EU against nil constant.
+                } else if (nil_const_regs.count(inst.a) && !nil_const_regs.count(inst.b)) {
+                    // Safe to compare nil constant against virtual EU.
+                } else {
+                    mark_bad(inst.a);
+                    mark_bad(inst.b);
+                }
+            } else if (inst.op == LIR::LIR_Op::RegionMove ||
+                       inst.op == LIR::LIR_Op::RegionEnter || inst.op == LIR::LIR_Op::RegionExit ||
+                       inst.op == LIR::LIR_Op::Nop || inst.op == LIR::LIR_Op::Label ||
+                       inst.op == LIR::LIR_Op::Jump || inst.op == LIR::LIR_Op::FuncDef ||
+                       inst.op == LIR::LIR_Op::LoadConst || inst.op == LIR::LIR_Op::LoadGlobal ||
+                       inst.op == LIR::LIR_Op::Param) {
+                // No register inputs that materialize error unions.
+            } else if (inst.op == LIR::LIR_Op::Mov || inst.op == LIR::LIR_Op::Copy ||
+                       inst.op == LIR::LIR_Op::Cast || inst.op == LIR::LIR_Op::Neg ||
+                       inst.op == LIR::LIR_Op::ToString || inst.op == LIR::LIR_Op::JumpIf ||
+                       inst.op == LIR::LIR_Op::JumpIfFalse || inst.isReturn()) {
+                mark_bad(inst.a);
+            } else {
+                mark_bad(inst.a);
+                mark_bad(inst.b);
+                for (auto ar : inst.call_args) mark_bad(ar);
+                if (inst.op == LIR::LIR_Op::FrameSetField || inst.op == LIR::LIR_Op::TupleSet ||
+                    inst.op == LIR::LIR_Op::ListSet || inst.op == LIR::LIR_Op::DictSet ||
+                    inst.op == LIR::LIR_Op::ListAppend) {
+                    mark_bad(inst.dst);
+                }
+            }
+        }
+        for (auto it = virtual_eu_candidates.begin(); it != virtual_eu_candidates.end();) {
+            if (eu_defs[*it] != 1 || eu_bad.count(*it)) {
+                it = virtual_eu_candidates.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
         fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
         for (uint32_t r : unique_list_regs_) fprintf(stderr, "  reg %u\n", r);
@@ -4188,6 +4276,15 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::RegionMove: {
+                if (virtual_eus.count(inst.a)) {
+                    auto& veu = virtual_eus[inst.a];
+                    ir::Value* pv = veu.payload_slot ? builder_->createLoadl(veu.payload_slot) : veu.payload;
+                    if (pv) {
+                        builder_->createExternCall("lymar_aot_region_move", {pv,
+                            context_->getConstantInt(context_->getIntegerType(64), inst.imm), get_caller_region()}, nullptr);
+                    }
+                    break;
+                }
                 // Skip only under the vt_safe proof: the tuple is guaranteed
                 // to NEVER materialize, so no heap word exists to promote.
                 // A merely-currently-virtual tuple may materialize later
@@ -4816,7 +4913,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 auto a_hdr_it = cmp_only_str_hdrs.find(inst.a);
                 auto b_hdr_it = cmp_only_str_hdrs.find(inst.b);
                 ir::Value* equal = nullptr;
-                if (a_hdr_it != cmp_only_str_hdrs.end() && b_hdr_it != cmp_only_str_hdrs.end()) {
+                if ((virtual_eus.count(inst.a) && nil_const_regs.count(inst.b)) ||
+                    (virtual_eus.count(inst.b) && nil_const_regs.count(inst.a))) {
+                    equal = context_->getConstantInt(context_->getIntegerType(64), 0);
+                } else if (a_hdr_it != cmp_only_str_hdrs.end() && b_hdr_it != cmp_only_str_hdrs.end()) {
                     bool same = reg_string_literals[inst.a] == reg_string_literals[inst.b];
                     equal = context_->getConstantInt(context_->getIntegerType(64), same ? 1 : 0);
                 } else if (a_hdr_it != cmp_only_str_hdrs.end()) {
@@ -6244,6 +6344,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::ConstructError: {
                 ir::Value* payload = (inst.a != UINT32_MAX) ? tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
                 payload = builder_->createExternCall("lymar_aot_param_pop", {payload}, context_->getIntegerType(64));
+                if (virtual_eu_candidates.count(inst.dst)) {
+                    auto* pslot = entry_alloc(nullptr, context_->getConstantInt(context_->getIntegerType(64), 8));
+                    pslot->setName("veu_payload_" + std::to_string(inst.dst));
+                    builder_->createStore(payload, pslot);
+                    virtual_eus[inst.dst] = {true, payload, pslot};
+                    break;
+                }
                 ir::Value* err_box = builder_->createExternCall("memory.alloc", {context_->getConstantInt(context_->getIntegerType(64), 32)}, context_->getIntegerType(64));
                 builder_->createStore(context_->getConstantInt(context_->getIntegerType(64), 0x4C594D41524F4B21LL), err_box);
                 builder_->createStore(context_->getConstantInt(context_->getIntegerType(64), 1), builder_->createAdd(err_box, context_->getConstantInt(context_->getIntegerType(64), 8)));
@@ -6259,6 +6366,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::ConstructOk: {
                 ir::Value* payload = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
+                if (virtual_eu_candidates.count(inst.dst)) {
+                    auto* pslot = entry_alloc(nullptr, context_->getConstantInt(context_->getIntegerType(64), 8));
+                    pslot->setName("veu_payload_" + std::to_string(inst.dst));
+                    builder_->createStore(payload, pslot);
+                    virtual_eus[inst.dst] = {false, payload, pslot};
+                    break;
+                }
                 ir::Value* ok_box = builder_->createExternCall("memory.alloc", {context_->getConstantInt(context_->getIntegerType(64), 32)}, context_->getIntegerType(64));
                 builder_->createStore(context_->getConstantInt(context_->getIntegerType(64), 0x4C594D41524F4B21LL), ok_box);
                 builder_->createStore(context_->getConstantInt(context_->getIntegerType(64), 0), builder_->createAdd(ok_box, context_->getConstantInt(context_->getIntegerType(64), 8)));
@@ -6269,11 +6383,21 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::IsError: {
+                if (auto veu = virtual_eus.find(inst.a); veu != virtual_eus.end()) {
+                    store_reg(inst.dst, context_->getConstantInt(context_->getIntegerType(64), veu->second.is_err ? 1 : 0), inst.result_type);
+                    break;
+                }
                 ir::Value* container = load_reg(inst.a, inst.type_a);
                 store_reg(inst.dst, builder_->createExternCall("lymar_aot_union_is_error", {container}, context_->getIntegerType(64)), inst.result_type);
                 break;
             }
             case LIR::LIR_Op::Unwrap: {
+                if (auto veu = virtual_eus.find(inst.a); veu != virtual_eus.end()) {
+                    ir::Value* pv = veu->second.payload_slot ? builder_->createLoadl(veu->second.payload_slot) : veu->second.payload;
+                    ir::Value* unwrapped = untag_word(pv, inst.dst, inst.result_type);
+                    store_reg(inst.dst, unwrapped, inst.result_type);
+                    break;
+                }
                 ir::Value* container = load_reg(inst.a, inst.type_a);
                 ir::Value* unwrapped = builder_->createExternCall("lymar_aot_union_unwrap", {container}, context_->getIntegerType(64));
                 unwrapped = untag_word(unwrapped, inst.dst, inst.result_type);
@@ -6281,6 +6405,17 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::UnwrapOr: {
+                if (auto veu = virtual_eus.find(inst.a); veu != virtual_eus.end()) {
+                    if (veu->second.is_err) {
+                        ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
+                        store_reg(inst.dst, fallback, inst.result_type);
+                    } else {
+                        ir::Value* pv = veu->second.payload_slot ? builder_->createLoadl(veu->second.payload_slot) : veu->second.payload;
+                        ir::Value* unwrapped = untag_word(pv, inst.dst, inst.result_type);
+                        store_reg(inst.dst, unwrapped, inst.result_type);
+                    }
+                    break;
+                }
                 ir::Value* container = load_reg(inst.a, inst.type_a);
                 ir::Value* is_err = builder_->createExternCall("lymar_aot_union_is_error", {container}, context_->getIntegerType(64));
 
