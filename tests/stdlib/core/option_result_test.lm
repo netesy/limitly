@@ -3,6 +3,7 @@
 // error types (T? / T?Error, ok/err, `?`, `? else`, match). Migration map:
 // std/core/index.lm.
 
+import std.string as string;
 import std.core show Error, Option;
 
 fn checked_divide(a: int, b: int): int?Error {
@@ -38,7 +39,7 @@ fn main(): int {
     // Native fallible failure; the declared code reaches the match arm.
     match (checked_divide(1, 0)) {
         val v => { assert(false, "native fallible should have failed"); },
-        err e => { assert("{e}" == "DivByZero", "declared error code fail"); }
+        err e => { assert(string.contains("{e}", "DivByZero"), "declared error code reaches the caller"); }
     }
 
     print("Option/native-fallible tests passed!");

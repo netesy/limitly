@@ -6,6 +6,7 @@
 // block carries a value out. That bare-expression form is deliberately not
 // asserted here - it is a missing-diagnostic defect, not the intended language.
 
+import std.string as string;
 import std.core show Error;
 
 fn checked_divide(a: int, b: int): int?Error {
@@ -112,13 +113,13 @@ fn code_of(result: int?Error): str {
     match (result) {
         val v => { return "ok"; },
         // The bound error has no static type, so member access on `e` is
-        // rejected; the code is read through the rendering.
+        // rejected; the payload frame is read through the rendering.
         err e => { return "{e}"; }
     }
     return "unreachable";
 }
 
 assert(code_of(checked_divide(6, 2)) == "ok", "success reports no code");
-assert(code_of(checked_divide(6, 0)) == "DivByZero", "declared code reaches the caller");
+assert(string.contains(code_of(checked_divide(6, 0)), "DivByZero"), "declared error code reaches the caller");
 
 print("fallible fallback tests passed");

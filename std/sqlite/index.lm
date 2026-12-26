@@ -45,13 +45,19 @@ fn _open_lib(): int {
     _lib_tried = true;
     unsafe {
         // On POSIX, a failed library_load returns nil, not 0. Treat both as
-        // missing so the next candidate name is tried.
-        var h = ffi.library_load("winsqlite3.dll");
-        if (h == 0 or h == nil) { h = ffi.library_load("sqlite3.dll"); }
-        if (h == 0 or h == nil) { h = ffi.library_load("libsqlite3.so"); }
-        if (h == 0 or h == nil) { h = ffi.library_load("libsqlite3.dylib"); }
-        if (h == 0 or h == nil) { h = ffi.library_load("sqlite3"); }
-        _lib = h;
+        // missing so the next candidate name is tried. Keep one immutable
+        // binding per candidate: under AOT a reassigned var that held nil
+        // does not compare equal to nil on the next check.
+        val h0 = ffi.library_load("winsqlite3.dll");
+        if (h0 != 0 and h0 != nil) { _lib = h0 as int; return _lib; }
+        val h1 = ffi.library_load("sqlite3.dll");
+        if (h1 != 0 and h1 != nil) { _lib = h1 as int; return _lib; }
+        val h2 = ffi.library_load("libsqlite3.so");
+        if (h2 != 0 and h2 != nil) { _lib = h2 as int; return _lib; }
+        val h3 = ffi.library_load("libsqlite3.dylib");
+        if (h3 != 0 and h3 != nil) { _lib = h3 as int; return _lib; }
+        val h4 = ffi.library_load("sqlite3");
+        if (h4 != 0 and h4 != nil) { _lib = h4 as int; return _lib; }
     }
     return _lib;
 }

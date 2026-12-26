@@ -365,10 +365,24 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
                 // Libraries named by `import "c:" ... from "<lib>"` clauses must
                 // reach the linker so direct C-extern calls resolve.
                 for (const auto& lib : LM::Frontend::c_import_link_libs()) {
+                    // C-import `from "<lib>"` clauses name a library. A bare name
+                    // such as "libbrotlienc" is not a file the target linker can
+                    // open directly, so spell it as a -l flag (stripping the
+                    // conventional "lib" prefix) unless it already looks like a
+                    // path or an explicit flag.
+                    std::string link_lib = lib;
+                    if (!link_lib.empty() && link_lib[0] != '-' &&
+                        link_lib.find('/') == std::string::npos &&
+                        link_lib.find('\\') == std::string::npos &&
+                        link_lib.find('.') == std::string::npos) {
+                        if (link_lib.rfind("lib", 0) == 0 && link_lib.size() > 3)
+                            link_lib = link_lib.substr(3);
+                        link_lib = "-l" + link_lib;
+                    }
                     if (std::find(fyra_options.native_link_libs.begin(),
-                                  fyra_options.native_link_libs.end(), lib)
+                                  fyra_options.native_link_libs.end(), link_lib)
                         == fyra_options.native_link_libs.end()) {
-                        fyra_options.native_link_libs.push_back(lib);
+                        fyra_options.native_link_libs.push_back(link_lib);
                     }
                 }
 

@@ -4088,21 +4088,25 @@ Reg Generator::emit_error_construct_expr(LM::Frontend::AST::ErrorConstructExpr& 
     std::string errorType = expr.errorType.empty() ? "DefaultError" : expr.errorType;
     std::string errorMessage = "Operation failed";
     
-    // If there are arguments, the first one should be the error message
-    if (!expr.arguments.empty()) {
-        // Handle string literal messages
+    // `err(<expr>)` stores the evaluated payload verbatim; it reaches
+    // ConstructError through the staged Param slot, so the instruction's
+    // `a` stays UINT32_MAX and the backends pop the pushed value.
+    if (expr.payload) {
+        Reg payload_reg = emit_expr(*expr.payload);
+        emit_instruction(LIR_Inst(LIR_Op::Param, payload_reg, 0, 0));
+    } else if (!expr.arguments.empty()) {
+        // Legacy `err(ErrorType(arg))` form: first argument is the payload.
         if (auto literalExpr = std::dynamic_pointer_cast<LM::Frontend::AST::LiteralExpr>(expr.arguments[0])) {
             if (std::holds_alternative<std::string>(literalExpr->value)) {
                 errorMessage = std::get<std::string>(literalExpr->value);
             }
         }
-        // Support dynamic error messages from expressions
         Reg message_reg = emit_expr(*expr.arguments[0]);
         emit_instruction(LIR_Inst(LIR_Op::Param, message_reg, 0, 0));
     }
     
     // Create the instruction with error information in the comment
-    LIR_Inst error_inst(LIR_Op::ConstructError, Type::Ptr, dst, 0, 0);
+    LIR_Inst error_inst(LIR_Op::ConstructError, Type::Ptr, dst, UINT32_MAX, 0);
     error_inst.comment = "ERROR_INFO:" + errorType + ":" + errorMessage;
     emit_instruction(error_inst);
     

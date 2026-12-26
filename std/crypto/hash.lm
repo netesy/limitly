@@ -51,7 +51,7 @@ pub fn _open_lib(): int {
         }
 
         if (_lib_path != "") {
-            var h = ffi.library_load(_lib_path);
+            val h = ffi.library_load(_lib_path);
             if (h != nil) {
                 val hi = h as int;
                 if (hi != 0) {
@@ -84,7 +84,7 @@ pub fn _open_lib(): int {
                 exe_bin_path = exe_parent_dir + "bin/liblymar_ssl.so";
             }
             
-            var h_exe = ffi.library_load(exe_bin_path);
+            val h_exe = ffi.library_load(exe_bin_path);
             if (h_exe != nil) {
                 val hi_exe = h_exe as int;
                 if (hi_exe != 0) {
@@ -120,7 +120,7 @@ pub fn _open_lib(): int {
         ];
 
         iter (c in candidates) {
-            var h2 = ffi.library_load(c);
+            val h2 = ffi.library_load(c);
             if (h2 != nil) {
                 val hi = h2 as int;
                 if (hi != 0) {

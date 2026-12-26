@@ -1682,45 +1682,18 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
                 builder_->createRet(booleanize(builder_->createAnd(missing, ok)));
             }
 
-            // OP_ENV_GET (49): get environment variable.
-            builder_->setInsertPoint(b_env_get);
-            {
-                auto* buf = builder_->createAlloc(c64(32768), context_->getIntegerType(8));
-                auto* k = str_arg(0);
-                std::vector<ir::Value*> env_args{k, buf, c64(32768)};
-                auto* len = builder_->createExternCall("env.get", env_args, i64ty);
-                std::vector<ir::Value*> res_args{buf, len};
-                auto* ret = builder_->createExternCall("lymar_aot_env_get_result", res_args, i64ty);
-                builder_->createRet(ret);
-            }
-
-            // OP_ENV_SET (50): set environment variable.
-            builder_->setInsertPoint(b_env_set);
-            {
-                auto* k = str_arg(0);
-                auto* v = str_arg(1);
-                std::vector<ir::Value*> env_args{k, v};
-                auto* ret = builder_->createExternCall("env.set", env_args, i64ty);
-                builder_->createRet(booleanize(is_nonzero(ret)));
-            }
-
-            // OP_ENV_UNSET (51): unset environment variable.
-            builder_->setInsertPoint(b_env_unset);
-            {
-                auto* k = str_arg(0);
-                std::vector<ir::Value*> env_args{k, c64(0)};
-                auto* ret = builder_->createExternCall("env.set", env_args, i64ty);
-                builder_->createRet(booleanize(is_nonzero(ret)));
-            }
-
-            // OP_ENV_LIST (52): list environment variables.
-            builder_->setInsertPoint(b_env_list);
-            {
-                auto* block = builder_->createExternCall("env.list", {}, i64ty);
-                std::vector<ir::Value*> list_args{block};
-                auto* list = builder_->createExternCall("lymar_aot_make_env_list", list_args, i64ty);
-                builder_->createRet(list);
-            }
+            // OP_ENV_GET/SET/UNSET/LIST (49-52): the Linux capability stubs
+            // cannot implement process environment access. Route them through
+            // the shared runtime resource dispatch so both backends agree.
+            auto emit_env_fallback = [&](ir::BasicBlock* block) {
+                builder_->setInsertPoint(block);
+                builder_->createRet(builder_->createExternCall("lymar_aot_resource_call",
+                    {handle, op, count, args}, i64ty));
+            };
+            emit_env_fallback(b_env_get);
+            emit_env_fallback(b_env_set);
+            emit_env_fallback(b_env_unset);
+            emit_env_fallback(b_env_list);
 
             // OP_TIME_NOW (71): current time.
             builder_->setInsertPoint(b_time_now);
@@ -4107,7 +4080,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // heap object in a region that exits before it is consumed.
                 // For those, load_reg materializes first and the move runs
                 // on the real heap word, preserving boxed-ABI semantics.
-                if (vt_safe.count(inst.a) && vt_safe.at(inst.a)) {
+                if (vt_safe.count(inst.a) && vt_safe.at(inst.a) && vtuples.count(inst.a)) {
                     auto vit = vtuples.find(inst.a);
                     if (vit != vtuples.end()) {
                         for (const auto& e : vit->second) {

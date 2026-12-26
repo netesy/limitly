@@ -1,0 +1,25 @@
+fn make_grown(): [[int]] {
+    var values = [] as [[int]];
+    for (var i = 0; i < 20; i = i + 1) {
+        values.append([i, i + 1]);
+    }
+    return values;
+}
+
+var outer = make_grown();
+assert(outer[0][0] == 0, "First grown element must survive");
+assert(outer[19][1] == 20, "Last grown element must survive");
+print("Grown list with heap elements promoted");
+
+fn make_reserved(): [[int]] {
+    var values = [] as [[int]];
+    values.reserve(20);
+    for (var i = 0; i < 20; i = i + 1) {
+        values.append([i, i + 1]);
+    }
+    return values;
+}
+var reserved = make_reserved();
+assert(reserved[5][0] == 5, "Reserved grown element must survive");
+assert(reserved[18][1] == 19, "Reserved grown tail must survive");
+print("Reserved list with heap elements promoted");

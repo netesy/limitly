@@ -1239,8 +1239,6 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         // header[3] = vals
         ir::Value* vals_slot = builder->createAdd(header, ctx->getConstantInt(i64, 24));
         builder->createStore(vals, vals_slot);
-        builder->createExternCall("lymar_aot_edge", {keys_slot, keys}, void_ty);
-        builder->createExternCall("lymar_aot_edge", {vals_slot, vals}, void_ty);
 
         ir::Instruction* i_slot = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
         builder->createStore(ctx->getConstantInt(i64, 0), i_slot);

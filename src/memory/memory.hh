@@ -77,6 +77,7 @@ public:
         size_t chunkSize = blockSize * count;
         void* chunk = std::malloc(chunkSize);
         if (!chunk) return;
+        if (std::getenv("LYMAR_TRACE_CHUNKS")) std::fprintf(stderr, "[CHUNK+] blockSize=%zu base=%p count=%zu end=%p\n", blockSize, chunk, count, static_cast<char*>(chunk) + chunkSize);
 
         allocatedChunks.push_back(MemoryChunk{chunk, count, count});
 
@@ -149,6 +150,7 @@ public:
                     // Remove this chunk's blocks from freeBlocks.
                     void* chunk_base = it->base;
                     size_t chunk_count = it->count;
+                    if (std::getenv("LYMAR_TRACE_CHUNKS")) std::fprintf(stderr, "[CHUNK-] blockSize=%zu base=%p count=%zu\n", blockSize, chunk_base, chunk_count);
                     freeBlocks.erase(
                         std::remove_if(freeBlocks.begin(), freeBlocks.end(),
                             [chunk_base, chunk_count, this](void* b) {

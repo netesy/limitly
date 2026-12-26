@@ -11,6 +11,7 @@ import std.core.disposable as disposable;
 import std.core.cloneable as cloneable;
 import std.core.hashable as hashable;
 import std.core as core;
+import std.string as string;
 
 // Frame implementing Comparable
 frame DummyComparable: comparable.Comparable {
@@ -175,7 +176,7 @@ fn test_result(): int {
     // tests/error_handling/fallback_test.lm.)
     match (checked_fetch(true)) {
         val v => { assert(false, "checked_fetch(true) should fail"); },
-        err e => { assert("{e}" == "E500", "declared error code reaches the caller"); }
+        err e => { assert(string.contains("{e}", "E500"), "declared error code reaches the caller"); }
     }
 
     // Propagation through a bare `?` in a fallible function.

@@ -505,32 +505,17 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 if (!fn->getBasicBlocks().empty())
                     dfs(fn->getBasicBlocks().front().get());
             }
-            // Slots stored to inside a loop body are loop-carried and must not
-            // be frame roots, otherwise their per-iteration values get promoted
-            // to the parent region and accumulate.
-            std::unordered_set<ir::Instruction*> loop_carried_slots;
-            for (auto& block_owner : fn->getBasicBlocks()) {
-                if (!loop_body_blocks.count(block_owner.get())) continue;
-                for (auto& inst_up : block_owner->getInstructions()) {
-                    auto* inst = inst_up.get();
-                    if (inst->getOpcode() != ir::Instruction::Store &&
-                        inst->getOpcode() != ir::Instruction::Stored) continue;
-                    if (inst->getOperands().size() < 2) continue;
-                    auto* addr = dynamic_cast<ir::Instruction*>(inst->getOperands()[1]->get());
-                    if (addr && addr->getName().starts_with("slot_"))
-                        loop_carried_slots.insert(addr);
-                }
-            }
             // Register managed slot addresses with the frame-root table so
             // their (possibly re-assigned) handles stay rooted across region
-            // teardown without a per-store call. Loop-carried slots are skipped.
+            // teardown without a per-store call. Loop-carried slots must be
+            // included: the runtime moves their values to the enclosing region
+            // instead of freeing them while the slot still points at them.
             for (auto& block_owner : fn->getBasicBlocks()) {
                 for (auto it = block_owner->getInstructions().begin();
                      it != block_owner->getInstructions().end(); ++it) {
                     auto* inst = it->get();
                     if (inst->getOpcode() != ir::Instruction::Alloc) continue;
                     if (!inst->getName().starts_with("slot_")) continue;
-                    if (loop_carried_slots.count(inst)) continue;
                     auto after = std::next(it);
                     emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
                 }

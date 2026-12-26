@@ -578,7 +578,8 @@ frame ViewEngine {
         if (len(src) == 0) {
             return "<!-- view not found: " + name + " -->";
         }
-        return self.render_source(src, data);
+        val rs = self.render_source(src, data);
+        return rs;
     }
 
     // Render a raw template string.
@@ -1081,7 +1082,8 @@ frame ViewEngine {
         val with_auth = self._expand_auth_blocks(with_foreach, merged);
         val with_switch = self._expand_switch(with_auth, merged);
         val rendered = render_blocks(with_switch, merged);
-        return self._expand_lycan(rendered, merged);
+        val out_final = self._expand_lycan(rendered, merged);
+        return out_final;
     }
 
     // Child template: parse @extends + @section pairs, render the parent with

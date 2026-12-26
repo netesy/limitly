@@ -33,7 +33,7 @@ fn main(): int {
 
     match (half(5)) {
         val v => { assert(false, "half(5) should have failed"); },
-        err e => { assert("{e}" == "OddInput", "declared error code fail"); }
+        err e => { assert(string.contains("{e}", "OddInput"), "declared error code reaches the caller"); }
     }
     return 0;
 }
