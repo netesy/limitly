@@ -2,8 +2,9 @@
 #include "../lir/lir.hh"
 #include "../lir/analysis.hh"
 #include "reference_flags.hh"
+#include <bit>
+#include <cstdint>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace LM::Memory {
@@ -77,7 +78,8 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         }
     }
 
-    std::unordered_map<uint32_t, BorrowCandidate> candidates;
+    std::vector<BorrowCandidate> candidates;
+    std::unordered_map<uint32_t, size_t> cand_by_reg;
     for (size_t i = 0; i < code.size(); ++i) {
         const auto& inst = code[i];
         if (inst.op != Op::RefCreate) continue;
@@ -99,33 +101,36 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                             def_it->second == Op::TupleCreate || def_it->second == Op::DictCreate);
             if (!non_nil) cand.valid = false;
         }
-        candidates[cand.token_reg] = cand;
+        cand_by_reg[cand.token_reg] = candidates.size();
+        candidates.push_back(cand);
     }
     if (candidates.empty()) return false;
+
+    auto find_cand = [&](uint32_t reg) -> BorrowCandidate* {
+        auto it = cand_by_reg.find(reg);
+        return it != cand_by_reg.end() ? &candidates[it->second] : nullptr;
+    };
 
     // Verify no candidate token escapes and all RefResolve modes are compatible.
     for (size_t i = 0; i < code.size(); ++i) {
         const auto& inst = code[i];
         auto check_non_token_use = [&](uint32_t r) {
-            auto it = candidates.find(r);
-            if (it != candidates.end()) it->second.valid = false;
+            if (auto* c = find_cand(r)) c->valid = false;
         };
         if (inst.op == Op::RefResolve) {
-            auto it = candidates.find(inst.a);
-            if (it != candidates.end()) {
+            if (auto* c = find_cand(inst.a)) {
                 if (inst.dst == UINT32_MAX || inst.dst == inst.a || inst.b != UINT32_MAX ||
                     inst.imm > (ReferenceWritable | ReferenceNullable) ||
-                    ((inst.imm & ReferenceWritable) != 0 && !it->second.writable)) {
-                    it->second.valid = false;
+                    ((inst.imm & ReferenceWritable) != 0 && !c->writable)) {
+                    c->valid = false;
                 }
             }
             check_non_token_use(inst.b);
         } else if (inst.op == Op::RefRelease) {
-            auto it = candidates.find(inst.a);
-            if (it != candidates.end()) {
+            if (auto* c = find_cand(inst.a)) {
                 if (inst.dst != UINT32_MAX || inst.b != UINT32_MAX ||
                     (inst.imm & ~ReferenceNullable) != 0) {
-                    it->second.valid = false;
+                    c->valid = false;
                 }
             }
             check_non_token_use(inst.b);
@@ -141,132 +146,158 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
     }
 
     bool any_valid = false;
-    for (const auto& [tok, cand] : candidates) {
+    for (const auto& cand : candidates) {
         if (cand.valid) { any_valid = true; break; }
     }
     if (!any_valid) return false;
 
-    // Backward dataflow analysis over the CFG (Reverse Borrow Check).
+    // Backward dataflow analysis over the CFG (Reverse Borrow Check) using
+    // compact bitvectors (zero hash-table allocations inside the fixpoint).
     LIR::CFGAnalysis cfg(function);
     cfg.analyze();
     const auto& blocks = cfg.get_blocks();
     if (blocks.empty()) return false;
 
-    std::vector<std::unordered_set<uint32_t>> live_in(blocks.size());
+    const size_t num_cands = candidates.size();
+    const size_t num_words = (num_cands + 63) / 64;
+    std::vector<std::vector<uint64_t>> live_in(blocks.size(), std::vector<uint64_t>(num_words, 0));
+    std::vector<uint64_t> live(num_words, 0);
+
+    auto set_bit = [](std::vector<uint64_t>& bv, size_t idx) {
+        bv[idx >> 6] |= (uint64_t(1) << (idx & 63));
+    };
+    auto clear_bit = [](std::vector<uint64_t>& bv, size_t idx) {
+        bv[idx >> 6] &= ~(uint64_t(1) << (idx & 63));
+    };
+    auto any_bit = [](const std::vector<uint64_t>& bv) -> bool {
+        for (uint64_t w : bv) if (w) return true;
+        return false;
+    };
+
     bool df_changed = true;
     while (df_changed) {
         df_changed = false;
         for (size_t b = blocks.size(); b-- > 0;) {
             if (!blocks[b].reachable) continue;
-            std::unordered_set<uint32_t> live;
+            std::fill(live.begin(), live.end(), 0);
             for (uint32_t succ : blocks[b].successors) {
-                live.insert(live_in[succ].begin(), live_in[succ].end());
+                const auto& succ_in = live_in[succ];
+                for (size_t w = 0; w < num_words; ++w) live[w] |= succ_in[w];
             }
             for (size_t i = blocks[b].end_inst_idx; i-- > blocks[b].start_inst_idx;) {
                 const auto& inst = code[i];
                 if (inst.op == Op::RefResolve) {
-                    auto it = candidates.find(inst.a);
-                    if (it != candidates.end() && it->second.valid) {
-                        live.insert(inst.a);
+                    auto it = cand_by_reg.find(inst.a);
+                    if (it != cand_by_reg.end() && candidates[it->second].valid) {
+                        set_bit(live, it->second);
                     }
                     continue;
                 }
                 if (inst.op == Op::RefRelease) {
-                    auto it = candidates.find(inst.a);
-                    if (it != candidates.end() && it->second.valid) {
-                        live.erase(inst.a);
+                    auto it = cand_by_reg.find(inst.a);
+                    if (it != cand_by_reg.end() && candidates[it->second].valid) {
+                        clear_bit(live, it->second);
                     }
                     continue;
                 }
                 if (inst.op == Op::RefCreate) {
-                    auto it = candidates.find(inst.dst);
-                    if (it != candidates.end() && it->second.valid) {
-                        live.erase(inst.dst);
+                    auto it = cand_by_reg.find(inst.dst);
+                    if (it != cand_by_reg.end() && candidates[it->second].valid) {
+                        clear_bit(live, it->second);
                     }
                     // Check for conflicting borrow on the same owner while another is live.
-                    for (auto it_live = live.begin(); it_live != live.end();) {
-                        auto& cand = candidates.at(*it_live);
-                        bool same_owner = (inst.a == cand.owner_reg);
-                        bool conflict = same_owner && (cand.writable || (inst.imm & ReferenceWritable) != 0);
-                        if (conflict) {
-                            cand.valid = false;
-                            if (it != candidates.end()) it->second.valid = false;
-                            it_live = live.erase(it_live);
-                        } else {
-                            ++it_live;
+                    for (size_t w = 0; w < num_words; ++w) {
+                        uint64_t word = live[w];
+                        while (word) {
+                            unsigned bit = static_cast<unsigned>(std::countr_zero(word));
+                            word &= word - 1;
+                            size_t cidx = (w << 6) + bit;
+                            auto& cand = candidates[cidx];
+                            bool same_owner = (inst.a == cand.owner_reg);
+                            bool conflict = same_owner && (cand.writable || (inst.imm & ReferenceWritable) != 0);
+                            if (conflict) {
+                                cand.valid = false;
+                                if (it != cand_by_reg.end()) candidates[it->second].valid = false;
+                                clear_bit(live, cidx);
+                            }
                         }
                     }
                     continue;
                 }
 
-                if (live.empty()) continue;
+                if (!any_bit(live)) continue;
 
                 // Check whether `inst` can invalidate any currently live borrow.
-                for (auto it_live = live.begin(); it_live != live.end();) {
-                    auto& cand = candidates.at(*it_live);
-                    bool invalidates = false;
-                    if (inst.op == Op::OwnershipConsume || inst.op == Op::MemoryFree ||
-                        inst.op == Op::RegionExit) {
-                        invalidates = true;
-                    } else if (inst.op == Op::CallIndirect || inst.op == Op::ResourceCall) {
-                        invalidates = true;
-                    } else if (inst.op == Op::Call || inst.op == Op::CallVoid ||
-                               inst.op == Op::CallBuiltin) {
-                        if (!inst.ownership.consumes.empty() ||
-                            inst.a == cand.owner_reg || inst.b == cand.owner_reg) {
+                for (size_t w = 0; w < num_words; ++w) {
+                    uint64_t word = live[w];
+                    while (word) {
+                        unsigned bit = static_cast<unsigned>(std::countr_zero(word));
+                        word &= word - 1;
+                        size_t cidx = (w << 6) + bit;
+                        auto& cand = candidates[cidx];
+                        bool invalidates = false;
+                        if (inst.op == Op::OwnershipConsume || inst.op == Op::MemoryFree ||
+                            inst.op == Op::RegionExit) {
                             invalidates = true;
-                        } else {
-                            for (auto arg : inst.call_args) {
-                                if (arg == cand.owner_reg) { invalidates = true; break; }
+                        } else if (inst.op == Op::CallIndirect || inst.op == Op::ResourceCall) {
+                            invalidates = true;
+                        } else if (inst.op == Op::Call || inst.op == Op::CallVoid ||
+                                   inst.op == Op::CallBuiltin) {
+                            if (!inst.ownership.consumes.empty() ||
+                                inst.a == cand.owner_reg || inst.b == cand.owner_reg) {
+                                invalidates = true;
+                            } else {
+                                for (auto arg : inst.call_args) {
+                                    if (arg == cand.owner_reg) { invalidates = true; break; }
+                                }
                             }
+                        } else if (inst.dst == cand.owner_reg && !is_container_write(inst.op) &&
+                                   inst.op != Op::Nop && inst.op != Op::Label &&
+                                   inst.op != Op::Jump && inst.op != Op::JumpIf &&
+                                   inst.op != Op::JumpIfFalse && inst.op != Op::Return &&
+                                   inst.op != Op::Ret) {
+                            // Owner register overwritten while borrow is live.
+                            invalidates = true;
                         }
-                    } else if (inst.dst == cand.owner_reg && !is_container_write(inst.op) &&
-                               inst.op != Op::Nop && inst.op != Op::Label &&
-                               inst.op != Op::Jump && inst.op != Op::JumpIf &&
-                               inst.op != Op::JumpIfFalse && inst.op != Op::Return &&
-                               inst.op != Op::Ret) {
-                        // Owner register overwritten while borrow is live.
-                        invalidates = true;
-                    }
-                    if (invalidates) {
-                        cand.valid = false;
-                        it_live = live.erase(it_live);
-                    } else {
-                        ++it_live;
+                        if (invalidates) {
+                            cand.valid = false;
+                            clear_bit(live, cidx);
+                        }
                     }
                 }
             }
             if (live != live_in[b]) {
-                live_in[b] = std::move(live);
+                live_in[b] = live;
                 df_changed = true;
             }
         }
     }
 
     // Any token live at function entry was not dominated by its RefCreate.
-    for (uint32_t tok : live_in[0]) {
-        auto it = candidates.find(tok);
-        if (it != candidates.end()) it->second.valid = false;
+    for (size_t w = 0; w < num_words; ++w) {
+        uint64_t word = live_in[0][w];
+        while (word) {
+            unsigned bit = static_cast<unsigned>(std::countr_zero(word));
+            word &= word - 1;
+            candidates[(w << 6) + bit].valid = false;
+        }
     }
 
     bool changed = false;
     for (size_t i = 0; i < code.size(); ++i) {
         auto& inst = code[i];
         if (inst.op == Op::RefCreate) {
-            auto it = candidates.find(inst.dst);
-            if (it != candidates.end() && it->second.valid) {
+            if (auto* c = find_cand(inst.dst); c && c->valid) {
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }
         } else if (inst.op == Op::RefResolve) {
-            auto it = candidates.find(inst.a);
-            if (it != candidates.end() && it->second.valid) {
-                inst = LIR::LIR_Inst(Op::Mov, LIR::Type::Ptr, inst.dst, it->second.owner_reg, UINT32_MAX);
+            if (auto* c = find_cand(inst.a); c && c->valid) {
+                inst = LIR::LIR_Inst(Op::Mov, LIR::Type::Ptr, inst.dst, c->owner_reg, UINT32_MAX);
                 changed = true;
             }
         } else if (inst.op == Op::RefRelease) {
-            auto it = candidates.find(inst.a);
-            if (it != candidates.end() && it->second.valid) {
+            if (auto* c = find_cand(inst.a); c && c->valid) {
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }

@@ -1328,6 +1328,52 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
     }
     ir::Function* main_fn = builder_->createFunction(main_name, main_ret_type, main_param_types);
 
+    // Pre-scan direct Call/CallVoid targets so we only emit `.direct` variants
+    // for functions that are actually called directly with matching arity.
+    std::unordered_set<std::string> direct_called_funcs;
+    auto scan_direct_calls = [&](const LIR::LIR_Function* lf) {
+        if (!lf) return;
+        for (const auto& inst : lf->instructions) {
+            if ((inst.op == LIR::LIR_Op::Call || inst.op == LIR::LIR_Op::CallVoid) && !inst.func_name.empty()) {
+                if (auto* cf = registry.getFunction(inst.func_name)) {
+                    if (inst.call_args.size() == cf->param_count) {
+                        direct_called_funcs.insert(inst.func_name);
+                    }
+                }
+            }
+        }
+    };
+    scan_direct_calls(&lir_func);
+    for (const auto& func_name : reachable_funcs) {
+        if (func_name == lir_func.name) continue;
+        scan_direct_calls(registry.getFunction(func_name));
+    }
+
+    // Run reverse borrow elimination once per function before lowering boxed and
+    // `.direct` bodies so build_function_body never clones or re-analyzes LIR.
+    auto run_borrow_elim_if_needed = [](LIR::LIR_Function* lf) {
+        if (!lf) return;
+        for (const auto& inst : lf->instructions) {
+            if (inst.op == LIR::LIR_Op::RefCreate) {
+                Memory::eliminate_proven_local_borrows(*lf);
+                break;
+            }
+        }
+    };
+    for (const auto& func_name : reachable_funcs) {
+        if (func_name == lir_func.name) continue;
+        run_borrow_elim_if_needed(registry.getFunction(func_name));
+    }
+    std::optional<LIR::LIR_Function> top_lir_opt;
+    for (const auto& inst : lir_func.instructions) {
+        if (inst.op == LIR::LIR_Op::RefCreate) {
+            top_lir_opt.emplace(lir_func);
+            Memory::eliminate_proven_local_borrows(*top_lir_opt);
+            break;
+        }
+    }
+    const LIR::LIR_Function& top_lir_func = top_lir_opt ? *top_lir_opt : lir_func;
+
     // 1. Declare only reachable registered functions
     for (const auto& func_name : registry.getFunctionNames()) {
         if (func_name == lir_func.name) continue;
@@ -1366,8 +1412,9 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
         // `.direct` flattened-ABI variant: tuple params become per-element
         // scalar parameters and tuple returns take a hidden sret buffer, so
         // eligible cross-module calls skip the tagged heap-tuple ABI.
-        const DirectFnSig* dsig = direct_sig_for(func_name);
-        if (dsig->eligible) {
+        // Only emit `.direct` when the function is actually called directly.
+        const DirectFnSig* dsig = direct_called_funcs.count(func_name) ? direct_sig_for(func_name) : nullptr;
+        if (dsig && dsig->eligible) {
             DirectFnCtx dctx;
             dctx.sret_return = dsig->ret_sret;
             dctx.ret_frame = dsig->ret_frame;
@@ -1477,7 +1524,7 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
     }
 
     // 3. Build the top-level main function body
-    build_function_body(main_fn, lir_func);
+    build_function_body(main_fn, top_lir_func);
 
 
     // GPU stage manifest: ir::Function carries no attribute/metadata channel,
@@ -1823,8 +1870,8 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
         builder_->createRet(c64(0));
     }
     std::unordered_map<std::string, uint64_t> region_free;
-    if (Memory::runtime_regions_proven_unnecessary(lir_func))
-        region_free[main_fn->getName()] = static_cast<uint64_t>(*Memory::scalar_return_kind(lir_func));
+    if (Memory::runtime_regions_proven_unnecessary(top_lir_func))
+        region_free[main_fn->getName()] = static_cast<uint64_t>(*Memory::scalar_return_kind(top_lir_func));
     for (const auto& name : registry.getFunctionNames()) {
         auto* function = registry.getFunction(name);
         if (function && Memory::runtime_regions_proven_unnecessary(*function))
@@ -1910,36 +1957,49 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
         // from an aliased frame (FrameGetField) plus Mov/Copy of those. A
         // mutation performed through a `derived` register mutates the frame's
         // field and must turn FLAT into INOUT.
-        std::unordered_set<uint32_t> alias{p};
-        std::unordered_set<uint32_t> derived;
+        uint32_t max_r = p;
+        for (const auto& in : f->instructions) {
+            if (in.a != UINT32_MAX && in.a > max_r) max_r = in.a;
+            if (in.dst != UINT32_MAX && in.dst > max_r) max_r = in.dst;
+        }
+        const size_t bv_words = (static_cast<size_t>(max_r) + 64) / 64;
+        std::vector<uint64_t> alias_bv(bv_words, 0);
+        std::vector<uint64_t> derived_bv(bv_words, 0);
+        auto bv_set = [](std::vector<uint64_t>& bv, uint32_t r) {
+            bv[r >> 6] |= (uint64_t(1) << (r & 63));
+        };
+        auto bv_test = [](const std::vector<uint64_t>& bv, uint32_t r) -> bool {
+            return r != UINT32_MAX && (r >> 6) < bv.size() && ((bv[r >> 6] >> (r & 63)) & 1ULL) != 0;
+        };
+        bv_set(alias_bv, p);
         bool grew = true;
         while (grew) {
             grew = false;
             for (const auto& in : f->instructions) {
                 if ((in.op == LIR::LIR_Op::Mov || in.op == LIR::LIR_Op::Copy) &&
                     in.a != UINT32_MAX && in.dst != UINT32_MAX) {
-                    if (alias.count(in.a) && !alias.count(in.dst)) {
-                        alias.insert(in.dst);
+                    if (bv_test(alias_bv, in.a) && !bv_test(alias_bv, in.dst)) {
+                        bv_set(alias_bv, in.dst);
                         grew = true;
                     }
-                    if (derived.count(in.a) && !derived.count(in.dst)) {
-                        derived.insert(in.dst);
+                    if (bv_test(derived_bv, in.a) && !bv_test(derived_bv, in.dst)) {
+                        bv_set(derived_bv, in.dst);
                         grew = true;
                     }
                 }
                 if (in.op == LIR::LIR_Op::FrameGetField &&
                     in.a != UINT32_MAX && in.dst != UINT32_MAX &&
-                    alias.count(in.a) && !derived.count(in.dst)) {
-                    derived.insert(in.dst);
+                    bv_test(alias_bv, in.a) && !bv_test(derived_bv, in.dst)) {
+                    bv_set(derived_bv, in.dst);
                     grew = true;
                 }
             }
         }
         auto uses_derived = [&](uint32_t r) {
-            return r != UINT32_MAX && derived.count(r);
+            return bv_test(derived_bv, r);
         };
         for (const auto& in : f->instructions) {
-            auto uses_alias = [&](uint32_t r) { return r != UINT32_MAX && alias.count(r); };
+            auto uses_alias = [&](uint32_t r) { return bv_test(alias_bv, r); };
             switch (in.op) {
                 case LIR::LIR_Op::RegionEnter: case LIR::LIR_Op::RegionExit:
                 case LIR::LIR_Op::Nop: case LIR::LIR_Op::Label:
@@ -2480,19 +2540,8 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
     return out;
 }
 
-void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func_in,
+void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func,
                                              const LIRToFyraIRBuilder::DirectFnCtx* dctx) {
-    std::optional<LIR::LIR_Function> lir_func_opt;
-    bool has_ref_create = false;
-    for (const auto& inst : lir_func_in.instructions) {
-        if (inst.op == LIR::LIR_Op::RefCreate) { has_ref_create = true; break; }
-    }
-    const LIR::LIR_Function& lir_func = [&]() -> const LIR::LIR_Function& {
-        if (!has_ref_create) return lir_func_in;
-        lir_func_opt.emplace(lir_func_in);
-        Memory::eliminate_proven_local_borrows(*lir_func_opt);
-        return *lir_func_opt;
-    }();
     unique_list_regs_ = compute_unique_lists(lir_func);
     if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
         fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
