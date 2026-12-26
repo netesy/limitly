@@ -1998,6 +1998,7 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
         auto uses_derived = [&](uint32_t r) {
             return bv_test(derived_bv, r);
         };
+        bool mutates = false;
         for (const auto& in : f->instructions) {
             auto uses_alias = [&](uint32_t r) { return bv_test(alias_bv, r); };
             switch (in.op) {
@@ -2010,9 +2011,14 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
                     // Field read; the index operand is a constant, not a reg.
                     break;
                 case LIR::LIR_Op::FrameSetField:
+                    // Mutating a field directly on the frame param turns FLAT
+                    // into INOUT; mutating a derived sub-object or storing the
+                    // frame into itself still disqualifies virtualization.
+                    if (uses_derived(in.dst) || uses_alias(in.b)) return 0;
+                    if (uses_alias(in.dst)) mutates = true;
+                    break;
                 case LIR::LIR_Op::FrameSetFieldAtomic:
-                    // Mutating a field means this frame param cannot stay a
-                    // flattened (per-field) value; use the boxed pointer ABI.
+                    // Atomic access requires a real LmFrame* mutex.
                     if (uses_alias(in.dst) || uses_derived(in.dst)) return 0;
                     break;
                 case LIR::LIR_Op::ListAppend:
@@ -2061,7 +2067,7 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
                 }
             }
         }
-        return 1;
+        return mutates ? 2 : 1;
     };
 
     out.param_elem_domains.assign(f->param_count, {});
@@ -2543,6 +2549,40 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
 void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func,
                                              const LIRToFyraIRBuilder::DirectFnCtx* dctx) {
     unique_list_regs_ = compute_unique_lists(lir_func);
+    // Proven-local NewFrame registers (single definition by NewFrame, never
+    // overwritten or freed/consumed locally) allow direct field loads/stores
+    // without lymar_aot_frame_get_field / lymar_aot_frame_set_field calls.
+    std::unordered_map<uint32_t, uint32_t> local_newframe_fields;
+    {
+        std::unordered_map<uint32_t, uint32_t> def_counts;
+        std::unordered_set<uint32_t> poisoned;
+        for (const auto& inst : lir_func.instructions) {
+            if (inst.op == LIR::LIR_Op::OwnershipConsume || inst.op == LIR::LIR_Op::MemoryFree) {
+                if (inst.a != UINT32_MAX) poisoned.insert(inst.a);
+            }
+            if (inst.dst != UINT32_MAX &&
+                inst.op != LIR::LIR_Op::FrameSetField && inst.op != LIR::LIR_Op::TupleSet &&
+                inst.op != LIR::LIR_Op::ListSet && inst.op != LIR::LIR_Op::DictSet &&
+                inst.op != LIR::LIR_Op::ListAppend && inst.op != LIR::LIR_Op::RegionMove &&
+                inst.op != LIR::LIR_Op::RegionEnter && inst.op != LIR::LIR_Op::RegionExit &&
+                inst.op != LIR::LIR_Op::Nop && inst.op != LIR::LIR_Op::Label &&
+                inst.op != LIR::LIR_Op::Jump && inst.op != LIR::LIR_Op::JumpIf &&
+                inst.op != LIR::LIR_Op::JumpIfFalse && inst.op != LIR::LIR_Op::Return &&
+                inst.op != LIR::LIR_Op::Ret) {
+                def_counts[inst.dst]++;
+                if (inst.op == LIR::LIR_Op::NewFrame && inst.imm > 0) {
+                    local_newframe_fields[inst.dst] = static_cast<uint32_t>(inst.imm);
+                }
+            }
+        }
+        for (auto it = local_newframe_fields.begin(); it != local_newframe_fields.end();) {
+            if (def_counts[it->first] != 1 || poisoned.count(it->first)) {
+                it = local_newframe_fields.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
         fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
         for (uint32_t r : unique_list_regs_) fprintf(stderr, "  reg %u\n", r);
@@ -5173,7 +5213,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                 const auto& elems = vtuples[argreg];
                                 for (size_t ei = 0; ei < elems.size(); ++ei) {
                                     const auto& e = elems[ei];
-                                    if ((!e.canon_elem && !e.mem_base) || e.domain != doms[ei]) {
+                                    if (e.domain != doms[ei]) {
                                         shareable = false; break;
                                     }
                                 }
@@ -5262,7 +5302,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                 }
                             } else if (vtuples.count(wb.argreg) && vtuples[wb.argreg].size() == wb.doms->size()) {
                                 for (size_t j = 0; j < wb.doms->size(); ++j) {
-                                    canon_store_elem(vtuples[wb.argreg][j], buf_load(wb.buf, j, (*wb.doms)[j]));
+                                    ir::Value* loaded = buf_load(wb.buf, j, (*wb.doms)[j]);
+                                    auto& elem = vtuples[wb.argreg][j];
+                                    if (elem.canon_elem || elem.mem_base) {
+                                        canon_store_elem(elem, loaded);
+                                    } else {
+                                        elem.direct_v = loaded;
+                                        elem.has = true;
+                                    }
                                 }
                             }
                         }
@@ -7160,8 +7207,18 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 }
                 uint32_t field_idx = (inst.b != UINT32_MAX) ? inst.b : static_cast<uint32_t>(inst.imm);
                 ir::Value* frame_ptr = load_reg(inst.a, LIR::Type::Ptr);
-                ir::Value* word = builder_->createExternCall("lymar_aot_frame_get_field",
-                    {frame_ptr, context_->getConstantInt(context_->getIntegerType(64), field_idx)}, context_->getIntegerType(64));
+                ir::Value* word = nullptr;
+                auto lnf_it = local_newframe_fields.find(inst.a);
+                if (lnf_it != local_newframe_fields.end() && field_idx < lnf_it->second) {
+                    auto* i64ty = context_->getIntegerType(64);
+                    ir::Value* fields_ptr_addr = builder_->createAdd(frame_ptr, context_->getConstantInt(i64ty, 16));
+                    ir::Value* fields_ptr = builder_->createLoadl(fields_ptr_addr);
+                    ir::Value* field_addr = builder_->createAdd(fields_ptr, context_->getConstantInt(i64ty, static_cast<long long>(field_idx * 8)));
+                    word = builder_->createLoadl(field_addr);
+                } else {
+                    word = builder_->createExternCall("lymar_aot_frame_get_field",
+                        {frame_ptr, context_->getConstantInt(context_->getIntegerType(64), field_idx)}, context_->getIntegerType(64));
+                }
                 word = untag_word(word, inst.dst, inst.result_type);
                 // Float results unbox to native f64 via untag_word. Only
                 // erased-typed destinations keep the boxed/object word —

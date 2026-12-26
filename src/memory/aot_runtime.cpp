@@ -817,6 +817,18 @@ void lymar_aot_frame_root_end() {
     }
 }
 
+void lymar_aot_frame_slot_clear(void* slot) {
+    try {
+    RuntimeGuard runtime_guard;
+    if (!slot) return;
+    *reinterpret_cast<uint64_t*>(slot) = 0;
+    } catch (const std::exception& failure) {
+        if (runtime_lock_depth && heap().worker) throw;
+        if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
+        return;
+    }
+}
+
 uint64_t lymar_aot_alloc(uint64_t size);
 uint64_t lymar_aot_box_float(double number);
 uint64_t lymar_aot_box_i64(int64_t v);
@@ -1727,46 +1739,48 @@ void lymar_aot_region_exit(uint64_t lexical) {
         throw std::runtime_error("AOT RegionExit mismatch");
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
-    if (!h.regions.at(id).members.empty()) promote_frame_roots(parent ? parent : 0, id, h.regions.at(id).depth);
-    // Targeted escape: inspect direct references held by surviving
-    // allocations and promote any child owned by the exiting region. Once a
-    // child is promoted, promote() walks its own graph; there is no need to
-    // recursively re-walk every surviving object on each region exit. Skip
-    // strings and raw/typed buffers so non-pointer data is never scanned.
-    Word target = parent ? parent : 0;
-    auto check_ref = [&](Word w) {
-        Word base = w & ~7ULL;
-        if (!is_heap_word(w)) return;
-        auto child = h.allocations.find(base);
-        if (child == h.allocations.end() || child->second.owner != id) return;
-        h.promote(base, target);
-    };
-    for (auto& survivor_entry : h.allocations) {
-        const Allocation& alloc = survivor_entry.second;
-        if (alloc.owner == id) continue;
-        Word container = survivor_entry.first;
-        if (alloc.pointer_memory) {
-            for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word))
-                check_ref(read_word(container + off));
-        } else if (!alloc.raw_memory) {
-            bool is_dict = alloc.dictionary;
-            Word type_tag = is_dict ? 0 : (read_word(container) & 0xffffffff);
-            if (type_tag != 11) {
-                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
-                    bool header_field = (off == 0) ||
-                        (type_tag == 1 && (off == 16 || off == 24)) ||
-                        (type_tag == 3 && (off == 16 || off == 24)) ||
-                        (type_tag == 15 && off == 24) ||
-                        (is_dict && (off == 0 || off == 8)) ||
-                        (alloc.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
-                        (alloc.size == 32 && type_tag == 0x454E554D && off == 8);
-                    if (header_field) continue;
+    if (!h.regions.at(id).members.empty()) {
+        promote_frame_roots(parent ? parent : 0, id, h.regions.at(id).depth);
+        // Targeted escape: inspect direct references held by surviving
+        // allocations and promote any child owned by the exiting region. Once a
+        // child is promoted, promote() walks its own graph; there is no need to
+        // recursively re-walk every surviving object on each region exit. Skip
+        // strings and raw/typed buffers so non-pointer data is never scanned.
+        Word target = parent ? parent : 0;
+        auto check_ref = [&](Word w) {
+            Word base = w & ~7ULL;
+            if (!is_heap_word(w)) return;
+            auto child = h.allocations.find(base);
+            if (child == h.allocations.end() || child->second.owner != id) return;
+            h.promote(base, target);
+        };
+        for (auto& survivor_entry : h.allocations) {
+            const Allocation& alloc = survivor_entry.second;
+            if (alloc.owner == id) continue;
+            Word container = survivor_entry.first;
+            if (alloc.pointer_memory) {
+                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word))
                     check_ref(read_word(container + off));
+            } else if (!alloc.raw_memory) {
+                bool is_dict = alloc.dictionary;
+                Word type_tag = is_dict ? 0 : (read_word(container) & 0xffffffff);
+                if (type_tag != 11) {
+                    for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
+                        bool header_field = (off == 0) ||
+                            (type_tag == 1 && (off == 16 || off == 24)) ||
+                            (type_tag == 3 && (off == 16 || off == 24)) ||
+                            (type_tag == 15 && off == 24) ||
+                            (is_dict && (off == 0 || off == 8)) ||
+                            (alloc.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
+                            (alloc.size == 32 && type_tag == 0x454E554D && off == 8);
+                        if (header_field) continue;
+                        check_ref(read_word(container + off));
+                    }
                 }
             }
+            for (const auto& edge : alloc.edges)
+                if (is_heap_word(edge.second)) check_ref(edge.second);
         }
-        for (const auto& edge : alloc.edges)
-            if (is_heap_word(edge.second)) check_ref(edge.second);
     }
     release_structured_region(id);
     h.cleanup(id);
