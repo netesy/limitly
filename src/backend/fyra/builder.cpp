@@ -1,5 +1,6 @@
 #include "../../memory/reference_flags.hh"
 #include "../../memory/region_analysis.hh"
+#include "../../memory/lir_analysis.hh"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -2425,9 +2426,23 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
             if (lt == fn.register_language_types.end() || !lt->second) continue;
             std::vector<int> doms;
             if (lt->second->tag == ::TypeTag::Frame) {
-                // Virtual records always spill elements to canonical slots:
-                // `var q = p` then shares the same slots, preserving frame
-                // reference semantics (field writes visible via every alias).
+                // Virtual records use canonical slots when aliased or in a CFG
+                // with branches/loops; unaliased branch-free records stay in
+                // pure SSA registers with zero stack allocations.
+                bool has_branches = false;
+                bool has_mov_alias = false;
+                for (const auto& fin : fn.instructions) {
+                    if (fin.op == LIR::LIR_Op::Label || fin.op == LIR::LIR_Op::Jump ||
+                        fin.op == LIR::LIR_Op::JumpIf || fin.op == LIR::LIR_Op::JumpIfFalse) {
+                        has_branches = true;
+                        break;
+                    }
+                    if ((fin.op == LIR::LIR_Op::Mov || fin.op == LIR::LIR_Op::Copy) &&
+                        fin.a == r && fin.dst != r) {
+                        has_mov_alias = true;
+                    }
+                }
+                if (!has_branches && !has_mov_alias) continue;
                 auto* ft = std::get_if<FrameType>(&lt->second->extra);
                 if (!ft) continue;
                 const FrameFieldInfo* info = frame_field_info(ft->name);
@@ -2465,8 +2480,19 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
     return out;
 }
 
-void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func,
+void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::LIR_Function& lir_func_in,
                                              const LIRToFyraIRBuilder::DirectFnCtx* dctx) {
+    std::optional<LIR::LIR_Function> lir_func_opt;
+    bool has_ref_create = false;
+    for (const auto& inst : lir_func_in.instructions) {
+        if (inst.op == LIR::LIR_Op::RefCreate) { has_ref_create = true; break; }
+    }
+    const LIR::LIR_Function& lir_func = [&]() -> const LIR::LIR_Function& {
+        if (!has_ref_create) return lir_func_in;
+        lir_func_opt.emplace(lir_func_in);
+        Memory::eliminate_proven_local_borrows(*lir_func_opt);
+        return *lir_func_opt;
+    }();
     unique_list_regs_ = compute_unique_lists(lir_func);
     if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
         fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
@@ -7119,21 +7145,26 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     uint32_t field_idx = inst.a;
                     if (field_idx < vtuples[inst.dst].size()) {
                         auto& elem = vtuples[inst.dst][static_cast<size_t>(field_idx)];
+                        ir::Value* fv = load_reg(inst.b, inst.type_b);
+                        if (elem.domain == VDOM_TAGGED) {
+                            fv = tag_word(fv, inst.b, inst.type_b);
+                        } else if (elem.domain == VDOM_PTR) {
+                            fv = untag_word(tag_word(fv, inst.b, inst.type_b),
+                                            inst.b, LIR::Type::Ptr);
+                        }
                         if (elem.canon_elem || elem.mem_base) {
                             // Canonical slots keep each domain's raw
                             // representation: scalars unboxed, TAGGED fields
                             // as LmValue words (same word the boxed path
                             // stores), PTR fields as raw addresses.
-                            ir::Value* fv = load_reg(inst.b, inst.type_b);
-                            if (elem.domain == VDOM_TAGGED) {
-                                fv = tag_word(fv, inst.b, inst.type_b);
-                            } else if (elem.domain == VDOM_PTR) {
-                                fv = untag_word(tag_word(fv, inst.b, inst.type_b),
-                                                inst.b, LIR::Type::Ptr);
-                            }
                             canon_store_elem(elem, fv);
                             break;
                         }
+                        // Unaliased branch-free virtual frame: keep the field
+                        // purely in SSA registers (zero stack or heap alloc).
+                        elem.direct_v = fv;
+                        elem.has = true;
+                        break;
                     }
                     materialize_vtuple(inst.dst);
                 }

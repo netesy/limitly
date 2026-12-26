@@ -169,6 +169,52 @@ int main(int argc, char** argv) {
     assert(LM::Memory::eliminate_proven_local_borrows(closed));
     assert(closed.instructions[2].op == LIR_Op::Mov);
 
+    // Reverse borrow checker: multi-instruction NewFrame borrow across intervening ops
+    {
+        LIR_Function frame_borrow("frame_borrow", 0);
+        frame_borrow.register_count = 6;
+        frame_borrow.instructions.emplace_back(LIR_Op::NewFrame, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX, 1);
+        frame_borrow.instructions.emplace_back(LIR_Op::LoadConst, LM::LIR::Type::I64, 1, make_i64(42));
+        frame_borrow.instructions.emplace_back(LIR_Op::FrameSetField, LM::LIR::Type::Void, 0, 0, 1);
+        frame_borrow.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 2, 0, UINT32_MAX);
+        frame_borrow.instructions.emplace_back(LIR_Op::LoadConst, LM::LIR::Type::I64, 3, make_i64(7));
+        frame_borrow.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 4, 2, UINT32_MAX);
+        frame_borrow.instructions.emplace_back(LIR_Op::FrameGetField, LM::LIR::Type::I64, 5, 4, 0);
+        frame_borrow.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 2, UINT32_MAX);
+        frame_borrow.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 5, UINT32_MAX);
+        assert(LM::Memory::eliminate_proven_local_borrows(frame_borrow));
+        assert(frame_borrow.instructions[3].op == LIR_Op::Nop);
+        assert(frame_borrow.instructions[5].op == LIR_Op::Mov);
+        assert(frame_borrow.instructions[5].a == 0);
+        assert(frame_borrow.instructions[7].op == LIR_Op::Nop);
+    }
+
+    // Reverse borrow checker: invalidated by OwnershipConsume while borrow is live
+    {
+        LIR_Function consumed("consumed_while_borrowed", 0);
+        consumed.register_count = 3;
+        consumed.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        consumed.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        consumed.instructions.emplace_back(LIR_Op::OwnershipConsume, LM::LIR::Type::Void, UINT32_MAX, 0, UINT32_MAX);
+        consumed.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        consumed.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(consumed));
+    }
+
+    // Reverse borrow checker: conflicting writable borrow while another is live
+    {
+        LIR_Function conflict("conflicting_borrow", 0);
+        conflict.register_count = 5;
+        conflict.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        conflict.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        conflict.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 2, 0, UINT32_MAX, LM::Memory::ReferenceWritable);
+        conflict.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 3, 1, UINT32_MAX);
+        conflict.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 4, 2, UINT32_MAX, LM::Memory::ReferenceWritable);
+        conflict.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 2, UINT32_MAX);
+        conflict.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(conflict));
+    }
+
     // Multi-threaded shadow tracking regression test
     {
         std::thread worker1([&]() {
