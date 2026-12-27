@@ -932,12 +932,14 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
         static const std::unordered_set<std::string> frame_root_helpers{
             "lymar_aot_frame_root_begin",
             "lymar_aot_frame_root_add",
+            "lymar_aot_frame_slot_clear",
             "lymar_aot_frame_root_end",
         };
         static const std::unordered_set<std::string> root_safe_helpers{
             "lymar_aot_nil",
             "lymar_aot_frame_root_begin",
             "lymar_aot_frame_root_add",
+            "lymar_aot_frame_slot_clear",
             "lymar_aot_frame_root_end",
         };
         std::unordered_map<std::string, ir::Function*> defined;

@@ -1418,6 +1418,7 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
             DirectFnCtx dctx;
             dctx.sret_return = dsig->ret_sret;
             dctx.ret_frame = dsig->ret_frame;
+            dctx.ret_eu = dsig->ret_eu;
             dctx.ret_domains = dsig->ret_domains;
             std::vector<ir::Type*> dpts;
             for (size_t pi = 0; pi < f->param_count; ++pi) {
@@ -2125,14 +2126,58 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
         out.ret_domains = std::move(doms);
     } else if (ret_lt) {
         auto tag = (*ret_lt)->tag;
+        if (std::getenv("LYMAR_DEBUG_DSIG")) {
+            std::cerr << "[DSIG] " << f->name << " ret_tag=" << static_cast<int>(tag);
+            if (tag == ::TypeTag::Union) {
+                if (auto* ut = std::get_if<UnionType>(&(*ret_lt)->extra)) {
+                    std::cerr << " members=" << ut->types.size();
+                    for (auto& m : ut->types) std::cerr << " " << static_cast<int>(m->tag);
+                }
+            }
+            if (tag == ::TypeTag::ErrorUnion) {
+                if (auto* eut = std::get_if<ErrorUnionType>(&(*ret_lt)->extra)) {
+                    std::cerr << " eu_success=" << (eut->successType ? static_cast<int>(eut->successType->tag) : -1)
+                              << " errors=" << eut->errorTypes.size();
+                }
+            }
+            std::cerr << "\n";
+        }
         if (tag == ::TypeTag::Float32 || tag == ::TypeTag::Float64) out.ret_float = true;
         if (tag == ::TypeTag::Nil) out.ret_nil = true;
+        if (tag == ::TypeTag::ErrorUnion) {
+            // Fallible `T?` returns cross .direct boundaries as an sret
+            // (is_err:i64, tagged-payload) pair instead of a heap-allocated
+            // 32-byte union box; consumers that stay virtual never box.
+            out.ret_sret = true;
+            out.ret_eu = true;
+            out.ret_domains = {VDOM_INT, VDOM_TAGGED};
+        }
     } else {
         for (const auto& inst : f->instructions) {
             if (inst.op != LIR::LIR_Op::Return && inst.op != LIR::LIR_Op::Ret) continue;
             if (inst.type_a == LIR::Type::F64 || inst.type_a == LIR::Type::F32) { out.ret_float = true; break; }
             auto rt = f->register_types.find(inst.a);
             if (rt != f->register_types.end() && (rt->second == LIR::Type::F64 || rt->second == LIR::Type::F32)) { out.ret_float = true; break; }
+        }
+    }
+
+    // `T?` return annotations can surface as a plain Union{T,Nil} in
+    // return_language_type (the fallible flag is lost in conversion), while
+    // the returned registers keep their ErrorUnion language type from
+    // ConstructOk/ConstructError. Scan return operands for that tag so the
+    // (is_err, payload) sret pair still applies.
+    if (!out.ret_sret && !out.ret_eu) {
+        for (const auto& inst : f->instructions) {
+            if (inst.op != LIR::LIR_Op::Return && inst.op != LIR::LIR_Op::Ret) continue;
+            if (inst.a == UINT32_MAX) continue;
+            auto rit = f->register_language_types.find(inst.a);
+            if (rit != f->register_language_types.end() && rit->second &&
+                rit->second->tag == ::TypeTag::ErrorUnion) {
+                out.ret_sret = true;
+                out.ret_eu = true;
+                out.ret_domains = {VDOM_INT, VDOM_TAGGED};
+                break;
+            }
         }
     }
 
@@ -2266,7 +2311,10 @@ LIRToFyraIRBuilder::VtSafeInfo LIRToFyraIRBuilder::compute_vt_safe(
             if (!cf || in.call_args.size() != cf->param_count) continue;
             if (!reachable_funcs_.count(in.func_name)) continue;
             const DirectFnSig* csig = direct_sig_for(in.func_name);
-            if (!csig->eligible || !csig->ret_sret) continue;
+            // ret_eu results are (is_err, payload) pairs tracked by the
+            // virtual-EU analysis, not element tuples — keep them out of the
+            // vtuple candidate set so region purity stays conservative.
+            if (!csig->eligible || !csig->ret_sret || csig->ret_eu) continue;
             if (!current_module_->getFunction(in.func_name + ".direct")) continue;
             if (dc_of(in.dst) == 1) cand.insert(in.dst);
         }
@@ -2590,6 +2638,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         bool is_err = false;
         ir::Value* payload = nullptr;
         ir::Instruction* payload_slot = nullptr;
+        // Runtime (0/1) error tag for unions received through a `.direct`
+        // sret pair; null for compile-time-known ConstructOk/ConstructError.
+        // Stored in an entry alloca (tag_slot) so each consumer reloads it in
+        // its own block — a bare SSA value would not dominate successor uses.
+        ir::Value* is_err_val = nullptr;
+        ir::Instruction* tag_slot = nullptr;
     };
     std::unordered_set<uint32_t> nil_const_regs;
     std::unordered_set<uint32_t> virtual_eu_candidates;
@@ -2614,6 +2668,19 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 } else if (inst.op == LIR::LIR_Op::ConstructOk || inst.op == LIR::LIR_Op::ConstructError) {
                     eu_defs[inst.dst]++;
                     virtual_eu_candidates.insert(inst.dst);
+                } else if (inst.op == LIR::LIR_Op::Call && !inst.func_name.empty()) {
+                    // `.direct` callees returning T? deliver (is_err, payload)
+                    // through the sret buffer; the result register can stay a
+                    // virtual union when its uses are all union-local. If the
+                    // call ends up on the boxed ABI the virtual entry is simply
+                    // never populated and consumers fall back to the box.
+                    const DirectFnSig* csig = direct_sig_for(inst.func_name);
+                    if (csig->eligible && csig->ret_eu) {
+                        eu_defs[inst.dst]++;
+                        virtual_eu_candidates.insert(inst.dst);
+                    } else {
+                        eu_bad.insert(inst.dst);
+                    }
                 } else {
                     eu_bad.insert(inst.dst);
                 }
@@ -2650,8 +2717,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             } else if (inst.op == LIR::LIR_Op::Mov || inst.op == LIR::LIR_Op::Copy ||
                        inst.op == LIR::LIR_Op::Cast || inst.op == LIR::LIR_Op::Neg ||
                        inst.op == LIR::LIR_Op::ToString || inst.op == LIR::LIR_Op::JumpIf ||
-                       inst.op == LIR::LIR_Op::JumpIfFalse || inst.isReturn()) {
+                       inst.op == LIR::LIR_Op::JumpIfFalse) {
                 mark_bad(inst.a);
+            } else if (inst.isReturn()) {
+                // Returning a virtual EU is safe only when this function's own
+                // `.direct` return carries the (is_err, payload) sret pair;
+                // boxed-ABI returns still need the materialized union box.
+                if (!(dctx && dctx->ret_eu)) mark_bad(inst.a);
             } else {
                 mark_bad(inst.a);
                 mark_bad(inst.b);
@@ -2671,6 +2743,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
         }
     }
+    // Runtime 0/1 error tag for a virtual union, reloaded in the consumer's
+    // own block so the value dominates every use (SSA defs would not).
+    auto eu_is_err_value = [&](const VirtualErrorUnion& eu) -> ir::Value* {
+        if (eu.tag_slot) return builder_->createLoadl(eu.tag_slot);
+        if (eu.is_err_val) return eu.is_err_val;
+        return context_->getConstantInt(context_->getIntegerType(64), eu.is_err ? 1 : 0);
+    };
     if (const char* e = std::getenv("LYMAR_DEBUG_ALIAS")) {
         fprintf(stderr, "ALIAS: %s unique_lists=%zu\n", lir_func.name.c_str(), unique_list_regs_.size());
         for (uint32_t r : unique_list_regs_) fprintf(stderr, "  reg %u\n", r);
@@ -3144,14 +3223,23 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     // functions that contain calls (e.g. recursive helpers): the pointer is
     // invalidated at any call/resizing site below, so inner loops that run
     // before such a site still benefit from a hoisted, tag-free access.
-    for (size_t p = 0; p < num_params && !hard_mutate_lists && !dctx; ++p) {
-        if (is_typed_primitive_list(p) && !reassigned_parameters.count(p)) {
-            ir::Value* p_val = regs[p];
+    for (size_t p = 0; p < num_params && !hard_mutate_lists; ++p) {
+        // Under `.direct` the ir::Function parameter list is flattened:
+        // resolve each parameter back to its originating LIR register and
+        // skip non-scalar (tuple element / inout record / sret) params.
+        uint32_t orig = static_cast<uint32_t>(p);
+        if (dctx) {
+            if (p >= dctx->params.size()) break;
+            if (dctx->params[p].elem != -1) continue;
+            orig = dctx->params[p].orig;
+        }
+        if (is_typed_primitive_list(orig) && !reassigned_parameters.count(orig) && regs.count(orig)) {
+            ir::Value* p_val = regs[orig];
             ir::Value* unboxed = builder_->createAnd(p_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
             ir::Instruction* dptr = builder_->createLoadl(builder_->createAdd(unboxed, context_->getConstantInt(context_->getIntegerType(64), 8)));
-            dptr->setName("hoisted_data_ptr_r" + std::to_string(p));
-            hoisted_data_ptrs[p] = dptr;
-            hoisted_unboxed_ptrs[p] = unboxed;
+            dptr->setName("hoisted_data_ptr_r" + std::to_string(orig));
+            hoisted_data_ptrs[orig] = dptr;
+            hoisted_unboxed_ptrs[orig] = unboxed;
         }
     }
 
@@ -3344,6 +3432,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     auto store_reg = [&](uint32_t r, ir::Value* v, LIR::Type t, bool preserve_kind = false) {
         // Redefining a register kills its virtual tuple; the old value is dead.
         if (vtuples.count(r)) { vtuples.erase(r); vframes.erase(r); }
+        virtual_eus.erase(r);
         // Object-classified registers have a uniform erased-word slot. A float
         // local that ever joins an erased value (frame field, `any`, boxed
         // arithmetic) must store a boxed word on every path: otherwise a loop
@@ -5426,6 +5515,41 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         builder_->createCall(dfn, dargs);
                         emit_inout_writebacks();
                         if (inst.op == LIR::LIR_Op::Call && inst.dst != UINT32_MAX) {
+                            if (dsig->ret_eu) {
+                                // Fallible return arrived as (is_err, tagged
+                                // payload) in the sret buffer — no union box
+                                // exists unless a use forces materialization.
+                                ir::Value* tag_addr = buf;
+                                ir::Value* pay_addr = builder_->createAdd(buf,
+                                    context_->getConstantInt(i64ty, 8));
+                                ir::Value* tag_v = builder_->createLoadl(tag_addr);
+                                ir::Value* pay_v = builder_->createLoadl(pay_addr);
+                                if (virtual_eu_candidates.count(inst.dst)) {
+                                    auto* pslot = entry_alloc(nullptr,
+                                        context_->getConstantInt(i64ty, 8));
+                                    pslot->setName("veu_call_payload_" + std::to_string(inst.dst));
+                                    auto* tslot = entry_alloc(nullptr,
+                                        context_->getConstantInt(i64ty, 8));
+                                    tslot->setName("veu_call_tag_" + std::to_string(inst.dst));
+                                    builder_->createStore(pay_v, pslot);
+                                    builder_->createStore(tag_v, tslot);
+                                    virtual_eus[inst.dst] = {false, nullptr, pslot, nullptr, tslot};
+                                } else {
+                                    // Escaping union: rebuild the 32-byte box
+                                    // in place — magic, dynamic is_err tag,
+                                    // tagged payload, kind word.
+                                    ir::Value* box = builder_->createExternCall("memory.alloc",
+                                        {context_->getConstantInt(i64ty, 32)}, i64ty);
+                                    builder_->createStore(context_->getConstantInt(i64ty, 0x4C594D41524F4B21LL), box);
+                                    builder_->createStore(tag_v, builder_->createAdd(box,
+                                        context_->getConstantInt(i64ty, 8)));
+                                    builder_->createStore(pay_v, builder_->createAdd(box,
+                                        context_->getConstantInt(i64ty, 16)));
+                                    builder_->createStore(context_->getConstantInt(i64ty, 1), builder_->createAdd(box,
+                                        context_->getConstantInt(i64ty, 24)));
+                                    store_reg(inst.dst, box, inst.result_type);
+                                }
+                            } else {
                             std::vector<VTupleElem> relem(dsig->ret_domains.size());
                             for (size_t ei = 0; ei < relem.size(); ++ei) {
                                 ir::Value* addr = builder_->createAdd(buf,
@@ -5451,6 +5575,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             // sibling branches reading a stale spill slot.
                             if (!vt_info.safe.count(inst.dst)) materialize_vtuple(inst.dst);
                             reg_types[inst.dst] = LIR::Type::Ptr;
+                            }
                         }
                     } else if (direct_ok) {
                         ir::Value* res = builder_->createCall(dfn, dargs);
@@ -6394,7 +6519,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::IsError: {
                 if (auto veu = virtual_eus.find(inst.a); veu != virtual_eus.end()) {
-                    store_reg(inst.dst, context_->getConstantInt(context_->getIntegerType(64), veu->second.is_err ? 1 : 0), inst.result_type);
+                    // Static ConstructOk/Error folds to a constant; a `.direct`
+                    // sret pair reloads its runtime tag and normalizes to 0/1.
+                    ir::Value* ev = eu_is_err_value(veu->second);
+                    if (!veu->second.is_err_val && !veu->second.tag_slot)
+                        store_reg(inst.dst, ev, inst.result_type);
+                    else
+                        store_reg(inst.dst, builder_->createAnd(ev,
+                            context_->getConstantInt(context_->getIntegerType(64), 1)), inst.result_type);
                     break;
                 }
                 ir::Value* container = load_reg(inst.a, inst.type_a);
@@ -6416,6 +6548,37 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::UnwrapOr: {
                 if (auto veu = virtual_eus.find(inst.a); veu != virtual_eus.end()) {
+                    if (veu->second.is_err_val || veu->second.tag_slot) {
+                        // Runtime tag from a `.direct` sret pair: branch on it
+                        // like the boxed path but read payload/fallback
+                        // straight from virtual storage — no union calls.
+                        ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
+                        std::string uodyn = std::to_string(label_counter_++);
+                        ir::BasicBlock* b_err = builder_->createBasicBlock("uorv_err_" + uodyn, cur_fn);
+                        ir::BasicBlock* b_ok  = builder_->createBasicBlock("uorv_ok_" + uodyn, cur_fn);
+                        ir::BasicBlock* b_done = builder_->createBasicBlock("uorv_done_" + uodyn, cur_fn);
+                        ir::Instruction* res_slot = builder_->createAlloc(
+                            context_->getConstantInt(context_->getIntegerType(64), 8), context_->getIntegerType(64));
+                        ir::Value* tag = eu_is_err_value(veu->second);
+                        ir::Value* is_err = builder_->createCne(tag,
+                            context_->getConstantInt(context_->getIntegerType(64), 0));
+                        builder_->createBr(is_err, b_err, b_ok);
+                        builder_->setInsertPoint(b_err);
+                        ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b)
+                            : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
+                        builder_->createStore(fallback, res_slot);
+                        builder_->createJmp(b_done);
+                        builder_->setInsertPoint(b_ok);
+                        ir::Value* pv = veu->second.payload_slot
+                            ? builder_->createLoadl(veu->second.payload_slot) : veu->second.payload;
+                        builder_->createStore(pv, res_slot);
+                        builder_->createJmp(b_done);
+                        builder_->setInsertPoint(b_done);
+                        ir::Value* unwrapped = builder_->createLoadl(res_slot);
+                        unwrapped = untag_word(unwrapped, inst.dst, inst.result_type);
+                        store_reg(inst.dst, unwrapped, inst.result_type);
+                        break;
+                    }
                     if (veu->second.is_err) {
                         ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
                         store_reg(inst.dst, fallback, inst.result_type);
@@ -7636,6 +7799,39 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
             case LIR::LIR_Op::Return:
             case LIR::LIR_Op::Ret:
+                if (dctx && dctx->ret_eu && sret_buf_val) {
+                    // `.direct` fallible return: write (is_err, tagged payload)
+                    // into the caller's sret pair. Virtual unions supply both
+                    // words with no box; a materialized box is read back through
+                    // its (magic, is_err@8, payload@16, kind@24) layout.
+                    auto* i64ty = context_->getIntegerType(64);
+                    ir::Value* tag_v = nullptr;
+                    ir::Value* pay_v = nullptr;
+                    if (inst.a != UINT32_MAX) {
+                        auto eit = virtual_eus.find(inst.a);
+                        if (eit != virtual_eus.end()) {
+                            auto& eu = eit->second;
+                            tag_v = eu_is_err_value(eu);
+                            pay_v = eu.payload_slot ? builder_->createLoadl(eu.payload_slot) : eu.payload;
+                        } else {
+                            ir::Value* box = load_reg(inst.a, inst.type_a);
+                            tag_v = builder_->createLoadl(builder_->createAdd(box,
+                                context_->getConstantInt(i64ty, 8)));
+                            pay_v = builder_->createLoadl(builder_->createAdd(box,
+                                context_->getConstantInt(i64ty, 16)));
+                        }
+                    }
+                    if (!tag_v) tag_v = context_->getConstantInt(i64ty, 0);
+                    if (!pay_v) pay_v = context_->getConstantInt(i64ty, VAL_NIL);
+                    if (tag_v->getType() != i64ty) tag_v = builder_->createCast(tag_v, i64ty);
+                    if (pay_v->getType() != i64ty) pay_v = builder_->createCast(pay_v, i64ty);
+                    builder_->createStore(tag_v, sret_buf_val);
+                    builder_->createStore(pay_v, builder_->createAdd(sret_buf_val,
+                        context_->getConstantInt(i64ty, 8)));
+                    builder_->createRet(context_->getConstantInt(i64ty, 0));
+                    terminated = true;
+                    break;
+                }
                 if (dctx && dctx->sret_return && sret_buf_val) {
                     // `.direct` tuple return: store element words into the
                     // caller's sret buffer — no heap tuple is materialized.

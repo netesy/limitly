@@ -94,6 +94,7 @@ private:
     struct DirectFnCtx {
         bool sret_return = false;
         bool ret_frame = false; // sret payload is a virtual record, not a tuple
+        bool ret_eu = false; // sret payload is an (is_err, tagged payload) pair
         std::vector<int> ret_domains; // element domains for sret returns
         std::vector<DirectParamMap> params; // per ir::Function parameter
         // orig LIR reg -> field domains for INOUT record params (elem == -2).
@@ -109,6 +110,7 @@ private:
         std::vector<char> param_inout;
         bool ret_sret = false;
         bool ret_frame = false;
+        bool ret_eu = false; // sret return carries (is_err, tagged payload)
         std::vector<int> ret_domains;
         bool ret_float = false;
         // Callee returns nil: the .direct result is the constant VAL_NIL (2),
