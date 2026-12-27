@@ -1800,13 +1800,18 @@ void lymar_aot_region_exit(uint64_t lexical) {
             if (child == h.allocations.end() || child->second.owner != id) return;
             h.promote(base, target);
         };
-        std::vector<Word> dirty_list(h.dirty_containers.begin(), h.dirty_containers.end());
+        // Conservative scan: every surviving allocation is inspected for
+        // references into the exiting region. The dirty-container fast path
+        // missed containers populated without an explicit edge write, letting
+        // children be released while still reachable.
+        std::vector<Word> dirty_list;
+        dirty_list.reserve(h.allocations.size());
+        for (const auto& entry : h.allocations) {
+            if (entry.second.owner != id) dirty_list.push_back(entry.first);
+        }
         for (Word container : dirty_list) {
             auto surv_it = h.allocations.find(container);
-            if (surv_it == h.allocations.end()) {
-                h.dirty_containers.erase(container);
-                continue;
-            }
+            if (surv_it == h.allocations.end()) continue;
             const Allocation& alloc = surv_it->second;
             if (alloc.owner == id) continue;
             if (alloc.pointer_memory) {
@@ -2459,6 +2464,12 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
     }
     if(type==1) return lymar_aot_ffi_list_size(pointer);
     if(type==3) return read_word(pointer, 16);
+    if(type==13) {
+        // Foreign-pointer wrapper box: unbox and measure the underlying value.
+        uint64_t inner = read_word(pointer, 8);
+        if (!inner) return 0;
+        return lymar_aot_length(inner);
+    }
     if(type==15) {
         if(record.size<40) return fail("Invalid frame header");
         auto* name=string_data(read_word(pointer,8));
