@@ -26,6 +26,10 @@
 #include <cstdio>
 #include <cstring>
 #if !defined(_WIN32)
+#include <signal.h>
+#include <setjmp.h>
+#endif
+#if !defined(_WIN32)
 #include <dirent.h>
 #endif
 #if defined(_WIN32)
@@ -2419,6 +2423,40 @@ uint64_t lymar_aot_float_bits_to_string(uint64_t bits) {
     std::memcpy(&number, &bits, sizeof(number));
     return lymar_aot_float_to_string(number);
 }
+static size_t guarded_cstr_len(const void* p, size_t cap) {
+    if (!p) return 0;
+#if defined(_WIN32)
+    const char* c = static_cast<const char*>(p);
+    size_t n = 0;
+    while (n < cap && c[n] != 0) n++;
+    if (n == cap) return 0;
+    return n;
+#else
+    static sigjmp_buf env;
+    struct sigaction old_segv, old_bus;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = [](int) { siglongjmp(env, 1); };
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGSEGV, &sa, &old_segv);
+    sigaction(SIGBUS, &sa, &old_bus);
+    size_t n = 0;
+    if (sigsetjmp(env, 1) == 0) {
+        const unsigned char* c = static_cast<const unsigned char*>(p);
+        for (size_t i = 0; i < cap; i++) {
+            if (c[i] == 0) { n = i; break; }
+            if (i == cap - 1) { n = 0; break; }
+        }
+    } else {
+        n = 0;
+    }
+    sigaction(SIGSEGV, &old_segv, nullptr);
+    sigaction(SIGBUS, &old_bus, nullptr);
+    return n;
+#endif
+}
+
 uint64_t lymar_aot_length(uint64_t pointer_raw) {
     // Standalone-AOT machine code carries no C++ unwind metadata, so a throw
     // here would crash the process before any catch could run. Report failures
@@ -2471,19 +2509,15 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
         if (heap().allocations.find(inner) != heap().allocations.end()) {
             return lymar_aot_length(inner);
         }
-        // Raw foreign (C) pointer: measure as a NUL-terminated string.
-        // Guard against invalid/unmapped pointers: cap the scan and stop early
-        // if a non-printable or implausible byte is encountered.
+        // Raw foreign (C) pointer: measure as a NUL-terminated string, but
+        // only if the memory is readable and NUL-terminated within a small
+        // bound. Guard the scan with a signal handler so an unmapped or
+        // invalid pointer cannot crash the process.
         if (inner <= 4096) return 0;
-        const char* c = reinterpret_cast<const char*>(inner);
-        size_t n = 0;
-        const size_t cap = 1 << 20; // 1 MiB hard cap
-        while (n < cap && c[n] != 0) {
-            unsigned char ch = static_cast<unsigned char>(c[n]);
-            // Stop on obviously invalid bytes to avoid runaway reads.
-            if (ch == 0xff) break;
-            n++;
-        }
+        const void* ptr = reinterpret_cast<const void*>(inner);
+        // Plausibility: require word alignment.
+        if ((inner & 0x3) != 0) return 0;
+        size_t n = guarded_cstr_len(ptr, 256);
         return n;
     }
     if(type==15) {
