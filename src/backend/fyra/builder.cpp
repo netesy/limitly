@@ -7502,6 +7502,33 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     }
                 }
 
+                // Devirtualize single-target trait calls into direct calls so
+                // Fyra can inline them and skip lymar_aot_frame_matches.
+                if (candidates.size() == 1 && !trait_default_fn) {
+                    ir::Value* call_res = builder_->createCall(candidates[0].second, call_args);
+                    if (res_t == LIR::Type::F64 || res_t == LIR::Type::F32) {
+                        if (!call_res->getType()->isFloatingPoint()) {
+                            call_res = untag_word(call_res, inst.dst, res_t);
+                        }
+                    } else if (lang_type_holds_tagged_word(inst.dst)) {
+                        call_res = tag_indirect_result(call_res, candidates[0].first + "." + method_name);
+                    }
+                    store_reg(inst.dst, call_res, res_t);
+                    break;
+                }
+                if (candidates.empty() && trait_default_fn) {
+                    ir::Value* call_res = builder_->createCall(trait_default_fn, call_args);
+                    if (res_t == LIR::Type::F64 || res_t == LIR::Type::F32) {
+                        if (!call_res->getType()->isFloatingPoint()) {
+                            call_res = untag_word(call_res, inst.dst, res_t);
+                        }
+                    } else if (lang_type_holds_tagged_word(inst.dst)) {
+                        call_res = tag_indirect_result(call_res, trait_default_name);
+                    }
+                    store_reg(inst.dst, call_res, res_t);
+                    break;
+                }
+
                 // Dedupe: the frame_matches candidate chain is pure dispatch —
                 // identical (trait, method, arity) inputs give identical results,
                 // so emit it once as a shared helper and call it from each site.

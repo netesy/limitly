@@ -151,6 +151,7 @@ struct Allocation {
     // Metadata-only placeholder for a frame/field array that was not tracked
     // at creation time. Never hand it to the allocator on release.
     bool synthetic = false;
+    bool slab_allocated = false;
     // Creation order from the shared lifetime frontier; scratch-region
     // rewinds reclaim only allocations stamped after their mark.
     uint64_t seq = 0;
@@ -248,6 +249,7 @@ struct SharedHeap {
     Word next = 1;
     std::unordered_map<Word, Allocation> allocations;
     std::unordered_map<Word, std::vector<Word>> page_map;
+    std::unordered_set<Word> dirty_containers;
     ConcurrentRegions regions;
     std::map<Word,ReferenceOwner> reference_owners;
     Files files;
@@ -388,8 +390,38 @@ struct Heap {
     // survive worker region cleanup) instead of hitting the channel at once.
     std::vector<AotDeferredAction>* defer_sink = nullptr;
     Word defer_region = 0;
+    // Thread-local bump-pointer slab for fast small allocations (<= 512 bytes).
+    struct BumpSlab {
+        char* base = nullptr;
+        size_t size = 0;
+    };
+    std::vector<BumpSlab> bump_slabs;
+    char* bump_cur = nullptr;
+    char* bump_end = nullptr;
+    Word bump_alloc(size_t size) {
+        size_t aligned = (std::max<size_t>(size, 8) + 15) & ~size_t(15);
+        if (aligned > 512) return 0;
+        if (!bump_cur || static_cast<size_t>(bump_end - bump_cur) < aligned) {
+            constexpr size_t SLAB_SIZE = 65536;
+            char* slab = static_cast<char*>(std::malloc(SLAB_SIZE));
+            if (!slab) return 0;
+            bump_slabs.push_back({slab, SLAB_SIZE});
+            bump_cur = slab;
+            bump_end = slab + SLAB_SIZE;
+        }
+        Word ptr = reinterpret_cast<Word>(bump_cur);
+        bump_cur += aligned;
+        return ptr;
+    }
+    void free_bump_slabs() {
+        for (auto& s : bump_slabs) std::free(s.base);
+        bump_slabs.clear();
+        bump_cur = nullptr;
+        bump_end = nullptr;
+    }
     std::unordered_map<Word, Allocation>& allocations = shared_heap().allocations;
     std::unordered_map<Word, std::vector<Word>>& page_map = shared_heap().page_map;
+    std::unordered_set<Word>& dirty_containers = shared_heap().dirty_containers;
     ConcurrentRegions& regions = shared_heap().regions;
     std::vector<Invocation> invocations;
     Files& files = shared_heap().files;
@@ -519,13 +551,16 @@ struct Heap {
         if (found->second.synthetic) {
             if (std::getenv("LYMAR_TRACE")) std::fprintf(stderr, "[TRACE] release synthetic ptr=%p owner=%llu size=%zu\n", (void*)pointer, (unsigned long long)found->second.owner, found->second.size);
             regions.at(found->second.owner).members.erase(pointer);
+            dirty_containers.erase(pointer);
             lifetimes.revoke(pointer);
             shared_heap().schedulers.erase(pointer);
             shared_heap().closed_channels.erase(pointer);
             allocations.erase(found);
             return;
         }
+        const bool is_slab = found->second.slab_allocated;
         regions.at(found->second.owner).members.erase(pointer);
+        dirty_containers.erase(pointer);
         lifetimes.revoke(pointer);
         shared_heap().schedulers.erase(pointer);
         shared_heap().closed_channels.erase(pointer);
@@ -540,7 +575,7 @@ struct Heap {
             }
         }
         allocations.erase(found);
-        allocator.deallocate(reinterpret_cast<void*>(pointer));
+        if (!is_slab) allocator.deallocate(reinterpret_cast<void*>(pointer));
     }
     void cleanup(Word region) {
         // Fast path: an empty region has no objects to finalize or release.
@@ -631,6 +666,7 @@ static void mark_list_storage(Word list_ptr, bool pointer_memory) {
     if (found == h.allocations.end()) return;
     found->second.raw_memory = true;
     found->second.pointer_memory = pointer_memory;
+    if (pointer_memory) h.dirty_containers.insert(data);
 }
 const char* string_data(Word value) {
     if (value <= 4096 || (value & TAG_MASK) != TAG_PTR) return nullptr;
@@ -1741,12 +1777,11 @@ void lymar_aot_region_exit(uint64_t lexical) {
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) {
         promote_frame_roots(parent ? parent : 0, id, h.regions.at(id).depth);
-        // Targeted escape: inspect direct references held by surviving
-        // allocations and promote any child owned by the exiting region. Once a
-        // child is promoted, promote() walks its own graph; there is no need to
-        // recursively re-walk every surviving object on each region exit. Skip
-        // strings and raw/typed buffers so non-pointer data is never scanned.
+        // Dirty-container write barrier: only inspect surviving containers
+        // that were mutated/registered as holding heap edges, keeping region
+        // exit O(mutations) instead of O(live heap).
         Word target = parent ? parent : 0;
+        const size_t target_depth = h.regions.at(target).depth;
         auto check_ref = [&](Word w) {
             Word base = w & ~7ULL;
             if (!is_heap_word(w)) return;
@@ -1754,10 +1789,15 @@ void lymar_aot_region_exit(uint64_t lexical) {
             if (child == h.allocations.end() || child->second.owner != id) return;
             h.promote(base, target);
         };
-        for (auto& survivor_entry : h.allocations) {
-            const Allocation& alloc = survivor_entry.second;
+        std::vector<Word> dirty_list(h.dirty_containers.begin(), h.dirty_containers.end());
+        for (Word container : dirty_list) {
+            auto surv_it = h.allocations.find(container);
+            if (surv_it == h.allocations.end()) {
+                h.dirty_containers.erase(container);
+                continue;
+            }
+            const Allocation& alloc = surv_it->second;
             if (alloc.owner == id) continue;
-            Word container = survivor_entry.first;
             if (alloc.pointer_memory) {
                 for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word))
                     check_ref(read_word(container + off));
@@ -1780,6 +1820,11 @@ void lymar_aot_region_exit(uint64_t lexical) {
             }
             for (const auto& edge : alloc.edges)
                 if (is_heap_word(edge.second)) check_ref(edge.second);
+            // If the container lives at target_depth (or deeper), no ancestor
+            // exit after this can need to promote its children further.
+            if (h.regions.at(alloc.owner).depth >= target_depth) {
+                h.dirty_containers.erase(container);
+            }
         }
     }
     release_structured_region(id);
@@ -1922,13 +1967,21 @@ uint64_t lymar_aot_alloc(uint64_t size) {
     RuntimeGuard runtime_guard;
 
     if (size > SIZE_MAX) throw std::bad_alloc();
-    auto pointer = reinterpret_cast<Word>(heap().allocator.allocate(std::max(size, Word(1))));
-    if (!pointer) throw std::bad_alloc();
-    std::memset(reinterpret_cast<void*>(pointer), 0, std::max(size, Word(1)));
     auto& h = heap();
+    Word alloc_size = std::max(size, Word(1));
+    bool from_slab = false;
+    Word pointer = !h.worker ? h.bump_alloc(static_cast<size_t>(alloc_size)) : 0;
+    if (pointer) {
+        from_slab = true;
+    } else {
+        pointer = reinterpret_cast<Word>(h.allocator.allocate(alloc_size));
+        if (!pointer) throw std::bad_alloc();
+    }
+    std::memset(reinterpret_cast<void*>(pointer), 0, alloc_size);
     try {
-        Word alloc_size = std::max(size, Word(1));
-        auto inserted = h.allocations.emplace(pointer, Allocation{static_cast<size_t>(alloc_size), h.active, {}});
+        Allocation alloc_entry{static_cast<size_t>(alloc_size), h.active, {}};
+        alloc_entry.slab_allocated = from_slab;
+        auto inserted = h.allocations.emplace(pointer, std::move(alloc_entry));
         if (!inserted.second && std::getenv("LYMAR_TRACE_FREE")) {
             std::fprintf(stderr, "[DUP-ALLOC] ptr=%p new_size=%llu old_owner=%llu old_size=%zu\n",
                 (void*)pointer, (unsigned long long)alloc_size, (unsigned long long)inserted.first->second.owner, inserted.first->second.size);
@@ -1942,7 +1995,7 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         h.note_allocation(pointer);
     } catch (...) {
         h.allocations.erase(pointer);
-        h.allocator.deallocate(reinterpret_cast<void*>(pointer));
+        if (!from_slab) h.allocator.deallocate(reinterpret_cast<void*>(pointer));
         throw;
     }
     return pointer;
@@ -3277,6 +3330,7 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
     container->second.edges.erase(offset);
     if (ptr && ptr_container != h.allocations.end()) {
         container->second.edges[offset] = ptr;
+        h.dirty_containers.insert(container->first);
         // Skip promotion when the child is already in the container's region.
         if (ptr_container->second.owner != container->second.owner)
             h.promote(ptr, container->second.owner);
@@ -3535,6 +3589,7 @@ void lymar_aot_copy(uint64_t destination, uint64_t source, uint64_t size) {
                 Word word = read_word(destination + offset);
                 if (is_heap_word(word)) {
                     dst->second.edges[start + offset] = word;
+                    h.dirty_containers.insert(dst->first);
                     h.promote(word, dst->second.owner);
                 }
             }
@@ -4459,6 +4514,8 @@ void lymar_aot_reset() {
     if (h.active || !h.invocations.empty()) throw std::runtime_error("AOT reset with active invocation");
     release_structured_region(0);
     h.cleanup(0);
+    h.dirty_containers.clear();
+    if (h.allocations.empty()) h.free_bump_slabs();
     h.lifetimes.reset();
     while (!h.files.handles.empty()) lymar_aot_resource_destroy(h.files.handles.begin()->first);
 
