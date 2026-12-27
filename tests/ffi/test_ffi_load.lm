@@ -2,12 +2,18 @@
 // fn-value callbacks, and with_cstring. Uses kernel32.dll (always present
 // on Windows) so no fixture build is required.
 import std.ffi as ffi;
+import std.os.identity as osid;
 
 pub fn cb_add(a: int, b: int): int {
     return a + b;
 }
 
 fn main() {
+    // kernel32.dll only exists on Windows; skip elsewhere.
+    if (osid.TARGET_OS != osid.OS_WINDOWS) {
+        print("ffi_load_test: SKIP (windows-only)");
+        return 0;
+    }
     unsafe {
         // ffi.load must actually load (module-internal intrinsic dispatch).
         var lib = ffi.load("kernel32.dll");

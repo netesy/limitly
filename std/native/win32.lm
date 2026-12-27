@@ -314,7 +314,8 @@ fn wndproc_cb(): ffi.Callback | nil {
     val types = [ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64, ffi.TYPE_I64];
     unsafe {
         var c = ffi.create_callback("std.native.win32.wnd_proc", types, ffi.TYPE_I64) ? else {
-            return ffi.create_callback("wnd_proc", types, ffi.TYPE_I64);
+            val fallback = ffi.create_callback("wnd_proc", types, ffi.TYPE_I64) ? else { return nil; };
+            return fallback;
         };
         return c;
     }

@@ -1,3 +1,8 @@
+frame DivisionByZero {
+    pub numerator: int;
+    pub init(n: int) { self.numerator = n; }
+}
+
 fn f(x: int): int?DivisionByZero {
     if (x < 0) { return err(DivisionByZero(0)); }
     return ok(x * 2);

@@ -5,6 +5,7 @@ import std.math as math;
 import std.gg.native as ggn;
 import std.os.environment as osenv;
 import std.os.identity as osid;
+import std.core show Error;
 
 enum PrimitiveType {
     Rect,
@@ -333,9 +334,9 @@ pub fn setup(): bool {
     return false;
 }
 
-pub fn setup_checked(): nil?GraphicsInitError {
+pub fn setup_checked(): nil?Error {
     if (not setup()) {
-        return err(GraphicsInitError("graphics init failed"));
+        return err(Error(code="GraphicsInitError", message="graphics init failed"));
     }
     return ok(nil);
 }
