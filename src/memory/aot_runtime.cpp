@@ -50,6 +50,7 @@
 #include <condition_variable>
 #include <functional>
 #include <cmath>
+#include <chrono>
 #include <limits>
 #if defined(_WIN32)
 #if !defined(WIN32_LEAN_AND_MEAN)
@@ -152,6 +153,12 @@ struct Allocation {
     // at creation time. Never hand it to the allocator on release.
     bool synthetic = false;
     bool slab_allocated = false;
+    // Position of a bump-slab allocation in the thread-local bump sequence
+    // (slab index, then offset inside the slab). Bump order is lexicographic
+    // on this pair, which lets region rewinds reclaim a suffix of slab
+    // allocations by rewinding bump_cur and dropping whole slabs.
+    uint32_t slab_index = UINT32_MAX;
+    uint32_t slab_offset = 0;
     // Creation order from the shared lifetime frontier; scratch-region
     // rewinds reclaim only allocations stamped after their mark.
     uint64_t seq = 0;
@@ -398,7 +405,11 @@ struct Heap {
     std::vector<BumpSlab> bump_slabs;
     char* bump_cur = nullptr;
     char* bump_end = nullptr;
-    Word bump_alloc(size_t size) {
+    // Live (slab_index, slab_offset) pairs for every tracked bump-slab
+    // allocation. Region rewinds consult it to prove the reclaimed slab
+    // allocations form a suffix of the bump sequence before rewinding.
+    std::set<std::pair<uint32_t, uint32_t>> live_slab_allocs;
+    Word bump_alloc(size_t size, uint32_t* out_index = nullptr, uint32_t* out_offset = nullptr) {
         size_t aligned = (std::max<size_t>(size, 8) + 15) & ~size_t(15);
         if (aligned > 512) return 0;
         if (!bump_cur || static_cast<size_t>(bump_end - bump_cur) < aligned) {
@@ -409,6 +420,8 @@ struct Heap {
             bump_cur = slab;
             bump_end = slab + SLAB_SIZE;
         }
+        if (out_index) *out_index = static_cast<uint32_t>(bump_slabs.size() - 1);
+        if (out_offset) *out_offset = static_cast<uint32_t>(bump_cur - bump_slabs.back().base);
         Word ptr = reinterpret_cast<Word>(bump_cur);
         bump_cur += aligned;
         return ptr;
@@ -418,6 +431,7 @@ struct Heap {
         bump_slabs.clear();
         bump_cur = nullptr;
         bump_end = nullptr;
+        live_slab_allocs.clear();
     }
     std::unordered_map<Word, Allocation>& allocations = shared_heap().allocations;
     std::unordered_map<Word, std::vector<Word>>& page_map = shared_heap().page_map;
@@ -559,6 +573,7 @@ struct Heap {
             return;
         }
         const bool is_slab = found->second.slab_allocated;
+        if (is_slab) live_slab_allocs.erase({found->second.slab_index, found->second.slab_offset});
         regions.at(found->second.owner).members.erase(pointer);
         dirty_containers.erase(pointer);
         lifetimes.revoke(pointer);
@@ -1430,12 +1445,8 @@ void lymar_aot_print_integer(uint64_t value) {
     RuntimeGuard runtime_guard;
 
     // Raw scalar-domain printer: callers only route unboxed i64 words here.
-    // Tagged LmValue words go through lymar_aot_print_value instead.
-    if (value == VAL_NIL) {
-        const char* nil_text = "nil";
-        lymar_stdout_write(nil_text, 3);
-        return;
-    }
+    // Tagged LmValue words go through lymar_aot_print_value instead — a raw
+    // integer 2 is a legitimate value and must not alias the VAL_NIL word.
     char text[64];
     const auto length = std::snprintf(text, sizeof(text), "%lld", static_cast<long long>(value));
     lymar_stdout_write(text, static_cast<size_t>(length));
@@ -1908,12 +1919,39 @@ void lymar_aot_region_rewind(uint64_t mark) {
         auto parent = h.regions.at(region).parent;
         promote_frame_roots(parent ? parent : 0, region, h.regions.at(region).depth);
     }
+    // Earliest bump-slab position among the allocations just released. The
+    // bump sequence is append-only, so if every live slab allocation sits
+    // below this point the released slab blocks form a suffix that can be
+    // handed back by rewinding bump_cur (and dropping whole slabs).
+    bool have_slab_rewind = false;
+    uint32_t rewind_slab = 0, rewind_offset = 0;
     while (!h.alloc_log.empty() && h.alloc_log.back().first > mark) {
         Word pointer = h.alloc_log.back().second;
         h.alloc_log.pop_back();
         auto found = h.allocations.find(pointer);
         if (found == h.allocations.end() || found->second.owner != region) continue;
+        if (found->second.slab_allocated) {
+            const auto pos = std::make_pair(found->second.slab_index, found->second.slab_offset);
+            if (!have_slab_rewind || pos < std::make_pair(rewind_slab, rewind_offset)) {
+                have_slab_rewind = true;
+                rewind_slab = pos.first;
+                rewind_offset = pos.second;
+            }
+        }
         h.release(pointer);
+    }
+    if (have_slab_rewind && !h.bump_slabs.empty() && rewind_slab < h.bump_slabs.size()) {
+        // Rewind only when no live slab allocation sits at or after the
+        // reclaimed suffix start; otherwise bump_cur would hand out memory
+        // still owned by a survivor.
+        if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
+            while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
+                std::free(h.bump_slabs.back().base);
+                h.bump_slabs.pop_back();
+            }
+            h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
+            h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
+        }
     }
     // Log entries older than every outstanding mark can never be claimed by a
     // future rewind; dropping them only ever degrades coverage to the owning
@@ -1970,7 +2008,8 @@ uint64_t lymar_aot_alloc(uint64_t size) {
     auto& h = heap();
     Word alloc_size = std::max(size, Word(1));
     bool from_slab = false;
-    Word pointer = !h.worker ? h.bump_alloc(static_cast<size_t>(alloc_size)) : 0;
+    uint32_t slab_index = UINT32_MAX, slab_offset = 0;
+    Word pointer = !h.worker ? h.bump_alloc(static_cast<size_t>(alloc_size), &slab_index, &slab_offset) : 0;
     if (pointer) {
         from_slab = true;
     } else {
@@ -1981,7 +2020,10 @@ uint64_t lymar_aot_alloc(uint64_t size) {
     try {
         Allocation alloc_entry{static_cast<size_t>(alloc_size), h.active, {}};
         alloc_entry.slab_allocated = from_slab;
+        alloc_entry.slab_index = slab_index;
+        alloc_entry.slab_offset = slab_offset;
         auto inserted = h.allocations.emplace(pointer, std::move(alloc_entry));
+        if (from_slab) h.live_slab_allocs.insert({slab_index, slab_offset});
         if (!inserted.second && std::getenv("LYMAR_TRACE_FREE")) {
             std::fprintf(stderr, "[DUP-ALLOC] ptr=%p new_size=%llu old_owner=%llu old_size=%zu\n",
                 (void*)pointer, (unsigned long long)alloc_size, (unsigned long long)inserted.first->second.owner, inserted.first->second.size);
@@ -1994,6 +2036,7 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         h.regions.at(h.active).members.insert(pointer);
         h.note_allocation(pointer);
     } catch (...) {
+        h.live_slab_allocs.erase({slab_index, slab_offset});
         h.allocations.erase(pointer);
         if (!from_slab) h.allocator.deallocate(reinterpret_cast<void*>(pointer));
         throw;
@@ -3256,6 +3299,14 @@ void lymar_aot_free(uint64_t pointer) {
         if (!heap().worker_error[0]) std::snprintf(heap().worker_error, sizeof(heap().worker_error), "%s", failure.what());
         return;
     }
+}
+// Monotonic clock in nanoseconds, matching the VM's clock() builtin epoch
+// (steady_clock). The Fyra time.monotonic capability emits a bare
+// clock_gettime syscall with no clk_id/timespec arguments and returns
+// -EINVAL, so AOT programs route here and scale to seconds in IR.
+extern "C" uint64_t lymar_aot_clock_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 // ---------------------------------------------------------------------------
 // LmValue boundary tagging (Option 2)

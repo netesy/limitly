@@ -59,7 +59,6 @@ PARITY_EXCLUDE = {
     # ── aot-gap: verified deterministic divergences / crashes / unsupported ──
     "tests/expressions/large_literals.lm": "aot-gap",
     "tests/expressions/promotion_test.lm": "aot-gap",
-    "tests/loops/match.lm": "aot-gap",
     "tests/loops/match_advanced.lm": "aot-gap",
     "tests/types/enums.lm": "aot-gap",
     "tests/types/enum_equality.lm": "aot-gap",

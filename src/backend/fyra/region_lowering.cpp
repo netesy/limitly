@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <iostream>
 #include <unordered_map>
+#include <map>
 #include <vector>
 #include <functional>
 
@@ -88,6 +89,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_ref_create_checked", 2, i64);
     declare("lymar_aot_nil", 0, i64);
     declare("lymar_aot_peak_rss_kb", 0, i64);
+    declare("lymar_aot_clock_ns", 0, i64);
     declare("lymar_aot_live_allocations", 0, i64);
     declare("lymar_aot_print_float", 1, void_type, ctx->getDoubleType());
     declare("lymar_aot_scalar_to_string", 1, i64);
@@ -141,6 +143,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_frame_root_begin", 0, void_type);
     declare("lymar_aot_frame_root_add", 1, void_type);
     declare("lymar_aot_frame_root_end", 0, void_type);
+    declare("lymar_aot_frame_slot_clear", 1, void_type);
     declare("lymar_aot_global_edge", 2, void_type);
     declare("lymar_aot_list_append", 2, void_type);
     declare("lymar_aot_list_append_tagged", 2, void_type);
@@ -520,6 +523,151 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                     emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
                 }
             }
+
+            // Null frame-root slots after their last use so dead slot values
+            // are not promoted at region exits. "Last use" must be computed on
+            // the CFG, not in basic-block order: a slot stored in a join block
+            // can be loaded by a block that merely appears earlier in the
+            // function's block list (e.g. lidx_done reading the phi result
+            // stored in ld_join). Clearing there zeroes the slot before its
+            // real last read and surfaces as nil/wrong values.
+            //
+            // A use is cleared in place only when no other use of the same
+            // slot is reachable after it: same-block uses with a higher
+            // instruction index, or uses in any block reachable through the
+            // CFG. Uses inside cyclic blocks can execute again, so they are
+            // never cleared in place; slots with any non-final use also get a
+            // clear before every Ret, which is always safe because no use can
+            // execute after the function returns.
+            {
+                auto is_helper_call = [](ir::Instruction* in, const std::string& name) {
+                    if (in->getOpcode() != ir::Instruction::Call) return false;
+                    if (in->getOperands().empty()) return false;
+                    auto* f = dynamic_cast<ir::Function*>(in->getOperands()[0]->get());
+                    return f && f->getName() == name;
+                };
+                // CFG successor map from terminator operands (CFG is not
+                // materialized yet at this stage).
+                std::unordered_map<ir::BasicBlock*, std::vector<ir::BasicBlock*>> slot_succ;
+                for (auto& bo : fn->getBasicBlocks()) {
+                    std::vector<ir::BasicBlock*> ss;
+                    if (!bo->getInstructions().empty()) {
+                        auto* term = bo->getInstructions().back().get();
+                        if (term->getOpcode() == ir::Instruction::Jmp ||
+                            term->getOpcode() == ir::Instruction::Jz ||
+                            term->getOpcode() == ir::Instruction::Jnz ||
+                            term->getOpcode() == ir::Instruction::Br) {
+                            for (auto& op : term->getOperands())
+                                if (auto* bb = dynamic_cast<ir::BasicBlock*>(op->get())) ss.push_back(bb);
+                        }
+                    }
+                    slot_succ[bo.get()] = ss;
+                }
+                // reach[b] = blocks reachable from b via >= 1 CFG edge.
+                std::map<ir::BasicBlock*, std::unordered_set<ir::BasicBlock*>> reach;
+                auto reachable_from = [&](ir::BasicBlock* b) -> const std::unordered_set<ir::BasicBlock*>& {
+                    auto it = reach.find(b);
+                    if (it != reach.end()) return it->second;
+                    std::unordered_set<ir::BasicBlock*> out;
+                    std::vector<ir::BasicBlock*> work(slot_succ[b].begin(), slot_succ[b].end());
+                    while (!work.empty()) {
+                        ir::BasicBlock* x = work.back(); work.pop_back();
+                        if (!out.insert(x).second) continue;
+                        auto sx = slot_succ.find(x);
+                        if (sx != slot_succ.end())
+                            for (ir::BasicBlock* y : sx->second)
+                                if (!out.count(y)) work.push_back(y);
+                    }
+                    return reach.emplace(b, std::move(out)).first->second;
+                };
+                auto cyclic = [&](ir::BasicBlock* b) { return reachable_from(b).count(b) != 0; };
+
+                struct SlotUse { ir::BasicBlock* block; ir::Instruction* inst; size_t index; };
+                std::unordered_map<ir::Instruction*, std::vector<SlotUse>> slot_uses;
+                for (auto& bo : fn->getBasicBlocks()) {
+                    size_t index = 0;
+                    for (auto& ins_up : bo->getInstructions()) {
+                        auto* in = ins_up.get();
+                        ++index;
+                        if (is_helper_call(in, "lymar_aot_frame_root_add")) continue;
+                        if (is_helper_call(in, "lymar_aot_frame_slot_clear")) continue;
+                        for (auto& op : in->getOperands()) {
+                            auto* v = dynamic_cast<ir::Instruction*>(op->get());
+                            if (!v || !v->getName().starts_with("slot_")) continue;
+                            slot_uses[v].push_back({bo.get(), in, index});
+                        }
+                    }
+                }
+
+                // Compute every clear site first; emission happens only after
+                // the scan so inserted calls cannot invalidate the iterators
+                // used to find the Alloc instructions and use anchors.
+                struct ClearSite { ir::BasicBlock* block; ir::Instruction* after; };
+                struct SlotPlan { ir::Instruction* slot; std::vector<ClearSite> sites; bool at_ret = false; };
+                std::vector<SlotPlan> plans;
+                for (auto& bo : fn->getBasicBlocks()) {
+                    for (auto& ins_up : bo->getInstructions()) {
+                        auto* inst = ins_up.get();
+                        if (inst->getOpcode() != ir::Instruction::Alloc) continue;
+                        if (!inst->getName().starts_with("slot_")) continue;
+                        if (loop_body_blocks.count(bo.get())) continue;
+                        SlotPlan plan{inst, {}, false};
+                        auto uses_it = slot_uses.find(inst);
+                        if (uses_it == slot_uses.end() || uses_it->second.empty()) {
+                            plan.sites.push_back({bo.get(), inst});
+                            plans.push_back(std::move(plan));
+                            continue;
+                        }
+                        const auto& uses = uses_it->second;
+                        for (const auto& u : uses) {
+                            // A use inside a cyclic block can execute again;
+                            // it can never be cleared in place.
+                            if (cyclic(u.block)) { plan.at_ret = true; continue; }
+                            const auto& r = reachable_from(u.block);
+                            bool blocked = false;
+                            for (const auto& v : uses) {
+                                if (v.inst == u.inst) continue;
+                                if (v.block == u.block) {
+                                    if (v.index > u.index) { blocked = true; break; }
+                                } else if (r.count(v.block)) { blocked = true; break; }
+                            }
+                            if (blocked) { plan.at_ret = true; continue; }
+                            // Use is the block terminator: nothing can be
+                            // emitted after it, so fall back to the Ret clear.
+                            auto lit = std::find_if(u.block->getInstructions().begin(),
+                                u.block->getInstructions().end(),
+                                [u](const std::unique_ptr<ir::Instruction>& x) { return x.get() == u.inst; });
+                            if (lit == u.block->getInstructions().end() ||
+                                std::next(lit) == u.block->getInstructions().end()) {
+                                plan.at_ret = true;
+                                continue;
+                            }
+                            plan.sites.push_back({u.block, u.inst});
+                        }
+                        plans.push_back(std::move(plan));
+                    }
+                }
+                for (auto& plan : plans) {
+                    for (auto& site : plan.sites) {
+                        auto lit = std::find_if(site.block->getInstructions().begin(),
+                            site.block->getInstructions().end(),
+                            [site](const std::unique_ptr<ir::Instruction>& x) { return x.get() == site.after; });
+                        if (lit == site.block->getInstructions().end()) continue;
+                        emit(site.block, std::next(lit), "lymar_aot_frame_slot_clear", {plan.slot});
+                    }
+                    if (plan.at_ret) {
+                        for (auto& rbo : fn->getBasicBlocks()) {
+                            for (auto rit = rbo->getInstructions().begin();
+                                 rit != rbo->getInstructions().end(); ++rit) {
+                                if (rit->get()->getOpcode() == ir::Instruction::Ret) {
+                                    emit(rbo.get(), rit, "lymar_aot_frame_slot_clear", {plan.slot});
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
                         struct EscapingStore { ir::BasicBlock* block; ir::Instruction* inst; };
             std::vector<EscapingStore> escaping;
 
@@ -625,6 +773,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
             "lymar_aot_region_exit",
             "lymar_aot_frame_root_begin",
             "lymar_aot_frame_root_add",
+            "lymar_aot_frame_slot_clear",
             "lymar_aot_frame_root_end",
         };
         std::unordered_map<std::string, ir::Function*> defined;

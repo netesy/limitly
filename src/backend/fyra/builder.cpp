@@ -3722,9 +3722,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     auto lower_runtime_builtin = [&](const std::string& name, const std::vector<ir::Value*>& args) -> ir::Value* {
         auto* zero = context_->getConstantInt(context_->getIntegerType(64), 0);
         if ((name == "clock" || name == "time.clock") && args.empty()) {
-            auto* ms = builder_->createExternCall("time.monotonic", {}, context_->getIntegerType(64));
-            auto* fms = builder_->createSltof(ms, context_->getDoubleType());
-            return builder_->createFDiv(fms, context_->getConstantFP(context_->getDoubleType(), 1000.0));
+            // The time.monotonic capability lowers to a bare clock_gettime
+            // syscall with no clk_id/timespec arguments and returns -EINVAL;
+            // the runtime helper supplies steady-clock nanoseconds instead.
+            auto* ns = builder_->createExternCall("lymar_aot_clock_ns", {},
+                context_->getIntegerType(64));
+            auto* fns = builder_->createSltof(ns, context_->getDoubleType());
+            return builder_->createFDiv(fns,
+                context_->getConstantFP(context_->getDoubleType(), 1000000000.0));
         }
         if (name == "time" && args.empty())
             return builder_->createExternCall("time.now", {}, context_->getIntegerType(64));
@@ -6326,9 +6331,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                              lir_func.register_language_types.at(inst.b)->tag == ::TypeTag::UInt64))) {
                     ir::Value* tagged = tag_word(value_arg, inst.b, inst.type_b);
                     ir::Value* raw = builder_->createExternCall("lymar_aot_untag_int", {tagged}, context_->getIntegerType(64));
-                    ir::Value* tmp_slot = builder_->createAlloc(context_->getConstantInt(context_->getIntegerType(64), 8), context_->getIntegerType(64));
-                    builder_->createStore(raw, tmp_slot);
-                    value_arg = builder_->createLoadl(tmp_slot);
+                    // lm_rt_str_format classifies its argument by magnitude:
+                    // anything >= 65536 with a clear sign bit is treated as a
+                    // heap pointer, so a raw int64 (e.g. a 19-digit hash)
+                    // dereferences a wild address. Every other STR_FORMAT
+                    // branch already passes a string pointer; do the same by
+                    // formatting the integer inline up front.
+                    value_arg = FyraBuiltinFunctions::emit_int_to_str_inline(
+                        current_module_.get(), builder_.get(), raw);
                 } else {
                     value_arg = builder_->createExternCall("lymar_aot_format_argument",
                         {tag_word(value_arg, inst.b, inst.type_b)},
