@@ -214,6 +214,73 @@ frame Database {
         return rows;
     }
 
+    /// Run a SELECT with bound parameters ("?" placeholders) and return all
+    /// rows as SqlRow records. Params are bound as text.
+    pub fn query_params(sql: str, params: [str]): [SqlRow] {
+        val rows: [SqlRow] = [] as [SqlRow];
+        if (not self._open) { return rows; }
+        unsafe {
+            val fn_prep = _sym("sqlite3_prepare_v2");
+            val fn_step = _sym("sqlite3_step");
+            val fn_coltext = _sym("sqlite3_column_text");
+            val fn_colname = _sym("sqlite3_column_name");
+            val fn_colcount = _sym("sqlite3_column_count");
+            val fn_final = _sym("sqlite3_finalize");
+            val fn_bind_text = _sym("sqlite3_bind_text");
+            if (fn_prep == 0 or fn_step == 0 or fn_coltext == 0 or fn_colname == 0 or fn_colcount == 0 or fn_bind_text == 0) { return rows; }
+            val stmtbuf = ffi.alloc(8);
+            val cs = ffi.string_to_cstring(sql);
+            val prc = ffi.foreign_call(
+                fn_prep,
+                [self._db, ffi.cstring_as_ptr(cs), -1, stmtbuf, 0],
+                ffi.TYPE_I32,
+                [ffi.TYPE_PTR, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_PTR]
+            );
+            ffi.cstring_free(cs);
+            if (prc != 0) { return rows; }
+            val stmt = ffi.load_ptr(stmtbuf);
+            if (stmt == 0) { return rows; }
+            // Bind parameters (1-based index).
+            var pi = 0;
+            while (pi < len(params)) {
+                val pstr = params[pi];
+                val pcs = ffi.string_to_cstring(pstr);
+                val brc = ffi.foreign_call(
+                    fn_bind_text,
+                    [stmt, pi + 1, ffi.cstring_as_ptr(pcs), -1, -1],
+                    ffi.TYPE_I32,
+                    [ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR, ffi.TYPE_I32, ffi.TYPE_PTR]
+                );
+                ffi.cstring_free(pcs);
+                pi = pi + 1;
+            }
+            val ncols = ffi.foreign_call(fn_colcount, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            var src = ffi.foreign_call(fn_step, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            while (src == ROW) {
+                var cols: [str] = [] as [str];
+                var vals: [str] = [] as [str];
+                var ci = 0;
+                while (ci < ncols) {
+                    val np = ffi.foreign_call(fn_colname, [stmt, ci], ffi.TYPE_PTR, [ffi.TYPE_PTR, ffi.TYPE_I32]);
+                    var cname = "";
+                    if (np != 0) { cname = ffi.cstring_to_string(np); }
+                    cols.append(cname);
+                    val tp = ffi.foreign_call(fn_coltext, [stmt, ci], ffi.TYPE_PTR, [ffi.TYPE_PTR, ffi.TYPE_I32]);
+                    var cval = "";
+                    if (tp != 0) { cval = ffi.cstring_to_string(tp); }
+                    vals.append(cval);
+                    ci = ci + 1;
+                }
+                rows.append(SqlRow(cols, vals));
+                src = ffi.foreign_call(fn_step, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            }
+            if (fn_final != 0) {
+                ffi.foreign_call(fn_final, [stmt], ffi.TYPE_I32, [ffi.TYPE_PTR]);
+            }
+        }
+        return rows;
+    }
+
     /// Convenience: first column of the first row, "" when empty.
     pub fn scalar(sql: str): str {
         val rows = self.query(sql);
