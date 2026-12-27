@@ -46,6 +46,13 @@ Dynamic region instances distinguish recursive entries with the same lexical ID.
 A typed shadow map records pointer-bearing stack/heap slots without changing
 public headers or tagging the standalone backend's existing raw scalar values.
 Stores into older containers and globals promote reachable allocation graphs.
+A dirty-container write barrier (`dirty_containers` in `SharedHeap`) limits
+`lymar_aot_region_exit` scanning to mutated containers rather than the entire
+live heap, and small single-threaded allocations ($\le 512$ bytes) use a
+64 KB thread-local bump-pointer slab (`Heap::bump_alloc`) before falling back to
+`DefaultAllocator`. Loop-body regions eligible for scratch rewinding lower to
+`lymar_aot_region_mark` / `lymar_aot_region_rewind` / `lymar_aot_region_exit_scratch`,
+and `region_lowering.cpp` elides region/frame-root calls in proven-safe leaves.
 Copy/resize preserve outgoing edges; overwriting a pointer with a scalar clears
 its metadata. Region cleanup calls frame destructors before shallow reclamation,
 handles cycles, and finalizes each frame once. Return and explicit process exit

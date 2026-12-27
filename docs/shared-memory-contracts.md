@@ -25,10 +25,9 @@ validation support remains executable runtime code.
   when their allocation was promoted. Intrusive per-region capability lists make
   that cleanup proportional to the exiting region's live references.
 - `memory.hh` supplies the allocator used by standalone AOT and VM raw memory.
-  It also repairs the alternative typed Region/Linear/Ref wrappers. Telemetry
-  remains opt-in through `MemoryManager(enableAudit)` or `setAuditMode`; disabling
-  audit avoids constructing `MemoryAnalyzer` and opening `memory.log`.
-- `analyzer.hh` supplies that optional telemetry. It is not a safety proof.
+  It also repairs the alternative typed `Region`/`Linear`/`Ref` wrappers.
+- `analyzer.hh` has been removed (its unused telemetry hooks had no production
+  callers).
 
 VM managed list/frame/string constructors still use their established canonical
 object implementations. Graph ownership and finalizer traversal remain adapters
@@ -57,7 +56,7 @@ Function parameter/result effects and return-borrow origin are carried in
 `LIR_Function`; calls carry argument effects. Serialization version **1** persists
 these fields and rejects invalid effect tags/counts/origins and trailing data.
 The public native helper ABI is **1**, and generated modules report/check that
-constant. Artifact freshness is `lymar-0.0.1-abi1-lir1-ownership-projections`, forcing older
+constant. Artifact freshness is `lymar-0.0.1-abi1-lir1-ownership-nullable`, forcing older
 precompiled artifacts to rebuild. Public object headers stay eight bytes, list
 and tuple layouts stay 32 bytes, and capability tokens remain one machine word.
 The allocator prefix is private and is not the language object ABI.
@@ -67,17 +66,31 @@ retained forever. Lowering must resolve immediately before access and preserve
 borrow/lifetime facts across intervening operations. Ordinary unannotated Lymar
 aliases and FFI raw pointers have not all been converted to capabilities.
 
-## Compile-time fast path
+## Compile-time fast path and Fyra lowering
 
-A fresh `ListCreate` immediately followed by `RefCreate`, `RefResolve` and
-`RefRelease`, with no other token uses, proves the capability cannot conflict,
-escape or expire during resolution. That sequence becomes an ordinary pointer
-move. An escaping token, intervening operation, permission mismatch or malformed
-sequence defeats this proof. General region allocation and destructor execution
-cannot disappear just because lexical scopes are known at compile time.
+`eliminate_proven_local_borrows` in `src/memory/lir_analysis.hh` runs a
+bitvector-based **reverse borrow check** over the LIR CFG (walking backwards from
+`RefResolve` uses toward `RefCreate` definitions). Any borrow token that does
+not escape, has no conflicting live borrow on the same owner, and is not
+invalidated on any path by `OwnershipConsume`, `MemoryFree`, `RegionExit`,
+opaque/owner-passing calls, or owner overwrites is proven safe: `RefResolve`
+lowers to a `Mov` of the owner register and `RefCreate`/`RefRelease` are erased.
 
-This is deliberately a small proof rule. Function effects for opaque calls remain
-unknown; the compiler does not manufacture a whole-program ownership proof.
+In the Fyra AOT backend (`src/backend/fyra/builder.cpp`), this feeds:
+- **Virtual SSA frames & tuples (`compute_vt_safe`):** Unaliased, branch-free
+  small frames (including `.direct` INOUT `init()` constructors) stay in SSA
+  registers; aliased or branching virtual frames use canonical stack slots.
+- **Direct local heap-frame loads:** Proven-local single-def `NewFrame`
+  registers emit direct pointer-offset `loadl` instructions instead of calling
+  `lymar_aot_frame_get_field`.
+- **Virtual error unions (`ConstructOk`/`ConstructError`):** Local non-escaping
+  error unions lower to unboxed `(is_err, payload)` slots instead of 32-byte
+  heap boxes.
+- **Single-target trait devirtualization:** `TraitCallMethod` with one reachable
+  implementor (and no default fallback) lowers to a direct `Call`.
+
+General region allocation, opaque calls, `any` erasures, and destructor
+execution retain runtime `LifetimeRegistry` and region checks.
 
 ## Frontend repairs
 
