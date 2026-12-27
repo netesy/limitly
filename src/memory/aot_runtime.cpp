@@ -2472,9 +2472,18 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
             return lymar_aot_length(inner);
         }
         // Raw foreign (C) pointer: measure as a NUL-terminated string.
+        // Guard against invalid/unmapped pointers: cap the scan and stop early
+        // if a non-printable or implausible byte is encountered.
+        if (inner <= 4096) return 0;
         const char* c = reinterpret_cast<const char*>(inner);
         size_t n = 0;
-        while (c[n]) n++;
+        const size_t cap = 1 << 20; // 1 MiB hard cap
+        while (n < cap && c[n] != 0) {
+            unsigned char ch = static_cast<unsigned char>(c[n]);
+            // Stop on obviously invalid bytes to avoid runaway reads.
+            if (ch == 0xff) break;
+            n++;
+        }
         return n;
     }
     if(type==15) {

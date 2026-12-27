@@ -1934,10 +1934,6 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
             std::cerr << "[FPM] " << f->name << " p" << p << " info=" << (info != nullptr)
                       << " fd=" << (fd != nullptr) << "\n";
         if (!fd) return 0;
-        // Method receivers (self) must not be flattened into scalar slots:
-        // field read/write aliasing in the vtuple path clobbers values read
-        // before a field reassignment (e.g. `first` in dequeue).
-        if (f->name.find('.') != std::string::npos && p == 0) return 0;
         doms = *fd;
         // A redefined param register cannot stay virtual.
         for (const auto& in : f->instructions) {
@@ -2072,6 +2068,10 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
                 }
             }
         }
+        // Method receivers that mutate a field must not be flattened:
+        // the inout (shared-buffer) path still aliases registers when a
+        // field is read and then reassigned, clobbering the read value.
+        if (f->name.find('.') != std::string::npos && p == 0 && mutates) return 0;
         return mutates ? 2 : 1;
     };
 
