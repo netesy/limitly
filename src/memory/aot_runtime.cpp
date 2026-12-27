@@ -2468,7 +2468,14 @@ uint64_t lymar_aot_length(uint64_t pointer_raw) {
         // Foreign-pointer wrapper box: unbox and measure the underlying value.
         uint64_t inner = read_word(pointer, 8);
         if (!inner) return 0;
-        return lymar_aot_length(inner);
+        if (heap().allocations.find(inner) != heap().allocations.end()) {
+            return lymar_aot_length(inner);
+        }
+        // Raw foreign (C) pointer: measure as a NUL-terminated string.
+        const char* c = reinterpret_cast<const char*>(inner);
+        size_t n = 0;
+        while (c[n]) n++;
+        return n;
     }
     if(type==15) {
         if(record.size<40) return fail("Invalid frame header");

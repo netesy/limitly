@@ -101,11 +101,10 @@ pub fn rehash_if_needed(plain: str, stored: str): str {
 
 frame KeyRing {
     pub var active_key_id: str;
-    pub var keys: {str: str};
+    pub var keys: {str: str} = {} as {str: str};
 
     pub init(active: str) {
         self.active_key_id = active;
-        self.keys = {} as {str: str};
     }
 
     pub fn add(key_id: str, key_hex: str): nil {
