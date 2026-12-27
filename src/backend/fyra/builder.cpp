@@ -6940,7 +6940,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
                 // Step 2: In b_chk_hdr, safely unbox pointer, load header type_id and size
                 builder_->setInsertPoint(b_chk_hdr);
-                ir::Value* unboxed_ptr = builder_->createAnd(list_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
+                ir::Value* unboxed_ptr = nullptr;
+                auto lidx_hit_u = hoisted_unboxed_ptrs.find(inst.a);
+                if (lidx_hit_u != hoisted_unboxed_ptrs.end()) {
+                    unboxed_ptr = lidx_hit_u->second;
+                } else {
+                    unboxed_ptr = builder_->createAnd(list_val, context_->getConstantInt(context_->getIntegerType(64), ~7ULL));
+                }
                 ir::Instruction* hdr_val = builder_->createLoadl(unboxed_ptr);
                 hdr_val->setName("scalar_hdr_" + lidx_id);
                 ir::Value* type_id = builder_->createAnd(hdr_val, context_->getConstantInt(context_->getIntegerType(64), 0xFFFFFFFF));
@@ -6958,9 +6964,16 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
                 // Step 3: Fast path array access
                 builder_->setInsertPoint(b_fast);
-                ir::Value* data_addr = builder_->createAdd(unboxed_ptr, context_->getConstantInt(context_->getIntegerType(64), 8));
-                ir::Instruction* data_ptr = builder_->createLoadl(data_addr);
-                data_ptr->setName("lidx_data_ptr_" + lidx_id);
+                ir::Value* data_ptr = nullptr;
+                auto lidx_hit_d = hoisted_data_ptrs.find(inst.a);
+                if (lidx_hit_d != hoisted_data_ptrs.end()) {
+                    data_ptr = lidx_hit_d->second;
+                } else {
+                    ir::Value* data_addr = builder_->createAdd(unboxed_ptr, context_->getConstantInt(context_->getIntegerType(64), 8));
+                    auto* dload = builder_->createLoadl(data_addr);
+                    dload->setName("lidx_data_ptr_" + lidx_id);
+                    data_ptr = dload;
+                }
                 ir::Value* offset = builder_->createMul(idx_val, context_->getConstantInt(context_->getIntegerType(64), 8));
                 ir::Value* elem_addr = builder_->createAdd(data_ptr, offset);
                 ir::Instruction* elem = builder_->createLoadl(elem_addr);
@@ -7524,8 +7537,68 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     ir::Value* field_addr = builder_->createAdd(fields_ptr, context_->getConstantInt(i64ty, static_cast<long long>(field_idx * 8)));
                     word = builder_->createLoadl(field_addr);
                 } else {
-                    word = builder_->createExternCall("lymar_aot_frame_get_field",
-                        {frame_ptr, context_->getConstantInt(context_->getIntegerType(64), field_idx)}, context_->getIntegerType(64));
+                    // Guarded inline fast path: a live frame (type_id 15)
+                    // whose fields array exists and whose static index is in
+                    // bounds reads its slot directly. Anything else — nil /
+                    // immediate receivers, expired or non-frame pointers,
+                    // lazily allocated or undersized field buffers, OOB
+                    // indices — falls back to lymar_aot_frame_get_field,
+                    // which preserves lazy buffer registration, bounds
+                    // checking, and expired-receiver handling.
+                    ir::Function* fgf_fn = builder_->getInsertPoint()->getParent();
+                    auto* i64ty = context_->getIntegerType(64);
+                    std::string fgf_id = std::to_string(label_counter_++);
+                    ir::BasicBlock* b_fgf_ptr = builder_->createBasicBlock("fgf_ptr_" + fgf_id, fgf_fn);
+                    ir::BasicBlock* b_fgf_cnt = builder_->createBasicBlock("fgf_cnt_" + fgf_id, fgf_fn);
+                    ir::BasicBlock* b_fgf_ok  = builder_->createBasicBlock("fgf_ok_" + fgf_id, fgf_fn);
+                    ir::BasicBlock* b_fgf_slow = builder_->createBasicBlock("fgf_slow_" + fgf_id, fgf_fn);
+                    ir::BasicBlock* b_fgf_done = builder_->createBasicBlock("fgf_done_" + fgf_id, fgf_fn);
+
+                    // Only pointer-shaped words reach the loads: >4096 with
+                    // TAG_PTR alignment (low 3 bits zero). This filters nil,
+                    // booleans and SMIs before any dereference.
+                    ir::Value* aligned = builder_->createCeq(
+                        builder_->createAnd(frame_ptr, context_->getConstantInt(i64ty, 7)),
+                        context_->getConstantInt(i64ty, 0));
+                    ir::Value* big = builder_->createCslt(context_->getConstantInt(i64ty, 4096), frame_ptr);
+                    builder_->createBr(builder_->createAnd(big, aligned), b_fgf_ptr, b_fgf_slow);
+
+                    builder_->setInsertPoint(b_fgf_ptr);
+                    ir::Instruction* hdr = builder_->createLoadl(frame_ptr);
+                    hdr->setName("fgf_hdr_" + fgf_id);
+                    ir::Value* is_frame = builder_->createCeq(
+                        builder_->createAnd(hdr, context_->getConstantInt(i64ty, 0xFFFFFFFFULL)),
+                        context_->getConstantInt(i64ty, 15));
+                    builder_->createBr(is_frame, b_fgf_cnt, b_fgf_slow);
+
+                    builder_->setInsertPoint(b_fgf_cnt);
+                    ir::Value* fields_ptr = builder_->createLoadl(
+                        builder_->createAdd(frame_ptr, context_->getConstantInt(i64ty, 16)));
+                    ir::Value* count = builder_->createLoadl(
+                        builder_->createAdd(frame_ptr, context_->getConstantInt(i64ty, 24)));
+                    ir::Value* has_fields = builder_->createCne(fields_ptr, context_->getConstantInt(i64ty, 0));
+                    ir::Value* in_bounds = builder_->createCslt(
+                        context_->getConstantInt(i64ty, field_idx), count);
+                    builder_->createBr(builder_->createAnd(has_fields, in_bounds), b_fgf_ok, b_fgf_slow);
+
+                    builder_->setInsertPoint(b_fgf_ok);
+                    ir::Value* fast_addr = builder_->createAdd(fields_ptr,
+                        context_->getConstantInt(i64ty, static_cast<long long>(field_idx) * 8));
+                    ir::Instruction* fast_word = builder_->createLoadl(fast_addr);
+                    fast_word->setName("fgf_word_" + fgf_id);
+                    builder_->createJmp(b_fgf_done);
+
+                    builder_->setInsertPoint(b_fgf_slow);
+                    ir::Value* slow_word = builder_->createExternCall("lymar_aot_frame_get_field",
+                        {frame_ptr, context_->getConstantInt(i64ty, field_idx)}, i64ty);
+                    builder_->createJmp(b_fgf_done);
+
+                    builder_->setInsertPoint(b_fgf_done);
+                    ir::PhiNode* phi = builder_->createPhi(i64ty, 2, nullptr);
+                    phi->addIncoming(fast_word, b_fgf_ok);
+                    phi->addIncoming(slow_word, b_fgf_slow);
+                    phi->setName("fgf_phi_" + fgf_id);
+                    word = phi;
                 }
                 word = untag_word(word, inst.dst, inst.result_type);
                 // Float results unbox to native f64 via untag_word. Only
