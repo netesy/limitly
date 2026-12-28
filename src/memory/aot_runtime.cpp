@@ -261,6 +261,9 @@ struct SharedHeap {
     std::unordered_map<Word, Allocation> allocations;
     std::unordered_map<Word, std::vector<Word>> page_map;
     std::unordered_set<Word> dirty_containers;
+    std::unordered_map<Word, std::vector<Word>> cached_refs;
+    std::unordered_map<Word, std::unordered_set<Word>> child_referencers;
+    std::vector<Word> pending_classify;
     ConcurrentRegions regions;
     std::map<Word,ReferenceOwner> reference_owners;
     Files files;
@@ -440,6 +443,9 @@ struct Heap {
     std::unordered_map<Word, Allocation>& allocations = shared_heap().allocations;
     std::unordered_map<Word, std::vector<Word>>& page_map = shared_heap().page_map;
     std::unordered_set<Word>& dirty_containers = shared_heap().dirty_containers;
+    std::unordered_map<Word, std::vector<Word>>& cached_refs = shared_heap().cached_refs;
+    std::unordered_map<Word, std::unordered_set<Word>>& child_referencers = shared_heap().child_referencers;
+    std::vector<Word>& pending_classify = shared_heap().pending_classify;
     ConcurrentRegions& regions = shared_heap().regions;
     std::vector<Invocation> invocations;
     Files& files = shared_heap().files;
@@ -456,6 +462,72 @@ struct Heap {
         auto found = allocations.find(pointer);
         if (found != allocations.end()) found->second.seq = seq;
         alloc_log.emplace_back(seq, pointer);
+    }
+    // Reverse-reference cache: for each container, the heap children found in
+    // its words/edges, and for each child the containers that reference it.
+    // Refreshed when the container is newly created or marked dirty, so region
+    // exit only promotes children that a surviving container actually holds.
+    void unregister_refs(Word container) {
+        auto old = cached_refs.find(container);
+        if (old == cached_refs.end()) return;
+        for (Word child : old->second) {
+            auto rit = child_referencers.find(child);
+            if (rit == child_referencers.end()) continue;
+            rit->second.erase(container);
+            if (rit->second.empty()) child_referencers.erase(rit);
+        }
+        cached_refs.erase(old);
+    }
+    void refresh_refs(Word container) {
+        unregister_refs(container);
+        auto it = allocations.find(container);
+        if (it == allocations.end()) return;
+        const Allocation& alloc = it->second;
+        std::vector<Word> refs;
+        auto add = [&](Word w) {
+            if (!is_heap_word(w)) return;
+            Word base = w & ~7ULL;
+            if (allocations.find(base) == allocations.end()) return;
+            refs.push_back(base);
+        };
+        if (alloc.pointer_memory) {
+            for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word))
+                add(read_word(container + off));
+        } else if (!alloc.raw_memory) {
+            bool is_dict = alloc.dictionary;
+            Word type_tag = is_dict ? 0 : (read_word(container) & 0xffffffff);
+            if (type_tag != 11) {
+                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
+                    bool header_field = (off == 0) ||
+                        (type_tag == 1 && (off == 16 || off == 24)) ||
+                        (type_tag == 3 && (off == 16 || off == 24)) ||
+                        (type_tag == 15 && off == 24) ||
+                        (is_dict && (off == 0 || off == 8)) ||
+                        (alloc.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
+                        (alloc.size == 32 && type_tag == 0x454E554D && off == 8);
+                    if (header_field) continue;
+                    add(read_word(container + off));
+                }
+            }
+        }
+        for (const auto& edge : alloc.edges)
+            add(edge.second);
+        std::sort(refs.begin(), refs.end());
+        refs.erase(std::unique(refs.begin(), refs.end()), refs.end());
+        for (Word child : refs) child_referencers[child].insert(container);
+        if (!refs.empty()) cached_refs[container] = std::move(refs);
+    }
+    void classify_pending() {
+        std::vector<Word> pending;
+        pending.swap(pending_classify);
+        for (Word p : pending) {
+            auto it = allocations.find(p);
+            if (it == allocations.end()) continue;
+            const Allocation& al = it->second;
+            if (!al.raw_memory && !al.pointer_memory && !al.dictionary &&
+                (read_word(p) & 0xffffffff) == 11) continue;
+            refresh_refs(p);
+        }
     }
 
     auto containing(Word address) {
@@ -570,6 +642,8 @@ struct Heap {
             if (std::getenv("LYMAR_TRACE")) std::fprintf(stderr, "[TRACE] release synthetic ptr=%p owner=%llu size=%zu\n", (void*)pointer, (unsigned long long)found->second.owner, found->second.size);
             regions.at(found->second.owner).members.erase(pointer);
             dirty_containers.erase(pointer);
+            unregister_refs(pointer);
+            child_referencers.erase(pointer);
             lifetimes.revoke(pointer);
             shared_heap().schedulers.erase(pointer);
             shared_heap().closed_channels.erase(pointer);
@@ -580,6 +654,8 @@ struct Heap {
         if (is_slab) live_slab_allocs.erase({found->second.slab_index, found->second.slab_offset});
         regions.at(found->second.owner).members.erase(pointer);
         dirty_containers.erase(pointer);
+        unregister_refs(pointer);
+        child_referencers.erase(pointer);
         lifetimes.revoke(pointer);
         shared_heap().schedulers.erase(pointer);
         shared_heap().closed_channels.erase(pointer);
@@ -779,16 +855,22 @@ static thread_local AotFrameRootNode* g_frame_root_top = nullptr;
 static thread_local AotFrameRootNode* g_frame_root_free = nullptr;
 
 // Promote live managed values held in stack slots out of an exiting region
-// into its parent. The frame's own outermost regions (root/body) exit when the
-// activation returns, so their slots die with it and must not escape to the
-// caller. Nested block/loop exits move slot values to the enclosing region so
-// loop-carried locals survive without pinning every value in region 0.
-static void promote_frame_roots(Word target, Word exiting, Word exiting_depth) {
+// into its parent. On a real region exit the frame's own outermost regions
+// (root/body) exit when the activation returns, so their slots die with it and
+// must not escape to the caller. A scratch-region rewind is different: the
+// active region is a persistent loop body that survives across iterations, so
+// loop-carried slot values (even when that region is the frame root/body) must
+// still be promoted to the parent, or the rewind frees them while the slot
+// keeps pointing at the freed object. Pass include_frame_regions=true for that
+// case so the root/body skip is not applied.
+static void promote_frame_roots(Word target, Word exiting, Word exiting_depth, bool include_frame_regions = false) {
     auto& h = heap();
     const Word target_depth = h.regions.at(target).depth;
     for (AotFrameRootNode* node = g_frame_root_top; node; node = node->saved_parent) {
         auto* scope = node->scope_begin ? node->scope_begin : node;
-        if (exiting == scope->root_region || exiting == scope->body_region) continue;
+        if (!include_frame_regions && (exiting == scope->root_region || exiting == scope->body_region)) {
+            continue;
+        }
         for (uint32_t i = 0; i < node->count; i++) {
             if (!node->slots[i]) continue;
             uint64_t value = *reinterpret_cast<uint64_t*>(node->slots[i]);
@@ -918,6 +1000,7 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
             synthetic.synthetic = true;
             h.allocations[pointer] = synthetic;
             h.regions.at(h.active).members.insert(pointer);
+            h.pending_classify.push_back(pointer);
             h.note_allocation(pointer);
         } else {
             throw std::runtime_error("Invalid or expired frame receiver");
@@ -935,6 +1018,7 @@ uint64_t lymar_aot_frame_field_address(uint64_t pointer, uint64_t index) {
         a.synthetic = true;
         h.allocations[fields] = a;
         h.regions.at(h.active).members.insert(fields);
+        h.pending_classify.push_back(fields);
         h.note_allocation(fields);
         lymar_aot_edge(pointer + 16, fields);
     } else {
@@ -1792,58 +1876,28 @@ void lymar_aot_region_exit(uint64_t lexical) {
     auto parent = h.regions.at(id).parent;
     if (!h.regions.at(id).members.empty()) {
         promote_frame_roots(parent ? parent : 0, id, h.regions.at(id).depth);
-        // Dirty-container write barrier: only inspect surviving containers
-        // that were mutated/registered as holding heap edges, keeping region
-        // exit O(mutations) instead of O(live heap).
-        Word target = parent ? parent : 0;
-        const size_t target_depth = h.regions.at(target).depth;
-        auto check_ref = [&](Word w) {
-            Word base = w & ~7ULL;
-            if (!is_heap_word(w)) return;
-            auto child = h.allocations.find(base);
-            if (child == h.allocations.end() || child->second.owner != id) return;
-            h.promote(base, target);
-        };
-        // Conservative scan: every surviving allocation is inspected for
-        // references into the exiting region. The dirty-container fast path
-        // missed containers populated without an explicit edge write, letting
-        // children be released while still reachable.
-        std::vector<Word> dirty_list;
-        dirty_list.reserve(h.allocations.size());
-        for (const auto& entry : h.allocations) {
-            if (entry.second.owner != id) dirty_list.push_back(entry.first);
+        // Refresh caches for newly created containers and edge-dirtied ones,
+        // then promote children owned by the exiting region only when a
+        // surviving container references them. This keeps the conservative
+        // "every surviving container" guarantee without scanning the whole live
+        // heap on each region exit.
+        h.classify_pending();
+        std::vector<Word> dirty_list(h.dirty_containers.begin(), h.dirty_containers.end());
+        h.dirty_containers.clear();
+        for (Word c : dirty_list) {
+            if (h.allocations.find(c) == h.allocations.end()) continue;
+            h.refresh_refs(c);
         }
-        for (Word container : dirty_list) {
-            auto surv_it = h.allocations.find(container);
-            if (surv_it == h.allocations.end()) continue;
-            const Allocation& alloc = surv_it->second;
-            if (alloc.owner == id) continue;
-            if (alloc.pointer_memory) {
-                for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word))
-                    check_ref(read_word(container + off));
-            } else if (!alloc.raw_memory) {
-                bool is_dict = alloc.dictionary;
-                Word type_tag = is_dict ? 0 : (read_word(container) & 0xffffffff);
-                if (type_tag != 11) {
-                    for (size_t off = 0; off + sizeof(Word) <= alloc.size; off += sizeof(Word)) {
-                        bool header_field = (off == 0) ||
-                            (type_tag == 1 && (off == 16 || off == 24)) ||
-                            (type_tag == 3 && (off == 16 || off == 24)) ||
-                            (type_tag == 15 && off == 24) ||
-                            (is_dict && (off == 0 || off == 8)) ||
-                            (alloc.size == 32 && type_tag == 0x4C594D41524F4B21LL && (off == 8 || off == 24)) ||
-                            (alloc.size == 32 && type_tag == 0x454E554D && off == 8);
-                        if (header_field) continue;
-                        check_ref(read_word(container + off));
-                    }
-                }
-            }
-            for (const auto& edge : alloc.edges)
-                if (is_heap_word(edge.second)) check_ref(edge.second);
-            // If the container lives at target_depth (or deeper), no ancestor
-            // exit after this can need to promote its children further.
-            if (h.regions.at(alloc.owner).depth >= target_depth) {
-                h.dirty_containers.erase(container);
+        std::vector<Word> members(h.regions.at(id).members.begin(), h.regions.at(id).members.end());
+        for (Word m : members) {
+            auto rit = h.child_referencers.find(m);
+            if (rit == h.child_referencers.end()) continue;
+            for (Word cont : rit->second) {
+                auto cit = h.allocations.find(cont);
+                if (cit == h.allocations.end() || cit->second.owner == id) continue;
+                auto mit = h.allocations.find(m);
+                if (mit == h.allocations.end() || mit->second.owner != id) continue;
+                h.promote(m, cit->second.owner);
             }
         }
     }
@@ -1909,6 +1963,7 @@ void lymar_aot_region_rewind(uint64_t mark) {
     if (!h.mark_stack.empty() && h.mark_stack.back() == mark) h.mark_stack.pop_back();
     auto region = h.active;
     if (!region) return;
+    h.classify_pending();
     // Finalize first: destructors may allocate or promote, so repeat until a
     // full pass finds nothing left. Mirrors Heap::cleanup ordering — all
     // finalizers run before any release so fields/children stay valid.
@@ -1926,7 +1981,10 @@ void lymar_aot_region_rewind(uint64_t mark) {
         shared_heap().reference_owners.erase(token);
     if (!h.alloc_log.empty() && h.alloc_log.back().first > mark) {
         auto parent = h.regions.at(region).parent;
-        promote_frame_roots(parent ? parent : 0, region, h.regions.at(region).depth);
+        // Rewind reclaims only this iteration's allocations from a persistent
+        // loop-body region; slot values carried into the next iteration must
+        // survive, including when the loop region is the frame root/body.
+        promote_frame_roots(parent ? parent : 0, region, h.regions.at(region).depth, true);
     }
     // Earliest bump-slab position among the allocations just released. The
     // bump sequence is append-only, so if every live slab allocation sits
@@ -2043,6 +2101,7 @@ uint64_t lymar_aot_alloc(uint64_t size) {
             h.page_map[page].push_back(pointer);
         }
         h.regions.at(h.active).members.insert(pointer);
+        h.pending_classify.push_back(pointer);
         h.note_allocation(pointer);
     } catch (...) {
         h.live_slab_allocs.erase({slab_index, slab_offset});
