@@ -4580,12 +4580,23 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 const bool dst_erased = dst_lang_it != lir_func.register_language_types.end() && dst_lang_it->second &&
                     (dst_lang_it->second->tag == ::TypeTag::Any || dst_lang_it->second->tag == ::TypeTag::Union ||
                      dst_lang_it->second->tag == ::TypeTag::ErrorUnion);
+                // force_erased_const: set when the F64 ABI stamp was overridden
+                // by an IS_INT const_val — the register effectively holds an
+                // erased/union value and must store the tagged encoding.
+                bool force_erased_const = false;
                 auto erased_const = [&](ir::Value* scalar, LIR::Type scalar_type) -> ir::Value* {
-                    return dst_erased ? tag_word(scalar, UINT32_MAX, scalar_type) : scalar;
+                    return (dst_erased || force_erased_const) ? tag_word(scalar, UINT32_MAX, scalar_type) : scalar;
                 };
 
                 LmValue val = inst.const_val;
+                // A union/erased ABI can stamp result_type=F64 on a register
+                // whose constant is an int SMI (unions containing float pick
+                // the widest member). Lymar has no implicit int->float
+                // conversion, so an IS_INT const_val can never legitimately
+                // be a float constant — trust the LmValue kind or the SMI
+                // bits get memcpy'd into an f64 (prints as ~1e-321).
                 bool is_float_const = (inst.result_type == LIR::Type::F64 || inst.result_type == LIR::Type::F32 || is_float_op(inst));
+                if (is_float_const && IS_INT(val)) { is_float_const = false; force_erased_const = true; }
                 if (!is_float_const && IS_PTR(val)) {
                     ObjHeader* h = (ObjHeader*)UNBOX_PTR(val);
                     if (h && h->type_id == TYPE_BOX && ((LmBox*)h)->type == LM_BOX_FLOAT) {
@@ -4610,7 +4621,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 } else if (IS_INT(val) && (((val >> 3) << 3) | TAG_INT) == val) {
                     int64_t actual_val = UNBOX_INT(val);
                     ir::Value* c = erased_const(context_->getConstantInt(context_->getIntegerType(64), actual_val), LIR::Type::I64);
-                    if (dst_erased) {
+                    if (dst_erased || force_erased_const) {
                         // The slot holds a tagged LmValue word, not a raw i64;
                         // recording I64 would route consumers to the raw-int
                         // print/arithmetic paths and leak the SMI encoding.
