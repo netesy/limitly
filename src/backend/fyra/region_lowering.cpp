@@ -16,6 +16,21 @@
 #include <functional>
 
 namespace LM::Backend::Fyra {
+// CFG edges come from the FIRST terminator in a block (matching CFGBuilder).
+// Some passes temporarily append instructions past the terminator, so the
+// last instruction is not a reliable terminator.
+static ir::Instruction* first_terminator(ir::BasicBlock* block) {
+    if (!block) return nullptr;
+    for (auto& inst : block->getInstructions()) {
+        if (!inst) continue;
+        const auto op = inst->getOpcode();
+        if (op == ir::Instruction::Jmp || op == ir::Instruction::Br ||
+            op == ir::Instruction::Jnz || op == ir::Instruction::Jz ||
+            op == ir::Instruction::Hlt || op == ir::Instruction::Ret)
+            return inst.get();
+    }
+    return nullptr;
+}
 void lower_region_ownership(ir::Module& module, const std::unordered_map<std::string, uint64_t>& candidates) {
     auto region_free = candidates;
     // Telemetry accumulators (reported when LYMAR_REPORT_ELISION=1).
@@ -460,8 +475,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 std::unordered_map<ir::BasicBlock*, std::vector<ir::BasicBlock*>> succ_map, pred_map;
                 for (auto& bo : fn->getBasicBlocks()) {
                     std::vector<ir::BasicBlock*> ss;
-                    if (!bo->getInstructions().empty()) {
-                        auto* term = bo->getInstructions().back().get();
+                    if (auto* term = first_terminator(bo.get())) {
                         if (term->getOpcode() == ir::Instruction::Jmp ||
                             term->getOpcode() == ir::Instruction::Jz ||
                             term->getOpcode() == ir::Instruction::Jnz ||
@@ -482,8 +496,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                     on_stack.insert(b);
                     // Build successors from terminator instruction (CFG not yet materialized).
                     std::vector<ir::BasicBlock*> succs;
-                    if (!b->getInstructions().empty()) {
-                        auto* term = b->getInstructions().back().get();
+                    if (auto* term = first_terminator(b)) {
                         if (term->getOpcode() == ir::Instruction::Jmp ||
                             term->getOpcode() == ir::Instruction::Jz ||
                             term->getOpcode() == ir::Instruction::Jnz ||
@@ -556,8 +569,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 std::unordered_map<ir::BasicBlock*, std::vector<ir::BasicBlock*>> slot_succ;
                 for (auto& bo : fn->getBasicBlocks()) {
                     std::vector<ir::BasicBlock*> ss;
-                    if (!bo->getInstructions().empty()) {
-                        auto* term = bo->getInstructions().back().get();
+                    if (auto* term = first_terminator(bo.get())) {
                         if (term->getOpcode() == ir::Instruction::Jmp ||
                             term->getOpcode() == ir::Instruction::Jz ||
                             term->getOpcode() == ir::Instruction::Jnz ||

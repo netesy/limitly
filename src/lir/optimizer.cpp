@@ -39,7 +39,7 @@ bool Optimizer::optimize() {
     auto verify_memory_contract = [&]() {
         reindex_labels(func_);
         std::vector<std::string> errors;
-        if (!Verifier::verify_memory_regions(func_, errors) || !Verifier::verify_ownership(func_, errors)) {
+        if (!Verifier::verify_memory_regions(func_, errors) || !Verifier::verify_ownership(func_, errors) || !Verifier::verify_cfg(func_, errors)) {
             std::string diagnostic = "Invalid canonical memory contract during optimization of " + func_.name;
             for (const auto& error : errors) diagnostic += "\n" + error;
             throw std::runtime_error(diagnostic);

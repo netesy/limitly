@@ -1,7 +1,9 @@
 #pragma once
 #include "../lir/lir.hh"
 #include "../lir/analysis.hh"
+#include "../lir/function_registry.hh"
 #include "reference_flags.hh"
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <unordered_map>
@@ -50,6 +52,8 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
     using Op = LIR::LIR_Op;
     auto& code = function.instructions;
     if (code.empty()) return false;
+    if (function.pre_elision_instructions.empty())
+        function.pre_elision_instructions = code;
 
     struct BorrowCandidate {
         size_t create_idx = 0;
@@ -247,8 +251,36 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                                 inst.a == cand.owner_reg || inst.b == cand.owner_reg) {
                                 invalidates = true;
                             } else {
-                                for (auto arg : inst.call_args) {
-                                    if (arg == cand.owner_reg) { invalidates = true; break; }
+                                // Collect the parameter indices at which the borrow owner is passed.
+                                std::vector<size_t> owner_param_indices;
+                                for (size_t ai = 0; ai < inst.call_args.size(); ++ai) {
+                                    if (inst.call_args[ai] == cand.owner_reg)
+                                        owner_param_indices.push_back(ai);
+                                }
+                                if (owner_param_indices.empty()) {
+                                    invalidates = false;
+                                } else {
+                                    // Feed inferred_effects: if the callee proves every such
+                                    // parameter is read-only (no Consume/Mutate/Retain/Opaque),
+                                    // the borrow can stay proven across the call. Otherwise
+                                    // (missing callee, mismatched arity, or any mutating effect)
+                                    // conservatively invalidate.
+                                    const LIR::LIR_Function* callee = inst.cached_function;
+                                    if (!callee && !inst.func_name.empty())
+                                        callee = LIR::FunctionRegistry::getInstance().getFunction(inst.func_name);
+                                    bool proven_readonly = callee != nullptr &&
+                                        callee->inferred_effects.parameters.size() == callee->param_count &&
+                                        callee->param_count == inst.call_args.size();
+                                    if (proven_readonly) {
+                                        for (size_t idx : owner_param_indices) {
+                                            if (idx >= callee->inferred_effects.parameters.size()) { proven_readonly = false; break; }
+                                            uint8_t fx = callee->inferred_effects.parameters[idx];
+                                            if (fx & (Memory::Consume | Memory::Mutate | Memory::Retain | Memory::Opaque)) {
+                                                proven_readonly = false; break;
+                                            }
+                                        }
+                                    }
+                                    if (!proven_readonly) invalidates = true;
                                 }
                             }
                         } else if (inst.dst == cand.owner_reg && !is_container_write(inst.op) &&
@@ -288,16 +320,22 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         auto& inst = code[i];
         if (inst.op == Op::RefCreate) {
             if (auto* c = find_cand(inst.dst); c && c->valid) {
+                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
+                    function.elided_borrow_tokens.push_back(c->token_reg);
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }
         } else if (inst.op == Op::RefResolve) {
             if (auto* c = find_cand(inst.a); c && c->valid) {
+                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
+                    function.elided_borrow_tokens.push_back(c->token_reg);
                 inst = LIR::LIR_Inst(Op::Mov, LIR::Type::Ptr, inst.dst, c->owner_reg, UINT32_MAX);
                 changed = true;
             }
         } else if (inst.op == Op::RefRelease) {
             if (auto* c = find_cand(inst.a); c && c->valid) {
+                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
+                    function.elided_borrow_tokens.push_back(c->token_reg);
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }

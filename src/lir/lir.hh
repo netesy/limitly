@@ -479,6 +479,15 @@ public:
     Memory::SemanticEffects inferred_effects;
     std::vector<Memory::Identity> ownership_parameters, ownership_captures;
     std::unordered_map<Reg, Memory::NodeOwnership> ownership_provenance;
+    // Proof metadata: token registers of borrows elided by
+    // eliminate_proven_local_borrows. Empty unless that pass modified this
+    // function. The verifier checks these are not left as live RefResolve.
+    std::vector<uint32_t> elided_borrow_tokens;
+    // Snapshot of instructions before elision, retained so the verifier can
+    // re-run the reverse-borrow dominance check on the original LIR and
+    // confirm the recorded elisions are justified. Empty if the pass never
+    // modified this function.
+    std::vector<LIR_Inst> pre_elision_instructions;
     OptimizationFlags optimizations;
     std::unordered_map<std::string, Reg> variable_to_reg;
     std::unordered_map<Reg, Type> register_types;
@@ -503,7 +512,7 @@ public:
           param_count(other.param_count), register_count(other.register_count),
           debug_info(other.debug_info), memory_effects(other.memory_effects), inferred_effects(other.inferred_effects),
           ownership_parameters(other.ownership_parameters), ownership_captures(other.ownership_captures),
-          ownership_provenance(other.ownership_provenance), optimizations(other.optimizations),
+          ownership_provenance(other.ownership_provenance), elided_borrow_tokens(other.elided_borrow_tokens), pre_elision_instructions(other.pre_elision_instructions), optimizations(other.optimizations),
           variable_to_reg(other.variable_to_reg), register_types(other.register_types),
           register_language_types(other.register_language_types),
           return_language_type(other.return_language_type),
@@ -516,7 +525,7 @@ public:
             param_count = other.param_count; register_count = other.register_count;
             debug_info = other.debug_info; memory_effects = other.memory_effects; inferred_effects = other.inferred_effects;
             ownership_parameters = other.ownership_parameters; ownership_captures = other.ownership_captures;
-            ownership_provenance = other.ownership_provenance; optimizations = other.optimizations;
+            ownership_provenance = other.ownership_provenance; elided_borrow_tokens = other.elided_borrow_tokens; pre_elision_instructions = other.pre_elision_instructions; optimizations = other.optimizations;
             variable_to_reg = other.variable_to_reg; register_types = other.register_types;
             register_language_types = other.register_language_types;
             return_language_type = other.return_language_type;

@@ -4,6 +4,7 @@
 #include <deque>
 #include <optional>
 #include "../memory/lir_analysis.hh"
+#include <algorithm>
 #include <iostream>
 #include <algorithm>
 #include <unordered_map>
@@ -14,6 +15,7 @@ namespace LIR {
 bool Verifier::verify(const LIR_Function& func, std::vector<std::string>& errors) {
     bool success = verify_memory_regions(func, errors);
     if (!verify_ownership(func, errors)) success = false;
+    if (!verify_generational_control(func, errors)) success = false;
     for(auto capture:func.inferred_effects.captures_mutated)
         if(!capture || std::find(func.ownership_captures.begin(),func.ownership_captures.end(),capture)==func.ownership_captures.end()) {
             errors.push_back("Undeclared mutated capture in function memory effects: "+func.name);success=false;
@@ -307,6 +309,55 @@ bool Verifier::verify_ownership(const LIR_Function& func, std::vector<std::strin
 
 // Region stacks are invocation-local. Every reachable predecessor must agree
 // on the complete active stack; lexical depth alone cannot establish identity.
+// Generational control contract: every dereference carries a generation check
+// unless the reverse-borrow analysis proves the borrow's last use, in which
+// case the check may be elided. Elision is never permitted without proof;
+// the runtime guards remain the safety floor. Proof metadata recorded by
+// eliminate_proven_local_borrows (elided_borrow_tokens) backs any elision:
+// an elided token must not still appear as a live RefResolve, and the proof
+// list must be duplicate-free.
+bool Verifier::verify_generational_control(const LIR_Function& func, std::vector<std::string>& errors) {
+    bool ok = true;
+    // Duplicate-free proof metadata.
+    std::unordered_set<uint32_t> seen;
+    for (uint32_t tok : func.elided_borrow_tokens) {
+        if (!seen.insert(tok).second) {
+            errors.push_back("Function " + func.name + ": duplicate elided borrow token " + std::to_string(tok));
+            ok = false;
+        }
+    }
+    // An elided token must not still appear in any RefCreate/RefResolve/RefRelease
+    // in the final LIR: the whole RefCreate/RefResolve/RefRelease triple must
+    // have been omitted, backed by the reverse-borrow proof metadata.
+    for (const auto& inst : func.instructions) {
+        uint32_t tok = UINT32_MAX;
+        if (inst.op == LIR_Op::RefCreate) tok = inst.dst;
+        else if (inst.op == LIR_Op::RefResolve || inst.op == LIR_Op::RefRelease) tok = inst.a;
+        if (tok != UINT32_MAX && seen.count(tok)) {
+            errors.push_back("Function " + func.name + ": RefCreate/RefResolve/RefRelease remains for elided borrow token " + std::to_string(tok));
+            ok = false;
+        }
+    }
+    // Real proof: re-run the reverse-borrow dominance check on the ORIGINAL
+    // LIR (retained in pre_elision_instructions) and confirm the recorded
+    // elided_borrow_tokens exactly match what the pass would elide.
+    if (ok && !func.pre_elision_instructions.empty()) {
+        LIR::LIR_Function copy = func;
+        copy.instructions = func.pre_elision_instructions;
+        copy.elided_borrow_tokens.clear();
+        LM::Memory::eliminate_proven_local_borrows(copy);
+        auto recorded = func.elided_borrow_tokens;
+        auto recomputed = copy.elided_borrow_tokens;
+        std::sort(recorded.begin(), recorded.end());
+        std::sort(recomputed.begin(), recomputed.end());
+        if (recorded != recomputed) {
+            errors.push_back("Function " + func.name + ": elided borrow tokens do not match recomputed proof");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 bool Verifier::verify_memory_regions(const LIR_Function& func, std::vector<std::string>& errors) {
     if (!verify_control_flow(func, errors)) return false;
     CFGAnalysis cfg(func);
@@ -413,6 +464,13 @@ bool Verifier::verify_control_flow(const LIR_Function& func, std::vector<std::st
             success = false;
         }
     }
+    return success;
+}
+
+bool Verifier::verify_cfg(const LIR_Function& func, std::vector<std::string>& errors) {
+    bool success = true;
+    if (!verify_control_flow(func, errors)) success = false;
+    if (!detect_infinite_loops(func, errors)) success = false;
     return success;
 }
 

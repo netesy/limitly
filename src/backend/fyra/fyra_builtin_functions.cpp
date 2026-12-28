@@ -891,6 +891,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
         ir::Value* item = builder->createLoadl(src_p);
         ir::Value* dst_p = builder->createAdd(new_data, k_off);
         builder->createStore(item, dst_p);
+        builder->createExternCall("lymar_aot_edge", {dst_p, item}, void_ty);
         ir::Value* k_next = builder->createAdd(k, ctx->getConstantInt(i64, 1));
         builder->createStore(k_next, k_slot);
         builder->createJmp(b_copy_loop);
@@ -898,6 +899,7 @@ void FyraBuiltinFunctions::emit_list_ir(ir::Module* module, ir::IRBuilder* build
         builder->setInsertPoint(b_copy_done);
         builder->createStore(new_cap, cap_ptr);
         builder->createStore(new_data, data_ptr_slot);
+        builder->createExternCall("lymar_aot_edge", {data_ptr_slot, new_data}, void_ty);
         builder->createJmp(b_update_len);
 
         // Update len
@@ -1185,6 +1187,7 @@ void FyraBuiltinFunctions::emit_tuple_ir(ir::Module* module, ir::IRBuilder* buil
         ir::Value* elements = builder->createLoadl(builder->createAdd(tuple_ptr, ctx->getConstantInt(i64, 8)));
         ir::Value* elem_ptr = builder->createAdd(elements, offset);
         builder->createStore(val, elem_ptr);
+        builder->createExternCall("lymar_aot_edge", {elem_ptr, val}, void_ty);
         builder->createRet(nullptr);
     }
 

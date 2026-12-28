@@ -918,6 +918,10 @@ void Generator::finish_cfg_build() {
     if (!Verifier::verify_memory_regions(*current_function_, memory_errors)) {
         for (const auto& error : memory_errors) report_error(error);
     }
+    std::vector<std::string> cfg_errors;
+    if (!Verifier::verify_cfg(*current_function_, cfg_errors)) {
+        for (const auto& error : cfg_errors) report_error(error);
+    }
     
     cfg_context_.current_block = nullptr;
     cfg_context_.entry_block = nullptr;

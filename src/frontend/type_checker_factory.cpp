@@ -1,4 +1,5 @@
 #include "type_checker.hh"
+#include "memory_checker.hh"
 #include "module_manager.hh"
 #include "module_graph.hh"
 #include "symbol_database.hh"
@@ -190,6 +191,14 @@ TypeCheckResult check_program(std::shared_ptr<LM::Frontend::AST::Program> progra
     checker->set_source_context(source, file_path);
     bool success = checker->check_program(program);
     auto t_check = std::chrono::steady_clock::now();
+
+    // Merge the (now unified) memory/bounds/overflow/concurrency checks into
+    // this single analysis pass instead of a separate phase.
+    auto memory_check_result = LM::Frontend::MemoryCheckerFactory::check_program(program, source, file_path);
+    if (!memory_check_result.success) {
+        success = false;
+    }
+    if (memory_check_result.program) program = memory_check_result.program;
 
     TypeCheckResult result(program, type_system, success, checker->get_errors());
     result.error_messages = checker->get_error_messages();

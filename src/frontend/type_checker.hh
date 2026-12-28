@@ -458,6 +458,11 @@ private:
     TypePtr check_grouping_expr(std::shared_ptr<LM::Frontend::AST::GroupingExpr> expr, TypePtr expected_type = nullptr);
     TypePtr check_member_expr(std::shared_ptr<LM::Frontend::AST::MemberExpr> expr);
     TypePtr check_index_expr(std::shared_ptr<LM::Frontend::AST::IndexExpr> expr);
+    // Bounds checks moved from MemoryChecker.
+    void check_mc_index_expression(std::shared_ptr<LM::Frontend::AST::IndexExpr> index);
+    void check_mc_list_bounds(std::shared_ptr<LM::Frontend::AST::IndexExpr> index, std::shared_ptr<LM::Frontend::AST::ListExpr> list);
+    void check_mc_string_bounds(std::shared_ptr<LM::Frontend::AST::IndexExpr> index, std::shared_ptr<LM::Frontend::AST::LiteralExpr> str);
+    void check_mc_tuple_bounds(std::shared_ptr<LM::Frontend::AST::IndexExpr> index, std::shared_ptr<LM::Frontend::AST::TupleExpr> tuple);
     TypePtr check_list_expr(std::shared_ptr<LM::Frontend::AST::ListExpr> expr, TypePtr expected_type = nullptr);
     TypePtr check_tuple_expr(std::shared_ptr<LM::Frontend::AST::TupleExpr> expr);
     TypePtr check_dict_expr(std::shared_ptr<LM::Frontend::AST::DictExpr> expr);

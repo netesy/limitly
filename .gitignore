@@ -38,6 +38,8 @@ qrc_*.cpp
 
 # Build artifacts
 build/
+examples/lyvel/src/main
+examples/lyvel/src/main_norw
 bin/
 test_io_temp.txt
 *.tmp

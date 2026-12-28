@@ -4101,23 +4101,42 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             }
         };
         PureInfo& self_pi = info_for(&lir_func, self_sig != nullptr);
-        std::vector<size_t> rstack;
+        // A region with several return paths has one RegionExit per path.
+        // Eliding its RegionEnter removes the runtime region instance, so
+        // EVERY matching RegionExit must be elided with it; leaving any stray
+        // exit pops the caller's active region. Group by lexical id: a region
+        // is elidable only when one enter and all its exits exist, every exit
+        // comes after the enter on the linear scan, and the enclosed code on
+        // all paths is region-neutral.
+        std::unordered_map<uint64_t, std::vector<size_t>> enters_by_lex, exits_by_lex;
         for (size_t i = 0; i < lir_func.instructions.size(); ++i) {
             const auto& in = lir_func.instructions[i];
-            if (in.op == LIR::LIR_Op::RegionEnter) { rstack.push_back(i); continue; }
-            if (in.op != LIR::LIR_Op::RegionExit || rstack.empty()) continue;
-            size_t enter_idx = rstack.back(); rstack.pop_back();
+            if (in.op == LIR::LIR_Op::RegionEnter) enters_by_lex[in.imm].push_back(i);
+            else if (in.op == LIR::LIR_Op::RegionExit) exits_by_lex[in.imm].push_back(i);
+        }
+        for (const auto& entry : enters_by_lex) {
+            uint64_t lex = entry.first;
+            const auto& enters = entry.second;
+            auto xit = exits_by_lex.find(lex);
+            if (enters.size() != 1 || xit == exits_by_lex.end() || xit->second.empty()) continue;
+            size_t enter_idx = enters[0];
             bool clean = true;
-            for (size_t j = enter_idx + 1; j < i; ++j) {
-                if (!region_neutral(self_pi, lir_func.instructions[j])) {
-                    if (std::getenv("LYMAR_DEBUG_REGIONS"))
-                        std::cerr << "[REGION] " << lir_func.name << " impure op " << (int)lir_func.instructions[j].op
-                                  << " dst=" << lir_func.instructions[j].dst << " a=" << lir_func.instructions[j].a
-                                  << " b=" << lir_func.instructions[j].b << " fn=" << lir_func.instructions[j].func_name << "\n";
-                    clean = false; break;
+            for (size_t exit_idx : xit->second) {
+                if (exit_idx <= enter_idx) { clean = false; break; }
+                for (size_t j = enter_idx + 1; j < exit_idx; ++j) {
+                    if (!region_neutral(self_pi, lir_func.instructions[j])) {
+                        if (std::getenv("LYMAR_DEBUG_REGIONS"))
+                            std::cerr << "[REGION] " << lir_func.name << " impure op " << (int)lir_func.instructions[j].op
+                                      << " dst=" << lir_func.instructions[j].dst << " a=" << lir_func.instructions[j].a
+                                      << " b=" << lir_func.instructions[j].b << " fn=" << lir_func.instructions[j].func_name << "\n";
+                        clean = false; break;
+                    }
                 }
+                if (!clean) break;
             }
-            if (clean) { region_skip.insert(enter_idx); region_skip.insert(i); }
+            if (!clean) continue;
+            region_skip.insert(enter_idx);
+            for (size_t exit_idx : xit->second) region_skip.insert(exit_idx);
         }
     }
 
@@ -4322,7 +4341,27 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     // whichever branch first needs it, where sibling paths would observe a
     // stale slot. INOUT params (elem == -2) are excluded: their mem_base
     // elements must keep aliasing the caller's field buffer for write-back.
-    for (uint32_t pr : unsafe_vt_params) materialize_vtuple(pr);
+    // Insert before the entry block's terminator: the builder's insert point
+    // is still at the end of that block, after the jump to block 0. Appending
+    // past the terminator hides these stores from CFG-based analyses (the
+    // slot-clear pass then clears a live parameter slot at entry).
+    if (!unsafe_vt_params.empty()) {
+        auto* entry_bb = main_fn->getBasicBlocks().front().get();
+        auto& einstrs = entry_bb->getInstructions();
+        auto insert_at = einstrs.end();
+        for (auto it = einstrs.begin(); it != einstrs.end(); ++it) {
+            if (!*it) continue;
+            const auto op = (*it)->getOpcode();
+            if (op == ir::Instruction::Jmp || op == ir::Instruction::Br ||
+                op == ir::Instruction::Jnz || op == ir::Instruction::Jz ||
+                op == ir::Instruction::Hlt || op == ir::Instruction::Ret) {
+                insert_at = it;
+                break;
+            }
+        }
+        builder_->setInsertPoint(entry_bb, insert_at);
+        for (uint32_t pr : unsafe_vt_params) materialize_vtuple(pr);
+    }
 
     for (size_t i = 0; i < lir_func.instructions.size(); ++i) {
         const auto& inst = lir_func.instructions[i];

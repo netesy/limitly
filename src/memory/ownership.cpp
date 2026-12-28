@@ -86,6 +86,7 @@ class Analyzer {
     std::map<Identity, std::set<Identity>> uses;
     std::map<Identity, std::vector<std::pair<Identity, Identity>>> block_leases;
     std::set<Identity> retained_leases;
+    std::map<std::string,int> opaque_call_counts;
     // Aliases created by `as` casts, member/dict projections, and call results
     // record the bindings they reference. An origin's lease only needs to
     // outlive its last textual read when some alias lacks an independent
@@ -448,6 +449,12 @@ class Analyzer {
             if (auto member = std::dynamic_pointer_cast<A::MemberExpr>(c.callee)) {
                 auto type = member->object ? member->object->inferred_type : nullptr;
                 intrinsic |= type && (type->tag == TypeTag::List || type->tag == TypeTag::Dict || type->tag == TypeTag::Tuple || type->tag == TypeTag::String);
+            }
+            if (!intrinsic && std::getenv("LYMAR_DEBUG_OPAQUE_CALLS")) {
+                std::string module = namespaces.count(active_program) ? namespaces[active_program] : "";
+                if (!module.empty() && module.back() == '.') module.pop_back();
+                if (module.empty()) module = "<root>";
+                opaque_call_counts[module + "::" + (name.empty() ? "<unnamed>" : name)]++;
             }
             for (size_t p = 0; p < args.size(); ++p) combined.parameters[p] = intrinsic ? Read | Retain : Read | Mutate | Retain | Opaque;
             if (intrinsic && mutating_container_receiver && !combined.parameters.empty()) combined.parameters[0] |= Mutate;
@@ -1035,6 +1042,12 @@ public:
             std::cerr << "[ownership] reference_bindings:";
             for (auto b : facts->reference_bindings) std::cerr << " " << b << "(" << facts->names[b] << ")";
             std::cerr << std::endl;
+        }
+        if (std::getenv("LYMAR_DEBUG_OPAQUE_CALLS") && !opaque_call_counts.empty()) {
+            std::cerr << "[ownership] opaque (!known) call sites, grouped by module::name:\n";
+            std::vector<std::pair<std::string,int>> sorted(opaque_call_counts.begin(), opaque_call_counts.end());
+            std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b){ return a.second > b.second; });
+            for (const auto& [key, count] : sorted) std::cerr << "  " << count << "x  " << key << "\n";
         }
         facts->verified = facts->errors.empty();
         program->ownership_facts = facts;

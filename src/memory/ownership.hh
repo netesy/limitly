@@ -10,7 +10,6 @@
 namespace LM::Frontend::AST { struct Program; }
 namespace LM::Memory {
 using Identity = uint64_t;
-enum ParameterEffect : uint8_t { Read = 1, Mutate = 2, Consume = 4, Retain = 8, Opaque = 16 };
 struct SemanticEffects {
     std::vector<uint8_t> parameters;
     std::set<uint32_t> return_aliases, return_projections;

@@ -255,21 +255,7 @@ int Compiler::executeFile(const std::string& filename, const CompileOptions& opt
             }
             auto t_typecheck = std::chrono::steady_clock::now();
 
-            auto memory_check_result = LM::Frontend::MemoryCheckerFactory::check_program(type_check_result.program, source, filename);
-            if (!memory_check_result.success) {
-                std::cerr << "Memory Check Failed! Local errors count: " << memory_check_result.errors.size() << std::endl;
-                const auto& catalog = LM::Error::ErrorCatalog::getInstance();
-                for (const auto& err : memory_check_result.errors) {
-                    std::cerr << "error["
-                              << catalog.codeFor(err, InterpretationStage::MEMORY)
-                              << "]: " << err << std::endl;
-                    LM::Error::Message msg(catalog.codeFor(err, InterpretationStage::MEMORY),
-                                          "Memory Error", err, filename, 0, 0, "", InterpretationStage::MEMORY);
-                    Compiler::last_diagnostics.push_back(msg);
-                }
-                return 1;
-            }
-            ast = memory_check_result.program;
+            ast = type_check_result.program;
             auto t_memcheck = std::chrono::steady_clock::now();
 
             if (options.print_cst) {

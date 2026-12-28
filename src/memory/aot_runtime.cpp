@@ -269,6 +269,9 @@ struct SharedHeap {
     Files files;
     std::map<Word,SchedulerConfiguration> schedulers;
     std::unordered_set<Word> closed_channels;
+    std::unordered_set<Word> ffi_escaped; // managed bases whose pointer escaped to FFI
+    std::unordered_map<Word, Word> ffi_original_regions; // node base -> original region owner (for teardown restore)
+    bool ffi_promoting = false;
     std::condition_variable_any work_available;
     // Deterministic exit teardown, run once on the owner thread from ~Heap after
     // every region has unwound. Because the singleton is leaked (see
@@ -562,6 +565,8 @@ struct Heap {
             auto found = containing(val);
             if (found == allocations.end() || !seen.insert(found->first).second) continue;
             auto& allocation = found->second;
+            if (shared_heap().ffi_promoting && !shared_heap().ffi_original_regions.count(found->first))
+                shared_heap().ffi_original_regions[found->first] = allocation.owner;
             Word node_target = tgt;
             if (regions.at(allocation.owner).depth > regions.at(tgt).depth) {
                 regions.at(allocation.owner).members.erase(found->first);
@@ -1874,20 +1879,22 @@ void lymar_aot_region_exit(uint64_t lexical) {
         throw std::runtime_error("AOT RegionExit mismatch");
     auto id = h.active;
     auto parent = h.regions.at(id).parent;
+    bool have_slab_rewind = false;
+    uint32_t rewind_slab = 0, rewind_offset = 0;
     if (!h.regions.at(id).members.empty()) {
         promote_frame_roots(parent ? parent : 0, id, h.regions.at(id).depth);
-        // Refresh caches for newly created containers and edge-dirtied ones,
-        // then promote children owned by the exiting region only when a
-        // surviving container references them. This keeps the conservative
-        // "every surviving container" guarantee without scanning the whole live
-        // heap on each region exit.
-        h.classify_pending();
-        std::vector<Word> dirty_list(h.dirty_containers.begin(), h.dirty_containers.end());
-        h.dirty_containers.clear();
-        for (Word c : dirty_list) {
-            if (h.allocations.find(c) == h.allocations.end()) continue;
-            h.refresh_refs(c);
+        // Skip reverse-ref scans and arena-map churn when no container was
+        // marked dirty: nothing can have promoted a member out of this region.
+        if (!h.dirty_containers.empty()) {
+            h.classify_pending();
+            std::vector<Word> dirty_list(h.dirty_containers.begin(), h.dirty_containers.end());
+            h.dirty_containers.clear();
+            for (Word c : dirty_list) {
+                if (h.allocations.find(c) == h.allocations.end()) continue;
+                h.refresh_refs(c);
+            }
         }
+        // Only scan members that actually appear in the reverse-ref cache.
         std::vector<Word> members(h.regions.at(id).members.begin(), h.regions.at(id).members.end());
         for (Word m : members) {
             auto rit = h.child_referencers.find(m);
@@ -1900,9 +1907,33 @@ void lymar_aot_region_exit(uint64_t lexical) {
                 h.promote(m, cit->second.owner);
             }
         }
+        // After promotion, members still owned by this region will be released.
+        for (Word m : h.regions.at(id).members) {
+            auto mit = h.allocations.find(m);
+            if (mit == h.allocations.end() || !mit->second.slab_allocated) continue;
+            const auto pos = std::make_pair(mit->second.slab_index, mit->second.slab_offset);
+            if (!have_slab_rewind || pos < std::make_pair(rewind_slab, rewind_offset)) {
+                have_slab_rewind = true;
+                rewind_slab = pos.first;
+                rewind_offset = pos.second;
+            }
+        }
     }
     release_structured_region(id);
     h.cleanup(id);
+    // Rewind bump_cur and drop abandoned slabs, reusing slab memory across
+    // requests. Only when no live slab allocation sits at or after the
+    // reclaimed suffix start (preserves live_slab_allocs proof).
+    if (have_slab_rewind && !h.bump_slabs.empty() && rewind_slab < h.bump_slabs.size()) {
+        if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
+            while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
+                std::free(h.bump_slabs.back().base);
+                h.bump_slabs.pop_back();
+            }
+            h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
+            h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
+        }
+    }
     h.active = parent;
     h.regions.erase(id);
 
@@ -4649,8 +4680,9 @@ void lymar_aot_reset() {
     h.cleanup(0);
     h.dirty_containers.clear();
     if (h.allocations.empty()) h.free_bump_slabs();
-    h.lifetimes.reset();
     while (!h.files.handles.empty()) lymar_aot_resource_destroy(h.files.handles.begin()->first);
+    lymar_aot_ffi_teardown();
+    h.lifetimes.reset();
 
     } catch (const std::exception& failure) {
         if (runtime_lock_depth && heap().worker) throw;
@@ -5374,6 +5406,14 @@ uint64_t lymar_aot_ffi_pointer(uint64_t value) {
         return value;
     }
     if(found->second.raw_memory) return value;
+    // Selective FFI retention: track managed bases whose pointer escapes to
+    // foreign code, pin them (and descendants) in the permanent region, and
+    // record them for selective invalidation on teardown.
+    shared_heap().ffi_escaped.insert(found->first);
+    shared_heap().ffi_promoting = true;
+    try { heap().promote(found->first, 0); }
+    catch (...) { shared_heap().ffi_promoting = false; throw; }
+    shared_heap().ffi_promoting = false;
     if(found->first!=value) {
         if((read_word(found->first) & 0xffffffff) == 11 && value >= found->first + 24 && value < found->first + found->second.size) {
             return value;
@@ -5414,6 +5454,31 @@ void lymar_aot_ffi_invalidate(uint64_t pointer) {
         if(!record.raw_memory && !record.dictionary && record.size==16 && read_word(value)==13 && read_word(value,8)==pointer) {
             Word zero=0;std::memcpy(reinterpret_cast<void*>(value+8),&zero,8);
         }
+}
+void lymar_aot_ffi_teardown() {
+    RuntimeGuard guard;
+    auto& h = heap();
+    auto& sh = shared_heap();
+    // Move escaped objects (and their descendants) back to their original
+    // regions so region exit can reclaim them, instead of leaving them pinned
+    // in the permanent region.
+    for (const auto& [node, original] : sh.ffi_original_regions) {
+        auto found = h.containing(node);
+        if (found == h.allocations.end()) continue;
+        auto& alloc = found->second;
+        Word current = alloc.owner;
+        if (current == original) continue;
+        try { h.regions.at(current).members.erase(found->first); } catch (...) {}
+        try { h.regions.at(original).members.insert(found->first); } catch (...) {}
+        alloc.owner = original;
+    }
+    sh.ffi_original_regions.clear();
+    for (Word base : sh.ffi_escaped) {
+        // Revoke the allocation so any lingering reference fails validation.
+        h.lifetimes.revoke(base);
+    }
+    sh.ffi_escaped.clear();
+    sh.ffi_promoting = false;
 }
 
 // Bounds-checked raw read of a tracked heap allocation for the FFI adapter.

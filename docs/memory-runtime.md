@@ -107,6 +107,32 @@ For the missing linear/generational safety contracts and the unused `src/memory`
 implementations, see [the memory safety audit](memory-safety-audit.md). Region
 cleanup alone does not establish the full advertised memory model.
 
+## Unified memory model
+
+The compiler and both runtimes share one ownership vocabulary defined in
+`src/memory/model.hh` (`Ownership`, `FunctionEffects`) and one effect vocabulary
+in `src/memory/ownership.hh` (`ParameterEffect`: Read, Mutate, Consume, Retain,
+Opaque). The one shared contract fact is `same_generation` in `model.hh`; all other
+ownership facts are derived by the frontend analyzer and propagated as
+metadata.
+
+Three mechanisms cooperate, not compete:
+
+1. **Regions** (lexical): `RegionEnter`/`RegionExit`/`RegionMove` create and
+tear down per-scope allocation buckets. The VM tracks them on a region stack;
+AOT lowers them to `lymar_aot_region_enter`/`exit` calls in `liblymar_aot.a`.
+2. **Borrow checking** (compile-time): `eliminate_proven_local_borrows` in
+`src/memory/lir_analysis.hh` uses inferred effects (`ParameterEffect`) to drop
+proven read-only borrows and invalidate mutating ones. No borrow survives a
+mutating callee.
+3. **Scratch regions** (loop bodies): `region_mark`/`region_rewind`/
+`region_exit_scratch` reclaim dead allocations per iteration without a full
+region exit. Used only when the rewind set is provably dead at the boundary.
+
+All three share the same `Ownership`/`ParameterEffect` vocabulary; no backend
+introduces a separate one. When adding a memory feature, extend these shared
+headers first, then both adapters.
+
 ## Validation
 
 `make aot-region-tests` checks private AOT ownership and compares generated
@@ -183,3 +209,19 @@ the current runtime; reusing old binaries would bypass the memory corrections.
 
 The shared memory contracts, LIR serialization version 1 and native ABI version 1
 are documented in [shared-memory-contracts.md](shared-memory-contracts.md).
+
+## Generational Control (Adopted Design)
+
+Generational control unifies generational references and the reverse borrow checker
+into one system. The contract:
+
+- Every dereference carries a generation check by default.
+- The reverse-borrow analysis may elide the check only when it proves the
+  borrow's last use. Elision without proof is forbidden.
+- Runtime guards remain the safety floor: unproven paths keep the check.
+- The LIR verifier (`Verifier::verify_generational_control`) enforces that
+  capability-token lifetimes stay balanced, so an elided resolve cannot leave a
+  dangling capability unaccounted for.
+
+This keeps the language flexible (`any`, closures, FFI) while pushing cost only
+onto paths the analysis cannot prove safe.
