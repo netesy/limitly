@@ -72,15 +72,7 @@ fn _sym(name: str): int {
 
 /// Escape a string literal for embedding in SQL text.
 pub fn escape(s: str): str {
-    var out = "";
-    var i = 0;
-    while (i < len(s)) {
-        val ch = _builtin_substring(s, i, i + 1);
-        if (ch == "'") { out = out + "''"; }
-        else { out = out + ch; }
-        i = i + 1;
-    }
-    return out;
+    return _builtin_string_replace(s, "'", "''");
 }
 
 frame Database {

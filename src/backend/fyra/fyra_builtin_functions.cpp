@@ -1616,88 +1616,15 @@ void FyraBuiltinFunctions::emit_enum_ir(ir::Module* module, ir::IRBuilder* build
     ir::Function* fn_to_str = module->getFunction("lm_enum_to_str");
     if (!fn_to_str) fn_to_str = builder->createFunction("lm_enum_to_str", i64, {i64});
     if (fn_to_str->getBasicBlocks().empty()) {
-        emit_str_concat_ir(module, builder);
-
+        // Enum payloads are stored as tagged LmValue words; the hand-rolled
+        // decode below predates that and misreads SMI/boxed payloads.
+        // lymar_aot_format_argument already decodes tagged words and renders
+        // "Name(payload)" exactly like the VM.
         ir::BasicBlock* b_entry = builder->createBasicBlock("entry", fn_to_str);
-        ir::BasicBlock* b_no_pay = builder->createBasicBlock("no_pay", fn_to_str);
-        ir::BasicBlock* b_has_vname = builder->createBasicBlock("has_vname", fn_to_str);
-        ir::BasicBlock* b_no_vname = builder->createBasicBlock("no_vname", fn_to_str);
-        ir::BasicBlock* b_has_pay = builder->createBasicBlock("has_pay", fn_to_str);
-        ir::BasicBlock* b_pay_int = builder->createBasicBlock("pay_int", fn_to_str);
-        ir::BasicBlock* b_pay_ptr = builder->createBasicBlock("pay_ptr", fn_to_str);
-        ir::BasicBlock* b_pay_enum = builder->createBasicBlock("pay_enum", fn_to_str);
-        ir::BasicBlock* b_pay_rawstr = builder->createBasicBlock("pay_rawstr", fn_to_str);
-        ir::BasicBlock* b_build_pay = builder->createBasicBlock("build_pay", fn_to_str);
-
         builder->setInsertPoint(b_entry);
         ir::Value* enum_ptr = fn_to_str->getParameters().front().get();
-        ir::Instruction* pay_str_slot = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
-
-        ir::Value* tag_ptr = builder->createAdd(enum_ptr, ctx->getConstantInt(i64, 8));
-        ir::Value* tag = builder->createLoadl(tag_ptr);
-        ir::Value* pay_ptr_loc = builder->createAdd(enum_ptr, ctx->getConstantInt(i64, 16));
-        ir::Value* payload = builder->createLoadl(pay_ptr_loc);
-        ir::Value* vn_ptr_loc = builder->createAdd(enum_ptr, ctx->getConstantInt(i64, 24));
-        ir::Value* vname = builder->createLoadl(vn_ptr_loc);
-
-        ir::Value* is_no_pay1 = builder->createCeq(payload, ctx->getConstantInt(i64, 0));
-        ir::Value* is_no_pay2 = builder->createCeq(payload, ctx->getConstantInt(i64, UINT64_MAX));
-        ir::Value* is_no_pay_nil = builder->createCeq(payload, ctx->getConstantInt(i64, 2)); // VAL_NIL
-        ir::Value* is_no_pay = builder->createOr(builder->createOr(is_no_pay1, is_no_pay2), is_no_pay_nil);
-        builder->createBr(is_no_pay, b_no_pay, b_has_pay);
-
-        builder->setInsertPoint(b_no_pay);
-        ir::Value* has_vn = builder->createCne(vname, ctx->getConstantInt(i64, 0));
-        builder->createBr(has_vn, b_has_vname, b_no_vname);
-
-        builder->setInsertPoint(b_has_vname);
-        builder->createRet(vname);
-
-        builder->setInsertPoint(b_no_vname);
-        ir::Value* tag_str = emit_int_to_str_inline(module, builder, tag);
-        builder->createRet(tag_str);
-
-        builder->setInsertPoint(b_has_pay);
-        ir::BasicBlock* b_pay_float = builder->createBasicBlock("pay_float", fn_to_str);
-        ir::BasicBlock* b_pay_i64 = builder->createBasicBlock("pay_i64", fn_to_str);
-
-        ir::Value* is_large_enough = builder->createCuge(payload, ctx->getConstantInt(i64, 65536));
-        ir::Value* high_bits = builder->createShr(payload, ctx->getConstantInt(i64, 48));
-        ir::Value* high_is_zero = builder->createCeq(high_bits, ctx->getConstantInt(i64, 0));
-        ir::Value* is_pay_ptr = builder->createAnd(is_large_enough, high_is_zero);
-        builder->createBr(is_pay_ptr, b_pay_ptr, b_pay_int);
-
-        builder->setInsertPoint(b_pay_int);
-        ir::Value* is_float = builder->createCne(high_bits, ctx->getConstantInt(i64, 0));
-        builder->createBr(is_float, b_pay_float, b_pay_i64);
-
-        builder->setInsertPoint(b_pay_float);
-        ir::Value* pay_str_float = emit_float_to_str_inline(module, builder, payload);
-        builder->createStore(pay_str_float, pay_str_slot);
-        builder->createJmp(b_build_pay);
-
-        builder->setInsertPoint(b_pay_i64);
-        ir::Value* pay_str_int = emit_int_to_str_inline(module, builder, payload);
-        builder->createStore(pay_str_int, pay_str_slot);
-        builder->createJmp(b_build_pay);
-
-        builder->setInsertPoint(b_pay_ptr);
-        ir::Value* magic = builder->createLoadl(payload);
-        ir::Value* is_enum = builder->createCeq(magic, ctx->getConstantInt(i64, 0x454E554D));
-        builder->createBr(is_enum, b_pay_enum, b_pay_rawstr);
-
-        builder->setInsertPoint(b_pay_enum);
-        ir::Value* pay_str_enum = builder->createCall(fn_to_str, {payload});
-        builder->createStore(pay_str_enum, pay_str_slot);
-        builder->createJmp(b_build_pay);
-
-        builder->setInsertPoint(b_pay_rawstr);
-        builder->createStore(payload, pay_str_slot);
-        builder->createJmp(b_build_pay);
-
-        builder->setInsertPoint(b_build_pay);
-        ir::Value* pay_str_val = builder->createLoadl(pay_str_slot);
-        builder->createRet(pay_str_val);
+        builder->createRet(builder->createExternCall("lymar_aot_format_argument",
+            {enum_ptr}, i64));
     }
 
     if (old_bb) builder->setInsertPoint(old_bb);

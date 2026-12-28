@@ -7399,9 +7399,14 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 ir::Function* fn = current_module_->getFunction("lm_enum_new");
                 if (!fn) fn = builder_->createFunction("lm_enum_new", context_->getIntegerType(64), {context_->getIntegerType(64), context_->getIntegerType(64), context_->getIntegerType(64)});
                 ir::Value* tag_val = context_->getConstantInt(context_->getIntegerType(64), static_cast<long long>(inst.imm));
-                ir::Value* payload_val = (inst.a != UINT32_MAX) ? load_reg(inst.a, inst.type_a) : context_->getConstantInt(context_->getIntegerType(64), 2);
-                if (inst.a != UINT32_MAX && (inst.type_a == LIR::Type::F64 || inst.type_a == LIR::Type::F32)) {
-                    payload_val = builder_->createCast(payload_val, context_->getIntegerType(64));
+                // The payload slot is edge-tracked (lymar_aot_edge validates
+                // it as a tagged LmValue word; no-payload uses VAL_NIL), so the
+                // payload must be encoded, not stored raw — a raw int like 3 has
+                // tag bits 3 and trips the edge assertion. tag_word also boxes
+                // floats and passes through already-tagged erased words.
+                ir::Value* payload_val = context_->getConstantInt(context_->getIntegerType(64), 2);
+                if (inst.a != UINT32_MAX) {
+                    payload_val = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
                 }
                 ir::GlobalVariable* vname_gv = FyraBuiltinFunctions::get_or_create_global_str(current_module_.get(), builder_.get(), "vname_" + inst.func_name, inst.func_name);
                 auto* variant_name = builder_->createExternCall("lymar_aot_copy_constant", {vname_gv,
@@ -7420,7 +7425,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 used_builtins_.insert("lm_enum_payload");
                 ir::Function* fn = current_module_->getFunction("lm_enum_payload");
                 if (!fn) fn = builder_->createFunction("lm_enum_payload", context_->getIntegerType(64), {context_->getIntegerType(64)});
-                store_reg(inst.dst, builder_->createCall(fn, {load_reg(inst.a, inst.type_a)}), inst.result_type);
+                // The payload slot now holds a tagged LmValue word (SMI/boxed);
+                // decode it to the raw domain value for scalar-typed
+                // destinations. Untyped/erased destinations keep the tagged
+                // word, matching the erased-slot convention.
+                ir::Value* payload = builder_->createCall(fn, {load_reg(inst.a, inst.type_a)});
+                store_reg(inst.dst, untag_word(payload, inst.dst, LIR::Type::Void), inst.result_type);
                 break;
             }
             case LIR::LIR_Op::NewFrame: {
