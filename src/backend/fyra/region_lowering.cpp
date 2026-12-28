@@ -596,8 +596,19 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                         ++index;
                         if (is_helper_call(in, "lymar_aot_frame_root_add")) continue;
                         if (is_helper_call(in, "lymar_aot_frame_slot_clear")) continue;
-                        for (auto& op : in->getOperands()) {
-                            auto* v = dynamic_cast<ir::Instruction*>(op->get());
+                        // A store's destination operand is a write, not a
+                        // read: counting it as a use would let the pass drop
+                        // a clear immediately after the store, zeroing the
+                        // value just written (e.g. the materialized self
+                        // frame pointer stored at function entry).
+                        const bool is_store = in->getOpcode() == ir::Instruction::Store ||
+                            in->getOpcode() == ir::Instruction::Storel ||
+                            in->getOpcode() == ir::Instruction::Storeh ||
+                            in->getOpcode() == ir::Instruction::Storeb;
+                        const size_t nops = in->getOperands().size();
+                        for (size_t oi = 0; oi < nops; ++oi) {
+                            if (is_store && oi + 1 == nops) continue;
+                            auto* v = dynamic_cast<ir::Instruction*>(in->getOperands()[oi]->get());
                             if (!v || !v->getName().starts_with("slot_")) continue;
                             slot_uses[v].push_back({bo.get(), in, index});
                         }
