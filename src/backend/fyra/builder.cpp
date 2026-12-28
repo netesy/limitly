@@ -5027,11 +5027,17 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         context_->getIntegerType(64));
                 } else {
                     auto is_unboxed_scalar_eq = [&](uint32_t r, LIR::Type t, ::TypeTag& out_kind) -> bool {
-                        if (tagged_word_regs.count(r) || pointer_assigned_regs.count(r)) return false;
-                        if (reg_types.count(r) && (reg_types[r] == LIR::Type::Ptr || reg_types[r] == LIR::Type::F64 || reg_types[r] == LIR::Type::F32)) return false;
-                        auto it = lir_func.register_language_types.find(r);
-                        if (it != lir_func.register_language_types.end() && it->second) {
-                            auto tag = it->second->tag;
+                        // A concrete scalar language type means the slot holds
+                        // the raw domain value (every producer untags at the
+                        // boundary), even when the LIR result type is Ptr —
+                        // e.g. `val i` bindings from Unwrap/GetPayload. The
+                        // erased/Ptr rejections below must not apply there, or
+                        // `i == 123` would route raw 123 through value_equal
+                        // against a SMI-tagged literal and always fail.
+                        auto lt = lir_func.register_language_types.find(r);
+                        if (lt != lir_func.register_language_types.end() && lt->second &&
+                            !tagged_word_regs.count(r)) {
+                            auto tag = lt->second->tag;
                             if (tag == ::TypeTag::Bool) { out_kind = ::TypeTag::Bool; return true; }
                             if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
                                 tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
@@ -5042,6 +5048,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             }
                             return false;
                         }
+                        if (tagged_word_regs.count(r) || pointer_assigned_regs.count(r)) return false;
+                        if (reg_types.count(r) && (reg_types[r] == LIR::Type::Ptr || reg_types[r] == LIR::Type::F64 || reg_types[r] == LIR::Type::F32)) return false;
                         if (t == LIR::Type::Bool) { out_kind = ::TypeTag::Bool; return true; }
                         if (t == LIR::Type::I64 || t == LIR::Type::I32 || t == LIR::Type::U64) { out_kind = ::TypeTag::Int64; return true; }
                         return false;
@@ -5072,6 +5080,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // Erased words (boxed i128/u128, pointer-classified arithmetic
                     // results, `any`-sourced values) carry a runtime kind; a raw
                     // integer compare would order heap-box addresses instead.
+                    // A concrete scalar language type overrides that heuristic:
+                    // the slot holds the raw domain value (Unwrap/GetPayload
+                    // untag at the boundary), so `<`/`>` must compare raw too —
+                    // otherwise `i < 123` routes raw 123 through
+                    // lymar_aot_numeric_compare against a SMI-tagged literal.
+                    {
+                        auto lt = lir_func.register_language_types.find(r);
+                        if (lt != lir_func.register_language_types.end() && lt->second &&
+                            !tagged_word_regs.count(r)) {
+                            auto tag = lt->second->tag;
+                            if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
+                                tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8 || tag == ::TypeTag::Bool)
+                                return true;
+                            if (tag != ::TypeTag::Int128 && tag != ::TypeTag::UInt128)
+                                return false;
+                        }
+                    }
                     if (reg_types.count(r) && reg_types[r] == LIR::Type::Ptr) return false;
                     {
                         auto lt0 = lir_func.register_language_types.find(r);
@@ -5112,6 +5139,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // Erased words (boxed i128/u128, pointer-classified arithmetic
                     // results, `any`-sourced values) carry a runtime kind; a raw
                     // integer compare would order heap-box addresses instead.
+                    // A concrete scalar language type overrides that heuristic:
+                    // the slot holds the raw domain value (Unwrap/GetPayload
+                    // untag at the boundary), so `<`/`>` must compare raw too —
+                    // otherwise `i < 123` routes raw 123 through
+                    // lymar_aot_numeric_compare against a SMI-tagged literal.
+                    {
+                        auto lt = lir_func.register_language_types.find(r);
+                        if (lt != lir_func.register_language_types.end() && lt->second &&
+                            !tagged_word_regs.count(r)) {
+                            auto tag = lt->second->tag;
+                            if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
+                                tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8 || tag == ::TypeTag::Bool)
+                                return true;
+                            if (tag != ::TypeTag::Int128 && tag != ::TypeTag::UInt128)
+                                return false;
+                        }
+                    }
                     if (reg_types.count(r) && reg_types[r] == LIR::Type::Ptr) return false;
                     {
                         auto lt0 = lir_func.register_language_types.find(r);
@@ -5152,6 +5198,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // Erased words (boxed i128/u128, pointer-classified arithmetic
                     // results, `any`-sourced values) carry a runtime kind; a raw
                     // integer compare would order heap-box addresses instead.
+                    // A concrete scalar language type overrides that heuristic:
+                    // the slot holds the raw domain value (Unwrap/GetPayload
+                    // untag at the boundary), so `<`/`>` must compare raw too —
+                    // otherwise `i < 123` routes raw 123 through
+                    // lymar_aot_numeric_compare against a SMI-tagged literal.
+                    {
+                        auto lt = lir_func.register_language_types.find(r);
+                        if (lt != lir_func.register_language_types.end() && lt->second &&
+                            !tagged_word_regs.count(r)) {
+                            auto tag = lt->second->tag;
+                            if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
+                                tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8 || tag == ::TypeTag::Bool)
+                                return true;
+                            if (tag != ::TypeTag::Int128 && tag != ::TypeTag::UInt128)
+                                return false;
+                        }
+                    }
                     if (reg_types.count(r) && reg_types[r] == LIR::Type::Ptr) return false;
                     {
                         auto lt0 = lir_func.register_language_types.find(r);
@@ -5192,6 +5257,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // Erased words (boxed i128/u128, pointer-classified arithmetic
                     // results, `any`-sourced values) carry a runtime kind; a raw
                     // integer compare would order heap-box addresses instead.
+                    // A concrete scalar language type overrides that heuristic:
+                    // the slot holds the raw domain value (Unwrap/GetPayload
+                    // untag at the boundary), so `<`/`>` must compare raw too —
+                    // otherwise `i < 123` routes raw 123 through
+                    // lymar_aot_numeric_compare against a SMI-tagged literal.
+                    {
+                        auto lt = lir_func.register_language_types.find(r);
+                        if (lt != lir_func.register_language_types.end() && lt->second &&
+                            !tagged_word_regs.count(r)) {
+                            auto tag = lt->second->tag;
+                            if (tag == ::TypeTag::Int || tag == ::TypeTag::Int64 || tag == ::TypeTag::Int32 ||
+                                tag == ::TypeTag::Int16 || tag == ::TypeTag::Int8 ||
+                                tag == ::TypeTag::UInt || tag == ::TypeTag::UInt64 || tag == ::TypeTag::UInt32 ||
+                                tag == ::TypeTag::UInt16 || tag == ::TypeTag::UInt8 || tag == ::TypeTag::Bool)
+                                return true;
+                            if (tag != ::TypeTag::Int128 && tag != ::TypeTag::UInt128)
+                                return false;
+                        }
+                    }
                     if (reg_types.count(r) && reg_types[r] == LIR::Type::Ptr) return false;
                     {
                         auto lt0 = lir_func.register_language_types.find(r);
