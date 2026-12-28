@@ -2288,6 +2288,9 @@ static uint64_t format_argument(uint64_t value, bool printable) {
                 require(word, 32);
                 auto flag = read_word(word, 8);
                 auto payload = read_word(word, 16);
+                // Bare err()/ok() carry a nil payload and render with empty
+                // parens, matching the VM's union formatting.
+                if (lymar_aot_is_nil(payload)) return flag ? "err()" : "ok()";
                 auto inner = format(payload);
                 return flag ? "err(" + inner + ")" : "ok(" + inner + ")";
             }

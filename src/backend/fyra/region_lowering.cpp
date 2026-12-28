@@ -326,7 +326,12 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
             for (auto& owner : fn->getBasicBlocks()) {
                 for (auto& instruction : owner->getInstructions()) {
                     if (auto* external = dynamic_cast<ir::ExternCallInstruction*>(instruction.get())) {
-                        const auto& cap = external->getCapability();
+                        // ExternCallInstruction normalizes '_' to '.', so the
+                        // capability arrives dotted; restore underscores before
+                        // comparing (same normalization the lowering below uses).
+                        std::string cap = external->getCapability();
+                        if (cap.starts_with("lymar.aot."))
+                            for (auto& c : cap) if (c == '.') c = '_';
                         if (cap == "lymar_aot_param_push" || cap == "lymar_aot_param_pop") { needs_invocation = true; break; }
                     }
                     if (instruction->getOpcode() == ir::Instruction::Call && !instruction->getOperands().empty()) {

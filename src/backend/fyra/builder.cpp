@@ -2169,19 +2169,24 @@ const LIRToFyraIRBuilder::DirectFnSig* LIRToFyraIRBuilder::direct_sig_for(const 
     // return_language_type (the fallible flag is lost in conversion), while
     // the returned registers keep their ErrorUnion language type from
     // ConstructOk/ConstructError. Scan return operands for that tag so the
-    // (is_err, payload) sret pair still applies.
+    // (is_err, payload) sret pair still applies — but only when EVERY value
+    // return is ErrorUnion-typed: a function that propagates an err box yet
+    // also returns plain T/nil values (e.g. `int | nil` with `?`) cannot use
+    // the pair ABI on some paths and the raw-word ABI on others.
     if (!out.ret_sret && !out.ret_eu) {
+        bool saw_return = false, all_eu = true;
         for (const auto& inst : f->instructions) {
             if (inst.op != LIR::LIR_Op::Return && inst.op != LIR::LIR_Op::Ret) continue;
-            if (inst.a == UINT32_MAX) continue;
+            if (inst.a == UINT32_MAX) { all_eu = false; break; }
+            saw_return = true;
             auto rit = f->register_language_types.find(inst.a);
-            if (rit != f->register_language_types.end() && rit->second &&
-                rit->second->tag == ::TypeTag::ErrorUnion) {
-                out.ret_sret = true;
-                out.ret_eu = true;
-                out.ret_domains = {VDOM_INT, VDOM_TAGGED};
-                break;
-            }
+            if (rit == f->register_language_types.end() || !rit->second ||
+                rit->second->tag != ::TypeTag::ErrorUnion) { all_eu = false; break; }
+        }
+        if (saw_return && all_eu) {
+            out.ret_sret = true;
+            out.ret_eu = true;
+            out.ret_domains = {VDOM_INT, VDOM_TAGGED};
         }
     }
 
@@ -3322,7 +3327,32 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         if (value->getType() != context_->getIntegerType(64)) {
             value = builder_->createCast(value, context_->getIntegerType(64));
         }
-        if (reg != UINT32_MAX && (tagged_word_regs.count(reg) || (reg_types.count(reg) && reg_types[reg] == LIR::Type::Ptr))) {
+        if (reg != UINT32_MAX && tagged_word_regs.count(reg)) {
+            // Producer already emitted a tagged LmValue word; re-encoding
+            // would double-tag (SMI -> foreign box or shifted SMI).
+            return value;
+        }
+        // A concrete scalar language type means the slot holds the raw domain
+        // value even when the ABI register type is Ptr (e.g. Unwrap dst:
+        // union_unwrap returns a word but untag_word stores the raw scalar).
+        // The Ptr heuristic below must not skip tagging in that case.
+        bool scalar_lang_reg = false;
+        if (reg != UINT32_MAX) {
+            auto llt = lir_func.register_language_types.find(reg);
+            if (llt != lir_func.register_language_types.end() && llt->second) {
+                switch (llt->second->tag) {
+                    case ::TypeTag::Bool:
+                    case ::TypeTag::Int: case ::TypeTag::Int8: case ::TypeTag::Int16:
+                    case ::TypeTag::Int32: case ::TypeTag::Int64:
+                    case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
+                    case ::TypeTag::UInt32: case ::TypeTag::UInt64:
+                        scalar_lang_reg = true;
+                        break;
+                    default: break;
+                }
+            }
+        }
+        if (reg != UINT32_MAX && !scalar_lang_reg && reg_types.count(reg) && reg_types[reg] == LIR::Type::Ptr) {
             // Producer already emitted a tagged LmValue word; re-encoding
             // would double-tag (SMI -> foreign box or shifted SMI).
             return value;
@@ -6562,7 +6592,11 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 break;
             }
             case LIR::LIR_Op::Param:
-                builder_->createExternCall("lymar_aot_param_push", {load_reg(inst.dst, inst.result_type)}, nullptr);
+                // The staged payload crosses the Param/ConstructError boundary
+                // as a tagged LmValue word (the union payload slot contract),
+                // so encode the raw register word before pushing.
+                builder_->createExternCall("lymar_aot_param_push",
+                    {tag_word(load_reg(inst.dst, inst.result_type), inst.dst, inst.result_type)}, nullptr);
                 break;
             case LIR::LIR_Op::ConstructError: {
                 ir::Value* payload = (inst.a != UINT32_MAX) ? tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
@@ -6617,7 +6651,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             context_->getConstantInt(context_->getIntegerType(64), 1)), inst.result_type);
                     break;
                 }
-                ir::Value* container = load_reg(inst.a, inst.type_a);
+                // The union helpers speak tagged LmValue words; scalar-domain
+                // registers hold raw values, so encode before the call.
+                ir::Value* container = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
                 store_reg(inst.dst, builder_->createExternCall("lymar_aot_union_is_error", {container}, context_->getIntegerType(64)), inst.result_type);
                 break;
             }
@@ -6628,7 +6664,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     store_reg(inst.dst, unwrapped, inst.result_type);
                     break;
                 }
-                ir::Value* container = load_reg(inst.a, inst.type_a);
+                ir::Value* container = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
                 ir::Value* unwrapped = builder_->createExternCall("lymar_aot_union_unwrap", {container}, context_->getIntegerType(64));
                 unwrapped = untag_word(unwrapped, inst.dst, inst.result_type);
                 store_reg(inst.dst, unwrapped, inst.result_type);
@@ -6652,7 +6688,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                             context_->getConstantInt(context_->getIntegerType(64), 0));
                         builder_->createBr(is_err, b_err, b_ok);
                         builder_->setInsertPoint(b_err);
-                        ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b)
+                        ir::Value* fallback = (inst.b != UINT32_MAX) ? tag_word(load_reg(inst.b, inst.type_b), inst.b, inst.type_b)
                             : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
                         builder_->createStore(fallback, res_slot);
                         builder_->createJmp(b_done);
@@ -6668,7 +6704,13 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         break;
                     }
                     if (veu->second.is_err) {
-                        ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
+                        // Match the ok arm's domain: round-trip the fallback
+                        // through the tagged domain so untag_word yields the
+                        // same representation unwrapped payloads get.
+                        ir::Value* fallback = (inst.b != UINT32_MAX)
+                            ? tag_word(load_reg(inst.b, inst.type_b), inst.b, inst.type_b)
+                            : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
+                        fallback = untag_word(fallback, inst.dst, inst.result_type);
                         store_reg(inst.dst, fallback, inst.result_type);
                     } else {
                         ir::Value* pv = veu->second.payload_slot ? builder_->createLoadl(veu->second.payload_slot) : veu->second.payload;
@@ -6677,7 +6719,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     }
                     break;
                 }
-                ir::Value* container = load_reg(inst.a, inst.type_a);
+                ir::Value* container = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
                 ir::Value* is_err = builder_->createExternCall("lymar_aot_union_is_error", {container}, context_->getIntegerType(64));
 
                 ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
@@ -6690,7 +6732,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 builder_->createBr(is_err, b_err, b_ok);
 
                 builder_->setInsertPoint(b_err);
-                ir::Value* fallback = (inst.b != UINT32_MAX) ? load_reg(inst.b, inst.type_b) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
+                ir::Value* fallback = (inst.b != UINT32_MAX) ? tag_word(load_reg(inst.b, inst.type_b), inst.b, inst.type_b) : context_->getConstantInt(context_->getIntegerType(64), VAL_NIL);
                 builder_->createStore(fallback, res_slot);
                 builder_->createJmp(b_done);
 
