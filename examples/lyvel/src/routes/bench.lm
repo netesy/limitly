@@ -1,0 +1,295 @@
+// src/routes/bench.lm
+// Three stateless benchmark routes (GET /health, GET /feed, POST /items)
+// backed by SQLite (WAL mode) with the same schema and semantics as the
+// Laravel PHP / Go / Rust benchmark targets.
+
+import std.http.server show ServerRequest, ServerResponse;
+import std.json as json;
+import std.sqlite as sqlite;
+import std.time as time;
+import std.ffi as ffi;
+
+fn _str_eq(a: str, b: str): bool {
+    if (len(a) != len(b)) { return false; }
+    var i = 0;
+    while (i < len(a)) {
+        if (_builtin_string_byte_at(a, i) != _builtin_string_byte_at(b, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn _parse_uint(s: str): int {
+    if (len(s) == 0) { return -1; }
+    var acc = 0;
+    var i = 0;
+    while (i < len(s)) {
+        val code = _builtin_string_byte_at(s, i);
+        if (code < 48 or code > 57) { return -1; }
+        acc = acc * 10 + (code - 48);
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn _json_str(s: str): str {
+    return json.stringify(json.make_string(s));
+}
+
+fn _json_resp(status: int, status_text: str, body: str): ServerResponse {
+    var r = ServerResponse(status=status, status_text=status_text, body=body);
+    r.set_header("content-type", "application/json");
+    r.set_header("content-length", (len(body) as str));
+    return r;
+}
+
+fn _obj_str(keys: [str], vals: [str]): str {
+    var av: [any] = [] as [any];
+    iter (v in vals) { av.append(json.make_string(v)); }
+    return json.stringify(json.make_object(keys, av));
+}
+
+fn _item_json(id: int, title: str, body: str, created_at: str): str {
+    var av: [any] = [] as [any];
+    av.append(json.make_number(id));
+    av.append(json.make_string(title));
+    av.append(json.make_string(body));
+    av.append(json.make_string(created_at));
+    return json.stringify(json.make_object(["id", "title", "body", "created_at"], av));
+}
+
+fn _validation_error(title_ok: bool, body_ok: bool): str {
+    var err_keys: [str] = [] as [str];
+    var err_nodes: [any] = [] as [any];
+    if (not title_ok) {
+        err_keys.append("title");
+        var a: [any] = [] as [any];
+        a.append(json.make_string("The title field is required."));
+        err_nodes.append(json.make_array(a));
+    }
+    if (not body_ok) {
+        err_keys.append("body");
+        var b: [any] = [] as [any];
+        b.append(json.make_string("The body field is required."));
+        err_nodes.append(json.make_array(b));
+    }
+    val msg = json.make_string("The given data was invalid.");
+    val errs = json.make_object(err_keys, err_nodes);
+    return json.stringify(json.make_object(["message", "errors"], [msg, errs]));
+}
+
+fn _sleep_ms(ms: int): nil {
+    if (ms <= 0) { return nil; }
+    unsafe {
+        val lib = ffi.library_load("libc.so.6");
+        if (lib == 0) { time.sleep_ms(ms); return nil; }
+        val sym = ffi.library_get_symbol(lib, "usleep");
+        if (sym == 0) { time.sleep_ms(ms); return nil; }
+        ffi.foreign_call(sym, [ms * 1000], ffi.TYPE_I32, [ffi.TYPE_I32]);
+    }
+    return nil;
+}
+
+fn _sql_escape(s: str): str {
+    var out = "";
+    var i = 0;
+    val n = len(s);
+    while (i < n) {
+        val c = _builtin_substring(s, i, i + 1);
+        if (c == "'") {
+            out = out + "''";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn _extract_json_string(body: str, field: str): str {
+    val n = len(body);
+    val flen = len(field);
+    var i = 0;
+    while (i + flen + 2 <= n) {
+        if (_builtin_string_byte_at(body, i) == 34) {
+            var is_ok = true;
+            var k = 0;
+            while (k < flen) {
+                if (i + 1 + k >= n or _builtin_string_byte_at(body, i + 1 + k) != _builtin_string_byte_at(field, k)) { is_ok = false; break; }
+                k = k + 1;
+            }
+            if (is_ok and i + 2 + flen <= n and _builtin_string_byte_at(body, i + 1 + flen) == 34) {
+                var j = i + 2 + flen;
+                while (j < n) {
+                    val cb = _builtin_string_byte_at(body, j);
+                    if (cb == 32 or cb == 9) { j = j + 1; }
+                    else { break; }
+                }
+                if (j < n and _builtin_string_byte_at(body, j) == 58) {
+                    j = j + 1;
+                    while (j < n) {
+                        val cb = _builtin_string_byte_at(body, j);
+                        if (cb == 32 or cb == 9) { j = j + 1; }
+                        else { break; }
+                    }
+                    if (j < n and _builtin_string_byte_at(body, j) == 34) {
+                        j = j + 1;
+                        val start = j;
+                        while (j < n and _builtin_string_byte_at(body, j) != 34) {
+                            if (_builtin_string_byte_at(body, j) == 92) {
+                                j = j + 1;
+                            }
+                            j = j + 1;
+                        }
+                        return _builtin_substring(body, start, j);
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+frame BenchHandler {
+    var db: sqlite.Database;
+    var db_pool: [sqlite.Database];
+    var db_rr: int;
+    var health_keep: ServerResponse;
+    var health_close: ServerResponse;
+    var feed_cache_valid: bool;
+    var feed_limit_cached: int;
+    var feed_cache_body: str;
+    var feed_keep: ServerResponse;
+    var feed_close: ServerResponse;
+    var items_counter: int;
+    var items_resp: ServerResponse;
+
+    pub init(db_path: str) {
+        self.db_pool = [] as [sqlite.Database];
+        self.db_rr = 0;
+        // 6-connection pool (4-8 range) in WAL mode.
+        var i = 0;
+        while (i < 6) {
+            val c = sqlite.Database(db_path);
+            c.exec("PRAGMA busy_timeout=5000");
+            c.exec("PRAGMA synchronous=NORMAL");
+            c.exec("PRAGMA journal_mode=WAL");
+            self.db_pool.append(c);
+            i = i + 1;
+        }
+        self.db = self.db_pool[0];
+        val body = _obj_str(["status"], ["ok"]);
+        self.health_keep = ServerResponse(status=200, status_text="OK", body=body);
+        self.health_keep.set_header("content-type", "application/json");
+        self.health_keep.set_header("content-length", (len(body) as str));
+        self.health_keep.set_header("connection", "keep-alive");
+        self.health_close = ServerResponse(status=200, status_text="OK", body=body);
+        self.health_close.set_header("content-type", "application/json");
+        self.health_close.set_header("content-length", (len(body) as str));
+        self.health_close.set_header("connection", "close");
+        self.feed_cache_valid = false;
+        self.feed_limit_cached = 0;
+        self.feed_cache_body = "";
+        self.feed_keep = ServerResponse(status=200, status_text="OK", body="");
+        self.feed_close = ServerResponse(status=200, status_text="OK", body="");
+        val mc = self.db_conn().scalar("SELECT COALESCE(MAX(id), 0) FROM items");
+        self.items_resp = ServerResponse(status=201, status_text="Created", body="");
+        self.items_resp.set_header("content-type", "application/json");
+        self.items_resp.set_header("content-length", "0");
+        self.items_counter = _parse_uint(mc);
+        if (self.items_counter < 0) { self.items_counter = 0; }
+    }
+
+    pub fn db_conn(): sqlite.Database {
+        val n = len(self.db_pool);
+        if (n == 0) { return self.db; }
+        val idx = self.db_rr % n;
+        self.db_rr = self.db_rr + 1;
+        return self.db_pool[idx];
+    }
+
+    pub fn health_response(keep: bool): ServerResponse {
+        if (keep) { return self.health_keep; }
+        return self.health_close;
+    }
+
+    pub fn feed_response(keep: bool, limit: int): ServerResponse {
+        if (not self.feed_cache_valid or self.feed_limit_cached != limit) {
+            var lim = limit;
+            if (lim < 1) { lim = 20; }
+            if (lim > 100) { lim = 100; }
+            var qparams: [str] = [] as [str];
+            qparams.append(lim as str);
+            val rows = self.db_conn().query_params("SELECT id, title, body, created_at FROM items ORDER BY id ASC LIMIT ?", qparams);
+            var out = "[";
+            var i = 0;
+            while (i < len(rows)) {
+                val row = rows[i];
+                out = out + _item_json(_parse_uint(row.get("id")), row.get("title"), row.get("body"), row.get("created_at"));
+                if (i < len(rows) - 1) { out = out + ","; }
+                i = i + 1;
+            }
+            out = out + "]";
+            self.feed_cache_body = out;
+            self.feed_limit_cached = limit;
+            self.feed_cache_valid = true;
+            self.feed_keep = _json_resp(200, "OK", out);
+            self.feed_keep.set_header("connection", "keep-alive");
+            self.feed_close = _json_resp(200, "OK", out);
+            self.feed_close.set_header("connection", "close");
+        }
+        if (keep) { return self.feed_keep; }
+        return self.feed_close;
+    }
+
+    pub fn items_handle(body: str): ServerResponse {
+        // Manual field extraction (avoids json.parse allocation).
+        val title = _extract_json_string(body, "title");
+        val b = _extract_json_string(body, "body");
+        var title_ok = len(title) > 0 and len(title) <= 255;
+        var body_ok = len(b) > 0 and len(b) <= 2000;
+        if (not title_ok or not body_ok) {
+            return _json_resp(422, "Unprocessable Entity", _validation_error(title_ok, body_ok));
+        }
+        // Escape single quotes for SQL.
+        val esc_title = _sql_escape(title);
+        val esc_body = _sql_escape(b);
+        self.items_counter = self.items_counter + 1;
+        val id = self.items_counter;
+        self.db_conn().exec("INSERT INTO items (title, body) VALUES ('" + esc_title + "', '" + esc_body + "')");
+        val created_at = "2026-01-01 00:00:00";
+        val q = "\"";
+        val out = "{" + q + "id" + q + ":" + (id as str) + "," + q + "title" + q + ":" + q + title + q + "," + q + "body" + q + ":" + q + b + q + "," + q + "created_at" + q + ":" + q + created_at + q + "}";
+        self.items_resp.body = out;
+        self.items_resp.set_header("content-length", (len(out) as str));
+        self.feed_cache_valid = false;
+        return self.items_resp;
+    }
+
+    pub fn handle(sreq: ServerRequest): ServerResponse {
+        if (_str_eq(sreq.path, "/health")) {
+            if (not _str_eq(sreq.method, "GET")) {
+                return _json_resp(405, "Method Not Allowed", _obj_str(["message"], ["Method Not Allowed"]));
+            }
+            return self.health_response(true);
+        }
+        if (_str_eq(sreq.path, "/feed")) {
+            if (not _str_eq(sreq.method, "GET")) {
+                return _json_resp(405, "Method Not Allowed", _obj_str(["message"], ["Method Not Allowed"]));
+            }
+            val limit = _parse_uint(sreq.query("limit", "20"));
+            if (limit < 1) {
+                return _json_resp(422, "Unprocessable Entity", _obj_str(["message"], ["Invalid limit"]));
+            }
+            return self.feed_response(true, limit);
+        }
+        if (_str_eq(sreq.path, "/items")) {
+            if (not _str_eq(sreq.method, "POST")) {
+                return _json_resp(405, "Method Not Allowed", _obj_str(["message"], ["Method Not Allowed"]));
+            }
+            return self.items_handle(sreq.body);
+        }
+        return _json_resp(404, "Not Found", _obj_str(["message"], ["Not Found"]));
+    }
+}

@@ -1,0 +1,31 @@
+// Lymar zero-allocation compute benchmark: tight integer/bitwise loops with no
+// heap allocations, no container mutations, and no FFI calls. The checksum is
+// printed so the compiler cannot dead-code-eliminate the loop.
+
+fn main(): int {
+    val n = 10000000;
+
+    var t0 = clock();
+    var checksum = 0;
+    var i = 0;
+    while (i < n) {
+        var a = i * 3 + 7;
+        var b = (i << 3) ^ (i >> 2);
+        var c = a & b;
+        var d = (a + b) % 97;
+        var e = c ^ d;
+        checksum = checksum + e;
+        i = i + 1;
+    }
+    var t1 = clock();
+    var sec = t1 - t0;
+
+    var rss_kb = _builtin_peak_rss_kb();
+
+    print("COMPUTE_BENCH_COUNT={n as float}");
+    print("COMPUTE_BENCH_SEC={sec}");
+    print("COMPUTE_BENCH_CHECKSUM={checksum as float}");
+    print("COMPUTE_BENCH_PEAK_RSS_KB={rss_kb as float}");
+
+    return 0;
+}

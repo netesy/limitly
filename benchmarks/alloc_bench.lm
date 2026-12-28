@@ -1,0 +1,77 @@
+// Lymar allocation benchmark: strings, lists, frames, and dicts.
+// Prints allocation count, elapsed time (seconds), checksum, and peak RSS.
+
+frame BenchFrame {
+    pub x: int;
+    pub y: int;
+    pub s: str;
+
+    pub init(x: int, y: int, s: str) {
+        self.x = x;
+        self.y = y;
+        self.s = s;
+    }
+}
+
+fn main(): int {
+    val n = 100000;
+
+    // Strings
+    var t0 = clock();
+    var str_checksum = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var s = "item-" + (i as str) + "-" + ((i * 2) as str);
+        str_checksum = str_checksum + len(s);
+    }
+    var t1 = clock();
+    var str_sec = t1 - t0;
+
+    // Lists
+    var t2 = clock();
+    var list_checksum = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var lst = [i, i + 1, i + 2, i + 3];
+        list_checksum = list_checksum + lst[0] + lst[3];
+    }
+    var t3 = clock();
+    var list_sec = t3 - t2;
+
+    // Frames
+    var t4 = clock();
+    var frame_checksum = 0;
+    for (var i = 0; i < n; i = i + 1) {
+        var f = BenchFrame(i, i * 2, "item");
+        frame_checksum = frame_checksum + f.x + f.y + len(f.s);
+    }
+    var t5 = clock();
+    var frame_sec = t5 - t4;
+
+    // Dicts
+    var t6 = clock();
+    var dict_checksum = 0;
+    var m = n / 4;
+    for (var i = 0; i < m; i = i + 1) {
+        var d = {"idx": i, "val": i * 2};
+        dict_checksum = dict_checksum + d["idx"] + d["val"];
+    }
+    var t7 = clock();
+    var dict_sec = t7 - t6;
+
+    var rss_kb = _builtin_peak_rss_kb();
+
+    print("ALLOC_BENCH_STRINGS_COUNT={n as float}");
+    print("ALLOC_BENCH_STRINGS_SEC={str_sec}");
+    print("ALLOC_BENCH_STRINGS_CHECKSUM={str_checksum as float}");
+    print("ALLOC_BENCH_LISTS_COUNT={n as float}");
+    print("ALLOC_BENCH_LISTS_SEC={list_sec}");
+    print("ALLOC_BENCH_LISTS_CHECKSUM={list_checksum as float}");
+    print("ALLOC_BENCH_FRAMES_COUNT={n as float}");
+    print("ALLOC_BENCH_FRAMES_SEC={frame_sec}");
+    print("ALLOC_BENCH_FRAMES_CHECKSUM={frame_checksum as float}");
+    print("ALLOC_BENCH_DICTS_COUNT={m as float}");
+    print("ALLOC_BENCH_DICTS_SEC={dict_sec}");
+    print("ALLOC_BENCH_DICTS_CHECKSUM={dict_checksum as float}");
+    print("ALLOC_BENCH_PEAK_RSS_KB={rss_kb as float}");
+
+    return 0;
+}

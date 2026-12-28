@@ -7,15 +7,14 @@ Total targets: 409 — gaps: 126
 | File | Category | Exclude reason | VM result | AOT result |
 |---|---|---|---|---|
 | `tests/aot/tag_boundary_test.lm` | aot | parity-fail | rc=0 — smi[0] = 0 | rc=0 — smi[0] = 0 |
-| `tests/aot/tag_channel_stress.lm` | aot | parity-fail | rc=0 — ch[0] = 0 | rc=0 — ch[0] = 0 |
-| `tests/aot_collections_roundtrip_parity_test.lm` | tests | parity-fail | rc=0 — aot_collections_roundtrip_parity_test: all assertions passed | rc=-1 — <timeout> |
+| `tests/aot_collections_roundtrip_parity_test.lm` | tests | parity-fail | rc=0 — aot_collections_roundtrip_parity_test: all assertions passed | rc=1 — vector shifted after remove |
 | `tests/aot_concurrent_channel_stress_parity_test.lm` | tests | parity-fail | rc=1 — error[E699]: Invalid or expired frame receiver | rc=0 — grand=456654847 |
 | `tests/aot_loop_foreign_call_global_parity_test.lm` | tests | parity-fail | rc=1 — acc=nil | rc=1 — acc=36 |
 | `tests/collections_typed_iterator_parity_test.lm` | tests | parity-fail | rc=0 — collections_typed_iterator_ok | rc=-1 — <timeout> |
 | `tests/compiler_bugs/p10b.lm` | compiler_bugs | aot-gap | rc=0 — 5 | rc=0 — 5 |
 | `tests/compiler_bugs/p10c.lm` | compiler_bugs | aot-gap | rc=0 — 170141183460469231731687303715884105726 | rc=0 — 170141183460469231731687303715884105726 |
-| `tests/compiler_bugs/p12_fallible.lm` | compiler_bugs | aot-gap | rc=0 — ok(10) | rc=0 — ok(10) |
-| `tests/compiler_bugs/p12c.lm` | compiler_bugs | aot-gap | rc=0 — 10 | rc=0 — false |
+| `tests/compiler_bugs/p12_fallible.lm` | compiler_bugs | aot-gap | rc=0 — ok(10) | rc=0 |
+| `tests/compiler_bugs/p12c.lm` | compiler_bugs | aot-gap | rc=0 — 10 | rc=0 |
 | `tests/compiler_bugs/p2b.lm` | compiler_bugs | nondeterministic | rc=0 — nil | rc=0 — 16 |
 | `tests/concurrency/atomic_increment.lm` | concurrency | aot-gap | rc=0 — Value from channel: 0 | rc=0 — Value from channel: <unknown> |
 | `tests/concurrency/concurrency_settings.lm` | concurrency | parity-fail | rc=0 | rc=1 — parallel settings preserve results |
@@ -27,15 +26,17 @@ Total targets: 409 — gaps: 126
 | `tests/crypto/test_crypto.lm` | crypto | nondeterministic | rc=0 — === Testing Cryptographic Hashing === | rc=0 — === Testing Cryptographic Hashing === |
 | `tests/d3_gpu_test.lm` | tests | parity-fail | rc=0 — === d3 GPU vertex-stream pipeline === | rc=build rc=-1 — <timeout> |
 | `tests/d3_gui_mix.lm` | tests | parity-fail | rc=0 — mix done ticks=600 | rc=build rc=-1 — <timeout> |
+| `tests/d3_phase2_test.lm` | tests | parity-fail | rc=0 — === d3 Phase 2: culling, controllers, instancing, materials === | rc=build rc=-1 — <timeout> |
+| `tests/d3_sculpt_test.lm` | tests | parity-fail | rc=0 — ================================================= | rc=build rc=-1 — <timeout> |
 | `tests/d3_test.lm` | tests | parity-fail | rc=0 — ======================================== | rc=build rc=-1 — <timeout> |
 | `tests/d3_texture_checker.lm` | tests | parity-fail | rc=0 — tex id=1 | rc=build rc=-1 — <timeout> |
 | `tests/d3_texture_test.lm` | tests | parity-fail | rc=0 — tex state=1 id=5 | rc=build rc=-1 — <timeout> |
-| `tests/error_handling/fallback_test.lm` | error_handling | aot-gap | rc=0 — fallible fallback tests passed | rc=1 — declared error code reaches the caller |
-| `tests/error_handling/unified_type_system.lm` | error_handling | aot-gap | rc=0 — Testing unified Type? error system | rc=-11 — Testing unified Type? error system |
-| `tests/expressions/large_literals.lm` | expressions | aot-gap | rc=0 — === Large Literal Tests === | rc=0 — === Large Literal Tests === |
+| `tests/error_handling/fallback_test.lm` | error_handling | aot-gap | rc=0 — fallible fallback tests passed | rc=0 |
+| `tests/error_handling/unified_type_system.lm` | error_handling | aot-gap | rc=0 — Testing unified Type? error system | rc=0 |
+| `tests/expressions/large_literals.lm` | expressions | aot-gap | rc=0 — === Large Literal Tests === | rc=1 — === Large Literal Tests === |
 | `tests/expressions/promotion_test.lm` | expressions | aot-gap | rc=0 — --- Promotion Test --- | rc=0 — --- Promotion Test --- |
-| `tests/ffi/bench_cimport.lm` | ffi | aot-gap | rc=0 — cimport_leaf   1621.22  ms | rc=-11 |
-| `tests/ffi/bench_ffi.lm` | ffi | nondeterministic | rc=0 — lymar_leaf   225.699  ms | rc=-1 — <timeout> |
+| `tests/ffi/bench_cimport.lm` | ffi | aot-gap | rc=0 — cimport_leaf   2149.28  ms | rc=-11 |
+| `tests/ffi/bench_ffi.lm` | ffi | nondeterministic | rc=0 — lymar_leaf   205.868  ms | rc=0 — lymar_leaf   3.6164  ms |
 | `tests/ffi/test_cimport_f32.lm` | ffi | aot-gap | rc=1 — error[E699]: Builtin function 'assert' error: Assertion failed: sqrt(4) != 2 | rc=-11 |
 | `tests/ffi/test_cimport_struct.lm` | ffi | aot-gap | rc=0 — cvec2_add bad | rc=-11 |
 | `tests/ffi/test_ffi_load.lm` | ffi | aot-gap | rc=0 — ffi_load_test: SKIP (windows-only) | rc=0 |
@@ -53,34 +54,31 @@ Total targets: 409 — gaps: 126
 | `tests/gpu_native/vkmin.lm` | gpu_native | nondeterministic | rc=0 — init=0 | rc=0 |
 | `tests/gpu_native/vktest3.lm` | gpu_native | nondeterministic | rc=0 | rc=0 |
 | `tests/graphics_triangle_test.lm` | tests | parity-fail | rc=0 — === Software Graphics Pixel Verification === | rc=1 — === Software Graphics Pixel Verification === |
-| `tests/http/http_test.lm` | http | parity-fail | rc=0 — === HTTP Tests === | rc=1 — === HTTP Tests === |
-| `tests/integration/benchmark.lm` | integration | parity-fail | rc=0 — Started 1798400035 | rc=0 — Started -22 |
+| `tests/http/http_test.lm` | http | parity-fail | rc=0 — === HTTP Tests === | rc=-11 — === HTTP Tests === |
+| `tests/integration/benchmark.lm` | integration | parity-fail | rc=0 — Started 1798453455 | rc=0 — Started -22 |
 | `tests/integration/error_infrastructure_test.lm` | integration | aot-gap | rc=0 — === Error Infrastructure Test === | rc=0 |
 | `tests/integration/error_value_test.lm` | integration | aot-gap | rc=0 — === Error Value Construction Test === | rc=0 |
 | `tests/iterator/iterator_test.lm` | iterator | parity-fail | rc=0 | rc=2 |
 | `tests/iterator_staged_parity_test.lm` | tests | parity-fail | rc=0 — iterator_staged_parity_ok | rc=1 — Assertion failed |
 | `tests/lir/devirtualization_lir_test.lm` | lir | aot-gap | rc=0 — LIR Devirtualization Inspection Test Passed. | rc=1 — LIR compilation execution failed |
 | `tests/loops/match_advanced.lm` | loops | aot-gap | rc=0 — === Advanced Match Statement Tests === | rc=0 |
+| `tests/math_matrix_3d_test.lm` | tests | parity-fail | rc=0 — Testing 3D Matrix... | rc=1 — Testing 3D Matrix... |
 | `tests/memory/false_positive_tests.lm` | memory | aot-gap | rc=0 — 42 | rc=0 — 42 |
 | `tests/modules/enum_match_import_test.lm` | modules | aot-gap | rc=0 — === Cross-Module Enum Match Test === | rc=0 |
 | `tests/modules/error_tests_simple.lm` | modules | aot-gap | rc=0 — === Module Error Handling Tests === | rc=0 |
 | `tests/modules/function_params_test.lm` | modules | aot-gap | rc=0 — === Function Parameters Test === | rc=1 — === Function Parameters Test === |
 | `tests/modules/memory_management_tests.lm` | modules | aot-gap | rc=0 — === Memory Management Tests === | rc=0 — === Memory Management Tests === |
 | `tests/modules/performance_tests.lm` | modules | aot-gap | rc=0 — === Performance Tests === | rc=0 — === Performance Tests === |
-| `tests/modules/reexport_const_parity_test.lm` | modules | parity-fail | rc=0 — 7 | rc=1 — 7 |
-| `tests/native_linux.lm` | tests | parity-fail | rc=0 — === std.native.linux backend === | rc=-1 — <timeout> |
 | `tests/native_win32.lm` | tests | nondeterministic | rc=1 — error[E302]: type mismatch | rc=build rc=1 — error[E302]: type mismatch |
 | `tests/net/lease_unwind_test.lm` | net | parity-fail | rc=0 — Lease unwind test passed | rc=1 — failed task should report its listener handle |
 | `tests/net/network_lease_test.lm` | net | parity-fail | rc=0 — Network lease API tests passed | rc=1 — Listener lease should own and close the bound socket |
 | `tests/optimizer/stream_fusion_test.lm` | optimizer | aot-gap | rc=0 — Stream Fusion Test Passed. | rc=1 — LIR compilation execution failed |
 | `tests/optimizer/vm_collections_optimization_test.lm` | optimizer | aot-gap | rc=0 — VM collections optimization test passed successfully! | rc=1 — List set 0 mismatch |
-| `tests/optional_match_order_parity_test.lm` | tests | parity-fail | rc=0 — optional_match_order_parity_test: all assertions passed | rc=1 — returned ok is value |
-| `tests/precompiled/benchmark_workload.lm` | precompiled | nondeterministic | rc=0 — WORKLOAD_CPU_MS: 69.2419 | rc=1 — Failed to load benchmark font: nil |
-| `tests/precompiled/benchmark_workload_pure.lm` | precompiled | nondeterministic | rc=0 — WORKLOAD_CPU_MS: 61.4222 | rc=1 — Failed to load benchmark font: nil |
+| `tests/precompiled/benchmark_workload.lm` | precompiled | nondeterministic | rc=0 — WORKLOAD_CPU_MS: 91.5302 | rc=1 — Failed to load benchmark font: nil |
+| `tests/precompiled/benchmark_workload_pure.lm` | precompiled | nondeterministic | rc=0 — WORKLOAD_CPU_MS: 75.7615 | rc=1 — Failed to load benchmark font: nil |
 | `tests/range/range_test.lm` | range | aot-gap | rc=0 | rc=3 |
 | `tests/regex/test_regex_matches.lm` | regex | parity-fail | rc=0 — === Testing Regex Match Spans & Attributes === | rc=-11 — === Testing Regex Match Spans & Attributes === |
-| `tests/regression/callable_field_test.lm` | regression | parity-fail | rc=0 — Callable field test passed! | rc=1 |
-| `tests/regression/memory_model_stress_test.lm` | regression | aot-gap | rc=0 — === Memory Model and Region Reclamation Test === | rc=-1 — <timeout> |
+| `tests/regression/memory_model_stress_test.lm` | regression | aot-gap | rc=0 — === Memory Model and Region Reclamation Test === | rc=0 |
 | `tests/regression/region_churn_font_smoke.lm` | regression | parity-fail | rc=0 — region_churn_font_smoke: PASSED | rc=1 — sdf_atlas ensure should succeed |
 | `tests/reproduce_match_bug.lm` | tests | aot-gap | rc=0 — --- Test 1: Enum with associated values --- | rc=0 |
 | `tests/scroll_clipping_pixel_test.lm` | tests | parity-fail | rc=0 — === Testing ScrollView Scissor Clipping with Pixel Readback === | rc=1 — === Testing ScrollView Scissor Clipping with Pixel Readback === |
@@ -89,20 +87,22 @@ Total targets: 409 — gaps: 126
 | `tests/stdlib/algorithm_module_test.lm` | stdlib | aot-gap | rc=0 — === Algorithm Module Test Suite === | rc=1 — === Algorithm Module Test Suite === |
 | `tests/stdlib/archive_test.lm` | stdlib | aot-gap | rc=0 — === Archive Tests === | rc=-11 — === Archive Tests === |
 | `tests/stdlib/bytes_test.lm` | stdlib | aot-gap | rc=0 — === std.bytes Tests === | rc=1 — === std.bytes Tests === |
-| `tests/stdlib/core/option_result_test.lm` | stdlib | aot-gap | rc=0 — Option/native-fallible tests passed! | rc=1 — declared error code reaches the caller |
-| `tests/stdlib/core/string_option_result_test.lm` | stdlib | aot-gap | rc=0 | rc=1 — declared error code reaches the caller |
-| `tests/stdlib/core_module_test.lm` | stdlib | aot-gap | rc=0 — === Core Module Test Suite === | rc=1 — === Core Module Test Suite === |
+| `tests/stdlib/collections/vector_test.lm` | stdlib | parity-fail | rc=0 — Step 1: creating Vector... | rc=1 — Step 1: creating Vector... |
+| `tests/stdlib/collections_module_test.lm` | stdlib | parity-fail | rc=0 — === Collections Module Test Suite === | rc=1 — === Collections Module Test Suite === |
+| `tests/stdlib/core/option_result_test.lm` | stdlib | aot-gap | rc=0 — Option/native-fallible tests passed! | rc=0 |
+| `tests/stdlib/core/string_option_result_test.lm` | stdlib | aot-gap | rc=0 | rc=0 |
+| `tests/stdlib/core_module_test.lm` | stdlib | aot-gap | rc=0 — === Core Module Test Suite === | rc=0 |
 | `tests/stdlib/crypto/hash_test.lm` | stdlib | aot-gap | rc=0 — === Crypto Hash Tests === | rc=1 — === Crypto Hash Tests === |
 | `tests/stdlib/hash_test.lm` | stdlib | parity-fail | rc=0 — === Crypto Hash Tests === | rc=1 — === Crypto Hash Tests === |
-| `tests/stdlib/http_test.lm` | stdlib | parity-fail | rc=0 — === HTTP Tests === | rc=1 — === HTTP Tests === |
+| `tests/stdlib/http_test.lm` | stdlib | parity-fail | rc=0 — === HTTP Tests === | rc=-11 — === HTTP Tests === |
 | `tests/stdlib/io/io_extended_test.lm` | stdlib | nondeterministic | rc=0 — === Extended Stdlib Integration Test === | rc=0 — === Extended Stdlib Integration Test === |
 | `tests/stdlib/io_extended_test.lm` | stdlib | aot-gap | rc=0 — === IO Tests === | rc=1 — === IO Tests === |
 | `tests/stdlib/iterator/iterator_nil_element_test.lm` | stdlib | parity-fail | rc=0 — Iterator nil-element regressions passed. | rc=-1 — <timeout> |
 | `tests/stdlib/iterator/iterator_test.lm` | stdlib | parity-fail | rc=0 | rc=2 |
 | `tests/stdlib/iterator_module_test.lm` | stdlib | parity-fail | rc=0 — === Iterator Module Test Suite === | rc=1 — === Iterator Module Test Suite === |
 | `tests/stdlib/iterator_test.lm` | stdlib | parity-fail | rc=0 | rc=2 |
-| `tests/stdlib/option_result_test.lm` | stdlib | aot-gap | rc=0 — Option/native-fallible tests passed! | rc=1 — declared error code reaches the caller |
-| `tests/stdlib/parse_module_test.lm` | stdlib | parity-fail | rc=0 — === Parse Module Test Suite === | rc=1 — === Parse Module Test Suite === |
+| `tests/stdlib/option_result_test.lm` | stdlib | aot-gap | rc=0 — Option/native-fallible tests passed! | rc=0 |
+| `tests/stdlib/path_module_test.lm` | stdlib | parity-fail | rc=0 — === Path Module Test Suite === | rc=1 — === Path Module Test Suite === |
 | `tests/stdlib/random_test.lm` | stdlib | aot-gap | rc=0 — === Random Tests === | rc=1 — === Random Tests === |
 | `tests/stdlib/range/range_test.lm` | stdlib | aot-gap | rc=0 | rc=3 |
 | `tests/stdlib/range_test.lm` | stdlib | aot-gap | rc=0 | rc=3 |
@@ -110,25 +110,25 @@ Total targets: 409 — gaps: 126
 | `tests/stdlib/search/search_test.lm` | stdlib | aot-gap | rc=0 | rc=5 |
 | `tests/stdlib/search_test.lm` | stdlib | aot-gap | rc=0 | rc=5 |
 | `tests/stdlib/semver_test.lm` | stdlib | parity-fail | rc=0 — === SemVer Test Suite === | rc=1 — === SemVer Test Suite === |
-| `tests/stdlib/serialization_test.lm` | stdlib | aot-gap | rc=0 — std.serialization tests passed | rc=1 — unquoted input reports DecodeError |
+| `tests/stdlib/serialization_test.lm` | stdlib | aot-gap | rc=0 — std.serialization tests passed | rc=0 |
 | `tests/stdlib/sort/sort_test.lm` | stdlib | parity-fail | rc=0 | rc=-1 — <timeout> |
-| `tests/stdlib/string_option_result_test.lm` | stdlib | aot-gap | rc=0 | rc=1 — declared error code reaches the caller |
+| `tests/stdlib/string_option_result_test.lm` | stdlib | aot-gap | rc=0 | rc=0 |
 | `tests/stdlib/uuid_test.lm` | stdlib | parity-fail | rc=0 — === UUID Module Test Suite === | rc=1 — === UUID Module Test Suite === |
+| `tests/stdlib/vector_test.lm` | stdlib | parity-fail | rc=0 | rc=5 |
 | `tests/stdlib/wss_test.lm` | stdlib | aot-gap | rc=0 — === WSS Tests === | rc=1 — === WSS Tests === |
 | `tests/test_read_font.lm` | tests | parity-fail | rc=0 — Failed to load msvcrt.dll | rc=-11 — File size: 2 |
 | `tests/text_bidi_shaping.lm` | tests | parity-fail | rc=0 — === Text BiDi & Shaping (M6) === | rc=1 — === Text BiDi & Shaping (M6) === |
 | `tests/text_render_test.lm` | tests | parity-fail | rc=0 — === Text Glyph Rendering Verification === | rc=1 — === Text Glyph Rendering Verification === |
-| `tests/types/enum_equality.lm` | types | aot-gap | rc=0 — enum equality OK | rc=-6 — [TAG ASSERTION FAILED] lymar_aot_edge: addr=0x1f4e17e0 (base=0x1f4e17d0 size=32 off=16 w0= |
-| `tests/types/enums.lm` | types | aot-gap | rc=0 — === Enum Type Tests === | rc=-6 — === Enum Type Tests === |
-| `tests/types/strict_mandates.lm` | types | aot-gap | rc=0 — === Mandate 1 & 2: Match Codegen & Type Safety === | rc=-6 — === Mandate 1 & 2: Match Codegen & Type Safety === |
-| `tests/types/union_type_tests.lm` | types | aot-gap | rc=0 — === Union Type Tests === | rc=0 — === Union Type Tests === |
-| `tests/types/union_working_tests.lm` | types | aot-gap | rc=0 — === Union Type Tests === | rc=0 — === Union Type Tests === |
+| `tests/text_unicode_editing.lm` | tests | parity-fail | rc=0 — === Text Unicode Editing & Layout === | rc=1 — === Text Unicode Editing & Layout === |
+| `tests/types/enum_equality.lm` | types | aot-gap | rc=0 — enum equality OK | rc=0 |
+| `tests/types/enums.lm` | types | aot-gap | rc=0 — === Enum Type Tests === | rc=0 |
+| `tests/types/strict_mandates.lm` | types | aot-gap | rc=0 — === Mandate 1 & 2: Match Codegen & Type Safety === | rc=0 |
+| `tests/types/union_type_tests.lm` | types | aot-gap | rc=0 — === Union Type Tests === | rc=0 |
+| `tests/types/union_working_tests.lm` | types | aot-gap | rc=0 — === Union Type Tests === | rc=0 |
 | `tests/ui_component_skeleton.lm` | tests | parity-fail | rc=0 — === UI Component Skeleton (M1) === | rc=1 — === UI Component Skeleton (M1) === |
-| `tests/ui_containers.lm` | tests | parity-fail | rc=0 — === UI Containers & Theme === | rc=0 — === UI Containers & Theme === |
-| `tests/ui_form_widgets.lm` | tests | aot-gap | rc=0 — === UI Form Widgets  === | rc=0 — === UI Form Widgets  === |
+| `tests/ui_form_widgets.lm` | tests | aot-gap | rc=0 — === UI Form Widgets  === | rc=0 |
 | `tests/ui_gallery.lm` | tests | aot-gap | rc=0 — initial update ok | rc=0 — initial update ok |
-| `tests/ui_m5_perf.lm` | tests | aot-gap | rc=0 — === UI Perf Pass (M5) === | rc=1 — === UI Perf Pass (M5) === |
-| `tests/ui_more_widgets.lm` | tests | parity-fail | rc=0 — === UI More Widgets  === | rc=0 — === UI More Widgets  === |
-| `tests/ui_reactive.lm` | tests | aot-gap | rc=0 — === UI Reactivity (M3) === | rc=1 — === UI Reactivity (M3) === |
+| `tests/ui_m5_perf.lm` | tests | aot-gap | rc=0 — === UI Perf Pass (M5) === | rc=0 |
+| `tests/ui_reactive.lm` | tests | aot-gap | rc=0 — === UI Reactivity (M3) === | rc=0 |
 | `tests/ui_widgets.lm` | tests | aot-gap | rc=0 — === UI Widgets (M2/M3) === | rc=1 — === UI Widgets (M2/M3) === |
-| `tests/widget_skin_parity_test.lm` | tests | parity-fail | rc=0 — === Widget Skin Parity === | rc=build rc=-1 — <timeout> |
+| `tests/widget_skin_parity_test.lm` | tests | parity-fail | rc=0 — === Widget Skin Parity === | rc=-11 — === Widget Skin Parity === |
