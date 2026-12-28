@@ -1,0 +1,9 @@
+// @error:use_after_free
+// Shadowing an outer moved binding in a nested block must not resurrect it.
+
+fn consume_values(values: [int]) { var _transferred = values; }
+
+var values = [1];
+consume_values(values);
+{ var values = [2]; print(values[0]); }
+print(values[0]);

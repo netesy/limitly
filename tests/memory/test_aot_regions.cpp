@@ -39,6 +39,8 @@ uint64_t lymar_aot_ref_resolve(uint64_t, uint64_t);
 void lymar_aot_ref_release(uint64_t);
 void lymar_aot_ref_release_nullable(uint64_t);
 uint64_t lymar_aot_ref_move(uint64_t, uint64_t, uint64_t);
+uint64_t lymar_aot_ffi_pointer(uint64_t);
+void lymar_aot_ffi_teardown();
 }
 static int finalized = 0;
 static void finalizer(uint64_t) { ++finalized; }
@@ -228,5 +230,33 @@ int main() {
     assert(lymar_aot_live_allocations() == 1); // The former child must not escape.
     lymar_aot_reset();
     assert(lymar_aot_live_allocations() == 0);
+
+    // FFI teardown restoration: an escaped object must be moved back to its
+    // original region so region exit reclaims it instead of leaking in region 0.
+    lymar_aot_call_enter();
+    lymar_aot_region_enter(77);
+    auto ffi_obj = lymar_aot_alloc(16);
+    // Make it a tracked FFI wrapper (type tag 13) so ffi_pointer accepts it.
+    uint64_t hdr[2] = {13, 0};
+    std::memcpy(reinterpret_cast<void*>(ffi_obj), hdr, sizeof(hdr));
+(void)lymar_aot_ffi_pointer(ffi_obj);
+    lymar_aot_ffi_teardown();
+    lymar_aot_region_exit(77);
+    lymar_aot_call_leave();
+    assert(lymar_aot_live_allocations() == 0);
+
+    // A failed move must leave the original token valid.
+    lymar_aot_call_enter();
+    lymar_aot_region_enter(21);
+    auto mv_owner = lymar_aot_alloc(16);
+    auto mv_token = lymar_aot_ref_create(mv_owner, 0);
+    auto mv_result = lymar_aot_ref_move(mv_token, 0, 0);
+    assert(mv_result == 0);
+    assert(lymar_aot_ref_resolve(mv_token, 0) == mv_owner);
+    lymar_aot_ref_release(mv_token);
+    lymar_aot_region_exit(21);
+    lymar_aot_call_leave();
+    lymar_aot_reset();
+
     std::cout << "AOT regions, typed edges, recursion, cycles, finalizers and resize passed\n";
 }

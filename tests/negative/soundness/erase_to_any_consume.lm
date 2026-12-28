@@ -1,0 +1,10 @@
+// @error:use_after_free
+// Erasing a value to `any` must not hide a subsequent move of the original.
+
+fn consume_values(values: [int]) { var _transferred = values; }
+
+var values = [1];
+var erased = values as any;
+consume_values(values);
+var recovered = erased as [int];
+print(recovered[0]);

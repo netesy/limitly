@@ -1,0 +1,16 @@
+// @error:use_after_free
+// Redefining a moved binding in a nested block/loop/if must not resurrect it.
+
+fn consume_values(values: [int]) { var _transferred = values; }
+
+var values = [1];
+consume_values(values);
+{
+  var i = 0;
+  while (i < 1) {
+    var values = [2];
+    if (true) { var values = [3]; print(values[0]); }
+    i = i + 1;
+  }
+}
+print(values[0]);

@@ -1,0 +1,10 @@
+// @error:use_after_free
+// An indirect call through a function value must propagate the callee's
+// consuming effect and reject use of the moved binding.
+
+fn consume_values(values: [int]) { var _transferred = values; }
+
+var finish = consume_values;
+var values = [1];
+finish(values);
+print(values[0]);
