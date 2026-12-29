@@ -330,13 +330,28 @@ bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::
     // in the final LIR: the whole RefCreate/RefResolve/RefRelease triple must
     // have been omitted, backed by the reverse-borrow proof metadata.
     // Also verify every remaining RefResolve/RefRelease in the final LIR has
-    // a matching RefCreate (no orphaned capability uses after later passes).
+    // a matching RefCreate in a reachable predecessor / same block (no orphaned
+    // capability uses after later passes mutate control flow).
     std::unordered_set<uint32_t> live_created_tokens;
-    for (const auto& inst : func.instructions) {
-        if (inst.op == LIR_Op::RefCreate && inst.dst != UINT32_MAX)
+    std::unordered_map<uint32_t, size_t> create_inst_idx;
+    for (size_t i = 0; i < func.instructions.size(); ++i) {
+        const auto& inst = func.instructions[i];
+        if (inst.op == LIR_Op::RefCreate && inst.dst != UINT32_MAX) {
             live_created_tokens.insert(inst.dst);
+            create_inst_idx.emplace(inst.dst, i);
+        }
     }
-    for (const auto& inst : func.instructions) {
+    LIR::CFGAnalysis cfg(func);
+    cfg.analyze();
+    const auto& blocks = cfg.get_blocks();
+    auto block_of = [&](size_t idx) -> size_t {
+        for (size_t b = 0; b < blocks.size(); ++b) {
+            if (idx >= blocks[b].start_inst_idx && idx < blocks[b].end_inst_idx) return b;
+        }
+        return SIZE_MAX;
+    };
+    for (size_t i = 0; i < func.instructions.size(); ++i) {
+        const auto& inst = func.instructions[i];
         uint32_t tok = UINT32_MAX;
         if (inst.op == LIR_Op::RefCreate) tok = inst.dst;
         else if (inst.op == LIR_Op::RefResolve || inst.op == LIR_Op::RefRelease) {
@@ -344,6 +359,14 @@ bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::
             if (tok != UINT32_MAX && !live_created_tokens.count(tok)) {
                 errors.push_back("Function " + func.name + ": RefResolve/RefRelease without matching RefCreate for token " + std::to_string(tok));
                 ok = false;
+            } else if (tok != UINT32_MAX) {
+                size_t c_idx = create_inst_idx[tok];
+                size_t cb = block_of(c_idx);
+                size_t ub = block_of(i);
+                if (cb != SIZE_MAX && ub != SIZE_MAX && cb == ub && c_idx > i) {
+                    errors.push_back("Function " + func.name + ": RefResolve/RefRelease precedes RefCreate in same block for token " + std::to_string(tok));
+                    ok = false;
+                }
             }
         }
         if (tok != UINT32_MAX && seen.count(tok)) {

@@ -303,10 +303,19 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                         if (inst.op == Op::OwnershipConsume || inst.op == Op::MemoryFree ||
                             inst.op == Op::RegionExit) {
                             invalidates = true;
-                        } else if (inst.op == Op::CallIndirect || inst.op == Op::ResourceCall) {
-                            invalidates = true;
+                        } else if (inst.op == Op::ResourceCall) {
+                            bool touches_owner = !inst.ownership.consumes.empty() ||
+                                aliases_reg(cidx, inst.a) || aliases_reg(cidx, inst.b) ||
+                                (cand.base_reg != UINT32_MAX && (inst.a == cand.base_reg || inst.b == cand.base_reg));
+                            for (auto arg : inst.call_args) {
+                                if (aliases_reg(cidx, arg) || (cand.base_reg != UINT32_MAX && arg == cand.base_reg)) {
+                                    touches_owner = true;
+                                    break;
+                                }
+                            }
+                            invalidates = touches_owner;
                         } else if (inst.op == Op::Call || inst.op == Op::CallVoid ||
-                                   inst.op == Op::CallBuiltin) {
+                                   inst.op == Op::CallBuiltin || inst.op == Op::CallIndirect) {
                             if (!inst.ownership.consumes.empty() ||
                                 aliases_reg(cidx, inst.a) || aliases_reg(cidx, inst.b)) {
                                 invalidates = true;
