@@ -3,12 +3,15 @@
 # =============================
 # Platform detection
 # =============================
-# Detect Windows from OS (cmd/PowerShell) or from uname (Git Bash/MSYS, where
-# OS is often not exported to make).
+# Detect Windows from OS (cmd/PowerShell) or from uname (Git Bash/MSYS/MinGW/
+# Cygwin, where OS is often not exported to make or the toolchain reports a
+# different uname string).
+UNAME_S := $(shell uname -s 2>/dev/null)
+UNAME_O := $(shell uname -o 2>/dev/null)
+WINDOWS_UNAME := $(filter Windows_NT MINGW% mingw% MSYS% msys% CYGWIN% cygwin% Msys %Msys Cygwin %Cygwin,$(UNAME_S) $(UNAME_O))
 ifeq ($(OS),Windows_NT)
 	WINDOWS_HOST := 1
-endif
-ifeq ($(shell uname -o 2>/dev/null),Msys)
+else ifneq ($(WINDOWS_UNAME),)
 	WINDOWS_HOST := 1
 endif
 
