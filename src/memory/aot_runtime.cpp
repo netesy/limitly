@@ -284,6 +284,14 @@ struct SharedHeap {
     std::unordered_set<Word> ffi_escaped; // managed bases whose pointer escaped to FFI
     std::unordered_map<Word, Word> ffi_original_regions; // node base -> original region owner (for teardown restore)
     bool ffi_promoting = false;
+    struct BumpSlab {
+        char* base = nullptr;
+        size_t size = 0;
+    };
+    std::vector<BumpSlab> bump_slabs;
+    char* bump_cur = nullptr;
+    char* bump_end = nullptr;
+    std::set<std::pair<uint32_t, uint32_t>> live_slab_allocs;
     std::condition_variable_any work_available;
     // Deterministic exit teardown, run once on the owner thread from ~Heap after
     // every region has unwound. Because the singleton is leaked (see
@@ -419,18 +427,16 @@ struct Heap {
     // survive worker region cleanup) instead of hitting the channel at once.
     std::vector<AotDeferredAction>* defer_sink = nullptr;
     Word defer_region = 0;
-    // Thread-local bump-pointer slab for fast small allocations (<= 512 bytes).
-    struct BumpSlab {
-        char* base = nullptr;
-        size_t size = 0;
-    };
-    std::vector<BumpSlab> bump_slabs;
-    char* bump_cur = nullptr;
-    char* bump_end = nullptr;
+    // Shared bump-pointer slab for fast small allocations (<= 512 bytes),
+    // synchronized via RuntimeGuard / shared_heap().mutex.
+    using BumpSlab = SharedHeap::BumpSlab;
+    std::vector<BumpSlab>& bump_slabs = shared_heap().bump_slabs;
+    char*& bump_cur = shared_heap().bump_cur;
+    char*& bump_end = shared_heap().bump_end;
     // Live (slab_index, slab_offset) pairs for every tracked bump-slab
     // allocation. Region rewinds consult it to prove the reclaimed slab
     // allocations form a suffix of the bump sequence before rewinding.
-    std::set<std::pair<uint32_t, uint32_t>> live_slab_allocs;
+    std::set<std::pair<uint32_t, uint32_t>>& live_slab_allocs = shared_heap().live_slab_allocs;
     Word bump_alloc(size_t size, uint32_t* out_index = nullptr, uint32_t* out_offset = nullptr) {
         size_t aligned = (std::max<size_t>(size, 8) + 15) & ~size_t(15);
         if (aligned > 512) return 0;
@@ -1892,13 +1898,25 @@ static void rewind_bump_slabs(Heap& h, uint32_t rewind_slab, uint32_t rewind_off
         h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
         h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
     } else if (!h.live_slab_allocs.empty()) {
-        uint32_t highest_slab = std::prev(h.live_slab_allocs.end())->first;
+        const auto [highest_slab, highest_offset] = *std::prev(h.live_slab_allocs.end());
         while (h.bump_slabs.size() > static_cast<size_t>(highest_slab) + 1) {
             std::free(h.bump_slabs.back().base);
             h.bump_slabs.pop_back();
-            h.bump_cur = nullptr;
-            h.bump_end = nullptr;
         }
+        if (highest_slab < h.bump_slabs.size()) {
+            Word survivor_ptr = reinterpret_cast<Word>(h.bump_slabs[highest_slab].base + highest_offset);
+            auto sit = h.allocations.find(survivor_ptr);
+            if (sit != h.allocations.end()) {
+                size_t aligned = (std::max<size_t>(sit->second.size, 8) + 15) & ~size_t(15);
+                if (static_cast<size_t>(highest_offset) + aligned <= h.bump_slabs[highest_slab].size) {
+                    h.bump_cur = h.bump_slabs[highest_slab].base + highest_offset + aligned;
+                    h.bump_end = h.bump_slabs[highest_slab].base + h.bump_slabs[highest_slab].size;
+                    return;
+                }
+            }
+        }
+        h.bump_cur = nullptr;
+        h.bump_end = nullptr;
     }
 }
 void lymar_aot_region_exit(uint64_t lexical) {
