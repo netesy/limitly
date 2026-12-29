@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace LM::Memory {
@@ -115,6 +116,38 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         return it != cand_by_reg.end() ? &candidates[it->second] : nullptr;
     };
 
+    // May-alias sets: registers connected by Mov/Copy may refer to the same
+    // storage. Conservatively treat any use of an alias as a use of the
+    // owner, so copying a register and mutating/consuming the alias cannot
+    // produce a false elision.
+    std::unordered_map<uint32_t, std::vector<uint32_t>> alias_adj;
+    for (const auto& inst : code) {
+        if (inst.op != Op::Mov && inst.op != Op::Copy) continue;
+        if (inst.dst == UINT32_MAX) continue;
+        for (uint32_t src : {inst.a, inst.b}) {
+            if (src == UINT32_MAX || src == inst.dst) continue;
+            alias_adj[inst.dst].push_back(src);
+            alias_adj[src].push_back(inst.dst);
+        }
+    }
+    std::vector<std::unordered_set<uint32_t>> cand_aliases(candidates.size());
+    for (size_t cidx = 0; cidx < candidates.size(); ++cidx) {
+        std::unordered_set<uint32_t> seen;
+        std::vector<uint32_t> work{candidates[cidx].owner_reg};
+        seen.insert(candidates[cidx].owner_reg);
+        while (!work.empty()) {
+            uint32_t r = work.back(); work.pop_back();
+            auto it = alias_adj.find(r);
+            if (it == alias_adj.end()) continue;
+            for (uint32_t next : it->second)
+                if (seen.insert(next).second) work.push_back(next);
+        }
+        cand_aliases[cidx] = std::move(seen);
+    }
+    auto aliases_reg = [&](size_t cidx, uint32_t reg) -> bool {
+        return reg != UINT32_MAX && cand_aliases[cidx].count(reg) != 0;
+    };
+
     // Verify no candidate token escapes and all RefResolve modes are compatible.
     for (size_t i = 0; i < code.size(); ++i) {
         const auto& inst = code[i];
@@ -217,7 +250,7 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                             word &= word - 1;
                             size_t cidx = (w << 6) + bit;
                             auto& cand = candidates[cidx];
-                            bool same_owner = (inst.a == cand.owner_reg);
+                            bool same_owner = aliases_reg(cidx, inst.a);
                             bool conflict = same_owner && (cand.writable || (inst.imm & ReferenceWritable) != 0);
                             if (conflict) {
                                 cand.valid = false;
@@ -248,13 +281,14 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                         } else if (inst.op == Op::Call || inst.op == Op::CallVoid ||
                                    inst.op == Op::CallBuiltin) {
                             if (!inst.ownership.consumes.empty() ||
-                                inst.a == cand.owner_reg || inst.b == cand.owner_reg) {
+                                aliases_reg(cidx, inst.a) || aliases_reg(cidx, inst.b)) {
                                 invalidates = true;
                             } else {
-                                // Collect the parameter indices at which the borrow owner is passed.
+                                // Collect the parameter indices at which the borrow
+                                // owner (or any may-alias of it) is passed.
                                 std::vector<size_t> owner_param_indices;
                                 for (size_t ai = 0; ai < inst.call_args.size(); ++ai) {
-                                    if (inst.call_args[ai] == cand.owner_reg)
+                                    if (aliases_reg(cidx, inst.call_args[ai]))
                                         owner_param_indices.push_back(ai);
                                 }
                                 if (owner_param_indices.empty()) {
@@ -283,7 +317,14 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                                     if (!proven_readonly) invalidates = true;
                                 }
                             }
-                        } else if (inst.dst == cand.owner_reg && !is_container_write(inst.op) &&
+                        } else if (is_container_write(inst.op)) {
+                            // A container write touching the owner or any may-alias
+                            // mutates or escapes the borrowed storage.
+                            bool touches = aliases_reg(cidx, inst.dst) ||
+                                aliases_reg(cidx, inst.a) || aliases_reg(cidx, inst.b);
+                            for (auto arg : inst.call_args) touches = touches || aliases_reg(cidx, arg);
+                            if (touches) invalidates = true;
+                        } else if (inst.dst == cand.owner_reg &&
                                    inst.op != Op::Nop && inst.op != Op::Label &&
                                    inst.op != Op::Jump && inst.op != Op::JumpIf &&
                                    inst.op != Op::JumpIfFalse && inst.op != Op::Return &&

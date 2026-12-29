@@ -201,6 +201,22 @@ int main(int argc, char** argv) {
         assert(!LM::Memory::eliminate_proven_local_borrows(consumed));
     }
 
+    // Reverse borrow checker: Mov alias to owner, then a call passes the alias.
+    // The call may mutate through the alias, so the borrow must not be elided.
+    {
+        LIR_Function alias_escape("alias_escape", 0);
+        alias_escape.register_count = 6;
+        alias_escape.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        alias_escape.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        alias_escape.instructions.emplace_back(LIR_Op::Mov, LM::LIR::Type::Ptr, 3, 0, UINT32_MAX);
+        alias_escape.instructions.emplace_back(LIR_Op::CallVoid, std::string("unknown_mutator"), std::vector<LM::LIR::Reg>{3});
+        alias_escape.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        alias_escape.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        alias_escape.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 2, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(alias_escape));
+        assert(alias_escape.instructions[1].op == LIR_Op::RefCreate);
+    }
+
     // Reverse borrow checker: conflicting writable borrow while another is live
     {
         LIR_Function conflict("conflicting_borrow", 0);
