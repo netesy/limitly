@@ -2,7 +2,6 @@
 #include "model.hh"
 #include <cstdint>
 #include <atomic>
-#include <mutex>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -29,7 +28,6 @@ class LifetimeRegistry {
     };
     std::unordered_map<uintptr_t, Allocation> allocations_;
     std::unordered_map<uint64_t, Reference> references_;
-    mutable std::recursive_mutex mutex_;
     std::unordered_map<uint64_t, uint64_t> region_heads_;
     uint64_t order_ = 0;
     // Per-registry session epoch. Resetting this registry bumps only its own
@@ -52,20 +50,18 @@ class LifetimeRegistry {
 public:
     // The owning VM supplies synchronization. This query selects the registry;
     // resolve still checks generation and permission and must not be bypassed.
-    bool has_reference(uint64_t token) const { std::lock_guard<std::recursive_mutex> lock(mutex_); return references_.count(token) != 0; }
+    bool has_reference(uint64_t token) const { return references_.count(token) != 0; }
     // Shared frontier for allocation and borrow creation order. AOT scratch
     // regions mark this value and rewind everything created after it.
-    uint64_t tick() { std::lock_guard<std::recursive_mutex> lock(mutex_); return ++order_; }
-    uint64_t order() const { std::lock_guard<std::recursive_mutex> lock(mutex_); return order_; }
+    uint64_t tick() { return ++order_; }
+    uint64_t order() const { return order_; }
     void adopt(uintptr_t address) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         if (!address || allocations_.count(address)) return;
         allocations_.emplace(address, Allocation{fresh()});
     }
-    void revoke(uintptr_t address) { std::lock_guard<std::recursive_mutex> lock(mutex_); allocations_.erase(address); }
-    void reset() { std::lock_guard<std::recursive_mutex> lock(mutex_); allocations_.clear(); references_.clear(); region_heads_.clear(); ++session_epoch_; } // capability identities never reset
+    void revoke(uintptr_t address) { allocations_.erase(address); }
+    void reset() { allocations_.clear(); references_.clear(); region_heads_.clear(); ++session_epoch_; } // capability identities never reset
     uint64_t borrow(uintptr_t address, bool writable, uint64_t region = 0) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto found = allocations_.find(address);
         if (found == allocations_.end()) throw std::runtime_error("Borrow of unowned allocation");
         auto& allocation = found->second;
@@ -81,7 +77,6 @@ public:
         return token;
     }
     uintptr_t resolve(uint64_t token, bool write = false) const {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto ref = references_.find(token);
         if (ref == references_.end()) throw std::runtime_error("Invalid memory reference");
         auto allocation = allocations_.find(ref->second.address);
@@ -93,7 +88,6 @@ public:
         return ref->second.address;
     }
     void end_borrow(uint64_t token) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto ref = references_.find(token);
         if (ref == references_.end()) throw std::runtime_error("Invalid memory reference release");
         auto allocation = allocations_.find(ref->second.address);
@@ -110,7 +104,6 @@ public:
         references_.erase(ref);
     }
     void end_region(uint64_t region) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         for (;;) {
             auto head = region_heads_.find(region);
             if (head == region_heads_.end()) return;
@@ -121,7 +114,6 @@ public:
     // lists are prepended newest-first and seq is monotonic, so post-mark
     // borrows always form a prefix of the list.
     std::vector<uint64_t> end_region_since(uint64_t region, uint64_t seq) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         std::vector<uint64_t> ended;
         for (;;) {
             auto head = region_heads_.find(region);
@@ -134,12 +126,10 @@ public:
         return ended;
     }
     uint64_t reference_region(uint64_t token) const {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         (void)resolve(token);
         return references_.at(token).region;
     }
     uint64_t move_reference(uint64_t token, uint64_t region) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto ref_it = references_.find(token);
         if (ref_it == references_.end()) throw std::runtime_error("Invalid memory reference");
         auto address = ref_it->second.address;
@@ -179,7 +169,6 @@ public:
         }
     }
     void consume(uintptr_t address) {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto found = allocations_.find(address);
         if (found == allocations_.end()) throw std::runtime_error("Consume of unowned allocation");
         if (found->second.writer || found->second.readers)

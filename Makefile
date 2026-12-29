@@ -89,7 +89,7 @@ ifeq ($(PLATFORM),windows)
 endif
 
 # Keep incremental installations correct when C++ headers change.
-CXXFLAGS += -MMD -MP
+CXXFLAGS += -MMD -MP -include cstdint
 ifneq ($(SANITIZERS),)
 CXXFLAGS += -O1 -g -fno-omit-frame-pointer -fsanitize=$(SANITIZERS)
 CFLAGS += -O1 -g -fno-omit-frame-pointer -fsanitize=$(SANITIZERS)
@@ -100,8 +100,8 @@ endif
 # Directories
 # =============================
 BIN_DIR := bin
-OBJ_DIR := build/obj/$(MODE)
-RSP_DIR := build/rsp
+OBJ_DIR := build/obj/$(PLATFORM)/$(MODE)
+RSP_DIR := build/rsp/$(PLATFORM)
 
 # =============================
 # Precompilation configuration

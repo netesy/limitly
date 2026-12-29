@@ -215,6 +215,69 @@ int main(int argc, char** argv) {
         assert(alias_escape.instructions[1].op == LIR_Op::RefCreate);
     }
 
+    // Reverse borrow checker: a call through an alias after RefResolve but
+    // before RefRelease must invalidate. The borrow is live for the whole span
+    // from RefCreate to RefRelease, not only up to RefResolve.
+    {
+        LIR_Function alias_post_resolve("alias_post_resolve", 0);
+        alias_post_resolve.register_count = 6;
+        alias_post_resolve.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        alias_post_resolve.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        alias_post_resolve.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        alias_post_resolve.instructions.emplace_back(LIR_Op::Mov, LM::LIR::Type::Ptr, 3, 0, UINT32_MAX);
+        alias_post_resolve.instructions.emplace_back(LIR_Op::CallVoid, std::string("unknown_mutator"), std::vector<LM::LIR::Reg>{3});
+        alias_post_resolve.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        alias_post_resolve.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 2, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(alias_post_resolve));
+        assert(alias_post_resolve.instructions[1].op == LIR_Op::RefCreate);
+    }
+
+    // Reverse borrow checker: direct owner field write after RefResolve and
+    // before RefRelease must invalidate the borrow.
+    {
+        LIR_Function owner_write_post_resolve("owner_write_post_resolve", 0);
+        owner_write_post_resolve.register_count = 6;
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::NewFrame, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX, 2);
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::LoadConst, LM::LIR::Type::I64, 4, make_i64(9));
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::FrameSetField, LM::LIR::Type::Void, 0, 0, 4);
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        owner_write_post_resolve.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 4, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(owner_write_post_resolve));
+        assert(owner_write_post_resolve.instructions[2].op == LIR_Op::RefCreate);
+    }
+
+    // Reverse borrow checker: direct owner consume after RefResolve and
+    // before RefRelease must invalidate the borrow.
+    {
+        LIR_Function owner_consume_post_resolve("owner_consume_post_resolve", 0);
+        owner_consume_post_resolve.register_count = 4;
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::OwnershipConsume, LM::LIR::Type::Void, UINT32_MAX, 0, UINT32_MAX);
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        owner_consume_post_resolve.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 2, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(owner_consume_post_resolve));
+        assert(owner_consume_post_resolve.instructions[1].op == LIR_Op::RefCreate);
+    }
+
+    // Reverse borrow checker: direct call passing the owner after RefResolve
+    // and before RefRelease must invalidate the borrow.
+    {
+        LIR_Function owner_call_post_resolve("owner_call_post_resolve", 0);
+        owner_call_post_resolve.register_count = 4;
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::ListCreate, LM::LIR::Type::Ptr, 0, UINT32_MAX, UINT32_MAX);
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::RefCreate, LM::LIR::Type::U64, 1, 0, UINT32_MAX);
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::RefResolve, LM::LIR::Type::Ptr, 2, 1, UINT32_MAX);
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::CallVoid, std::string("unknown_mutator"), std::vector<LM::LIR::Reg>{0});
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
+        owner_call_post_resolve.instructions.emplace_back(LIR_Op::Return, LM::LIR::Type::I64, UINT32_MAX, 2, UINT32_MAX);
+        assert(!LM::Memory::eliminate_proven_local_borrows(owner_call_post_resolve));
+        assert(owner_call_post_resolve.instructions[1].op == LIR_Op::RefCreate);
+    }
+
     // Reverse borrow checker: conflicting writable borrow while another is live
     {
         LIR_Function conflict("conflicting_borrow", 0);

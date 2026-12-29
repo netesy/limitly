@@ -1882,6 +1882,25 @@ void lymar_aot_region_enter(uint64_t lexical) {
         return;
     }
 }
+static void rewind_bump_slabs(Heap& h, uint32_t rewind_slab, uint32_t rewind_offset) {
+    if (h.bump_slabs.empty() || rewind_slab >= h.bump_slabs.size()) return;
+    if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
+        while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
+            std::free(h.bump_slabs.back().base);
+            h.bump_slabs.pop_back();
+        }
+        h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
+        h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
+    } else if (!h.live_slab_allocs.empty()) {
+        uint32_t highest_slab = std::prev(h.live_slab_allocs.end())->first;
+        while (h.bump_slabs.size() > static_cast<size_t>(highest_slab) + 1) {
+            std::free(h.bump_slabs.back().base);
+            h.bump_slabs.pop_back();
+            h.bump_cur = nullptr;
+            h.bump_end = nullptr;
+        }
+    }
+}
 void lymar_aot_region_exit(uint64_t lexical) {
     try {
     RuntimeGuard runtime_guard;
@@ -1940,15 +1959,8 @@ void lymar_aot_region_exit(uint64_t lexical) {
     // Rewind bump_cur and drop abandoned slabs, reusing slab memory across
     // requests. Only when no live slab allocation sits at or after the
     // reclaimed suffix start (preserves live_slab_allocs proof).
-    if (have_slab_rewind && !h.bump_slabs.empty() && rewind_slab < h.bump_slabs.size()) {
-        if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
-            while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
-                std::free(h.bump_slabs.back().base);
-                h.bump_slabs.pop_back();
-            }
-            h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
-            h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
-        }
+    if (have_slab_rewind) {
+        rewind_bump_slabs(h, rewind_slab, rewind_offset);
     }
     h.active = parent;
     h.regions.erase(id);
@@ -2054,18 +2066,8 @@ void lymar_aot_region_rewind(uint64_t mark) {
         }
         h.release(pointer);
     }
-    if (have_slab_rewind && !h.bump_slabs.empty() && rewind_slab < h.bump_slabs.size()) {
-        // Rewind only when no live slab allocation sits at or after the
-        // reclaimed suffix start; otherwise bump_cur would hand out memory
-        // still owned by a survivor.
-        if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
-            while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
-                std::free(h.bump_slabs.back().base);
-                h.bump_slabs.pop_back();
-            }
-            h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
-            h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
-        }
+    if (have_slab_rewind) {
+        rewind_bump_slabs(h, rewind_slab, rewind_offset);
     }
     // Log entries older than every outstanding mark can never be claimed by a
     // future rewind; dropping them only ever degrades coverage to the owning
@@ -3223,7 +3225,7 @@ extern "C" void lymar_aot_list_elem_store(uint64_t addr, uint64_t tagged, uint64
         }
         uint64_t stored = lymar_aot_list_elem_encode(tagged, elem_kind);
         *reinterpret_cast<uint64_t*>(addr) = stored;
-        if (elem_kind == 0 && stored && heap().allocations.find(stored) != heap().allocations.end()) {
+        if (elem_kind == 0) {
             lymar_aot_edge(addr, stored);
         }
     } catch (...) {
@@ -5466,10 +5468,13 @@ uint64_t lymar_aot_ffi_wrap(uint64_t pointer) {
 }
 void lymar_aot_ffi_invalidate(uint64_t pointer) {
     RuntimeGuard guard;
+    std::vector<Word> to_release;
     for(auto& [value,record]:heap().allocations)
         if(!record.raw_memory && !record.dictionary && record.size==16 && read_word(value)==13 && read_word(value,8)==pointer) {
             Word zero=0;std::memcpy(reinterpret_cast<void*>(value+8),&zero,8);
+            to_release.push_back(value);
         }
+    for (Word w : to_release) heap().release(w);
 }
 void lymar_aot_ffi_teardown() {
     RuntimeGuard guard;

@@ -329,10 +329,23 @@ bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::
     // An elided token must not still appear in any RefCreate/RefResolve/RefRelease
     // in the final LIR: the whole RefCreate/RefResolve/RefRelease triple must
     // have been omitted, backed by the reverse-borrow proof metadata.
+    // Also verify every remaining RefResolve/RefRelease in the final LIR has
+    // a matching RefCreate (no orphaned capability uses after later passes).
+    std::unordered_set<uint32_t> live_created_tokens;
+    for (const auto& inst : func.instructions) {
+        if (inst.op == LIR_Op::RefCreate && inst.dst != UINT32_MAX)
+            live_created_tokens.insert(inst.dst);
+    }
     for (const auto& inst : func.instructions) {
         uint32_t tok = UINT32_MAX;
         if (inst.op == LIR_Op::RefCreate) tok = inst.dst;
-        else if (inst.op == LIR_Op::RefResolve || inst.op == LIR_Op::RefRelease) tok = inst.a;
+        else if (inst.op == LIR_Op::RefResolve || inst.op == LIR_Op::RefRelease) {
+            tok = inst.a;
+            if (tok != UINT32_MAX && !live_created_tokens.count(tok)) {
+                errors.push_back("Function " + func.name + ": RefResolve/RefRelease without matching RefCreate for token " + std::to_string(tok));
+                ok = false;
+            }
+        }
         if (tok != UINT32_MAX && seen.count(tok)) {
             errors.push_back("Function " + func.name + ": RefCreate/RefResolve/RefRelease remains for elided borrow token " + std::to_string(tok));
             ok = false;
@@ -341,6 +354,10 @@ bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::
     // Real proof: re-run the reverse-borrow dominance check on the ORIGINAL
     // LIR (retained in pre_elision_instructions) and confirm the recorded
     // elided_borrow_tokens exactly match what the pass would elide.
+    if (ok && !func.elided_borrow_tokens.empty() && func.pre_elision_instructions.empty()) {
+        errors.push_back("Function " + func.name + ": elided_borrow_tokens present without pre_elision_instructions proof");
+        ok = false;
+    }
     if (ok && !func.pre_elision_instructions.empty()) {
         LIR::LIR_Function copy = func;
         copy.instructions = func.pre_elision_instructions;

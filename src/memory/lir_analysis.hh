@@ -60,6 +60,8 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         size_t create_idx = 0;
         uint32_t token_reg = UINT32_MAX;
         uint32_t owner_reg = UINT32_MAX;
+        uint32_t base_reg = UINT32_MAX;
+        uint32_t field_idx = UINT32_MAX;
         bool writable = false;
         bool nullable = false;
         bool valid = true;
@@ -67,6 +69,7 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
 
     std::unordered_map<uint32_t, size_t> def_counts;
     std::unordered_map<uint32_t, Op> single_def_op;
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> field_projection_of;
     auto is_container_write = [](Op op) {
         return op == Op::FrameSetField || op == Op::TupleSet || op == Op::ListSet ||
                op == Op::DictSet || op == Op::RegionMove ||
@@ -80,6 +83,9 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
             inst.op != Op::Return && inst.op != Op::Ret) {
             def_counts[inst.dst]++;
             single_def_op[inst.dst] = inst.op;
+            if ((inst.op == Op::FrameGetField || inst.op == Op::TupleGet) && inst.a != UINT32_MAX) {
+                field_projection_of[inst.dst] = {inst.a, inst.b};
+            }
         }
     }
 
@@ -96,6 +102,12 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         cand.create_idx = i;
         cand.token_reg = inst.dst;
         cand.owner_reg = inst.a;
+        if (def_counts[cand.owner_reg] == 1) {
+            if (auto pit = field_projection_of.find(cand.owner_reg); pit != field_projection_of.end()) {
+                cand.base_reg = pit->second.first;
+                cand.field_idx = pit->second.second;
+            }
+        }
         cand.writable = (inst.imm & ReferenceWritable) != 0;
         cand.nullable = (inst.imm & ReferenceNullable) != 0;
 
@@ -223,6 +235,10 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
             }
             for (size_t i = blocks[b].end_inst_idx; i-- > blocks[b].start_inst_idx;) {
                 const auto& inst = code[i];
+                // Walking backwards, a borrow is live from its RefRelease (or
+                // RefResolve when no release exists) back to its RefCreate.
+                // This covers the whole lifetime, including invalidations
+                // after RefResolve and before RefRelease.
                 if (inst.op == Op::RefResolve) {
                     auto it = cand_by_reg.find(inst.a);
                     if (it != cand_by_reg.end() && candidates[it->second].valid) {
@@ -233,7 +249,7 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                 if (inst.op == Op::RefRelease) {
                     auto it = cand_by_reg.find(inst.a);
                     if (it != cand_by_reg.end() && candidates[it->second].valid) {
-                        clear_bit(live, it->second);
+                        set_bit(live, it->second);
                     }
                     continue;
                 }
@@ -251,6 +267,17 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                             size_t cidx = (w << 6) + bit;
                             auto& cand = candidates[cidx];
                             bool same_owner = aliases_reg(cidx, inst.a);
+                            if (!same_owner && cand.base_reg != UINT32_MAX) {
+                                // Disjoint fields on the same base (p.x vs p.y) do not conflict.
+                                if (auto pit = field_projection_of.find(inst.a);
+                                    pit != field_projection_of.end() && def_counts[inst.a] == 1 &&
+                                    pit->second.first == cand.base_reg &&
+                                    pit->second.second != cand.field_idx) {
+                                    same_owner = false;
+                                } else if (inst.a == cand.base_reg) {
+                                    same_owner = true;
+                                }
+                            }
                             bool conflict = same_owner && (cand.writable || (inst.imm & ReferenceWritable) != 0);
                             if (conflict) {
                                 cand.valid = false;
@@ -292,7 +319,17 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                                         owner_param_indices.push_back(ai);
                                 }
                                 if (owner_param_indices.empty()) {
-                                    invalidates = false;
+                                    // Even when the owner is not passed as an argument,
+                                    // an unknown callee or one that mutates globals/captures
+                                    // can invalidate a reachable owner.
+                                    const LIR::LIR_Function* callee = inst.cached_function;
+                                    if (!callee && !inst.func_name.empty())
+                                        callee = LIR::FunctionRegistry::getInstance().getFunction(inst.func_name);
+                                    bool may_mutate_indirectly = (callee == nullptr) ||
+                                        !callee->inferred_effects.captures_consumed.empty() ||
+                                        !callee->inferred_effects.captures_mutated.empty() ||
+                                        !callee->inferred_effects.captures_opaque.empty();
+                                    invalidates = may_mutate_indirectly;
                                 } else {
                                     // Feed inferred_effects: if the callee proves every such
                                     // parameter is read-only (no Consume/Mutate/Retain/Opaque),
@@ -319,12 +356,20 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
                             }
                         } else if (is_container_write(inst.op)) {
                             // A container write touching the owner or any may-alias
-                            // mutates or escapes the borrowed storage.
+                            // mutates or escapes the borrowed storage. For field-projected
+                            // borrows (p.x), a write to a different field (p.y) is disjoint.
                             bool touches = aliases_reg(cidx, inst.dst) ||
                                 aliases_reg(cidx, inst.a) || aliases_reg(cidx, inst.b);
                             for (auto arg : inst.call_args) touches = touches || aliases_reg(cidx, arg);
+                            if (!touches && cand.base_reg != UINT32_MAX &&
+                                (inst.op == Op::FrameSetField || inst.op == Op::TupleSet ||
+                                 inst.op == Op::FrameSetFieldAtomic || inst.op == Op::FrameFieldAtomicAdd ||
+                                 inst.op == Op::FrameFieldAtomicSub) &&
+                                inst.dst == cand.base_reg && inst.a == cand.field_idx) {
+                                touches = true;
+                            }
                             if (touches) invalidates = true;
-                        } else if (inst.dst == cand.owner_reg &&
+                        } else if ((inst.dst == cand.owner_reg || inst.dst == cand.base_reg) &&
                                    inst.op != Op::Nop && inst.op != Op::Label &&
                                    inst.op != Op::Jump && inst.op != Op::JumpIf &&
                                    inst.op != Op::JumpIfFalse && inst.op != Op::Return &&
