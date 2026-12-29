@@ -215,9 +215,12 @@ are documented in [shared-memory-contracts.md](shared-memory-contracts.md).
 Generational control unifies generational references and the reverse borrow checker
 into one system. The contract:
 
-- Every dereference carries a generation check by default.
-- The reverse-borrow analysis may elide the check only when it proves the
-  borrow's last use. Elision without proof is forbidden.
+- Epoch/generation checks are enforced on `Ref*` operations (`RefCreate`,
+  `RefResolve`, `RefMove`, `RefRelease`) and on boundary handles. Ordinary
+  `ListIndex`, `FrameGetField`, and `Mov` operations do not carry a generation
+  check; their safety comes from the checked handles that produced their inputs.
+- The reverse-borrow analysis may elide the `Ref*` checks only when it proves
+  the borrow's last use. Elision without proof is forbidden.
 - Runtime guards remain the safety floor: unproven paths keep the check.
 - The LIR verifier (`Verifier::verify_generational_control`) enforces that
   capability-token lifetimes stay balanced, so an elided resolve cannot leave a
