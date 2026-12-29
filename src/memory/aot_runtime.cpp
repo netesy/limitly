@@ -1930,6 +1930,10 @@ void lymar_aot_region_exit(uint64_t lexical) {
                 rewind_offset = pos.second;
             }
         }
+    } else {
+        // Empty region exit: discard stale dirty-container markers so they do
+        // not accumulate until the next non-empty region exits.
+        h.dirty_containers.clear();
     }
     release_structured_region(id);
     h.cleanup(id);
