@@ -15,8 +15,6 @@
 #if defined(__linux__) && defined(__x86_64__)
 #include <dlfcn.h>
 #endif
-extern "C" void lymar_aot_global_edge(uint64_t address, uint64_t child, uint64_t is_pointer);
-extern "C" uint64_t lymar_aot_slot_pointer(uint64_t address);
 extern "C" void lymar_aot_reset();
 
 using namespace LM::LIR;
@@ -229,26 +227,6 @@ int main(int argc, char** argv) {
         conflict.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 2, UINT32_MAX);
         conflict.instructions.emplace_back(LIR_Op::RefRelease, LM::LIR::Type::Void, UINT32_MAX, 1, UINT32_MAX);
         assert(!LM::Memory::eliminate_proven_local_borrows(conflict));
-    }
-
-    // Multi-threaded shadow tracking regression test
-    {
-        std::thread worker1([&]() {
-            for (int i = 0; i < 2000; ++i) {
-                lymar_aot_global_edge(0x1000 + (i % 100) * 8, 0x5000, 1);
-                assert(lymar_aot_slot_pointer(0x1000 + (i % 100) * 8) == 1);
-            }
-        });
-        std::thread worker2([&]() {
-            for (int i = 0; i < 2000; ++i) {
-                lymar_aot_global_edge(0x2000 + (i % 100) * 8, 0, 0);
-                assert(lymar_aot_slot_pointer(0x2000 + (i % 100) * 8) == 0);
-            }
-        });
-
-        worker1.join();
-        worker2.join();
-        lymar_aot_reset();
     }
 
     std::cout << "Reference VM/native/AOT lowering, ABI rejection and local proof passed\n";

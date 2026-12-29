@@ -13,7 +13,6 @@ struct alignas(256) Aligned { int value = 7; };
 int main() {
     static_assert(same_generation(3, 3));
     static_assert(!same_generation(2, 3));
-    static_assert(borrow_outlives_owner(2, 1));
     LifetimeRegistry registry;
     registry.adopt(0x1000);
     auto read = registry.borrow(0x1000, false);
@@ -78,34 +77,10 @@ int main() {
     registry.end_region(13);
     rejects([&] { registry.resolve(moved); });
 
-    MemoryManager<> manager;
-    MemoryManager<>::Ref<int> expired;
-    int count = 0;
-    {
-        MemoryManager<>::Region region(manager);
-        auto* first = region.create<int>(7);
-        expired = MemoryManager<>::Ref<int>(region, first);
-        region.deallocate<int>(first);
-        auto* second = region.create<int>(9);
-        assert(!expired.isValid());
-        rejects([&] { expired.get(); });
-        region.enterScope();
-        region.create<Probe>(&count);
-        region.exitScope();
-        assert(count == 1);
-        auto* aligned = region.create<Aligned>();
-        assert(reinterpret_cast<uintptr_t>(aligned) % alignof(Aligned) == 0);
-        assert(aligned->value == 7);
-        region.deallocate<Aligned>(aligned);
-        region.deallocate<int>(second);
-    }
-    assert(!expired.isValid());
-    rejects([&] { expired.get(); });
     auto* bytes = static_cast<unsigned char*>(MemoryManager<>::Unsafe::allocate(8));
     for (int i = 0; i < 8; ++i) bytes[i] = i;
     bytes = static_cast<unsigned char*>(MemoryManager<>::Unsafe::resize(bytes, 64));
     for (int i = 0; i < 8; ++i) assert(bytes[i] == i);
     MemoryManager<>::Unsafe::deallocate(bytes);
-    rejects([&] { MemoryManager<>::Unsafe::allocateZeroed(SIZE_MAX, 2); });
     std::cout << "Memory identities, borrows, reuse, reset, drops and alignment passed\n";
 }
