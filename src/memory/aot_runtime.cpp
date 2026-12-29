@@ -185,6 +185,11 @@ struct Region {
     size_t depth;
     std::unordered_set<Word> members;
 };
+// TEMP instrumentation globals
+size_t g_peak_total = 0;
+Word g_peak_owner = 0;
+size_t g_peak_owner_count = 0;
+uint64_t g_peak_owner_lexical = 0;
 // Socket handle wrapper for AOT - use int for cross-platform compatibility
 #if defined(_WIN32)
 using SocketHandle = int;
@@ -287,11 +292,11 @@ struct SharedHeap {
     struct BumpSlab {
         char* base = nullptr;
         size_t size = 0;
+        uint32_t live_count = 0;
     };
     std::vector<BumpSlab> bump_slabs;
     char* bump_cur = nullptr;
     char* bump_end = nullptr;
-    std::set<std::pair<uint32_t, uint32_t>> live_slab_allocs;
     std::condition_variable_any work_available;
     // Deterministic exit teardown, run once on the owner thread from ~Heap after
     // every region has unwound. Because the singleton is leaked (see
@@ -433,10 +438,6 @@ struct Heap {
     std::vector<BumpSlab>& bump_slabs = shared_heap().bump_slabs;
     char*& bump_cur = shared_heap().bump_cur;
     char*& bump_end = shared_heap().bump_end;
-    // Live (slab_index, slab_offset) pairs for every tracked bump-slab
-    // allocation. Region rewinds consult it to prove the reclaimed slab
-    // allocations form a suffix of the bump sequence before rewinding.
-    std::set<std::pair<uint32_t, uint32_t>>& live_slab_allocs = shared_heap().live_slab_allocs;
     Word bump_alloc(size_t size, uint32_t* out_index = nullptr, uint32_t* out_offset = nullptr) {
         size_t aligned = (std::max<size_t>(size, 8) + 15) & ~size_t(15);
         if (aligned > 512) return 0;
@@ -444,7 +445,7 @@ struct Heap {
             constexpr size_t SLAB_SIZE = 65536;
             char* slab = static_cast<char*>(std::malloc(SLAB_SIZE));
             if (!slab) return 0;
-            bump_slabs.push_back({slab, SLAB_SIZE});
+            bump_slabs.push_back({slab, SLAB_SIZE, 0});
             bump_cur = slab;
             bump_end = slab + SLAB_SIZE;
         }
@@ -459,7 +460,6 @@ struct Heap {
         bump_slabs.clear();
         bump_cur = nullptr;
         bump_end = nullptr;
-        live_slab_allocs.clear();
     }
     std::unordered_map<Word, Allocation>& allocations = shared_heap().allocations;
     std::unordered_map<Word, std::vector<Word>>& page_map = shared_heap().page_map;
@@ -479,6 +479,7 @@ struct Heap {
     // never to incorrect frees.
     std::vector<uint64_t> mark_stack;
     void note_allocation(Word pointer) {
+        if (mark_stack.empty()) return;
         auto seq = lifetimes.tick();
         auto found = allocations.find(pointer);
         if (found != allocations.end()) found->second.seq = seq;
@@ -674,14 +675,17 @@ struct Heap {
             return;
         }
         const bool is_slab = found->second.slab_allocated;
-        if (is_slab) live_slab_allocs.erase({found->second.slab_index, found->second.slab_offset});
+        if (is_slab && found->second.slab_index < bump_slabs.size() &&
+            bump_slabs[found->second.slab_index].live_count > 0) {
+            --bump_slabs[found->second.slab_index].live_count;
+        }
         regions.at(found->second.owner).members.erase(pointer);
-        dirty_containers.erase(pointer);
-        unregister_refs(pointer);
-        child_referencers.erase(pointer);
-        lifetimes.revoke(pointer);
-        shared_heap().schedulers.erase(pointer);
-        shared_heap().closed_channels.erase(pointer);
+        if (!dirty_containers.empty()) dirty_containers.erase(pointer);
+        if (!cached_refs.empty()) unregister_refs(pointer);
+        if (!child_referencers.empty()) child_referencers.erase(pointer);
+        if (!lifetimes.empty()) lifetimes.revoke(pointer);
+        if (!shared_heap().schedulers.empty()) shared_heap().schedulers.erase(pointer);
+        if (!shared_heap().closed_channels.empty()) shared_heap().closed_channels.erase(pointer);
         Word size = found->second.size;
         Word start_page = pointer >> 12;
         Word end_page = (pointer + std::max<Word>(1, size) - 1) >> 12;
@@ -716,11 +720,13 @@ struct Heap {
             if (objects.empty()) break;
             for (auto object : objects) finalize(object);
         }
-        for (auto position=shared_heap().reference_owners.begin(); position!=shared_heap().reference_owners.end();)
-            if(position->second.region==region) position=shared_heap().reference_owners.erase(position); else ++position;
-        lifetimes.end_region(region);
+        if (!shared_heap().reference_owners.empty()) {
+            for (auto position = shared_heap().reference_owners.begin(); position != shared_heap().reference_owners.end();)
+                if (position->second.region == region) position = shared_heap().reference_owners.erase(position); else ++position;
+        }
+        if (!lifetimes.empty()) lifetimes.end_region(region);
         while (!regions.at(region).members.empty()) release(*regions.at(region).members.begin());
-        lifetimes.end_region(region);
+        if (!lifetimes.empty()) lifetimes.end_region(region);
     }
     // Explicit teardown, invoked while this thread's TLS storage is still
     // valid: at the end of every scheduler worker and via std::atexit on the
@@ -765,7 +771,28 @@ struct Heap {
 // heap() stable for the whole thread lifetime and moves teardown to the
 // explicit shutdown() calls above.
 Heap& heap() { static thread_local Heap* value = new Heap(); return *value; }
-void heap_shutdown() { heap().shutdown(); }
+void heap_shutdown() {
+    // TEMP INSTRUMENTATION: dump live allocations by owner region and kind.
+    auto& h = heap();
+    std::unordered_map<Word, size_t> by_owner_count;
+    std::unordered_map<Word, size_t> by_owner_bytes;
+    size_t n_str=0,n_list=0,n_dict=0,n_slab=0,n_other=0;
+    for (auto& [ptr, a] : h.allocations) {
+        by_owner_count[a.owner]++;
+        by_owner_bytes[a.owner]+=a.size;
+        if (a.dictionary) n_dict++;
+        else if (a.slab_allocated) n_slab++;
+        else n_other++;
+    }
+    // peak vars are function-static in lymar_aot_alloc; recompute from a stored global is not available,
+    // so print current (0 at exit) plus a note. Instead print peak via a file-scope static.
+    std::fprintf(stderr, "[AOTDBG] final_allocs=%zu peak_total=%zu peak_owner=%llu peak_owner_lexical=%llu peak_owner_count=%zu\n", h.allocations.size(), g_peak_total, (unsigned long long)g_peak_owner, (unsigned long long)g_peak_owner_lexical, g_peak_owner_count);
+    for (auto& [owner,cnt] : by_owner_count) {
+        std::fprintf(stderr, "[AOTDBG] owner=%llu count=%zu bytes=%zu\n", (unsigned long long)owner, cnt, by_owner_bytes[owner]);
+    }
+    std::fprintf(stderr, "[AOTDBG] dict=%zu slab=%zu other=%zu\n", n_dict, n_slab, n_other);
+    heap().shutdown();
+}
 Files& files() { return heap().files; }
 Word read_word(Word address, size_t offset) {
     Word value;
@@ -1889,32 +1916,29 @@ void lymar_aot_region_enter(uint64_t lexical) {
     }
 }
 static void rewind_bump_slabs(Heap& h, uint32_t rewind_slab, uint32_t rewind_offset) {
-    if (h.bump_slabs.empty() || rewind_slab >= h.bump_slabs.size()) return;
-    if (h.live_slab_allocs.lower_bound({rewind_slab, rewind_offset}) == h.live_slab_allocs.end()) {
-        while (h.bump_slabs.size() > static_cast<size_t>(rewind_slab) + 1) {
-            std::free(h.bump_slabs.back().base);
-            h.bump_slabs.pop_back();
+    if (h.bump_slabs.empty()) return;
+    bool popped_active = false;
+    while (!h.bump_slabs.empty() && h.bump_slabs.back().live_count == 0) {
+        if (h.bump_slabs.size() == 1) {
+            // Keep slab 0 allocated and rewind bump_cur to the start for reuse.
+            h.bump_cur = h.bump_slabs[0].base;
+            h.bump_end = h.bump_slabs[0].base + h.bump_slabs[0].size;
+            return;
         }
+        if (h.bump_cur >= h.bump_slabs.back().base &&
+            h.bump_cur <= h.bump_slabs.back().base + h.bump_slabs.back().size) {
+            popped_active = true;
+        }
+        std::free(h.bump_slabs.back().base);
+        h.bump_slabs.pop_back();
+    }
+    if (rewind_slab < h.bump_slabs.size() && h.bump_slabs[rewind_slab].live_count == 0 &&
+        static_cast<size_t>(rewind_slab) + 1 == h.bump_slabs.size()) {
         h.bump_cur = h.bump_slabs[rewind_slab].base + rewind_offset;
         h.bump_end = h.bump_slabs[rewind_slab].base + h.bump_slabs[rewind_slab].size;
-    } else if (!h.live_slab_allocs.empty()) {
-        const auto [highest_slab, highest_offset] = *std::prev(h.live_slab_allocs.end());
-        while (h.bump_slabs.size() > static_cast<size_t>(highest_slab) + 1) {
-            std::free(h.bump_slabs.back().base);
-            h.bump_slabs.pop_back();
-        }
-        if (highest_slab < h.bump_slabs.size()) {
-            Word survivor_ptr = reinterpret_cast<Word>(h.bump_slabs[highest_slab].base + highest_offset);
-            auto sit = h.allocations.find(survivor_ptr);
-            if (sit != h.allocations.end()) {
-                size_t aligned = (std::max<size_t>(sit->second.size, 8) + 15) & ~size_t(15);
-                if (static_cast<size_t>(highest_offset) + aligned <= h.bump_slabs[highest_slab].size) {
-                    h.bump_cur = h.bump_slabs[highest_slab].base + highest_offset + aligned;
-                    h.bump_end = h.bump_slabs[highest_slab].base + h.bump_slabs[highest_slab].size;
-                    return;
-                }
-            }
-        }
+        return;
+    }
+    if (popped_active) {
         h.bump_cur = nullptr;
         h.bump_end = nullptr;
     }
@@ -1944,19 +1968,21 @@ void lymar_aot_region_exit(uint64_t lexical) {
             }
         }
         // Only scan members that actually appear in the reverse-ref cache.
-        std::vector<Word> members(h.regions.at(id).members.begin(), h.regions.at(id).members.end());
-        for (Word m : members) {
-            auto rit = h.child_referencers.find(m);
-            if (rit == h.child_referencers.end()) continue;
-            for (Word cont : rit->second) {
-                auto cit = h.allocations.find(cont);
-                if (cit == h.allocations.end() || cit->second.owner == id) continue;
-                auto mit = h.allocations.find(m);
-                if (mit == h.allocations.end() || mit->second.owner != id) continue;
-                h.promote(m, cit->second.owner);
+        if (!h.child_referencers.empty()) {
+            std::vector<Word> members(h.regions.at(id).members.begin(), h.regions.at(id).members.end());
+            for (Word m : members) {
+                auto rit = h.child_referencers.find(m);
+                if (rit == h.child_referencers.end()) continue;
+                for (Word cont : rit->second) {
+                    auto cit = h.allocations.find(cont);
+                    if (cit == h.allocations.end() || cit->second.owner == id) continue;
+                    auto mit = h.allocations.find(m);
+                    if (mit == h.allocations.end() || mit->second.owner != id) continue;
+                    h.promote(m, cit->second.owner);
+                }
             }
         }
-        // After promotion, members still owned by this region will be released.
+        // Check whether any member in this region was slab-allocated.
         for (Word m : h.regions.at(id).members) {
             auto mit = h.allocations.find(m);
             if (mit == h.allocations.end() || !mit->second.slab_allocated) continue;
@@ -2157,7 +2183,7 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         alloc_entry.slab_index = slab_index;
         alloc_entry.slab_offset = slab_offset;
         auto inserted = h.allocations.emplace(pointer, std::move(alloc_entry));
-        if (from_slab) h.live_slab_allocs.insert({slab_index, slab_offset});
+        if (from_slab && slab_index < h.bump_slabs.size()) ++h.bump_slabs[slab_index].live_count;
         if (!inserted.second && std::getenv("LYMAR_TRACE_FREE")) {
             std::fprintf(stderr, "[DUP-ALLOC] ptr=%p new_size=%llu old_owner=%llu old_size=%zu\n",
                 (void*)pointer, (unsigned long long)alloc_size, (unsigned long long)inserted.first->second.owner, inserted.first->second.size);
@@ -2169,9 +2195,20 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         }
         h.regions.at(h.active).members.insert(pointer);
         h.pending_classify.push_back(pointer);
+        // TEMP: track peak live allocations and the dominant owner region.
+        if (h.allocations.size() % 5000 == 0 && h.allocations.size() > g_peak_total) {
+            g_peak_total = h.allocations.size();
+            std::unordered_map<Word,size_t> cnt;
+            for (auto& [p,a] : h.allocations) cnt[a.owner]++;
+            g_peak_owner_count = 0; g_peak_owner = 0;
+            for (auto& [o,c] : cnt) if (c > g_peak_owner_count) { g_peak_owner_count = c; g_peak_owner = o; }
+            // store lexical of peak owner if region exists
+            try { g_peak_owner_lexical = h.regions.at(g_peak_owner).lexical; } catch (...) { }
+        }
         h.note_allocation(pointer);
     } catch (...) {
-        h.live_slab_allocs.erase({slab_index, slab_offset});
+        if (from_slab && slab_index < h.bump_slabs.size() && h.bump_slabs[slab_index].live_count > 0)
+            --h.bump_slabs[slab_index].live_count;
         h.allocations.erase(pointer);
         if (!from_slab) h.allocator.deallocate(reinterpret_cast<void*>(pointer));
         throw;
@@ -3487,32 +3524,37 @@ extern "C" uint64_t lymar_aot_untag_at(uint64_t word) {
 }
 void lymar_aot_edge(uint64_t address, uint64_t child) {
     try {
+    if (child == 0) return;
     RuntimeGuard runtime_guard;
 
     auto& h = heap();
 
-    // Ownership is derived solely from the child's LmValue tag: only a live
-    // heap allocation (TAG_PTR + allocations membership) can be a child edge.
-    Word ptr = is_heap_word(child) ? child : 0;
+    // Fast classification: only TAG_PTR words > 4096 can be live heap allocations.
+    auto ptr_it = h.allocations.end();
+    if ((child & TAG_MASK) == TAG_PTR && child > 4096) {
+        ptr_it = h.allocations.find(child);
+    }
+    const Word ptr = (ptr_it != h.allocations.end()) ? child : 0;
 
     auto container = h.containing(address);
-    if (container != h.allocations.end() && !container->second.raw_memory && child != 0) {
-        auto offset = address - container->first;
-        uint64_t w0 = container->second.dictionary ? 0 : (read_word(container->first) & 0xffffffff);
-        bool is_header_field = (offset == 0) ||
-            (w0 == 1 && (offset == 16 || offset == 24)) || // List len, cap
-            (w0 == 3 && (offset == 16 || offset == 24)) || // Tuple len, cap
-            (w0 == 15 && offset == 24) ||                  // Frame field count
-            (w0 == 11 && (offset == 8 || offset == 16)) || // String len, hash
-            (container->second.dictionary && (offset == 0 || offset == 8)) || // Dict count, cap
-            (container->second.size == 32 && w0 == 0x4C594D41524F4B21LL && (offset == 8 || offset == 24)) || // Ok/Err box tag and kind
-            (container->second.size == 32 && w0 == 0x454E554D && offset == 8); // Enum ordinal tag (payload/vname stay edged)
-        if (!is_header_field && child != 0) {
-            uint64_t tag = child & TAG_MASK;
-            bool ok = (tag == TAG_INT) ||
-                      (tag == TAG_PTR) ||
-                      (child == VAL_NIL || child == VAL_FALSE || child == VAL_TRUE);
-            if (!ok) {
+    if (container == h.allocations.end()) return;
+
+    const auto offset = address - container->first;
+    if (!container->second.raw_memory) {
+        const uint64_t tag = child & TAG_MASK;
+        const bool fast_valid = (tag == TAG_INT) || (tag == TAG_PTR) ||
+            (child == VAL_NIL || child == VAL_FALSE || child == VAL_TRUE);
+        if (!fast_valid) {
+            uint64_t w0 = container->second.dictionary ? 0 : (read_word(container->first) & 0xffffffff);
+            bool is_header_field = (offset == 0) ||
+                (w0 == 1 && (offset == 16 || offset == 24)) || // List len, cap
+                (w0 == 3 && (offset == 16 || offset == 24)) || // Tuple len, cap
+                (w0 == 15 && offset == 24) ||                  // Frame field count
+                (w0 == 11 && (offset == 8 || offset == 16)) || // String len, hash
+                (container->second.dictionary && (offset == 0 || offset == 8)) || // Dict count, cap
+                (container->second.size == 32 && w0 == 0x4C594D41524F4B21LL && (offset == 8 || offset == 24)) || // Ok/Err box tag and kind
+                (container->second.size == 32 && w0 == 0x454E554D && offset == 8); // Enum ordinal tag (payload/vname stay edged)
+            if (!is_header_field) {
                 std::fprintf(stderr, "[TAG ASSERTION FAILED] lymar_aot_edge: addr=0x%llx (base=0x%llx size=%llu off=%llu w0=%llu) child=0x%llx (tag=%llu)\n",
                     (unsigned long long)address, (unsigned long long)container->first, (unsigned long long)container->second.size, (unsigned long long)offset, (unsigned long long)w0,
                     (unsigned long long)child, (unsigned long long)tag);
@@ -3522,17 +3564,16 @@ void lymar_aot_edge(uint64_t address, uint64_t child) {
         }
     }
 
-    // Cache the child's allocation lookup so the edge bookkeeping does not
-    // repeat allocations.find/containing on the same pointer.
-    auto ptr_container = ptr ? h.containing(ptr) : h.allocations.end();
-    if (container == h.allocations.end()) return;
-    auto offset = address - container->first;
-    container->second.edges.erase(offset);
-    if (ptr && ptr_container != h.allocations.end()) {
+    if (!container->second.edges.empty()) {
+        container->second.edges.erase(offset);
+    }
+    if (ptr) {
         container->second.edges[offset] = ptr;
-        h.dirty_containers.insert(container->first);
+        if (container->second.owner != h.active) {
+            h.dirty_containers.insert(container->first);
+        }
         // Skip promotion when the child is already in the container's region.
-        if (ptr_container->second.owner != container->second.owner)
+        if (ptr_it->second.owner != container->second.owner)
             h.promote(ptr, container->second.owner);
     }
 

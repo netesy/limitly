@@ -50,6 +50,7 @@ class LifetimeRegistry {
 public:
     // The owning VM supplies synchronization. This query selects the registry;
     // resolve still checks generation and permission and must not be bypassed.
+    bool empty() const { return allocations_.empty() && references_.empty(); }
     bool has_reference(uint64_t token) const { return references_.count(token) != 0; }
     // Shared frontier for allocation and borrow creation order. AOT scratch
     // regions mark this value and rewind everything created after it.

@@ -694,6 +694,131 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                         }
                     }
                 }
+
+                // Clear non-loop-carried slots that are dead at a loop-body
+                // region exit/rewind so promote_frame_roots does not promote
+                // per-iteration temporaries into the outer loop region.
+                // A slot is eligible only if it is never address-taken (only
+                // Load*/Store* touch it), has a store in a cyclic block, and
+                // no read is reachable from the region exit/rewind without
+                // first passing through a store to that slot.
+                std::unordered_set<ir::Instruction*> cyclic_stored_slots;
+                std::unordered_set<ir::Instruction*> addr_taken_slots;
+                std::unordered_map<ir::BasicBlock*, std::unordered_set<ir::Instruction*>> block_reads_before_store;
+                std::unordered_map<ir::BasicBlock*, std::unordered_set<ir::Instruction*>> block_has_store;
+                for (auto& bo : fn->getBasicBlocks()) {
+                    auto& rbs = block_reads_before_store[bo.get()];
+                    auto& bhs = block_has_store[bo.get()];
+                    const bool is_cyc = cyclic(bo.get());
+                    for (auto& ins_up : bo->getInstructions()) {
+                        auto* in = ins_up.get();
+                        if (is_helper_call(in, "lymar_aot_frame_root_add") ||
+                            is_helper_call(in, "lymar_aot_frame_slot_clear")) continue;
+                        const auto op = in->getOpcode();
+                        const bool is_store = op == ir::Instruction::Store ||
+                            op == ir::Instruction::Storel ||
+                            op == ir::Instruction::Storeh ||
+                            op == ir::Instruction::Storeb;
+                        const bool is_load = op == ir::Instruction::Load ||
+                            op == ir::Instruction::Loadl ||
+                            op == ir::Instruction::Loads ||
+                            op == ir::Instruction::Loadd;
+                        const size_t nops = in->getOperands().size();
+                        for (size_t oi = 0; oi < nops; ++oi) {
+                            auto* v = dynamic_cast<ir::Instruction*>(in->getOperands()[oi]->get());
+                            if (!v || !v->getName().starts_with("slot_")) continue;
+                            if (is_store && oi + 1 == nops) {
+                                bhs.insert(v);
+                                if (is_cyc) cyclic_stored_slots.insert(v);
+                            } else if (is_load && oi == 0) {
+                                if (!bhs.count(v)) rbs.insert(v);
+                            } else {
+                                addr_taken_slots.insert(v);
+                            }
+                        }
+                    }
+                }
+                for (auto* v : addr_taken_slots) cyclic_stored_slots.erase(v);
+                if (!cyclic_stored_slots.empty()) {
+                    struct ExitClear { ir::BasicBlock* block; ir::Instruction* before; std::vector<ir::Instruction*> slots; };
+                    std::vector<ExitClear> exit_clears;
+                    for (auto& bo : fn->getBasicBlocks()) {
+                        if (!cyclic(bo.get())) continue;
+                        auto& insns = bo->getInstructions();
+                        for (auto it = insns.begin(); it != insns.end(); ++it) {
+                            auto* in = it->get();
+                            if (!is_helper_call(in, "lymar_aot_region_exit") &&
+                                !is_helper_call(in, "lymar_aot_region_rewind")) continue;
+                            std::vector<ir::Instruction*> dead_here;
+                            for (ir::Instruction* slot : cyclic_stored_slots) {
+                                // Check remainder of current block after `in`.
+                                bool killed_in_block = false;
+                                bool read_before_kill = false;
+                                for (auto kit = std::next(it); kit != insns.end(); ++kit) {
+                                    auto* kin = kit->get();
+                                    if (is_helper_call(kin, "lymar_aot_frame_root_add") ||
+                                        is_helper_call(kin, "lymar_aot_frame_slot_clear")) continue;
+                                    const auto kop = kin->getOpcode();
+                                    const bool kstore = kop == ir::Instruction::Store ||
+                                        kop == ir::Instruction::Storel ||
+                                        kop == ir::Instruction::Storeh ||
+                                        kop == ir::Instruction::Storeb;
+                                    const bool kload = kop == ir::Instruction::Load ||
+                                        kop == ir::Instruction::Loadl ||
+                                        kop == ir::Instruction::Loads ||
+                                        kop == ir::Instruction::Loadd;
+                                    const size_t knops = kin->getOperands().size();
+                                    if (kload && knops > 0 && kin->getOperands()[0]->get() == slot) {
+                                        read_before_kill = true;
+                                        break;
+                                    }
+                                    if (kstore && knops > 0 && kin->getOperands()[knops - 1]->get() == slot) {
+                                        killed_in_block = true;
+                                        break;
+                                    }
+                                }
+                                if (read_before_kill) continue;
+                                if (!killed_in_block) {
+                                    // BFS successors until a block stores to `slot` or reads it before storing.
+                                    std::unordered_set<ir::BasicBlock*> visited;
+                                    std::vector<ir::BasicBlock*> work(slot_succ[bo.get()].begin(), slot_succ[bo.get()].end());
+                                    bool live_out = false;
+                                    while (!work.empty()) {
+                                        ir::BasicBlock* b = work.back();
+                                        work.pop_back();
+                                        if (!visited.insert(b).second) continue;
+                                        if (block_reads_before_store[b].count(slot)) {
+                                            live_out = true;
+                                            break;
+                                        }
+                                        if (block_has_store[b].count(slot)) continue;
+                                        for (ir::BasicBlock* s : slot_succ[b]) {
+                                            if (!visited.count(s)) work.push_back(s);
+                                        }
+                                    }
+                                    if (live_out) continue;
+                                }
+                                dead_here.push_back(slot);
+                            }
+                            if (!dead_here.empty()) {
+                                ExitClear ec;
+                                ec.block = bo.get();
+                                ec.before = in;
+                                ec.slots = std::move(dead_here);
+                                exit_clears.push_back(std::move(ec));
+                            }
+                        }
+                    }
+                    for (auto& ec : exit_clears) {
+                        auto it = std::find_if(ec.block->getInstructions().begin(),
+                            ec.block->getInstructions().end(),
+                            [&](const std::unique_ptr<ir::Instruction>& u) { return u.get() == ec.before; });
+                        if (it == ec.block->getInstructions().end()) continue;
+                        for (ir::Instruction* slot : ec.slots) {
+                            emit(ec.block, it, "lymar_aot_frame_slot_clear", {slot});
+                        }
+                    }
+                }
             }
 
                         struct EscapingStore { ir::BasicBlock* block; ir::Instruction* inst; };
@@ -716,6 +841,21 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                                           inst->getName().starts_with("scalar_");
                     if (is_scalar_dest) continue;
                     bool is_managed_slot = addr_inst && addr_inst->getName().starts_with("slot_");
+                    auto is_stack_alloc = [&](ir::Value* a) -> bool {
+                        auto* ai = dynamic_cast<ir::Instruction*>(a);
+                        if (!ai) return false;
+                        if (ai->getOpcode() == ir::Instruction::Alloc) return true;
+                        if (ai->getOpcode() == ir::Instruction::Add && !ai->getOperands().empty()) {
+                            auto* base = dynamic_cast<ir::Instruction*>(ai->getOperands()[0]->get());
+                            if (base && base->getOpcode() == ir::Instruction::Alloc) return true;
+                        }
+                        return false;
+                    };
+                    if (is_stack_alloc(address)) {
+                        // Stack alloca slots are never heap allocations;
+                        // lymar_aot_edge(stack_addr, ...) is always a no-op.
+                        continue;
+                    }
                     auto provably_scalar = [&](ir::Value* v) -> bool {
                         if (dynamic_cast<ir::Function*>(v) || dynamic_cast<ir::GlobalVariable*>(v)) return true;
                         if (auto* c = dynamic_cast<ir::ConstantInt*>(v)) {
@@ -723,10 +863,28 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                         }
                         auto* producer = dynamic_cast<ir::Instruction*>(v);
                         if (!producer) return false;
-                        if (producer->getOpcode() == ir::Instruction::Load ||
-                            producer->getOpcode() == ir::Instruction::Loadl ||
-                            producer->getOpcode() == ir::Instruction::Loadd ||
-                            producer->getOpcode() == ir::Instruction::Loads) {
+                        const auto pop = producer->getOpcode();
+                        if (pop == ir::Instruction::Ceq || pop == ir::Instruction::Cne ||
+                            pop == ir::Instruction::Cslt || pop == ir::Instruction::Csle ||
+                            pop == ir::Instruction::Csgt || pop == ir::Instruction::Csge ||
+                            pop == ir::Instruction::Cult || pop == ir::Instruction::Cule ||
+                            pop == ir::Instruction::Cugt || pop == ir::Instruction::Cuge) {
+                            return true;
+                        }
+                        if (pop == ir::Instruction::Call && !producer->getOperands().empty()) {
+                            if (auto* f = dynamic_cast<ir::Function*>(producer->getOperands()[0]->get())) {
+                                const auto& nm = f->getName();
+                                if (nm == "lymar_aot_tag_int" || nm == "lymar_aot_tag_bool" ||
+                                    nm == "lymar_aot_nil" || nm == "lymar_aot_is_nil" ||
+                                    nm == "lymar_aot_is_object") {
+                                    return true;
+                                }
+                            }
+                        }
+                        if (pop == ir::Instruction::Load ||
+                            pop == ir::Instruction::Loadl ||
+                            pop == ir::Instruction::Loadd ||
+                            pop == ir::Instruction::Loads) {
                             if (!producer->getOperands().empty()) {
                                 auto* home = dynamic_cast<ir::Instruction*>(producer->getOperands()[0]->get());
                                 if (home && home->getName().starts_with("scalar_slot_")) return true;
