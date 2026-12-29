@@ -45,6 +45,20 @@ int main() {
     rejects([&] { registry.resolve(other_token); });
     other.end_borrow(other_token);
     registry.end_borrow(after_reset);
+    // Per-instance session epoch: resetting one registry must not invalidate
+    // references held by an unrelated registry.
+    {
+        LifetimeRegistry registry_a, registry_b;
+        registry_a.adopt(0x2000);
+        registry_b.adopt(0x2000);
+        auto token_a = registry_a.borrow(0x2000, false);
+        auto token_b = registry_b.borrow(0x2000, false);
+        registry_b.reset();
+        registry_b.adopt(0x2000);
+        assert(registry_a.resolve(token_a) == 0x2000);
+        rejects([&] { registry_b.resolve(token_b); });
+        registry_a.end_borrow(token_a);
+    }
     auto outer = registry.borrow(0x1000, false, 10);
     auto inner = registry.borrow(0x1000, false, 11);
     registry.end_region(11);

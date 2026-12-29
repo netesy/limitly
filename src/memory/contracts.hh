@@ -32,7 +32,10 @@ class LifetimeRegistry {
     mutable std::recursive_mutex mutex_;
     std::unordered_map<uint64_t, uint64_t> region_heads_;
     uint64_t order_ = 0;
-    inline static std::atomic<uint64_t> session_epoch_{1};
+    // Per-registry session epoch. Resetting this registry bumps only its own
+    // epoch, so resetting one VM/worker registry cannot invalidate references
+    // held by unrelated registries.
+    uint64_t session_epoch_ = 1;
     static uint64_t fresh() {
         // Shared identities also reject tokens supplied to another VM/thread.
         // Saturating CAS refuses exhaustion without ever wrapping the counter.
@@ -60,7 +63,7 @@ public:
         allocations_.emplace(address, Allocation{fresh()});
     }
     void revoke(uintptr_t address) { std::lock_guard<std::recursive_mutex> lock(mutex_); allocations_.erase(address); }
-    void reset() { std::lock_guard<std::recursive_mutex> lock(mutex_); allocations_.clear(); references_.clear(); region_heads_.clear(); session_epoch_.fetch_add(1, std::memory_order_relaxed); } // capability identities never reset
+    void reset() { std::lock_guard<std::recursive_mutex> lock(mutex_); allocations_.clear(); references_.clear(); region_heads_.clear(); ++session_epoch_; } // capability identities never reset
     uint64_t borrow(uintptr_t address, bool writable, uint64_t region = 0) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         auto found = allocations_.find(address);
@@ -70,7 +73,7 @@ public:
             throw std::runtime_error("Conflicting memory borrow");
         auto token = fresh();
         auto [head, inserted] = region_heads_.try_emplace(region, 0);
-        try { references_.emplace(token, Reference{address, allocation.generation, region, 0, head->second, writable, session_epoch_.load(std::memory_order_relaxed), ++order_}); }
+        try { references_.emplace(token, Reference{address, allocation.generation, region, 0, head->second, writable, session_epoch_, ++order_}); }
         catch (...) { if (inserted) region_heads_.erase(head); throw; }
         if (head->second) references_.at(head->second).previous = token;
         head->second = token;
@@ -84,7 +87,7 @@ public:
         auto allocation = allocations_.find(ref->second.address);
         if (allocation == allocations_.end() || !same_generation(ref->second.generation, allocation->second.generation))
             throw std::runtime_error("Expired memory reference");
-        if (ref->second.session_epoch != session_epoch_.load(std::memory_order_relaxed))
+        if (ref->second.session_epoch != session_epoch_)
             throw std::runtime_error("Stale memory reference across reset");
         if (write && !ref->second.writable) throw std::runtime_error("Write through immutable borrow");
         return ref->second.address;
@@ -150,7 +153,7 @@ public:
         auto alloc_it = allocations_.find(address);
         if (alloc_it == allocations_.end() || !same_generation(generation, alloc_it->second.generation))
             throw std::runtime_error("Expired memory reference");
-        if (session_epoch != session_epoch_.load(std::memory_order_relaxed))
+        if (session_epoch != session_epoch_)
             throw std::runtime_error("Stale memory reference across reset");
 
         end_borrow(token);
