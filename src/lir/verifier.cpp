@@ -12,7 +12,7 @@
 namespace LM {
 namespace LIR {
 
-bool Verifier::verify(const LIR_Function& func, std::vector<std::string>& errors) {
+bool Verifier::verify(LIR_Function& func, std::vector<std::string>& errors) {
     bool success = verify_memory_regions(func, errors);
     if (!verify_ownership(func, errors)) success = false;
     if (!verify_generational_control(func, errors)) success = false;
@@ -316,7 +316,7 @@ bool Verifier::verify_ownership(const LIR_Function& func, std::vector<std::strin
 // eliminate_proven_local_borrows (elided_borrow_tokens) backs any elision:
 // an elided token must not still appear as a live RefResolve, and the proof
 // list must be duplicate-free.
-bool Verifier::verify_generational_control(const LIR_Function& func, std::vector<std::string>& errors) {
+bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::string>& errors) {
     bool ok = true;
     // Duplicate-free proof metadata.
     std::unordered_set<uint32_t> seen;
@@ -355,6 +355,9 @@ bool Verifier::verify_generational_control(const LIR_Function& func, std::vector
             ok = false;
         }
     }
+    // Free retained original instructions after the proof check.
+    func.pre_elision_instructions.clear();
+    func.pre_elision_instructions.shrink_to_fit();
     return ok;
 }
 
