@@ -3,8 +3,25 @@
 # =============================
 # Platform detection
 # =============================
+# Detect Windows from OS (cmd/PowerShell) or from uname (Git Bash/MSYS, where
+# OS is often not exported to make).
 ifeq ($(OS),Windows_NT)
+	WINDOWS_HOST := 1
+endif
+ifeq ($(shell uname -o 2>/dev/null),Msys)
+	WINDOWS_HOST := 1
+endif
+
+ifeq ($(WINDOWS_HOST),1)
 	PLATFORM := windows
+	# Git Bash sets TMP=/tmp (a POSIX path) and MinGW g++ cannot use it for
+	# temp files, so it falls back to C:\WINDOWS and fails. Point
+	# TMP/TEMP/TMPDIR at a project-local directory instead.
+TMPDIR_WIN := $(shell cygpath -m "$(CURDIR)/.tmp" 2>/dev/null || echo $(CURDIR)/.tmp)
+$(shell mkdir -p "$(CURDIR)/.tmp")
+export TMP := $(TMPDIR_WIN)
+export TEMP := $(TMPDIR_WIN)
+export TMPDIR := $(TMPDIR_WIN)
 	EXE_EXT := .exe
 	SO_EXT := .dll
 	A_EXT := .lib
@@ -418,8 +435,9 @@ ifeq ($(PLATFORM),windows)
 	@powershell -Command "if (Test-Path 'build') { Remove-Item -Recurse -Force 'build' }"
 	@powershell -Command "if (Test-Path 'bin') { Remove-Item -Recurse -Force 'bin' }"
 	@powershell -Command "if (Test-Path '$(FYRA_DIR)/build') { Remove-Item -Recurse -Force '$(FYRA_DIR)/build' }"
+	@powershell -Command "if (Test-Path '.tmp') { Remove-Item -Recurse -Force '.tmp' }"
 else
-	rm -rf build bin $(FYRA_DIR)/build
+	rm -rf build bin $(FYRA_DIR)/build .tmp
 endif
 	@echo "[CLEAN] Cleaned build artifacts."
 
