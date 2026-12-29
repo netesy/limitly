@@ -106,7 +106,7 @@ RSP_DIR := build/rsp
 PRECOMPILE_MODULES ?= std.text std.widget std.ui
 PRECOMPILE_ARTIFACTS ?= shared static
 PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python3)
-PRECOMPILE_PLATFORM := $(if $(filter Windows_NT,$(OS)),windows,$(if $(filter .dylib,$(SO_EXT)),macos,linux))
+PRECOMPILE_PLATFORM := $(if $(filter 1,$(WINDOWS_HOST)),windows,$(if $(filter .dylib,$(SO_EXT)),macos,linux))
 
 # Helper to find all precompilable modules (directories in std/ containing index.lm)
 ALL_PRECOMPILE_MODULES := $(patsubst std/%/,std.%,$(dir $(wildcard std/*/index.lm)))

@@ -76,6 +76,18 @@
 #include <poll.h>
 #endif
 
+#if defined(_WIN32)
+using AotPollFd = WSAPOLLFD;
+static int aot_poll(AotPollFd* fds, size_t n, int timeout) {
+    return ::WSAPoll(fds, static_cast<ULONG>(n), timeout);
+}
+#else
+using AotPollFd = pollfd;
+static int aot_poll(AotPollFd* fds, size_t n, int timeout) {
+    return ::poll(fds, static_cast<nfds_t>(n), timeout);
+}
+#endif
+
 namespace {
 using Word = uint64_t;
 constexpr Word object_kind = static_cast<Word>(LM::Memory::AOTValueKind::Object);
@@ -4255,12 +4267,12 @@ uint64_t lymar_aot_resource_call(uint64_t id, uint64_t operation, uint64_t count
                 return truth(reactor->second.erase(static_cast<Word>(resource_id)) != 0);
             }
             if (operation == 77) {  // REACTOR_WAIT
-                std::vector<pollfd> descriptors;
+                std::vector<AotPollFd> descriptors;
                 std::vector<int64_t> owners;
                 auto reactor = f.reactors.find(id);
                 if (reactor != f.reactors.end()) {
                     for (const auto& entry : reactor->second) {
-                        pollfd descriptor{};
+                        AotPollFd descriptor{};
                         descriptor.fd = entry.second.first;
                         descriptor.events = 0;
                         if (entry.second.second & 1) descriptor.events |= POLLIN;
@@ -4269,7 +4281,7 @@ uint64_t lymar_aot_resource_call(uint64_t id, uint64_t operation, uint64_t count
                         owners.push_back(static_cast<int64_t>(entry.first));
                     }
                 }
-                const int ready = descriptors.empty() ? 0 : ::poll(descriptors.data(), descriptors.size(), 0);
+                const int ready = descriptors.empty() ? 0 : aot_poll(descriptors.data(), descriptors.size(), 0);
                 auto make_tuple = [&](int64_t first, int64_t second) -> Word {
                     auto pointer = lymar_aot_alloc(32);
                     auto elements = lymar_aot_alloc(16);
