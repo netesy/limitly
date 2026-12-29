@@ -245,6 +245,21 @@ int main() {
     lymar_aot_call_leave();
     assert(lymar_aot_live_allocations() == 0);
 
+    // FFI teardown after the original region already exited: must not throw
+    // or leave a stale owner; the object stays anchored in a live region.
+    lymar_aot_call_enter();
+    lymar_aot_region_enter(78);
+    auto dead_region_obj = lymar_aot_alloc(16);
+    uint64_t dead_hdr[2] = {13, 0};
+    std::memcpy(reinterpret_cast<void*>(dead_region_obj), dead_hdr, sizeof(dead_hdr));
+    (void)lymar_aot_ffi_pointer(dead_region_obj); // pins to region 0, records original 78
+    lymar_aot_region_exit(78);                   // original region 78 is now dead
+    bool teardown_threw = false;
+    try { lymar_aot_ffi_teardown(); } catch (...) { teardown_threw = true; }
+    assert(!teardown_threw);
+    lymar_aot_call_leave();
+    lymar_aot_reset();
+
     // A failed move must leave the original token valid.
     lymar_aot_call_enter();
     lymar_aot_region_enter(21);

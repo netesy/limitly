@@ -5474,14 +5474,32 @@ void lymar_aot_ffi_teardown() {
     // Move escaped objects (and their descendants) back to their original
     // regions so region exit can reclaim them, instead of leaving them pinned
     // in the permanent region.
+    auto has_region = [&](Word id) {
+        const auto& entries = h.regions.entries;
+        auto it = std::lower_bound(entries.begin(), entries.end(), id,
+            [](const auto& entry, Word value) { return entry.first < value; });
+        return it != entries.end() && it->first == id;
+    };
     for (const auto& [node, original] : sh.ffi_original_regions) {
         auto found = h.containing(node);
         if (found == h.allocations.end()) continue;
         auto& alloc = found->second;
         Word current = alloc.owner;
         if (current == original) continue;
-        try { h.regions.at(current).members.erase(found->first); } catch (...) {}
-        try { h.regions.at(original).members.insert(found->first); } catch (...) {}
+        if (!has_region(original)) {
+            // Original region is dead/absent. Never write a stale owner ID:
+            // keep the object anchored in its current live region, or
+            // re-anchor to the permanent region 0 if that is also gone.
+            if (has_region(current)) {
+                h.regions.at(current).members.insert(found->first);
+            } else if (has_region(0)) {
+                h.regions.at(0).members.insert(found->first);
+                alloc.owner = 0;
+            }
+            continue;
+        }
+        if (has_region(current)) h.regions.at(current).members.erase(found->first);
+        h.regions.at(original).members.insert(found->first);
         alloc.owner = original;
     }
     sh.ffi_original_regions.clear();
