@@ -356,27 +356,31 @@ inline bool eliminate_proven_local_borrows(LIR::LIR_Function& function) {
         }
     }
 
+    // O(1) deduplicated membership for elided token records.
+    std::unordered_set<uint32_t> recorded_elisions(
+        function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end());
+    auto record_elision = [&](uint32_t token_reg) {
+        if (recorded_elisions.insert(token_reg).second)
+            function.elided_borrow_tokens.push_back(token_reg);
+    };
     bool changed = false;
     for (size_t i = 0; i < code.size(); ++i) {
         auto& inst = code[i];
         if (inst.op == Op::RefCreate) {
             if (auto* c = find_cand(inst.dst); c && c->valid) {
-                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
-                    function.elided_borrow_tokens.push_back(c->token_reg);
+                record_elision(c->token_reg);
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }
         } else if (inst.op == Op::RefResolve) {
             if (auto* c = find_cand(inst.a); c && c->valid) {
-                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
-                    function.elided_borrow_tokens.push_back(c->token_reg);
+                record_elision(c->token_reg);
                 inst = LIR::LIR_Inst(Op::Mov, LIR::Type::Ptr, inst.dst, c->owner_reg, UINT32_MAX);
                 changed = true;
             }
         } else if (inst.op == Op::RefRelease) {
             if (auto* c = find_cand(inst.a); c && c->valid) {
-                if (std::find(function.elided_borrow_tokens.begin(), function.elided_borrow_tokens.end(), c->token_reg) == function.elided_borrow_tokens.end())
-                    function.elided_borrow_tokens.push_back(c->token_reg);
+                record_elision(c->token_reg);
                 inst = LIR::LIR_Inst{};
                 changed = true;
             }
