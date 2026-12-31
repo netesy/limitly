@@ -333,6 +333,15 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
             block->getInstructions().insert(where, std::move(call));
             return result;
         };
+        // lymar_aot_frame_slot_clear only writes zero to an i64 frame slot.
+        // Emit the store directly to avoid a runtime call and its guard.
+        auto emit_slot_clear = [&](ir::BasicBlock* block, ir::BasicBlock::instr_iterator where,
+                                   ir::Value* slot) {
+            std::vector<ir::Value*> operands{zero, slot};
+            auto store = std::make_unique<ir::Instruction>(void_type, ir::Instruction::Store, operands, block);
+            store->setName("slot_clear_" + std::to_string(meta_counter++) + "_" + std::to_string(block->getInstructions().size()));
+            block->getInstructions().insert(where, std::move(store));
+        };
         // Invocation frames exist solely for staged Param/ConstructError
         // payloads (and task-abort unwinding). A function that stages nothing
         // and is not task-reachable can skip call_enter/call_leave entirely.
@@ -681,14 +690,14 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                             site.block->getInstructions().end(),
                             [site](const std::unique_ptr<ir::Instruction>& x) { return x.get() == site.after; });
                         if (lit == site.block->getInstructions().end()) continue;
-                        emit(site.block, std::next(lit), "lymar_aot_frame_slot_clear", {plan.slot});
+                        emit_slot_clear(site.block, std::next(lit), plan.slot);
                     }
                     if (plan.at_ret) {
                         for (auto& rbo : fn->getBasicBlocks()) {
                             for (auto rit = rbo->getInstructions().begin();
                                  rit != rbo->getInstructions().end(); ++rit) {
                                 if (rit->get()->getOpcode() == ir::Instruction::Ret) {
-                                    emit(rbo.get(), rit, "lymar_aot_frame_slot_clear", {plan.slot});
+                                    emit_slot_clear(rbo.get(), rit, plan.slot);
                                 }
                             }
                         }
@@ -815,7 +824,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                             [&](const std::unique_ptr<ir::Instruction>& u) { return u.get() == ec.before; });
                         if (it == ec.block->getInstructions().end()) continue;
                         for (ir::Instruction* slot : ec.slots) {
-                            emit(ec.block, it, "lymar_aot_frame_slot_clear", {slot});
+                            emit_slot_clear(ec.block, it, slot);
                         }
                     }
                 }

@@ -2857,6 +2857,35 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
     std::unordered_map<uint32_t, std::string> reg_string_literals;
     std::unordered_set<uint32_t> cmp_only_str_regs;
     std::unordered_map<uint32_t, ir::Value*> cmp_only_str_hdrs;
+    // String constants used only as STR_CONCAT operands are read-only:
+    // lm_str_concat only reads their header and bytes, and static constants
+    // carry metadata 0 so the in-place fast path never writes into them.
+    // Such constants can use the shared static buffer directly instead of a
+    // per-use region copy.
+    std::unordered_set<uint32_t> readonly_str_regs;
+    {
+        std::unordered_map<uint32_t, int> ro_def_count;
+        std::unordered_set<uint32_t> ro_candidates;
+        std::unordered_set<uint32_t> ro_bad_use;
+        for (const auto& scan_in : lir_func.instructions) {
+            if (scan_in.dst != UINT32_MAX) {
+                ro_def_count[scan_in.dst]++;
+                if (scan_in.op == LIR::LIR_Op::LoadConst) {
+                    LmValue cv = scan_in.const_val;
+                    if (IS_PTR(cv) && ((ObjHeader*)UNBOX_PTR(cv))->type_id == TYPE_STRING)
+                        ro_candidates.insert(scan_in.dst);
+                }
+            }
+            const bool concat_operand = scan_in.op == LIR::LIR_Op::STR_CONCAT;
+            if (scan_in.a != UINT32_MAX && !concat_operand) ro_bad_use.insert(scan_in.a);
+            if (scan_in.b != UINT32_MAX && !concat_operand) ro_bad_use.insert(scan_in.b);
+            for (uint32_t ca : scan_in.call_args) ro_bad_use.insert(ca);
+        }
+        for (uint32_t cr : ro_candidates) {
+            if (ro_def_count[cr] == 1 && !ro_bad_use.count(cr))
+                readonly_str_regs.insert(cr);
+        }
+    }
     {
         std::unordered_map<uint32_t, int> str_def_count;
         std::unordered_set<uint32_t> str_const_cand;
@@ -4739,6 +4768,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         current_module_->addGlobalVariable(std::move(gv));
                         if (cmp_only_str_regs.count(inst.dst)) {
                             cmp_only_str_hdrs[inst.dst] = raw_str_ptr;
+                        } else if (readonly_str_regs.count(inst.dst) && !dst_erased) {
+                            store_reg(inst.dst, raw_str_ptr, LIR::Type::Ptr);
                         } else {
                             auto* owned_string = builder_->createExternCall("lymar_aot_copy_constant",
                                 {raw_str_ptr, context_->getConstantInt(context_->getIntegerType(64), elems.size())}, context_->getIntegerType(64));

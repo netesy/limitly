@@ -185,11 +185,6 @@ struct Region {
     size_t depth;
     std::unordered_set<Word> members;
 };
-// TEMP instrumentation globals
-size_t g_peak_total = 0;
-Word g_peak_owner = 0;
-size_t g_peak_owner_count = 0;
-uint64_t g_peak_owner_lexical = 0;
 // Socket handle wrapper for AOT - use int for cross-platform compatibility
 #if defined(_WIN32)
 using SocketHandle = int;
@@ -650,7 +645,10 @@ struct Heap {
     void release(Word pointer) {
         auto found = allocations.find(pointer);
         if (found == allocations.end()) throw std::runtime_error("AOT free of unowned allocation");
-        if (std::getenv("LYMAR_TRACE_FREE")) {
+        // Cache the diagnostics flag: std::getenv is a locked linear scan of
+        // the environment on Windows and this path runs on every release.
+        static const bool trace_free = std::getenv("LYMAR_TRACE_FREE") != nullptr;
+        if (trace_free) {
             Word w0 = pointer > 4096 ? read_word(pointer) : 0;
             const unsigned char* hb = reinterpret_cast<const unsigned char*>(pointer - 32);
             size_t hsize = 0; uint16_t hpool = 0xffff; void* hbase = nullptr;
@@ -663,7 +661,8 @@ struct Heap {
                 (int)found->second.synthetic, (unsigned long long)w0, hsize, (unsigned)hpool, hbase);
         }
         if (found->second.synthetic) {
-            if (std::getenv("LYMAR_TRACE")) std::fprintf(stderr, "[TRACE] release synthetic ptr=%p owner=%llu size=%zu\n", (void*)pointer, (unsigned long long)found->second.owner, found->second.size);
+            static const bool trace_release = std::getenv("LYMAR_TRACE") != nullptr;
+            if (trace_release) std::fprintf(stderr, "[TRACE] release synthetic ptr=%p owner=%llu size=%zu\n", (void*)pointer, (unsigned long long)found->second.owner, found->second.size);
             regions.at(found->second.owner).members.erase(pointer);
             dirty_containers.erase(pointer);
             unregister_refs(pointer);
@@ -772,25 +771,6 @@ struct Heap {
 // explicit shutdown() calls above.
 Heap& heap() { static thread_local Heap* value = new Heap(); return *value; }
 void heap_shutdown() {
-    // TEMP INSTRUMENTATION: dump live allocations by owner region and kind.
-    auto& h = heap();
-    std::unordered_map<Word, size_t> by_owner_count;
-    std::unordered_map<Word, size_t> by_owner_bytes;
-    size_t n_str=0,n_list=0,n_dict=0,n_slab=0,n_other=0;
-    for (auto& [ptr, a] : h.allocations) {
-        by_owner_count[a.owner]++;
-        by_owner_bytes[a.owner]+=a.size;
-        if (a.dictionary) n_dict++;
-        else if (a.slab_allocated) n_slab++;
-        else n_other++;
-    }
-    // peak vars are function-static in lymar_aot_alloc; recompute from a stored global is not available,
-    // so print current (0 at exit) plus a note. Instead print peak via a file-scope static.
-    std::fprintf(stderr, "[AOTDBG] final_allocs=%zu peak_total=%zu peak_owner=%llu peak_owner_lexical=%llu peak_owner_count=%zu\n", h.allocations.size(), g_peak_total, (unsigned long long)g_peak_owner, (unsigned long long)g_peak_owner_lexical, g_peak_owner_count);
-    for (auto& [owner,cnt] : by_owner_count) {
-        std::fprintf(stderr, "[AOTDBG] owner=%llu count=%zu bytes=%zu\n", (unsigned long long)owner, cnt, by_owner_bytes[owner]);
-    }
-    std::fprintf(stderr, "[AOTDBG] dict=%zu slab=%zu other=%zu\n", n_dict, n_slab, n_other);
     heap().shutdown();
 }
 Files& files() { return heap().files; }
@@ -2184,7 +2164,8 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         alloc_entry.slab_offset = slab_offset;
         auto inserted = h.allocations.emplace(pointer, std::move(alloc_entry));
         if (from_slab && slab_index < h.bump_slabs.size()) ++h.bump_slabs[slab_index].live_count;
-        if (!inserted.second && std::getenv("LYMAR_TRACE_FREE")) {
+        static const bool trace_free_dup = std::getenv("LYMAR_TRACE_FREE") != nullptr;
+        if (!inserted.second && trace_free_dup) {
             std::fprintf(stderr, "[DUP-ALLOC] ptr=%p new_size=%llu old_owner=%llu old_size=%zu\n",
                 (void*)pointer, (unsigned long long)alloc_size, (unsigned long long)inserted.first->second.owner, inserted.first->second.size);
         }
@@ -2195,16 +2176,6 @@ uint64_t lymar_aot_alloc(uint64_t size) {
         }
         h.regions.at(h.active).members.insert(pointer);
         h.pending_classify.push_back(pointer);
-        // TEMP: track peak live allocations and the dominant owner region.
-        if (h.allocations.size() % 5000 == 0 && h.allocations.size() > g_peak_total) {
-            g_peak_total = h.allocations.size();
-            std::unordered_map<Word,size_t> cnt;
-            for (auto& [p,a] : h.allocations) cnt[a.owner]++;
-            g_peak_owner_count = 0; g_peak_owner = 0;
-            for (auto& [o,c] : cnt) if (c > g_peak_owner_count) { g_peak_owner_count = c; g_peak_owner = o; }
-            // store lexical of peak owner if region exists
-            try { g_peak_owner_lexical = h.regions.at(g_peak_owner).lexical; } catch (...) { }
-        }
         h.note_allocation(pointer);
     } catch (...) {
         if (from_slab && slab_index < h.bump_slabs.size() && h.bump_slabs[slab_index].live_count > 0)
@@ -2308,7 +2279,8 @@ uint64_t lymar_aot_tag_pointer(uint64_t ptr) {
             }
         }
         // Foreign or unaligned pointer: wrap in TYPE_FOREIGN_PTR (13)
-        if (std::getenv("LYMAR_TRACE_TAGPTR")) std::fprintf(stderr, "[tagptr-wrap] ptr=%llx\n", (unsigned long long)ptr);
+        static const bool trace_tagptr = std::getenv("LYMAR_TRACE_TAGPTR") != nullptr;
+        if (trace_tagptr) std::fprintf(stderr, "[tagptr-wrap] ptr=%llx\n", (unsigned long long)ptr);
         auto box = lymar_aot_alloc(32);
         Word* words = reinterpret_cast<Word*>(box);
         words[0] = 13;
