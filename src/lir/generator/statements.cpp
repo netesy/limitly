@@ -709,9 +709,13 @@ void Generator::emit_var_stmt(LM::Frontend::AST::VarDeclaration& stmt) {
         emit_instruction(create);
         emit_instruction(LIR_Inst(LIR_Op::FrameSetFieldAtomic, Type::Void, cell, 0, initial));
         set_register_abi_type(cell, Type::Ptr);
-        bool is_top_level = (current_function_ == nullptr) || 
-                            (current_function_->name == current_module_ + ".__init__") ||
-                            (current_function_->name == "__top_level_wrapper__");
+        // Only the direct module-init / script scope is global. Declarations
+        // inside nested blocks (including top-level `unsafe { ... }` blocks)
+        // are lexical locals and must follow normal scope lifetimes.
+        bool is_top_level = (current_function_ == nullptr) ||
+                            (current_function_ && scope_stack_.size() == 1 &&
+                             (current_function_->name == current_module_ + ".__init__" ||
+                              current_function_->name == "__top_level_wrapper__"));
         if (is_top_level) {
             std::string qualified_name = (!current_module_.empty() && current_module_ != "root") ? (current_module_ + "." + stmt.name) : stmt.name;
             global_variables_.insert(qualified_name);
@@ -773,9 +777,10 @@ void Generator::emit_var_stmt(LM::Frontend::AST::VarDeclaration& stmt) {
 
     // Check if this is a module-level variable (global)
     // Treat as global if: we're not inside a function (or inside __init__ function)
-    bool is_top_level = (current_function_ == nullptr) || 
-                        (current_function_ && current_function_->name == current_module_ + ".__init__") ||
-                        (current_function_ && current_function_->name == "__top_level_wrapper__");
+    bool is_top_level = (current_function_ == nullptr) ||
+                        (current_function_ && scope_stack_.size() == 1 &&
+                         (current_function_->name == current_module_ + ".__init__" ||
+                          current_function_->name == "__top_level_wrapper__"));
     if (is_top_level) {
         std::string qualified_name = (!current_module_.empty() && current_module_ != "root") ? (current_module_ + "." + stmt.name) : stmt.name;
         global_variables_.insert(qualified_name);

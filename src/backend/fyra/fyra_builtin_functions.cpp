@@ -1227,15 +1227,15 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
         builder->setInsertPoint(b_entry);
         // Header: 32 bytes (count, cap, keys_ptr, vals_ptr)
         ir::Instruction* header = builder->createExternCall("memory.alloc", {ctx->getConstantInt(i64, 32)}, i64);
-        // Buffers: 32 entries * 8 bytes = 256 bytes
-        ir::Instruction* keys = builder->createExternCall("memory.alloc", {ctx->getConstantInt(i64, 256)}, i64);
-        ir::Instruction* vals = builder->createExternCall("memory.alloc", {ctx->getConstantInt(i64, 256)}, i64);
+        // Buffers: 8 entries * 8 bytes = 64 bytes
+        ir::Instruction* keys = builder->createExternCall("memory.alloc", {ctx->getConstantInt(i64, 64)}, i64);
+        ir::Instruction* vals = builder->createExternCall("memory.alloc", {ctx->getConstantInt(i64, 64)}, i64);
 
         // header[0] = 0 (count)
         builder->createStore(ctx->getConstantInt(i64, 0), header);
-        // header[1] = 32 (cap)
+        // header[1] = 8 (cap)
         ir::Value* cap_ptr = builder->createAdd(header, ctx->getConstantInt(i64, 8));
-        builder->createStore(ctx->getConstantInt(i64, 32), cap_ptr);
+        builder->createStore(ctx->getConstantInt(i64, 8), cap_ptr);
         // header[2] = keys
         ir::Value* keys_slot = builder->createAdd(header, ctx->getConstantInt(i64, 16));
         builder->createStore(keys, keys_slot);
@@ -1249,7 +1249,7 @@ void FyraBuiltinFunctions::emit_dict_ir(ir::Module* module, ir::IRBuilder* build
 
         builder->setInsertPoint(b_init_loop);
         ir::Value* i = builder->createLoadl(i_slot);
-        ir::Value* cond = builder->createCslt(i, ctx->getConstantInt(i64, 32));
+        ir::Value* cond = builder->createCslt(i, ctx->getConstantInt(i64, 8));
         builder->createBr(cond, b_init_body, b_done);
 
         builder->setInsertPoint(b_init_body);
@@ -1779,6 +1779,9 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     ir::BasicBlock* f_done = builder->createBasicBlock("concat_fast_done_" + cid, fn);
     ir::Value* s1_data_fast = builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
     ir::Value* s2_data_fast = builder->createAdd(s2_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    // Precompute the append base. A nested add(base, add(len1, i)) inside the
+    // loop is miscompiled by Fyra's strength reduction, which drops len1.
+    ir::Value* s1_dest_fast = builder->createAdd(s1_data_fast, len1);
     builder->createJmp(f_loop);
     builder->setInsertPoint(f_loop);
     ir::Value* fi = builder->createLoadl(ci_fast);
@@ -1786,7 +1789,7 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     builder->createBr(fcond, f_body, f_done);
     builder->setInsertPoint(f_body);
     ir::Value* fch = builder->createLoadub(builder->createAdd(s2_data_fast, fi));
-    builder->createStoreb(fch, builder->createAdd(s1_data_fast, builder->createAdd(len1, fi)));
+    builder->createStoreb(fch, builder->createAdd(s1_dest_fast, fi));
     builder->createStore(builder->createAdd(fi, ctx->getConstantInt(i64, 1)), ci_fast);
     builder->createJmp(f_loop);
     builder->setInsertPoint(f_done);
@@ -1802,12 +1805,19 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
     ir::Value* alloc_size = builder->createAdd(cap_min, ctx->getConstantInt(i64, StringABI::HEADER_SIZE + 1)); // header + cap + 1 null terminator
 
     ir::Instruction* out = builder->createExternCall("memory.alloc", {alloc_size}, ctx->getPointerType(ctx->getIntegerType(8)));
-    builder->createStore(ctx->getConstantInt(i32, StringABI::TYPE_ID), out); // type_id
-    builder->createStore(ctx->getConstantInt(i32, 1), builder->createAdd(out, ctx->getConstantInt(i64, 4))); // metadata = exclusive
-    builder->createStore(final_len, builder->createAdd(out, ctx->getConstantInt(i64, StringABI::LEN_OFFSET))); // len
-    builder->createStore(cap_min, builder->createAdd(out, ctx->getConstantInt(i64, StringABI::CAP_OFFSET))); // cap
+    // Do all address math on i64. A pointer-typed `add` with a variable offset
+    // is miscompiled when it is loop-invariant (the offset is dropped), while
+    // the source-side i64 address math is lowered correctly.
+    ir::Value* out_addr = builder->createCast(out, i64);
+    builder->createStore(ctx->getConstantInt(i32, StringABI::TYPE_ID), out_addr); // type_id
+    builder->createStore(ctx->getConstantInt(i32, 1), builder->createAdd(out_addr, ctx->getConstantInt(i64, 4))); // metadata = exclusive
+    builder->createStore(final_len, builder->createAdd(out_addr, ctx->getConstantInt(i64, StringABI::LEN_OFFSET))); // len
+    builder->createStore(cap_min, builder->createAdd(out_addr, ctx->getConstantInt(i64, StringABI::CAP_OFFSET))); // cap
 
-    ir::Value* out_data = builder->createAdd(out, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    ir::Value* out_data = builder->createAdd(out_addr, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    // Precompute out_data + len1 before the second copy loop for the same
+    // strength-reduction reason as the fast path above.
+    ir::Value* out_data_s2 = builder->createAdd(out_data, len1);
     ir::Value* s1_data = builder->createAdd(s1_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
     ir::Value* s2_data = builder->createAdd(s2_actual, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
 
@@ -1847,7 +1857,7 @@ void FyraBuiltinFunctions::emit_str_concat_ir(ir::Module* module, ir::IRBuilder*
 
     builder->setInsertPoint(b_c2_body);
     ir::Value* ch2 = builder->createLoadub(builder->createAdd(s2_data, idx2));
-    builder->createStoreb(ch2, builder->createAdd(out_data, builder->createAdd(len1, idx2)));
+    builder->createStoreb(ch2, builder->createAdd(out_data_s2, idx2));
     builder->createStore(builder->createAdd(idx2, ctx->getConstantInt(i64, 1)), ci);
     builder->createJmp(b_c2_loop);
 
@@ -1880,6 +1890,11 @@ void FyraBuiltinFunctions::emit_str_format_ir(ir::Module* module, ir::IRBuilder*
     auto it = fn->getParameters().begin();
     ir::Value* fmt_val = it->get(); it++;
     ir::Value* arg_val = it->get();
+    // Keep fmt_val behind an opaque value so address expressions that build on
+    // it do not reach a Parameter. Fyra's loop strength reduction flattens
+    // multi-term add chains that reach a Parameter and drops the other variable
+    // terms, which miscompiles the copy loops below.
+    fmt_val = builder->createCast(fmt_val, i64);
 
     // Convert arg_val to a string pointer if it is an integer (< 65536 and >= 0)
     // First, allocate 32 bytes for converted arg string if arg is an int
@@ -2026,7 +2041,14 @@ void FyraBuiltinFunctions::emit_str_format_ir(ir::Module* module, ir::IRBuilder*
     emit_str_alloc_ir(module, builder);
     ir::Function* alloc_fn = module->getFunction("lm_str_alloc");
     ir::Value* new_hdr = builder->createCall(alloc_fn, {total_out_len});
-    ir::Value* out_p = builder->createAdd(new_hdr, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    // Use i64 address math and precomputed bases for the copy loops: nested
+    // pointer-typed adds are miscompiled when strength-reduced (an offset is
+    // dropped), while plain base+index adds on i64 are lowered correctly.
+    ir::Value* new_hdr_addr = builder->createCast(new_hdr, i64);
+    ir::Value* out_p = builder->createAdd(new_hdr_addr, ctx->getConstantInt(i64, StringABI::DATA_OFFSET));
+    ir::Value* out_arg = builder->createAdd(out_p, match_pos);
+    ir::Value* out_suffix = builder->createAdd(out_arg, arg_len_val);
+    ir::Value* suffix_src = builder->createAdd(fmt_data, builder->createAdd(match_pos, ctx->getConstantInt(i64, 2)));
 
     // Copy prefix: fmt_data[0..match_pos]
     ir::Instruction* ci = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
@@ -2062,7 +2084,7 @@ void FyraBuiltinFunctions::emit_str_format_ir(ir::Module* module, ir::IRBuilder*
 
     builder->setInsertPoint(b_c2_body);
     ir::Value* ch2 = builder->createLoadub(builder->createAdd(arg_str_ptr, idx2));
-    ir::Value* dst2 = builder->createAdd(out_p, builder->createAdd(match_pos, idx2));
+    ir::Value* dst2 = builder->createAdd(out_arg, idx2);
     builder->createStoreb(ch2, dst2);
     builder->createStore(builder->createAdd(idx2, ctx->getConstantInt(i64, 1)), ci);
     builder->createJmp(b_c2_loop);
@@ -2081,16 +2103,16 @@ void FyraBuiltinFunctions::emit_str_format_ir(ir::Module* module, ir::IRBuilder*
     builder->createBr(cond3, b_c3_body, b_c3_done);
 
     builder->setInsertPoint(b_c3_body);
-    ir::Value* src3 = builder->createAdd(fmt_data, builder->createAdd(builder->createAdd(match_pos, ctx->getConstantInt(i64, 2)), idx3));
+    ir::Value* src3 = builder->createAdd(suffix_src, idx3);
     ir::Value* ch3 = builder->createLoadub(src3);
-    ir::Value* dst3 = builder->createAdd(out_p, builder->createAdd(builder->createAdd(match_pos, arg_len_val), idx3));
+    ir::Value* dst3 = builder->createAdd(out_suffix, idx3);
     builder->createStoreb(ch3, dst3);
     builder->createStore(builder->createAdd(idx3, ctx->getConstantInt(i64, 1)), ci);
     builder->createJmp(b_c3_loop);
 
     builder->setInsertPoint(b_c3_done);
     builder->createStoreb(ctx->getConstantInt(i8, 0), builder->createAdd(out_p, total_out_len));
-    builder->createStore(total_out_len, builder->createAdd(new_hdr, ctx->getConstantInt(i64, 8)));
+    builder->createStore(total_out_len, builder->createAdd(new_hdr_addr, ctx->getConstantInt(i64, 8)));
     builder->createRet(new_hdr);
 
     if (old_bb) builder->setInsertPoint(old_bb);
@@ -2118,7 +2140,10 @@ void FyraBuiltinFunctions::emit_substring_ir(ir::Module* module, ir::IRBuilder* 
         ir::BasicBlock* b_entry = builder->createBasicBlock("entry", fn);
         builder->setInsertPoint(b_entry);
         auto it = fn->getParameters().begin();
-        ir::Value* str_ptr = it->get(); it++;
+        // Cast the pointer parameter to i64: an opaque i64 base stops Fyra's
+        // loop strength reduction from flattening multi-term address chains
+        // that reach a Parameter (it drops the other variable terms).
+        ir::Value* str_ptr = builder->createCast(it->get(), i64); it++;
         ir::Value* raw_start = it->get(); it++;
         ir::Value* raw_end   = it->get();
 
@@ -2434,8 +2459,11 @@ void FyraBuiltinFunctions::emit_string_index_of_ir(ir::Module* module, ir::IRBui
 
     builder->setInsertPoint(b_entry);
     auto it = fn->getParameters().begin();
-    ir::Value* str_ptr = it->get(); it++;
-    ir::Value* sub_ptr = it->get();
+    // Opaque i64 bases keep Fyra's loop strength reduction from flattening
+    // the multi-term address chains below (it drops the other variable terms
+    // when a chain reaches a Parameter).
+    ir::Value* str_ptr = builder->createCast(it->get(), i64); it++;
+    ir::Value* sub_ptr = builder->createCast(it->get(), i64);
 
     ir::Value* len_str = builder->createLoadl(builder->createAdd(str_ptr, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
     ir::Value* len_sub = builder->createLoadl(builder->createAdd(sub_ptr, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
@@ -2537,8 +2565,10 @@ void FyraBuiltinFunctions::emit_string_ends_with_ir(ir::Module* module, ir::IRBu
 
     builder->setInsertPoint(b_entry);
     auto it = fn->getParameters().begin();
-    ir::Value* str_ptr = it->get(); it++;
-    ir::Value* sfx_ptr = it->get();
+    // Opaque i64 bases keep Fyra's loop strength reduction from flattening
+    // the multi-term address chain below.
+    ir::Value* str_ptr = builder->createCast(it->get(), i64); it++;
+    ir::Value* sfx_ptr = builder->createCast(it->get(), i64);
 
     ir::Value* len_str = builder->createLoadl(builder->createAdd(str_ptr, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
     ir::Value* len_sfx = builder->createLoadl(builder->createAdd(sfx_ptr, ctx->getConstantInt(i64, StringABI::LEN_OFFSET)));
@@ -2827,9 +2857,11 @@ void FyraBuiltinFunctions::emit_string_replace_ir(ir::Module* module, ir::IRBuil
 
     builder->setInsertPoint(b_entry);
     auto it = fn->getParameters().begin();
-    ir::Value* str_ptr = it->get(); it++;
-    ir::Value* old_ptr = it->get(); it++;
-    ir::Value* new_ptr = it->get();
+    // Opaque i64 bases keep Fyra's loop strength reduction from flattening
+    // the multi-term address chains below.
+    ir::Value* str_ptr = builder->createCast(it->get(), i64); it++;
+    ir::Value* old_ptr = builder->createCast(it->get(), i64); it++;
+    ir::Value* new_ptr = builder->createCast(it->get(), i64);
 
     ir::Instruction* count_slot = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
     ir::Instruction* i_slot     = builder->createAlloc(ctx->getConstantInt(i64, 8), i64);
@@ -2894,7 +2926,10 @@ void FyraBuiltinFunctions::emit_string_replace_ir(ir::Module* module, ir::IRBuil
     ir::Value* res_len = builder->createAdd(len_str, extra_len);
 
     ir::Value* new_hdr = builder->createCall(alloc_fn, {res_len});
-    ir::Value* dst_data = builder->createAdd(new_hdr, ctx->getConstantInt(i64, 24));
+    // Cast the result pointer to i64 so the address base is an opaque i64
+    // value (see the parameter casts above).
+    ir::Value* new_hdr_addr = builder->createCast(new_hdr, i64);
+    ir::Value* dst_data = builder->createAdd(new_hdr_addr, ctx->getConstantInt(i64, 24));
 
     builder->createStore(ctx->getConstantInt(i64, 0), src_pos);
     builder->createStore(ctx->getConstantInt(i64, 0), dst_pos);

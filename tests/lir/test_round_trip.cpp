@@ -412,6 +412,367 @@ int main() {
  catch (const std::exception&) { invalid_target_rejected=true; }
  CHECK(invalid_target_rejected,"scalar promotion hid an invalid region target");
 
+ // Non-escaping managed construction removal and escape refusals
+ {
+ auto proof = [](LIR_Function& f) { return prove_non_escaping_managed_constructs(f); };
+ LIR_Function dead_frame("dead_frame",0); dead_frame.register_count=5;
+ dead_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   inst(LIR_Op::Mov,3,1),
+   inst(LIR_Op::LoadConst,4),
+   inst(LIR_Op::Return,UINT32_MAX,4)
+ };
+ CHECK(proof(dead_frame).allocations.count(0),"non-escaping frame not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(dead_frame),"non-escaping frame not removed");
+ CHECK(dead_frame.instructions[0].op==LIR_Op::Nop,"frame allocation not erased");
+ CHECK(dead_frame.instructions[1].op==LIR_Op::Nop,"frame field write not erased");
+ CHECK(dead_frame.instructions[2].op==LIR_Op::Nop,"frame alias copy not erased");
+
+ LIR_Function dead_list("dead_list",0); dead_list.register_count=5;
+ dead_list.instructions={
+   inst(LIR_Op::ListCreate,1),
+   inst(LIR_Op::ListAppend,UINT32_MAX,1,2),
+   inst(LIR_Op::LoadConst,4),
+   inst(LIR_Op::Return,UINT32_MAX,4)
+ };
+ CHECK(proof(dead_list).allocations.count(0),"non-escaping list not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(dead_list),"non-escaping list not removed");
+
+ LIR_Function ret_frame("ret_frame",0); ret_frame.register_count=5;
+ ret_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   inst(LIR_Op::Return,1)
+ };
+ CHECK(proof(ret_frame).allocations.empty(),"returned frame treated as non-escaping");
+
+ LIR_Function call_frame("call_frame",0); call_frame.register_count=5;
+ LIR_Inst sink(LIR_Op::Call, 4, std::string("sink"), std::vector<Reg>{1});
+ call_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   sink,
+   inst(LIR_Op::Return,UINT32_MAX,0)
+ };
+ CHECK(proof(call_frame).allocations.empty(),"frame passed to call treated as non-escaping");
+
+ LIR_Function store_frame("store_frame",0); store_frame.register_count=5;
+ store_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   inst(LIR_Op::NewFrame,3),
+   inst(LIR_Op::FrameSetField,3,0,1),
+   inst(LIR_Op::Return,UINT32_MAX,0)
+ };
+ CHECK(proof(store_frame).allocations.count(0)==0,"frame stored into another object treated as non-escaping");
+
+ LIR_Function global_frame("global_frame",0); global_frame.register_count=5;
+ global_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   inst(LIR_Op::StoreGlobal,UINT32_MAX,1,UINT32_MAX),
+   inst(LIR_Op::Return,UINT32_MAX,0)
+ };
+ CHECK(proof(global_frame).allocations.empty(),"frame stored to global treated as non-escaping");
+
+ LIR_Function read_frame("read_frame",0); read_frame.register_count=5;
+ read_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::FrameSetField,1,0,2),
+   inst(LIR_Op::FrameGetField,3,1,0),
+   inst(LIR_Op::Return,UINT32_MAX,3)
+ };
+ CHECK(proof(read_frame).allocations.empty(),"read frame treated as non-escaping");
+
+ LIR_Function own_frame("own_frame",0); own_frame.register_count=5;
+ auto own_alloc = inst(LIR_Op::NewFrame,1); own_alloc.ownership.defines={7};
+ own_frame.instructions={ own_alloc, inst(LIR_Op::FrameSetField,1,0,2), inst(LIR_Op::Return,UINT32_MAX,0) };
+ CHECK(proof(own_frame).allocations.empty(),"ownership-bearing construction removed");
+
+ LIR_Function mismatch_frame("mismatch_frame",0); mismatch_frame.register_count=5;
+ mismatch_frame.instructions={
+   inst(LIR_Op::NewFrame,1),
+   inst(LIR_Op::ListSet,1,0,2),
+   inst(LIR_Op::Return,UINT32_MAX,0)
+ };
+ CHECK(proof(mismatch_frame).allocations.empty(),"mismatched construction write treated as safe");
+
+ LIR_Function esc_list("esc_list",0); esc_list.register_count=5;
+ LIR_Inst use_list(LIR_Op::Call, 4, std::string("sink"), std::vector<Reg>{1});
+ esc_list.instructions={ inst(LIR_Op::ListCreate,1), use_list, inst(LIR_Op::Return,UINT32_MAX,0) };
+ CHECK(proof(esc_list).allocations.empty(),"list passed to call treated as non-escaping");
+
+ // Cross-block non-escaping construction and refusals
+ LIR_Function diamond("diamond_frame",0); diamond.register_count=5;
+ auto diamond_cond = inst(LIR_Op::LoadConst,4); diamond_cond.const_val=VAL_TRUE;
+ auto diamond_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); diamond_branch.imm=2;
+ auto diamond_then = inst(LIR_Op::FrameSetField,1,1,2);
+ auto diamond_jump = inst(LIR_Op::Jump); diamond_jump.imm=3;
+ auto diamond_else_label = inst(LIR_Op::Label); diamond_else_label.imm=2;
+ auto diamond_else = inst(LIR_Op::FrameSetField,1,2,2);
+ auto diamond_join_label = inst(LIR_Op::Label); diamond_join_label.imm=3;
+ auto diamond_result = inst(LIR_Op::LoadConst,3); diamond_result.const_val=BOX_INT(1);
+ diamond.instructions={ diamond_cond, inst(LIR_Op::NewFrame,1), diamond_branch,
+                        diamond_then, diamond_jump, diamond_else_label, diamond_else,
+                        diamond_join_label, diamond_result,
+                        inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(diamond).allocations.count(1),"cross-block frame not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(diamond),"cross-block frame not removed");
+ CHECK(diamond.instructions[1].op==LIR_Op::Nop,"cross-block allocation not erased");
+ CHECK(diamond.instructions[3].op==LIR_Op::Nop,"then-branch write not erased");
+ CHECK(diamond.instructions[6].op==LIR_Op::Nop,"else-branch write not erased");
+
+ LIR_Function cross_list("cross_list",0); cross_list.register_count=5;
+ auto cross_list_jump = inst(LIR_Op::Jump); cross_list_jump.imm=1;
+ auto cross_list_label = inst(LIR_Op::Label); cross_list_label.imm=1;
+ auto cross_list_result = inst(LIR_Op::LoadConst,4); cross_list_result.const_val=BOX_INT(0);
+ cross_list.instructions={ inst(LIR_Op::ListCreate,1), cross_list_jump, cross_list_label,
+                           inst(LIR_Op::ListAppend,UINT32_MAX,1,2), cross_list_result,
+                           inst(LIR_Op::Return,UINT32_MAX,4) };
+ CHECK(proof(cross_list).allocations.count(0),"cross-block list not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(cross_list),"cross-block list not removed");
+
+ LIR_Function cross_return("cross_return",0); cross_return.register_count=5;
+ auto cross_return_jump = inst(LIR_Op::Jump); cross_return_jump.imm=1;
+ auto cross_return_label = inst(LIR_Op::Label); cross_return_label.imm=1;
+ cross_return.instructions={ inst(LIR_Op::NewFrame,1), inst(LIR_Op::FrameSetField,1,0,2),
+                             cross_return_jump, cross_return_label, inst(LIR_Op::Return,1) };
+ CHECK(proof(cross_return).allocations.empty(),"cross-block returned frame treated as non-escaping");
+
+ LIR_Function cross_call("cross_call",0); cross_call.register_count=5;
+ auto cross_call_jump = inst(LIR_Op::Jump); cross_call_jump.imm=1;
+ auto cross_call_label = inst(LIR_Op::Label); cross_call_label.imm=1;
+ LIR_Inst cross_sink(LIR_Op::Call, 4, std::string("sink"), std::vector<Reg>{1});
+ auto cross_call_result = inst(LIR_Op::LoadConst,3); cross_call_result.const_val=BOX_INT(0);
+ cross_call.instructions={ inst(LIR_Op::NewFrame,1), inst(LIR_Op::FrameSetField,1,0,2),
+                           cross_call_jump, cross_call_label, cross_sink, cross_call_result,
+                           inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(cross_call).allocations.empty(),"cross-block call argument treated as non-escaping");
+
+ LIR_Function not_dominated("not_dominated",0); not_dominated.register_count=5;
+ auto nd_cond = inst(LIR_Op::LoadConst,4); nd_cond.const_val=VAL_TRUE;
+ auto nd_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); nd_branch.imm=2;
+ auto nd_jump = inst(LIR_Op::Jump); nd_jump.imm=3;
+ auto nd_skip = inst(LIR_Op::Label); nd_skip.imm=2;
+ auto nd_join = inst(LIR_Op::Label); nd_join.imm=3;
+ auto nd_result = inst(LIR_Op::LoadConst,3); nd_result.const_val=BOX_INT(0);
+ not_dominated.instructions={ nd_cond, nd_branch, inst(LIR_Op::NewFrame,1), nd_jump,
+                              nd_skip, nd_join, inst(LIR_Op::FrameSetField,1,0,2),
+                              nd_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(not_dominated).allocations.empty(),"allocation not dominating join treated as non-escaping");
+
+ LIR_Function mixed_alias("mixed_alias",0); mixed_alias.register_count=5;
+ auto ma_cond = inst(LIR_Op::LoadConst,4); ma_cond.const_val=VAL_TRUE;
+ auto ma_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); ma_branch.imm=2;
+ auto ma_overwrite = inst(LIR_Op::LoadConst,1); ma_overwrite.const_val=BOX_INT(5);
+ auto ma_jump = inst(LIR_Op::Jump); ma_jump.imm=3;
+ auto ma_then = inst(LIR_Op::Label); ma_then.imm=2;
+ auto ma_join = inst(LIR_Op::Label); ma_join.imm=3;
+ auto ma_result = inst(LIR_Op::LoadConst,3); ma_result.const_val=BOX_INT(0);
+ mixed_alias.instructions={ ma_cond, inst(LIR_Op::NewFrame,1), ma_branch, ma_overwrite, ma_jump,
+                            ma_then, ma_join, inst(LIR_Op::FrameSetField,1,0,2),
+                            ma_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(mixed_alias).allocations.empty(),"conditionally overwritten alias treated as non-escaping");
+
+ LIR_Function cross_store("cross_store",0); cross_store.register_count=5;
+ auto cs_jump = inst(LIR_Op::Jump); cs_jump.imm=1;
+ auto cs_label = inst(LIR_Op::Label); cs_label.imm=1;
+ auto cs_result = inst(LIR_Op::LoadConst,4); cs_result.const_val=BOX_INT(0);
+ cross_store.instructions={ inst(LIR_Op::NewFrame,1), inst(LIR_Op::NewFrame,3),
+                            cs_jump, cs_label, inst(LIR_Op::FrameSetField,3,0,1),
+                            cs_result, inst(LIR_Op::Return,UINT32_MAX,4) };
+ CHECK(proof(cross_store).allocations.count(0)==0,"cross-block stored frame treated as non-escaping");
+
+ LIR_Function loop_frame("loop_frame",0); loop_frame.register_count=5;
+ auto loop_label = inst(LIR_Op::Label); loop_label.imm=1;
+ auto loop_jump = inst(LIR_Op::Jump); loop_jump.imm=1;
+ auto loop_result = inst(LIR_Op::LoadConst,3); loop_result.const_val=BOX_INT(0);
+ loop_frame.instructions={ inst(LIR_Op::NewFrame,1), loop_label,
+                           inst(LIR_Op::FrameSetField,1,0,2), loop_jump,
+                           loop_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(loop_frame).allocations.empty(),"cyclic construction region treated as non-escaping");
+
+ // Loop-body construction whose taint dies at the block boundary is removable.
+ LIR_Function loop_body("loop_body",0); loop_body.register_count=6;
+ auto lb_cond = inst(LIR_Op::LoadConst,4); lb_cond.const_val=BOX_INT(0);
+ auto lb_entry = inst(LIR_Op::Jump); lb_entry.imm=1;
+ auto lb_header = inst(LIR_Op::Label); lb_header.imm=1;
+ auto lb_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); lb_branch.imm=2;
+ auto lb_back = inst(LIR_Op::Jump); lb_back.imm=1;
+ auto lb_exit = inst(LIR_Op::Label); lb_exit.imm=2;
+ auto lb_result = inst(LIR_Op::LoadConst,3); lb_result.const_val=BOX_INT(0);
+ loop_body.instructions={ lb_cond, lb_entry, lb_header, lb_branch,
+                          inst(LIR_Op::NewFrame,1),
+                          inst(LIR_Op::FrameSetField,1,0,2), lb_back,
+                          lb_exit, lb_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(loop_body).allocations.count(4),"dead loop-body frame not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(loop_body),"dead loop-body frame not removed");
+ CHECK(loop_body.instructions[4].op==LIR_Op::Nop,"loop-body allocation not erased");
+ CHECK(loop_body.instructions[5].op==LIR_Op::Nop,"loop-body write not erased");
+
+ // Loop-carried alias used after the back edge is refused.
+ LIR_Function loop_carried("loop_carried",0); loop_carried.register_count=6;
+ auto lc_cond = inst(LIR_Op::LoadConst,0); lc_cond.const_val=BOX_INT(0);
+ auto lc_entry = inst(LIR_Op::Jump); lc_entry.imm=1;
+ auto lc_header = inst(LIR_Op::Label); lc_header.imm=1;
+ auto lc_use = inst(LIR_Op::FrameSetField,2,0,0);
+ auto lc_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,0); lc_branch.imm=2;
+ auto lc_alias = inst(LIR_Op::Mov,2,1);
+ auto lc_back = inst(LIR_Op::Jump); lc_back.imm=1;
+ auto lc_exit = inst(LIR_Op::Label); lc_exit.imm=2;
+ loop_carried.instructions={ lc_cond, lc_entry, lc_header, lc_use, lc_branch,
+                             inst(LIR_Op::NewFrame,1),
+                             inst(LIR_Op::FrameSetField,1,0,0),
+                             lc_alias, lc_back, lc_exit, inst(LIR_Op::Return,UINT32_MAX,0) };
+ CHECK(proof(loop_carried).allocations.empty(),"loop-carried alias treated as non-escaping");
+
+ // Unreachable blocks do not block removal.
+ LIR_Function unreachable_use("unreachable_use",0); unreachable_use.register_count=5;
+ auto ur_result = inst(LIR_Op::LoadConst,3); ur_result.const_val=BOX_INT(1);
+ unreachable_use.instructions={ inst(LIR_Op::NewFrame,1),
+                                 inst(LIR_Op::FrameSetField,1,0,2), ur_result,
+                                 inst(LIR_Op::Return,UINT32_MAX,3),
+                                 inst(LIR_Op::FrameGetField,4,1,0),
+                                 inst(LIR_Op::Return,UINT32_MAX,4) };
+ CHECK(proof(unreachable_use).allocations.count(0),"unreachable use blocked removal");
+
+ // Multiple constructions in one function.
+ LIR_Function multiple("multiple_constructions",0); multiple.register_count=6;
+ auto mc_result = inst(LIR_Op::LoadConst,5); mc_result.const_val=BOX_INT(0);
+ multiple.instructions={ inst(LIR_Op::NewFrame,1),
+                         inst(LIR_Op::FrameSetField,1,0,2),
+                         inst(LIR_Op::ListCreate,3),
+                         inst(LIR_Op::ListAppend,UINT32_MAX,3,2),
+                         mc_result, inst(LIR_Op::Return,UINT32_MAX,5) };
+ {
+ auto mp = proof(multiple);
+ CHECK(mp.allocations.count(0) && mp.allocations.count(2),"multiple constructions not proven");
+ }
+
+ // Nested frame stored into another frame: outer removed, inner retained.
+ LIR_Function nested("nested",0); nested.register_count=6;
+ auto ns_result = inst(LIR_Op::LoadConst,5); ns_result.const_val=BOX_INT(0);
+ nested.instructions={ inst(LIR_Op::NewFrame,1),
+                       inst(LIR_Op::NewFrame,3),
+                       inst(LIR_Op::FrameSetField,1,0,3), ns_result,
+                       inst(LIR_Op::Return,UINT32_MAX,5) };
+ {
+ auto np = proof(nested);
+ CHECK(np.allocations.count(0),"outer nested construction not proven");
+ CHECK(np.allocations.count(1)==0,"inner nested construction removed while escaping");
+ }
+
+ // Cross-block alias chain.
+ LIR_Function alias_chain("alias_chain",0); alias_chain.register_count=6;
+ auto ac_jump = inst(LIR_Op::Jump); ac_jump.imm=1;
+ auto ac_label = inst(LIR_Op::Label); ac_label.imm=1;
+ auto ac_result = inst(LIR_Op::LoadConst,5); ac_result.const_val=BOX_INT(0);
+ alias_chain.instructions={ inst(LIR_Op::NewFrame,1), inst(LIR_Op::Mov,2,1), ac_jump,
+                            ac_label, inst(LIR_Op::Mov,3,2),
+                            inst(LIR_Op::FrameSetField,3,0,4),
+                            ac_result, inst(LIR_Op::Return,UINT32_MAX,5) };
+ CHECK(proof(alias_chain).allocations.count(0),"cross-block alias chain not proven");
+ CHECK(eliminate_non_escaping_managed_constructs(alias_chain),"cross-block alias chain not removed");
+
+ // Partial overwrite on one path refuses removal.
+ LIR_Function partial_overwrite("partial_overwrite",0); partial_overwrite.register_count=6;
+ auto po_cond = inst(LIR_Op::LoadConst,4); po_cond.const_val=VAL_TRUE;
+ auto po_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); po_branch.imm=2;
+ auto po_overwrite = inst(LIR_Op::LoadConst,2); po_overwrite.const_val=BOX_INT(5);
+ auto po_jump = inst(LIR_Op::Jump); po_jump.imm=3;
+ auto po_then = inst(LIR_Op::Label); po_then.imm=2;
+ auto po_join = inst(LIR_Op::Label); po_join.imm=3;
+ auto po_result = inst(LIR_Op::LoadConst,3); po_result.const_val=BOX_INT(0);
+ partial_overwrite.instructions={ po_cond, inst(LIR_Op::NewFrame,1), inst(LIR_Op::Mov,2,1),
+                                   po_branch, po_overwrite, po_jump, po_then, po_join,
+                                   inst(LIR_Op::FrameSetField,2,0,0), po_result,
+                                   inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(partial_overwrite).allocations.empty(),"partial overwrite treated as non-escaping");
+
+ // Overwrite on every path before use: construction is dead.
+ LIR_Function full_overwrite("full_overwrite",0); full_overwrite.register_count=4;
+ auto fo_new = inst(LIR_Op::LoadConst,1); fo_new.const_val=BOX_INT(5);
+ auto fo_result = inst(LIR_Op::LoadConst,3); fo_result.const_val=BOX_INT(0);
+ full_overwrite.instructions={ inst(LIR_Op::NewFrame,1), fo_new, fo_result,
+                                inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(full_overwrite).allocations.count(0),"fully overwritten construction not proven");
+
+ // Branches with different escape behavior refuse removal.
+ LIR_Function branch_escape("branch_escape",0); branch_escape.register_count=6;
+ auto be_cond = inst(LIR_Op::LoadConst,4); be_cond.const_val=VAL_TRUE;
+ auto be_branch = inst(LIR_Op::JumpIfFalse,UINT32_MAX,4); be_branch.imm=2;
+ auto be_jump = inst(LIR_Op::Jump); be_jump.imm=3;
+ auto be_else = inst(LIR_Op::Label); be_else.imm=2;
+ auto be_join = inst(LIR_Op::Label); be_join.imm=3;
+ auto be_result = inst(LIR_Op::LoadConst,3); be_result.const_val=BOX_INT(0);
+ branch_escape.instructions={ be_cond, inst(LIR_Op::NewFrame,1), be_branch,
+                               inst(LIR_Op::FrameSetField,1,0,2), be_jump,
+                               be_else, inst(LIR_Op::Return,1), be_join,
+                               be_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(branch_escape).allocations.empty(),"escaping branch treated as non-escaping");
+
+ // Cross-block field read refuses removal.
+ LIR_Function cross_read("cross_read",0); cross_read.register_count=6;
+ auto cr_jump = inst(LIR_Op::Jump); cr_jump.imm=1;
+ auto cr_label = inst(LIR_Op::Label); cr_label.imm=1;
+ cross_read.instructions={ inst(LIR_Op::NewFrame,1),
+                           inst(LIR_Op::FrameSetField,1,0,2), cr_jump, cr_label,
+                           inst(LIR_Op::FrameGetField,3,1,0),
+                           inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(cross_read).allocations.empty(),"cross-block field read treated as non-escaping");
+
+ // Ownership-bearing construction write refuses removal.
+ LIR_Function owned_write("owned_write",0); owned_write.register_count=6;
+ auto ow_jump = inst(LIR_Op::Jump); ow_jump.imm=1;
+ auto ow_label = inst(LIR_Op::Label); ow_label.imm=1;
+ auto ow_store = inst(LIR_Op::FrameSetField,1,0,2);
+ ow_store.ownership.reads={11};
+ auto ow_result = inst(LIR_Op::LoadConst,3); ow_result.const_val=BOX_INT(0);
+ owned_write.instructions={ inst(LIR_Op::NewFrame,1), ow_jump, ow_label, ow_store,
+                             ow_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(owned_write).allocations.empty(),"ownership-bearing write treated as non-escaping");
+
+ // Cross-block store to a global refuses removal.
+ LIR_Function cross_global("cross_global",0); cross_global.register_count=6;
+ auto cg_jump = inst(LIR_Op::Jump); cg_jump.imm=1;
+ auto cg_label = inst(LIR_Op::Label); cg_label.imm=1;
+ auto cg_result = inst(LIR_Op::LoadConst,3); cg_result.const_val=BOX_INT(0);
+ cross_global.instructions={ inst(LIR_Op::NewFrame,1),
+                             inst(LIR_Op::FrameSetField,1,0,2), cg_jump, cg_label,
+                             inst(LIR_Op::StoreGlobal,UINT32_MAX,1,UINT32_MAX),
+                             cg_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(cross_global).allocations.empty(),"cross-block global store treated as non-escaping");
+
+ // Cross-block store into a container refuses removal of the stored frame.
+ LIR_Function cross_container("cross_container",0); cross_container.register_count=6;
+ auto cc_jump = inst(LIR_Op::Jump); cc_jump.imm=1;
+ auto cc_label = inst(LIR_Op::Label); cc_label.imm=1;
+ auto cc_result = inst(LIR_Op::LoadConst,3); cc_result.const_val=BOX_INT(0);
+ cross_container.instructions={ inst(LIR_Op::NewFrame,1), inst(LIR_Op::ListCreate,2),
+                                cc_jump, cc_label,
+                                inst(LIR_Op::ListAppend,UINT32_MAX,2,1),
+                                cc_result, inst(LIR_Op::Return,UINT32_MAX,3) };
+ CHECK(proof(cross_container).allocations.count(0)==0,"cross-block stored frame treated as non-escaping");
+
+ // Dead pure field-value producers are removed; helper calls are kept.
+ LIR_Function dead_producer("dead_producer",0); dead_producer.register_count=8;
+ LIR_Inst helper(LIR_Op::Call, 7, std::string("helper"), std::vector<Reg>{});
+ auto dp_seven = inst(LIR_Op::LoadConst,5); dp_seven.const_val=BOX_INT(7);
+ auto dp_two = inst(LIR_Op::LoadConst,3); dp_two.const_val=BOX_INT(2);
+ auto dp_mul = inst(LIR_Op::Mul,4,5,3);
+ auto dp_result = inst(LIR_Op::LoadConst,6); dp_result.const_val=BOX_INT(1);
+ dead_producer.instructions={ dp_seven, dp_two, dp_mul, inst(LIR_Op::NewFrame,1),
+                              inst(LIR_Op::FrameSetField,1,0,4), helper, dp_result,
+                              inst(LIR_Op::Return,UINT32_MAX,6) };
+ CHECK(eliminate_non_escaping_managed_constructs(dead_producer),"dead producer construction not removed");
+ CHECK(dead_producer.instructions[0].op==LIR_Op::Nop,"dead constant producer kept");
+ CHECK(dead_producer.instructions[2].op==LIR_Op::Nop,"dead multiply producer kept");
+ CHECK(dead_producer.instructions[3].op==LIR_Op::Nop,"frame allocation kept");
+ CHECK(dead_producer.instructions[4].op==LIR_Op::Nop,"frame write kept");
+ CHECK(dead_producer.instructions[5].op==LIR_Op::Call,"helper call was removed");
+ }
+
  LIR_Function frame("frame_view",0); frame.register_count=3;
  frame.instructions={inst(LIR_Op::NewFrame,0),inst(LIR_Op::FrameGetField,1,0,1),inst(LIR_Op::FrameGetField,2,0,0)};
  RuntimeEffectAnalysis frame_effects({&frame});
@@ -577,7 +938,7 @@ int main() {
  CHECK(buf.size() >= 5, "serialize(empty) too small for header");
  CHECK(std::memcmp(buf.data(), "LIR1", 4) == 0,
  "serialize(empty) missing 'LIR1' magic");
- CHECK(buf[4] == 1, "serialize(empty) wrong version byte");
+ CHECK(buf[4] == 4, "serialize(empty) wrong version byte");
  auto back = Serializer::deserialize(buf);
  CHECK(functions_equal(empty, back),
  "empty function did not round-trip");

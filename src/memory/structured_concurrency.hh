@@ -64,6 +64,7 @@ private:
     std::unordered_set<uint64_t> closing_leases_;
     std::unordered_set<uint64_t> closed_leases_;
     uint64_t next_slab_id_ = 1;
+    std::atomic<bool> used_{false};
 
     static uint64_t next_token() {
         static std::atomic<uint64_t> next{1};
@@ -126,6 +127,7 @@ public:
             throw std::runtime_error("strip acquisition deadline has expired");
 
         std::lock_guard lock(mutex_);
+        used_.store(true, std::memory_order_release);
         if (deadline_ns && deadline_ns <= monotonic_now_ns())
             throw std::runtime_error("strip acquisition deadline has expired");
         if (closing_leases_.count(arena) || closed_leases_.count(arena))
@@ -213,6 +215,7 @@ public:
     }
 
     void release_region(uint64_t region) {
+        if (!used_.load(std::memory_order_acquire)) return;
         const auto thread = std::this_thread::get_id();
         std::vector<Lease> leases;
         {
@@ -255,6 +258,7 @@ public:
         if (!handle) throw std::invalid_argument("lease handle must be nonzero");
         if (!close) throw std::invalid_argument("lease close action is empty");
         std::lock_guard lock(mutex_);
+        used_.store(true, std::memory_order_release);
         if (closing_leases_.count(handle) || closed_leases_.count(handle))
             throw std::runtime_error("cannot register an already closing lease");
         const auto thread = std::this_thread::get_id();

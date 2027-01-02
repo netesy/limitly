@@ -1728,7 +1728,9 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
             if (sig_it != function_signatures.end()) rt = sig_it->second.return_type;
 
             bool folded_ok = false;
-            if (pure_speculative) {
+            const bool skip_erased_fold = pure_speculative && rt && rt->tag == TypeTag::Any;
+            if (skip_erased_fold) staged_decl = nullptr;
+            if (pure_speculative && !skip_erased_fold) {
                 auto saved_args = expr->arguments;
                 auto saved_ints = constant_ints;
                 auto saved_doubles = constant_doubles;

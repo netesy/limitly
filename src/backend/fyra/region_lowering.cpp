@@ -144,6 +144,7 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
     declare("lymar_aot_print_integer", 1, void_type);
     declare("lymar_aot_dbg_lidx", 2, void_type);
     declare("lymar_aot_copy_constant", 2, i64);
+    declare("lymar_aot_share_constant", 2, i64);
     declare("lymar_aot_ref_resolve", 2, i64);
     declare("lymar_aot_ref_move", 3, i64);
     declare("lymar_aot_ref_release", 1, void_type);
@@ -535,19 +536,125 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                 if (!fn->getBasicBlocks().empty())
                     dfs(fn->getBasicBlocks().front().get());
             }
+            // provably_scalar: returns true only for values that are statically
+            // known to never carry a managed reference. Used both for edge
+            // elision and for frame-root registration elision below.
+            auto provably_scalar = [&](ir::Value* v) -> bool {
+                if (dynamic_cast<ir::Function*>(v) || dynamic_cast<ir::GlobalVariable*>(v)) return true;
+                if (auto* c = dynamic_cast<ir::ConstantInt*>(v)) {
+                    return c->getValue() <= 4096 || (c->getValue() & 7) != 0;
+                }
+                auto* producer = dynamic_cast<ir::Instruction*>(v);
+                if (!producer) return false;
+                const auto pop = producer->getOpcode();
+                if (pop == ir::Instruction::Ceq || pop == ir::Instruction::Cne ||
+                    pop == ir::Instruction::Cslt || pop == ir::Instruction::Csle ||
+                    pop == ir::Instruction::Csgt || pop == ir::Instruction::Csge ||
+                    pop == ir::Instruction::Cult || pop == ir::Instruction::Cule ||
+                    pop == ir::Instruction::Cugt || pop == ir::Instruction::Cuge) {
+                    return true;
+                }
+                if (pop == ir::Instruction::Call && !producer->getOperands().empty()) {
+                    if (auto* f = dynamic_cast<ir::Function*>(producer->getOperands()[0]->get())) {
+                        const auto& nm = f->getName();
+                        if (nm == "lymar_aot_tag_int" || nm == "lymar_aot_tag_bool" ||
+                            nm == "lymar_aot_nil" || nm == "lymar_aot_is_nil" ||
+                            nm == "lymar_aot_is_object") {
+                            return true;
+                        }
+                    }
+                }
+                if (pop == ir::Instruction::Load ||
+                    pop == ir::Instruction::Loadl ||
+                    pop == ir::Instruction::Loadd ||
+                    pop == ir::Instruction::Loads) {
+                    if (!producer->getOperands().empty()) {
+                        auto* home = dynamic_cast<ir::Instruction*>(producer->getOperands()[0]->get());
+                        if (home && home->getName().starts_with("scalar_slot_")) return true;
+                    }
+                }
+                return false;
+            };
+            auto is_helper_call_local = [](ir::Instruction* in, const std::string& name) {
+                if (in->getOpcode() != ir::Instruction::Call) return false;
+                if (in->getOperands().empty()) return false;
+                auto* f = dynamic_cast<ir::Function*>(in->getOperands()[0]->get());
+                return f && f->getName() == name;
+            };
             // Register managed slot addresses with the frame-root table so
             // their (possibly re-assigned) handles stay rooted across region
             // teardown without a per-store call. Loop-carried slots must be
             // included: the runtime moves their values to the enclosing region
             // instead of freeing them while the slot still points at them.
+            // A slot is skipped when it is provably never managed-capable:
+            // not address-taken and every store to it has a provably-scalar
+            // value (or no stores at all). Address-taken slots are kept
+            // because their memory may be written indirectly.
             for (auto& block_owner : fn->getBasicBlocks()) {
                 for (auto it = block_owner->getInstructions().begin();
                      it != block_owner->getInstructions().end(); ++it) {
                     auto* inst = it->get();
                     if (inst->getOpcode() != ir::Instruction::Alloc) continue;
                     if (!inst->getName().starts_with("slot_")) continue;
-                    auto after = std::next(it);
-                    emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
+                    // address-taken check
+                    bool addr_taken = false;
+                    for (auto& bo2 : fn->getBasicBlocks()) {
+                        for (auto& ins_up2 : bo2->getInstructions()) {
+                            auto* in2 = ins_up2.get();
+                            if (is_helper_call_local(in2, "lymar_aot_frame_root_add") ||
+                                is_helper_call_local(in2, "lymar_aot_frame_slot_clear")) continue;
+                            const bool is_store2 = in2->getOpcode() == ir::Instruction::Store ||
+                                in2->getOpcode() == ir::Instruction::Stored ||
+                                in2->getOpcode() == ir::Instruction::Storel ||
+                                in2->getOpcode() == ir::Instruction::Storeh ||
+                                in2->getOpcode() == ir::Instruction::Storeb;
+                            const bool is_load2 = in2->getOpcode() == ir::Instruction::Load ||
+                                in2->getOpcode() == ir::Instruction::Loadl ||
+                                in2->getOpcode() == ir::Instruction::Loads ||
+                                in2->getOpcode() == ir::Instruction::Loadd;
+                            const size_t nops2 = in2->getOperands().size();
+                            for (size_t oi2 = 0; oi2 < nops2; ++oi2) {
+                                auto* v2 = dynamic_cast<ir::Instruction*>(in2->getOperands()[oi2]->get());
+                                if (v2 != inst) continue;
+                                if (is_store2 && oi2 + 1 == nops2) continue; // store destination
+                                if (is_load2 && oi2 == 0) continue; // load source
+                                addr_taken = true;
+                                break;
+                            }
+                            if (addr_taken) break;
+                        }
+                        if (addr_taken) break;
+                    }
+                    if (addr_taken) {
+                        auto after = std::next(it);
+                        emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
+                        continue;
+                    }
+                    // check stores: any non-provably-scalar?
+                    bool has_non_scalar_store = false;
+                    for (auto& bo2 : fn->getBasicBlocks()) {
+                        for (auto& ins_up2 : bo2->getInstructions()) {
+                            auto* in2 = ins_up2.get();
+                            const bool is_store2 = in2->getOpcode() == ir::Instruction::Store ||
+                                in2->getOpcode() == ir::Instruction::Stored ||
+                                in2->getOpcode() == ir::Instruction::Storel ||
+                                in2->getOpcode() == ir::Instruction::Storeh ||
+                                in2->getOpcode() == ir::Instruction::Storeb;
+                            if (!is_store2) continue;
+                            const size_t nops2 = in2->getOperands().size();
+                            if (nops2 < 2) continue;
+                            auto* addr2 = dynamic_cast<ir::Instruction*>(in2->getOperands()[nops2 - 1]->get());
+                            if (addr2 != inst) continue;
+                            auto* value2 = in2->getOperands()[0]->get();
+                            if (!provably_scalar(value2)) { has_non_scalar_store = true; break; }
+                        }
+                        if (has_non_scalar_store) break;
+                    }
+                    if (has_non_scalar_store) {
+                        auto after = std::next(it);
+                        emit(block_owner.get(), after, "lymar_aot_frame_root_add", {inst});
+                    }
+                    // else skip registration
                 }
             }
 
@@ -865,42 +972,6 @@ void lower_region_ownership(ir::Module& module, const std::unordered_map<std::st
                         // lymar_aot_edge(stack_addr, ...) is always a no-op.
                         continue;
                     }
-                    auto provably_scalar = [&](ir::Value* v) -> bool {
-                        if (dynamic_cast<ir::Function*>(v) || dynamic_cast<ir::GlobalVariable*>(v)) return true;
-                        if (auto* c = dynamic_cast<ir::ConstantInt*>(v)) {
-                            return c->getValue() <= 4096 || (c->getValue() & 7) != 0;
-                        }
-                        auto* producer = dynamic_cast<ir::Instruction*>(v);
-                        if (!producer) return false;
-                        const auto pop = producer->getOpcode();
-                        if (pop == ir::Instruction::Ceq || pop == ir::Instruction::Cne ||
-                            pop == ir::Instruction::Cslt || pop == ir::Instruction::Csle ||
-                            pop == ir::Instruction::Csgt || pop == ir::Instruction::Csge ||
-                            pop == ir::Instruction::Cult || pop == ir::Instruction::Cule ||
-                            pop == ir::Instruction::Cugt || pop == ir::Instruction::Cuge) {
-                            return true;
-                        }
-                        if (pop == ir::Instruction::Call && !producer->getOperands().empty()) {
-                            if (auto* f = dynamic_cast<ir::Function*>(producer->getOperands()[0]->get())) {
-                                const auto& nm = f->getName();
-                                if (nm == "lymar_aot_tag_int" || nm == "lymar_aot_tag_bool" ||
-                                    nm == "lymar_aot_nil" || nm == "lymar_aot_is_nil" ||
-                                    nm == "lymar_aot_is_object") {
-                                    return true;
-                                }
-                            }
-                        }
-                        if (pop == ir::Instruction::Load ||
-                            pop == ir::Instruction::Loadl ||
-                            pop == ir::Instruction::Loadd ||
-                            pop == ir::Instruction::Loads) {
-                            if (!producer->getOperands().empty()) {
-                                auto* home = dynamic_cast<ir::Instruction*>(producer->getOperands()[0]->get());
-                                if (home && home->getName().starts_with("scalar_slot_")) return true;
-                            }
-                        }
-                        return false;
-                    };
                     if (is_managed_slot) {
                         // Frame-root table keeps managed slot handles alive across
                         // region teardown. No per-store call; the slot address is

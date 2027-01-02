@@ -1,6 +1,7 @@
 #include "runtime_linker.hh"
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -68,6 +69,31 @@ std::string default_driver(const target::TargetDescriptor& t) {
     throw std::runtime_error("Set LYMAR_AOT_CXX to a target C++ driver/wrapper for " + target_key(t));
 }
 int run_driver(const std::vector<std::string>& arguments) {
+#ifdef _WIN32
+    // Windows cannot spawn a .py script directly. Launch Python script
+    // drivers through an interpreter and wait for it to finish so the caller
+    // does not remove the temporary object while the linker still uses it.
+    std::string lower = arguments[0];
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower.size() >= 3 && lower.compare(lower.size() - 3, 3, ".py") == 0) {
+        std::vector<std::string> interpreters;
+        if (const char* configured = std::getenv("LYMAR_PYTHON"); configured && *configured)
+            interpreters.emplace_back(configured);
+        interpreters.emplace_back("python3");
+        interpreters.emplace_back("python");
+        for (const auto& interpreter : interpreters) {
+            std::vector<const char*> python_argv;
+            python_argv.push_back(interpreter.c_str());
+            python_argv.push_back(arguments[0].c_str());
+            for (size_t i = 1; i < arguments.size(); ++i) python_argv.push_back(arguments[i].c_str());
+            python_argv.push_back(nullptr);
+            int status = static_cast<int>(_spawnvp(_P_WAIT, interpreter.c_str(), python_argv.data()));
+            if (status != -1) return status;
+        }
+        return -1;
+    }
+#endif
     std::vector<const char*> argv;
     for (const auto& arg : arguments) argv.push_back(arg.c_str());
     argv.push_back(nullptr);

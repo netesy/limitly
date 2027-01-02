@@ -122,6 +122,12 @@ public:
      */
     bool remove_loop_region_ops();
 
+    /**
+     * @brief Remove construction of managed values proven not to escape
+     * @return true if instructions were removed
+     */
+    bool eliminate_non_escaping_managed_constructions();
+
 private:
     LIR_Function& func_;
     OptimizationReport report_;

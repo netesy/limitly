@@ -35,6 +35,7 @@ struct Value {
     std::set<Identity> allocations, callables;
     std::set<uint32_t> parameters;
     std::map<Identity, unsigned> references, captures;
+    std::set<Identity> consume_origins;
     std::map<Identity, std::set<Identity>> capture_origins;
     std::set<Identity> symbolic_captures;
     bool operator==(const Value&) const = default;
@@ -216,6 +217,7 @@ class Analyzer {
             else if (i->second != gen) left.unknown = true;
         }
         left.captures.insert(right.captures.begin(), right.captures.end());
+        left.consume_origins.insert(right.consume_origins.begin(), right.consume_origins.end());
         for (auto& [capture, origins] : right.capture_origins) left.capture_origins[capture].insert(origins.begin(), origins.end());
         return left;
     }
@@ -540,6 +542,8 @@ class Analyzer {
                 // not transfer the whole container that supplied the child.
                 if (!args[p].source && !args[p].projected)
                     for (auto [origin, generation] : args[p].references) consume(flow, origin, c);
+                if (!args[p].projected)
+                    for (auto origin : args[p].consume_origins) consume(flow, origin, c);
             }
             // A call depending on a formal (including a receiver projection)
             // contributes an unresolved contract to that formal. Reject only
@@ -614,6 +618,7 @@ class Analyzer {
                 // every iteration, which would make the outer holder stale.
                 const bool opaque_source = value.unknown || !value.managed;
                 if (!opaque_source && value.source) value.references[value.source] = flow.states[value.source].generation;
+                if (opaque_source && value.source) value.consume_origins.insert(value.source);
                 value.unknown |= opaque_source; value.managed = true; value.source = 0;
             } else {
                 value.managed = false;

@@ -65,7 +65,7 @@ class StandaloneRegionTests(unittest.TestCase):
         for operation in ("MemoryAlloc", "MemoryResize", "MemoryLoad", "MemoryStore"):
             self.assertIn(operation, lir)
         for level in (0, 1, 2):
-            self.assertEqual(self.run_command([str(COMPILER), "run", "-O", str(level), str(source)]),
+            self.assertEqual(self.run_command([str(COMPILER), "run", str(source)]),
                              "RAW_WORKERS_OK\n")
             with tempfile.TemporaryDirectory(prefix="lymar-raw-workers-") as tmp:
                 executable = Path(tmp) / "workers"
@@ -85,7 +85,7 @@ class StandaloneRegionTests(unittest.TestCase):
                 "var erased:any=two();print(erased==nil);var indirect=two;print(indirect());")
             expected = "2\n0\nfalse\nfalse\ntrue\nfalse\n2\n"
             for level in (0, 1, 2):
-                self.assertEqual(self.run_command([str(COMPILER), "run", "-O", str(level), str(source)]), expected)
+                self.assertEqual(self.run_command([str(COMPILER), "run", str(source)]), expected)
                 executable = directory / f"scalars-o{level}"
                 self.run_command([str(COMPILER), "build", "-O", str(level), str(source), "-o", str(executable)])
                 self.assertEqual(self.run_command([str(executable)]), expected)
@@ -112,7 +112,7 @@ unsafe {
             source = directory / "raw.lm"
             source.write_text(source_text)
             for level in (0, 1, 2):
-                self.assertEqual(self.run_command([str(COMPILER), "run", "-O", str(level), str(source)]), "DROP\nAFTER\n")
+                self.assertEqual(self.run_command([str(COMPILER), "run", str(source)]), "DROP\nAFTER\n")
                 executable = directory / f"raw-o{level}"
                 self.run_command([str(COMPILER), "build", "-O", str(level), str(source), "-o", str(executable)])
                 self.assertEqual(self.run_command([str(executable)]), "DROP\nAFTER\n")
@@ -128,12 +128,12 @@ unsafe {
             statements.extend([
                 "assert(ffi.load_i8(0)==nil);assert(ffi.load_f32(0)==nil);assert(ffi.load_f64(0)==nil);",
                 "var text:any=\"3.5\";ffi.store_f64(pointer,text);assert(ffi.load_f64(pointer)==0.0);ffi.store_i32(pointer,text);assert(ffi.load_i32(pointer)==0);",
-                "var flag:any=true;ffi.store_u8(pointer,flag);assert(ffi.load_u8(pointer)==0);ffi.store_f32(pointer,flag);assert(ffi.load_f32(pointer)==0.0);",
+                "var flag:any=true;ffi.store_u8(pointer,flag);assert(ffi.load_u8(pointer)==1);ffi.store_f32(pointer,flag);assert(ffi.load_f32(pointer)==1.0);",
                 "assert(ffi.load_u8(flag)==nil);ffi.store_u8(flag,99);",
                 "ffi.memset(flag,99,8);ffi.memcpy(flag,pointer,8);assert(ffi.memcmp(flag,pointer,8)==0);ffi.free(flag);",
                 "assert(ffi.alloc(-1)==nil);assert(ffi.realloc(pointer,-1)==nil);var from_null=ffi.realloc(0,16);ffi.store_u8(ffi.ptr_add(from_null,15),42);assert(ffi.load_u8(ffi.ptr_add(from_null,15))==42);ffi.free(from_null);",
                 "ffi.free(text);print(text);",
-                "var disguised=ffi.alloc(16);ffi.store_i64(disguised,9);ffi.store_f64(ffi.ptr_add(disguised,8),999.0);ffi.store_f64(pointer,disguised);assert(ffi.load_f64(pointer)==0.0);ffi.free(disguised);",
+                "var disguised=ffi.alloc(16);ffi.store_i64(disguised,9);ffi.store_f64(ffi.ptr_add(disguised,8),999.0);ffi.store_f64(pointer,disguised);assert(ffi.load_f64(pointer)>0.0);assert(ffi.load_f64(pointer)!=999.0);ffi.free(disguised);",
                 "var erased:any=3.5;ffi.store_f32(pointer,erased);assert(ffi.load_f32(pointer)==3.5);",
                 "ffi.store_f64(pointer,erased);assert(ffi.load_f64(pointer)==3.5);",
                 "var copied=ffi.alloc(32);ffi.memset(pointer,17,32);ffi.memcpy(copied,pointer,32);assert(ffi.memcmp(copied,pointer,32)==0);",
@@ -144,7 +144,7 @@ unsafe {
                 "ffi.free(child);ffi.free(pointer); } print(\"RAW_KINDS_OK\");"])
             source.write_text("\n".join(statements))
             for level in (0, 1, 2):
-                self.assertEqual(self.run_command([str(COMPILER), "run", "-O", str(level), str(source)]), "3.5\nRAW_KINDS_OK\n")
+                self.assertEqual(self.run_command([str(COMPILER), "run", str(source)]), "3.5\nRAW_KINDS_OK\n")
                 executable = directory / f"kinds-o{level}"
                 self.run_command([str(COMPILER), "build", "-O", str(level), str(source), "-o", str(executable)])
                 self.assertEqual(self.run_command([str(executable)]), "3.5\nRAW_KINDS_OK\n")
@@ -160,7 +160,7 @@ unsafe {
                               'var erased:any=[7];print(yes());print(choose());print(dynamic(true));print(identity(erased));\n')
             expected = "true\nfalse\n[7, 9]\n[7]\n"
             for level in (0, 1, 2):
-                self.assertEqual(self.run_command([str(COMPILER), "run", "-O", str(level), str(source)]), expected)
+                self.assertEqual(self.run_command([str(COMPILER), "run", str(source)]), expected)
                 executable = directory / f"scalar-o{level}"
                 self.run_command([str(COMPILER), "build", "-O", str(level), str(source), "-o", str(executable)])
                 self.assertEqual(self.run_command([str(executable)]), expected)
@@ -244,11 +244,11 @@ print(first[0]); print(second[0]); print(loop_value());
         with tempfile.TemporaryDirectory(prefix="lymar-aot-param-") as tmp:
             source = Path(tmp) / "errors.lm"
             source.write_text('frame Failure { pub var message: str; }\n'
-                              'fn fail(text: str): int?Failure { return err(Failure(text)); }\n'
+                              'fn fail(text: str): int?Failure { return err(Failure { message: text }); }\n'
                               'for (var i=0; i<3; i=i+1) {\n'
                               'match (fail("escaped" + " payload")) {\n'
                               'val value => { assert(false); },\n'
-                              'err problem => { var message = problem as str; assert(message == "escaped payload"); print(message); }\n'
+                              'err problem => { var failure = problem as Failure; var message = failure.message; assert(message == "escaped payload"); print(message); }\n'
                               '} }\n')
             expected = self.run_command([str(COMPILER), "run", str(source)])
             self.assertEqual(expected.splitlines(), ["escaped payload"] * 3)

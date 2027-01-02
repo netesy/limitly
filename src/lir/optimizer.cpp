@@ -152,6 +152,9 @@ bool Optimizer::optimize() {
         bool rlr = run_pass("Remove loop region ops", [&]() { return remove_loop_region_ops(); });
         if (rlr) am.invalidate_all();
 
+        bool nem = run_pass("Non-escaping managed constructions", [&]() { return eliminate_non_escaping_managed_constructions(); });
+        if (nem) am.invalidate_all();
+
         bool lu = run_pass("Loop unrolling", [&]() { return loop_unroll(); });
         if (lu) am.invalidate_all();
 
@@ -172,6 +175,7 @@ bool Optimizer::optimize() {
         pass_changed |= licm;
         pass_changed |= alg_simp;
         pass_changed |= rlr;
+        pass_changed |= nem;
 
         changed |= pass_changed;
         pass_count++;
@@ -640,6 +644,10 @@ bool Optimizer::remove_loop_region_ops() {
     } while (pass_changed);
 
     return changed;
+}
+
+bool Optimizer::eliminate_non_escaping_managed_constructions() {
+    return Memory::eliminate_non_escaping_managed_constructs(func_);
 }
 
 bool Optimizer::peephole_optimize() {

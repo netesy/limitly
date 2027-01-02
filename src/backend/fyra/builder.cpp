@@ -38,6 +38,52 @@
 
 namespace LM::Backend::Fyra {
 
+// Return the parameter index when a function is a pure bool pass-through
+// (`fn identity(flag:bool):bool { return flag; }` with optional local Mov/Copy
+// aliases). Such a function preserves the dynamic kind of an erased argument
+// instead of coercing it through the bool tag/untag ABI boundary.
+static int bool_passthrough_param(const LIR::LIR_Function& f) {
+    if (!f.return_language_type || f.return_language_type->tag != ::TypeTag::Bool)
+        return -1;
+    if (f.param_count == 0) return -1;
+    std::unordered_map<uint32_t, uint32_t> origin;
+    for (uint32_t p = 0; p < f.param_count; ++p) origin[p] = p;
+    int returned = -1;
+    for (const auto& inst : f.instructions) {
+        switch (inst.op) {
+            case LIR::LIR_Op::RegionEnter:
+            case LIR::LIR_Op::RegionExit:
+            case LIR::LIR_Op::RegionMove:
+            case LIR::LIR_Op::Nop:
+            case LIR::LIR_Op::Label:
+                break;
+            case LIR::LIR_Op::Mov:
+            case LIR::LIR_Op::Copy:
+                if (inst.a < f.param_count && origin.count(inst.a))
+                    origin[inst.dst] = origin[inst.a];
+                else
+                    origin[inst.dst] = UINT32_MAX;
+                break;
+            case LIR::LIR_Op::Return:
+            case LIR::LIR_Op::Ret: {
+                if (inst.a >= f.param_count || !origin.count(inst.a)) return -1;
+                uint32_t p = origin[inst.a];
+                if (p >= f.param_count) return -1;
+                auto lt = f.register_language_types.find(p);
+                if (lt == f.register_language_types.end() || !lt->second ||
+                    lt->second->tag != ::TypeTag::Bool)
+                    return -1;
+                if (returned != -1 && returned != static_cast<int>(p)) return -1;
+                returned = static_cast<int>(p);
+                break;
+            }
+            default:
+                return -1;
+        }
+    }
+    return returned;
+}
+
 // Element domains for virtual (unboxed) tuple values and the `.direct`
 // flattened call ABI. Every domain occupies exactly one 8-byte slot:
 // Float -> f64 bits, Int/Bool -> raw i64, Ptr -> raw address, Tagged ->
@@ -440,6 +486,10 @@ static RegDomainSets compute_reg_domain_sets(const LIR::LIR_Function& lir_func) 
                 break;
             case LIR::LIR_Op::MemoryLoad:
                 if (inst.imm >= 8) pointer_assigned_regs.insert(inst.dst);
+                // Raw loads return nil on a null pointer; keep the result as a
+                // tagged LmValue word so nil stays distinct from integer 2 and
+                // from 0.0 on scalar/int declared ffi.load_* results.
+                if (inst.imm != 10) tagged_word_regs.insert(inst.dst);
                 break;
             case LIR::LIR_Op::LoadGlobal: {
                 auto lt = lir_func.register_language_types.find(inst.dst);
@@ -1589,7 +1639,7 @@ std::shared_ptr<ir::Module> LIRToFyraIRBuilder::build(const LIR::LIR_Function& l
             // FFI callers must read F64; integer returns are tagged i64 words.
             const bool float_return=target->getReturnType() && target->getReturnType()->isFloatingPoint();
             auto* text=FyraBuiltinFunctions::get_or_create_global_str(current_module_.get(),builder_.get(),"ffi_name_"+std::to_string(label_counter_++),name);
-            auto* copy=builder_->createExternCall("lymar_aot_copy_constant",{text,context_->getConstantInt(context_->getIntegerType(64),25+name.size())},context_->getIntegerType(64));
+            auto* copy=builder_->createExternCall("lymar_aot_share_constant",{text,context_->getConstantInt(context_->getIntegerType(64),25+name.size())},context_->getIntegerType(64));
             if(callbacks_needed)
                 builder_->createExternCall("lymar_aot_ffi_register",{copy,target,context_->getConstantInt(context_->getIntegerType(64),index),context_->getConstantInt(context_->getIntegerType(64),floating),context_->getConstantInt(context_->getIntegerType(64),float_return)},context_->getVoidType());
             if(gf && gf->gpu_stage!=0) {
@@ -3029,6 +3079,25 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
         pointer_assigned_regs = std::move(_doms.pointer_assigned);
         tagged_word_regs = std::move(_doms.tagged_word);
     }
+    // Raw allocation/resize/load results can be the VAL_NIL word on failure
+    // while living in a scalar pubptr/integer register. Remember their
+    // provenance so nil comparisons can distinguish them from integer 2.
+    std::unordered_set<uint32_t> nullable_raw_pointer_regs;
+    for (const auto& inst : lir_func.instructions) {
+        if (inst.dst == UINT32_MAX) continue;
+        if (inst.op == LIR::LIR_Op::MemoryAlloc || inst.op == LIR::LIR_Op::MemoryResize ||
+            (inst.op == LIR::LIR_Op::MemoryLoad && inst.imm == 10))
+            nullable_raw_pointer_regs.insert(inst.dst);
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& inst : lir_func.instructions) {
+            if (inst.op == LIR::LIR_Op::Mov && inst.dst != UINT32_MAX &&
+                nullable_raw_pointer_regs.count(inst.a) &&
+                nullable_raw_pointer_regs.insert(inst.dst).second)
+                changed = true;
+        }
+    }
 
     // Virtual-tuple safety + canonical-slot analysis, computed before
     // parameter initialization so `.direct` tuple params can be backed by
@@ -3067,7 +3136,22 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
     for (size_t r = 0; !scalar_registers && r <= max_reg + 10; ++r) {
         reg_slots[r] = builder_->createAlloc(context_->getConstantInt(context_->getIntegerType(64), 8), context_->getIntegerType(64));
-        bool is_proven_scalar = (pointer_assigned_regs.count(r) == 0) && !is_pointer_lang_type(r);
+        bool is_proven_scalar = (pointer_assigned_regs.count(r) == 0) && !is_pointer_lang_type(r) &&
+            !tagged_word_regs.count(r);
+        // Consume LIR ownership provenance (existing metadata) to refine
+        // scalar/managed classification. managed==true forces managed;
+        // managed==false with a known origin (unknown_origin==false) and a
+        // concrete scalar type can override conservative pointer propagation.
+        // Erased/pointer-ish types stay managed regardless of provenance.
+        auto prov_it = lir_func.ownership_provenance.find(r);
+        if (prov_it != lir_func.ownership_provenance.end()) {
+            const auto& prov = prov_it->second;
+            if (prov.managed) {
+                is_proven_scalar = false;
+            } else if (!prov.unknown_origin && !is_pointer_lang_type(r) && !tagged_word_regs.count(r)) {
+                is_proven_scalar = true;
+            }
+        }
         if (is_proven_scalar) {
             reg_slots[r]->setName("scalar_slot_r" + std::to_string(r));
         } else {
@@ -3653,7 +3737,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 "fr_name_" + fname + "_" + std::to_string(label_counter_++), fname);
             ir::Value* name_addr = builder_->createAdd(frame_ptr,
                 context_->getConstantInt(i64ty, 8));
-            auto* name_copy = builder_->createExternCall("lymar_aot_copy_constant",
+            auto* name_copy = builder_->createExternCall("lymar_aot_share_constant",
                 {gv_name, context_->getConstantInt(i64ty, 24 + fname.size() + 1)}, i64ty);
             builder_->createStore(name_copy, name_addr);
             uint32_t nfields = static_cast<uint32_t>(elems.size());
@@ -4771,9 +4855,9 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         } else if (readonly_str_regs.count(inst.dst) && !dst_erased) {
                             store_reg(inst.dst, raw_str_ptr, LIR::Type::Ptr);
                         } else {
-                            auto* owned_string = builder_->createExternCall("lymar_aot_copy_constant",
+                            auto* shared_string = builder_->createExternCall("lymar_aot_share_constant",
                                 {raw_str_ptr, context_->getConstantInt(context_->getIntegerType(64), elems.size())}, context_->getIntegerType(64));
-                            store_reg(inst.dst, owned_string, LIR::Type::Ptr);
+                            store_reg(inst.dst, shared_string, LIR::Type::Ptr);
                         }
                     } else if (h->type_id == TYPE_BOX) {
                         LmBox* box = (LmBox*)h;
@@ -4864,13 +4948,17 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 if (is_float_g) {
                     builder_->createStore(load_float_reg(inst.a, inst.type_a), gv);
                     global_types_[gname] = LIR::Type::F64;
-                } else if (lang_type_is_erased(inst.a)) {
-                    // Erased-typed globals hold tagged LmValue words; raw
-                    // scalars/pointers must be encoded at the store boundary.
-                    builder_->createStore(tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a), gv);
-                } else {
-                    builder_->createStore(load_reg(inst.a, inst.type_a), gv);
-                }
+                }                     else if (lang_type_is_erased(inst.a)) {
+                        // Erased-typed globals hold tagged LmValue words; raw
+                        // scalars/pointers must be encoded at the store boundary.
+                        builder_->createStore(tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a), gv);
+                    } else if (tagged_word_regs.count(inst.a)) {
+                        // A tagged word (e.g. nullable raw load) stored into a
+                        // scalar global must be decoded back to the raw domain.
+                        builder_->createStore(untag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a), gv);
+                    } else {
+                        builder_->createStore(load_reg(inst.a, inst.type_a), gv);
+                    }
                 if (reg_decimal_scales.count(inst.a)) {
                     global_decimal_scales_[gname] = reg_decimal_scales[inst.a];
                 }
@@ -4906,6 +4994,27 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 }
                 ir::Value* loaded = is_float_g ? static_cast<ir::Value*>(builder_->createLoadd(gv)) : builder_->createLoadl(gv);
                 LIR::Type loaded_type = inst.result_type;
+                // When global_types_ is not populated yet (for example a
+                // closure built before the top-level StoreGlobal), use the
+                // destination language type to distinguish raw scalars from
+                // erased/tagged words.
+                auto dst_lang2 = lir_func.register_language_types.find(inst.dst);
+                if (dst_lang2 != lir_func.register_language_types.end() && dst_lang2->second) {
+                    switch (dst_lang2->second->tag) {
+                        case ::TypeTag::Bool:
+                            loaded_type = LIR::Type::Bool; break;
+                        case ::TypeTag::Float32: case ::TypeTag::Float64:
+                        case ::TypeTag::Decimal2: case ::TypeTag::Decimal4: case ::TypeTag::Decimal6:
+                            loaded_type = LIR::Type::F64; break;
+                        case ::TypeTag::Int: case ::TypeTag::Int8: case ::TypeTag::Int16:
+                        case ::TypeTag::Int32: case ::TypeTag::Int64:
+                        case ::TypeTag::UInt: case ::TypeTag::UInt8: case ::TypeTag::UInt16:
+                        case ::TypeTag::UInt32: case ::TypeTag::UInt64:
+                            loaded_type = LIR::Type::I64; break;
+                        default:
+                            loaded_type = LIR::Type::Ptr; break;
+                    }
+                }
                 if (global_types_.count(gname)) {
                     loaded_type = global_types_[gname];
                 }
@@ -5125,6 +5234,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 if ((virtual_eus.count(inst.a) && nil_const_regs.count(inst.b)) ||
                     (virtual_eus.count(inst.b) && nil_const_regs.count(inst.a))) {
                     equal = context_->getConstantInt(context_->getIntegerType(64), 0);
+                } else if ((nil_const_regs.count(inst.a) && nullable_raw_pointer_regs.count(inst.b)) ||
+                           (nil_const_regs.count(inst.b) && nullable_raw_pointer_regs.count(inst.a))) {
+                    uint32_t pr = nil_const_regs.count(inst.a) ? inst.b : inst.a;
+                    LIR::Type pt = pr == inst.a ? inst.type_a : inst.type_b;
+                    equal = builder_->createCeq(load_reg(pr, pt),
+                        context_->getConstantInt(context_->getIntegerType(64), VAL_NIL));
                 } else if (a_hdr_it != cmp_only_str_hdrs.end() && b_hdr_it != cmp_only_str_hdrs.end()) {
                     bool same = reg_string_literals[inst.a] == reg_string_literals[inst.b];
                     equal = context_->getConstantInt(context_->getIntegerType(64), same ? 1 : 0);
@@ -5553,6 +5668,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         return lt != dcallee->register_language_types.end() && lt->second &&
                             lt->second->tag == ::TypeTag::Frame;
                     };
+                    const int callee_bool_passthrough = bool_passthrough_param(*dcallee);
                     for (size_t pi = 0; pi < dcallee->param_count && direct_ok; ++pi) {
                         const auto& doms = dsig->param_elem_domains[pi];
                         const bool inout = pi < dsig->param_inout.size() && dsig->param_inout[pi] == 2;
@@ -5579,8 +5695,15 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                                             av = untag_word(av, UINT32_MAX, LIR::Type::I64);
                                         break;
                                     case ::TypeTag::Bool:
-                                        if (argreg != UINT32_MAX && tagged_word_regs.count(argreg))
-                                            av = untag_word(av, UINT32_MAX, LIR::Type::Bool);
+                                        if (callee_bool_passthrough == static_cast<int>(pi)) {
+                                            // Pass-through bool identity: tag raw bools
+                                            // but preserve tagged erased arguments.
+                                            if (!(argreg != UINT32_MAX && tagged_word_regs.count(argreg)))
+                                                av = tag_word(av, argreg, at);
+                                        } else if (argreg != UINT32_MAX && tagged_word_regs.count(argreg)) {
+                                            av = builder_->createExternCall("lymar_aot_to_boolean",
+                                                {av}, i64ty);
+                                        }
                                         break;
                                     case ::TypeTag::Float32: case ::TypeTag::Float64:
                                     case ::TypeTag::Decimal2: case ::TypeTag::Decimal4: case ::TypeTag::Decimal6:
@@ -5822,6 +5945,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // Scalar params take raw domain values; a tagged-word argument
                 // (any/union/erased ListIndex/DictGet result) must be decoded at
                 // the boundary or the callee reads Smi/tag bits as the value.
+                const int callee_bool_passthrough = callee_lir ? bool_passthrough_param(*callee_lir) : -1;
                 auto param_scalar_untag_type = [&](size_t idx) -> LIR::Type {
                     if (!callee_lir || idx >= callee_lir->param_count) return LIR::Type::Void;
                     auto it = callee_lir->register_language_types.find(static_cast<uint32_t>(idx));
@@ -5852,13 +5976,30 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     } else {
                         arg_val = load_reg(inst.call_args[ai], at);
                     }
-                    if (param_takes_erased_word(ai) && arg_val)
+                    if (param_takes_erased_word(ai) && arg_val) {
                         arg_val = tag_word(arg_val, inst.call_args[ai], at);
-                    else if (arg_val && inst.call_args[ai] != UINT32_MAX &&
-                             tagged_word_regs.count(inst.call_args[ai])) {
-                        LIR::Type put = param_scalar_untag_type(ai);
-                        if (put != LIR::Type::Void)
-                            arg_val = untag_word(arg_val, UINT32_MAX, put);
+                    } else {
+                        const bool callee_bool_param = callee_lir && ai < callee_lir->param_count &&
+                            [&]() {
+                                auto it = callee_lir->register_language_types.find(static_cast<uint32_t>(ai));
+                                return it != callee_lir->register_language_types.end() &&
+                                       it->second && it->second->tag == ::TypeTag::Bool;
+                            }();
+                        if (arg_val && inst.call_args[ai] != UINT32_MAX &&
+                            tagged_word_regs.count(inst.call_args[ai])) {
+                            if (callee_bool_param && callee_bool_passthrough == static_cast<int>(ai)) {
+                                // Pass-through bool identity preserves tagged erased words.
+                            } else if (callee_bool_param) {
+                                arg_val = builder_->createExternCall("lymar_aot_to_boolean",
+                                    {arg_val}, context_->getIntegerType(64));
+                            } else {
+                                LIR::Type put = param_scalar_untag_type(ai);
+                                if (put != LIR::Type::Void)
+                                    arg_val = untag_word(arg_val, UINT32_MAX, put);
+                            }
+                        } else if (arg_val && callee_bool_passthrough == static_cast<int>(ai)) {
+                            arg_val = tag_word(arg_val, inst.call_args[ai], at);
+                        }
                     }
                     args.push_back(arg_val);
                 }
@@ -5957,7 +6098,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
 
                         uint32_t arg_r = (ai < inst.call_args.size()) ? inst.call_args[ai] : UINT32_MAX;
-                        bool is_known_i64 = (arg_r != UINT32_MAX && (reg_int_values.count(arg_r) || (reg_types.count(arg_r) && reg_types[arg_r] == LIR::Type::I64)));
+                        const bool print_tagged_word = arg_r != UINT32_MAX && tagged_word_regs.count(arg_r);
+                        if (print_tagged_word) arg_type = LIR::Type::Ptr;
+                        bool is_known_i64 = !print_tagged_word && arg_r != UINT32_MAX &&
+                            (reg_int_values.count(arg_r) || (reg_types.count(arg_r) && reg_types[arg_r] == LIR::Type::I64));
                         if (std::getenv("LYMAR_DEBUG_PRINT") && name == "print")
                             std::cerr << "[PRINT] arg_r=" << arg_r << " arg_type=" << (int)arg_type
                                       << " reg_t=" << (reg_types.count(arg_r) ? (int)reg_types[arg_r] : -1)
@@ -6187,6 +6331,64 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     }
                 }
 
+                auto convert_indirect_arg = [&](const std::string& target_name, size_t src_idx, ir::Value* val) -> ir::Value* {
+                    if (src_idx >= inst.call_args.size()) return val;
+                    uint32_t ar = inst.call_args[src_idx];
+                    LIR::Type at = (src_idx < inst.call_arg_types.size()) ? inst.call_arg_types[src_idx] : LIR::Type::I64;
+                    if (ar != UINT32_MAX && reg_types.count(ar)) {
+                        LIR::Type rt = reg_types[ar];
+                        if (rt == LIR::Type::F64 || rt == LIR::Type::F32) at = rt;
+                    }
+                    bool src_tagged = (ar != UINT32_MAX && tagged_word_regs.count(ar));
+                    auto* lf = LIR::FunctionRegistry::getInstance().getFunction(target_name);
+                    ::TypeTag target_tag = ::TypeTag::Any;
+                    bool has_target = false;
+                    if (lf && src_idx < lf->param_count) {
+                        auto it = lf->register_language_types.find(static_cast<uint32_t>(src_idx));
+                        if (it != lf->register_language_types.end() && it->second) {
+                            target_tag = it->second->tag;
+                            has_target = true;
+                        }
+                    }
+                    auto is_erased = []( ::TypeTag t) {
+                        return t == ::TypeTag::Any || t == ::TypeTag::Union || t == ::TypeTag::ErrorUnion ||
+                               t == ::TypeTag::Sum || t == ::TypeTag::Function || t == ::TypeTag::Closure;
+                    };
+                    auto is_int_tag = []( ::TypeTag t) {
+                        return t == ::TypeTag::Int || t == ::TypeTag::Int8 || t == ::TypeTag::Int16 ||
+                               t == ::TypeTag::Int32 || t == ::TypeTag::Int64 || t == ::TypeTag::UInt ||
+                               t == ::TypeTag::UInt8 || t == ::TypeTag::UInt16 || t == ::TypeTag::UInt32 ||
+                               t == ::TypeTag::UInt64;
+                    };
+                    auto is_float_tag = []( ::TypeTag t) {
+                        return t == ::TypeTag::Float32 || t == ::TypeTag::Float64 ||
+                               t == ::TypeTag::Decimal2 || t == ::TypeTag::Decimal4 || t == ::TypeTag::Decimal6;
+                    };
+                    if (has_target && is_erased(target_tag)) {
+                        if (src_tagged) return val;
+                        return tag_word(val, ar, at);
+                    }
+                    if (has_target && (target_tag == ::TypeTag::Bool || is_int_tag(target_tag) || is_float_tag(target_tag))) {
+                        if (src_tagged) {
+                            LIR::Type ut = LIR::Type::I64;
+                            if (target_tag == ::TypeTag::Bool) ut = LIR::Type::Bool;
+                            else if (is_float_tag(target_tag)) ut = LIR::Type::F64;
+                            return untag_word(val, ar, ut);
+                        }
+                        if (is_float_tag(target_tag) && !(at == LIR::Type::F64 || at == LIR::Type::F32)) {
+                            return builder_->createExternCall("lymar_aot_to_float", {tag_word(val, ar, at)}, context_->getDoubleType());
+                        }
+                        if ((target_tag == ::TypeTag::Bool || is_int_tag(target_tag)) && (at == LIR::Type::F64 || at == LIR::Type::F32)) {
+                            return builder_->createExternCall("lymar_aot_float_to_integer", {val}, context_->getIntegerType(64));
+                        }
+                        if (target_tag == ::TypeTag::Bool && at != LIR::Type::Bool) {
+                            // bool target with non-bool raw source: keep raw; caller stores bool
+                        }
+                        return val;
+                    }
+                    if (src_tagged) return val;
+                    return val;
+                };
                 ir::BasicBlock* cur_cls_chk = b_closure_dispatch;
                 for (size_t fi = 0; fi < cand_funcs.size(); ++fi) {
                     ir::Function* target_f = cand_funcs[fi];
@@ -6222,10 +6424,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     size_t target_param_cnt = target_f->getParameters().size();
 
                     if (target_param_cnt == args.size() + 1) {
-                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(args[k]);
+                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(convert_indirect_arg(f_name, k, args[k]));
                         call_args_matching.push_back(callee);
                     } else if (target_param_cnt == args.size()) {
-                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(args[k]);
+                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(convert_indirect_arg(f_name, k, args[k]));
                     } else {
                         for (size_t k = 0; k < target_param_cnt; ++k) {
                             if (k < args.size()) call_args_matching.push_back(args[k]);
@@ -6282,10 +6484,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     std::vector<ir::Value*> call_args_matching;
                     size_t target_param_cnt = target_f->getParameters().size();
                     if (target_param_cnt == args.size() + 1) {
-                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(args[k]);
+                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(convert_indirect_arg(f_name, k, args[k]));
                         call_args_matching.push_back(callee);
                     } else if (target_param_cnt == args.size()) {
-                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(args[k]);
+                        for (size_t k = 0; k < args.size(); ++k) call_args_matching.push_back(convert_indirect_arg(f_name, k, args[k]));
                     } else {
                         for (size_t k = 0; k < target_param_cnt; ++k) {
                             if (k < args.size()) call_args_matching.push_back(args[k]);
@@ -6344,7 +6546,24 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 }
 
                 std::vector<ir::Value*> args;
-                for (auto r : inst.call_args) args.push_back(load_reg(r, LIR::Type::I64));
+                bool substring_call = (name == "_builtin_substring" || name == "substring" ||
+                    name.find("_builtin_substring") != std::string::npos);
+                for (size_t ai = 0; ai < inst.call_args.size(); ++ai) {
+                    auto r = inst.call_args[ai];
+                    bool as_float = false;
+                    if (substring_call && ai >= 1 && r != UINT32_MAX) {
+                        if (reg_types.count(r) && (reg_types[r] == LIR::Type::F64 || reg_types[r] == LIR::Type::F32)) as_float = true;
+                        if (!as_float) {
+                            auto lt = lir_func.register_language_types.find(r);
+                            if (lt != lir_func.register_language_types.end() && lt->second &&
+                                (lt->second->tag == ::TypeTag::Float32 ||
+                                 lt->second->tag == ::TypeTag::Float64 || lt->second->tag == ::TypeTag::Decimal2 ||
+                                 lt->second->tag == ::TypeTag::Decimal4 || lt->second->tag == ::TypeTag::Decimal6))
+                                as_float = true;
+                        }
+                    }
+                    args.push_back(as_float ? load_float_reg(r, LIR::Type::F64) : load_reg(r, LIR::Type::I64));
+                }
 
                 // len() is type-agnostic in Lymar (str/list/dict/frame/nil);
                 // the lm_list_len IR builtin reads a raw offset-16 word and
@@ -6401,6 +6620,17 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     break;
                 }
 
+                if (substring_call) {
+                    for (size_t ai = 1; ai < args.size(); ++ai) {
+                        LIR::Type at = (ai < inst.call_arg_types.size()) ? inst.call_arg_types[ai] : LIR::Type::I64;
+                        uint32_t ar = (ai < inst.call_args.size()) ? inst.call_args[ai] : UINT32_MAX;
+                        if (ar != UINT32_MAX && reg_types.count(ar)) {
+                            LIR::Type rt = reg_types[ar];
+                            if (rt == LIR::Type::F64 || rt == LIR::Type::F32) at = rt;
+                        }
+                        args[ai] = tag_word(args[ai], ar, at);
+                    }
+                }
                 if (auto* value = lower_runtime_builtin(name, args)) {
                     if (inst.dst != UINT32_MAX) {
                         if (inst.result_type == LIR::Type::F64 || inst.result_type == LIR::Type::F32 || (value && value->getType()->isFloatingPoint()))
@@ -6441,7 +6671,10 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         ir::Function* cur_fn = builder_->getInsertPoint()->getParent();
 
                         uint32_t arg_r = (ai < inst.call_args.size()) ? inst.call_args[ai] : UINT32_MAX;
-                        bool is_known_i64 = (arg_r != UINT32_MAX && (reg_int_values.count(arg_r) || (reg_types.count(arg_r) && reg_types[arg_r] == LIR::Type::I64)));
+                        const bool print_tagged_word = arg_r != UINT32_MAX && tagged_word_regs.count(arg_r);
+                        if (print_tagged_word) arg_type = LIR::Type::Ptr;
+                        bool is_known_i64 = !print_tagged_word && arg_r != UINT32_MAX &&
+                            (reg_int_values.count(arg_r) || (reg_types.count(arg_r) && reg_types[arg_r] == LIR::Type::I64));
                         if (std::getenv("LYMAR_DEBUG_PRINT") && name == "print")
                             std::cerr << "[PRINT] arg_r=" << arg_r << " arg_type=" << (int)arg_type
                                       << " reg_t=" << (reg_types.count(arg_r) ? (int)reg_types[arg_r] : -1)
@@ -7616,7 +7849,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     payload_val = tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a);
                 }
                 ir::GlobalVariable* vname_gv = FyraBuiltinFunctions::get_or_create_global_str(current_module_.get(), builder_.get(), "vname_" + inst.func_name, inst.func_name);
-                auto* variant_name = builder_->createExternCall("lymar_aot_copy_constant", {vname_gv,
+                auto* variant_name = builder_->createExternCall("lymar_aot_share_constant", {vname_gv,
                     context_->getConstantInt(context_->getIntegerType(64), 24 + inst.func_name.size() + 1)}, context_->getIntegerType(64));
                 store_reg(inst.dst, builder_->createCall(fn, {tag_val, payload_val, variant_name}), inst.result_type);
                 break;
@@ -7684,7 +7917,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 // Set name
                 ir::GlobalVariable* gv_name = FyraBuiltinFunctions::get_or_create_global_str(current_module_.get(), builder_.get(), "fr_name_" + name + "_" + std::to_string(label_counter_++), name);
                 ir::Value* name_addr = builder_->createAdd(frame_ptr, context_->getConstantInt(context_->getIntegerType(64), 8));
-                auto* name_copy = builder_->createExternCall("lymar_aot_copy_constant", {gv_name,
+                auto* name_copy = builder_->createExternCall("lymar_aot_share_constant", {gv_name,
                     context_->getConstantInt(context_->getIntegerType(64), 24 + name.size() + 1)}, context_->getIntegerType(64));
                 builder_->createStore(name_copy, name_addr);
 
@@ -8236,7 +8469,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     // (lang_type_holds_tagged_word); raw scalar returns are
                     // already domain values and untag_int would corrupt them.
                     if (ret_val && lir_func.return_language_type &&
-                        lang_type_holds_tagged_word(inst.a) &&
+                        (lang_type_holds_tagged_word(inst.a) || tagged_word_regs.count(inst.a)) &&
                         !ret_val->getType()->isFloatingPoint()) {
                         switch (lir_func.return_language_type->tag) {
                             case ::TypeTag::Bool:
@@ -8283,6 +8516,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     if (ret_val && lir_func.return_language_type &&
                         lir_func.return_language_type->tag == ::TypeTag::Bool &&
                         !Memory::proven_closed_boolean_boundary(lir_func) &&
+                        bool_passthrough_param(lir_func) < 0 &&
                         !ret_val->getType()->isFloatingPoint()) {
                         if (ret_val->getType() != context_->getIntegerType(64))
                             ret_val = builder_->createCast(ret_val, context_->getIntegerType(64));
@@ -8582,6 +8816,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                      eff_a == LIR::Type::U32 || eff_a == LIR::Type::I16 ||
                      eff_a == LIR::Type::U16 || eff_a == LIR::Type::I8 ||
                      eff_a == LIR::Type::U8) && !lang_type_holds_tagged_word(inst.a);
+                const bool tagged_mem_result = tagged_word_regs.count(inst.dst) != 0;
                 if (raw_ptr_a && inst.imm != 10) {
                     auto* i64ty = context_->getIntegerType(64);
                     auto* i32ty = context_->getIntegerType(32);
@@ -8594,15 +8829,11 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                     ensure_join_slot(inst.dst, mid);
                     builder_->createBr(builder_->createCeq(addr, context_->getConstantInt(i64ty, 0)), b_nil, b_ok);
                     builder_->setInsertPoint(b_nil);
-                    if (inst.imm == 8 || inst.imm == 9) {
-                        // Nil must match the slot representation store_reg
-                        // fixes for this register: erased slots take the
-                        // VAL_NIL word, scalar float slots take 0.0 (the
-                        // same value to_float(VAL_NIL) yields in the VM).
-                        if (pointer_assigned_regs.count(inst.dst) || is_pointer_lang_type(inst.dst))
-                            store_reg(inst.dst, context_->getConstantInt(i64ty, VAL_NIL), LIR::Type::Ptr);
-                        else
-                            store_reg(inst.dst, context_->getConstantFP(context_->getDoubleType(), 0.0), LIR::Type::F64);
+                    if (tagged_mem_result || inst.imm == 8 || inst.imm == 9) {
+                        // Nil stays a tagged VAL_NIL word on every path so it is
+                        // distinct from raw int 2 / float 0.0.
+                        store_reg(inst.dst, context_->getConstantInt(i64ty, VAL_NIL), LIR::Type::Ptr);
+                        if (tagged_mem_result) reg_types[inst.dst] = LIR::Type::Ptr;
                     } else {
                         store_reg(inst.dst, context_->getConstantInt(i64ty, VAL_NIL), inst.result_type);
                     }
@@ -8618,22 +8849,37 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                         case 5: v = builder_->createExtUW(builder_->createLoaduw(addr), i64ty); break;
                         case 6: case 7: v = builder_->createLoadl(addr); break;
                         case 8: {
-                            // f32 load widened to the f64 domain value the
-                            // register slot expects (Lymar float == f64).
-                            store_reg(inst.dst, builder_->createCast(builder_->createLoads(addr), context_->getDoubleType()), LIR::Type::F64);
+                            ir::Value* f = builder_->createCast(builder_->createLoads(addr), context_->getDoubleType());
+                            if (tagged_mem_result) {
+                                store_reg(inst.dst, f, LIR::Type::Ptr);
+                                reg_types[inst.dst] = LIR::Type::Ptr;
+                            } else {
+                                store_reg(inst.dst, f, LIR::Type::F64);
+                            }
                             v = nullptr;
                             break;
                         }
                         case 9: {
-                            // store_reg applies the standard float discipline:
-                            // raw double for scalar float slots, boxed tagged
-                            // word only when the destination is erased.
-                            store_reg(inst.dst, builder_->createLoadd(addr), LIR::Type::F64);
+                            ir::Value* d = builder_->createLoadd(addr);
+                            if (tagged_mem_result) {
+                                store_reg(inst.dst, d, LIR::Type::Ptr);
+                                reg_types[inst.dst] = LIR::Type::Ptr;
+                            } else {
+                                store_reg(inst.dst, d, LIR::Type::F64);
+                            }
                             v = nullptr;
                             break;
                         }
                     }
-                    if (v) store_reg(inst.dst, v, inst.result_type);
+                    if (v) {
+                        if (tagged_mem_result) {
+                            ir::Value* word = builder_->createExternCall("lymar_aot_tag_int", {v}, i64ty);
+                            store_reg(inst.dst, word, LIR::Type::Ptr);
+                            reg_types[inst.dst] = LIR::Type::Ptr;
+                        } else {
+                            store_reg(inst.dst, v, inst.result_type);
+                        }
+                    }
                     builder_->createJmp(b_done);
                     builder_->setInsertPoint(b_done);
                     break;
@@ -8641,11 +8887,12 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 auto* value = builder_->createExternCall("lymar_aot_memory_load",
                     {tag_word(load_reg(inst.a, inst.type_a), inst.a, inst.type_a), context_->getConstantInt(context_->getIntegerType(64), inst.imm)},
                     context_->getIntegerType(64));
-                // Float loads use an erased word at the runtime boundary. Kind
-                // propagation supplies the conversion and ownership facts.
-                // A nullable float load must retain nil until an operation
-                // actually requests a numeric conversion (as in the VM).
-                store_reg(inst.dst, value, inst.imm >= 8 ? LIR::Type::Ptr : inst.result_type);
+                if (tagged_mem_result) {
+                    store_reg(inst.dst, value, LIR::Type::Ptr);
+                    reg_types[inst.dst] = LIR::Type::Ptr;
+                } else {
+                    store_reg(inst.dst, value, inst.imm >= 8 ? LIR::Type::Ptr : inst.result_type);
+                }
                 break;
             }
             case LIR::LIR_Op::MemoryStore: {
@@ -8675,7 +8922,7 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                      eff_a == LIR::Type::U16 || eff_a == LIR::Type::I8 ||
                      eff_a == LIR::Type::U8) && !lang_type_holds_tagged_word(inst.a);
                 const bool raw_store = raw_ptr_a &&
-                    !lang_type_holds_tagged_word(inst.b) &&
+                    !lang_type_holds_tagged_word(inst.b) && !tagged_word_regs.count(inst.b) &&
                     (((inst.imm <= 7) && raw_int_val) ||
                      (inst.imm == 9 && eff_b == LIR::Type::F64));
                 if (raw_store) {
@@ -8725,8 +8972,11 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
             case LIR::LIR_Op::MemoryFill:
             case LIR::LIR_Op::MemoryCompare: {
                 auto* i64 = context_->getIntegerType(64);
-                auto* size = inst.call_args.empty() ? static_cast<ir::Value*>(context_->getConstantInt(i64, 0)) :
-                    erased_word(load_reg(inst.call_args[inst.call_args.size() >= 3 ? 2 : 0], LIR::Type::I64));
+                ir::Value* size = context_->getConstantInt(i64, 0);
+                if (!inst.call_args.empty()) {
+                    uint32_t size_reg = inst.call_args[inst.call_args.size() >= 3 ? 2 : 0];
+                    size = tag_word(load_reg(size_reg, LIR::Type::I64), size_reg, LIR::Type::I64);
+                }
                 const char* name = inst.op == LIR::LIR_Op::MemoryCopy ? "lymar_aot_raw_copy_checked" :
                     inst.op == LIR::LIR_Op::MemoryFill ? "lymar_aot_raw_fill_checked" : "lymar_aot_raw_compare_checked";
                 auto* result = builder_->createExternCall(name,

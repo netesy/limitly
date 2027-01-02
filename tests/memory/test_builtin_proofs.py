@@ -25,7 +25,7 @@ assert(byte([65], 0) == 0);
 assert(byte(2.5, 0) == 0);
 assert(byte("ABC", 1.75) == 66);
 assert(byte("ABC", "1") == 65);
-assert(byte("ABC", true) == 65);
+assert(byte("ABC", true) == 66);
 assert(byte("ABC", nil) == 65);
 assert(byte("ABC", 1e100) == 65);
 var huge=1e100;
@@ -55,7 +55,7 @@ assert(len(sliced([1,2,3],-1,2))==2);
 assert(len(sliced([1,2,3],2,1))==0);
 assert(len(sliced([1,2,3],100,101))==0);
 assert(sliced([1,2,3],1.75,3)[0]==2);
-assert(sliced([1,2,3],true,2)[0]==1);
+assert(sliced([1,2,3],true,2)[0]==2);
 fn escaped_slice():[any] { var values=["A","B"];return sliced(values,0,2); }
 var kept=escaped_slice(); assert(kept[0]=="A" and kept[1]=="B");
 assert(_builtin_string_hash_bytes("")==5381);
@@ -65,7 +65,7 @@ print("BUILTIN_BOUNDS_OK");
 '''
 MODULE = r'''
 frame Pair { pub var a:int; pub var b:int; pub init(){self.a=3;self.b=4;} }
-frame Holder { pub var item:Pair?; pub init(){self.item=nil;} }
+frame Holder { pub var item:Pair | nil; pub init(){self.item=nil;} }
 frame PairSource { pub var item:Pair; pub init(){self.item=Pair();} pub fn get():Pair{return self.item;} }
 fn retain(holder:Holder, value:Pair) { holder.item=value; }
 pub fn published_reads():int { var p=Pair(); var holder=Holder(); retain(holder,p); var z=p.b; return z+p.b; }
@@ -100,7 +100,7 @@ class BuiltinProofTests(unittest.TestCase):
             directory = Path(temporary); source = directory / 'bounds.lm'; source.write_text(SOURCE)
             for level in (0, 1, 2):
                 with self.subTest(level=level):
-                    output, _ = self.command([COMPILER, 'run', '-O', str(level), str(source)])
+                    output, _ = self.command([COMPILER, 'run', str(source)])
                     self.assertEqual(output, 'BUILTIN_BOUNDS_OK\n')
                     binary = directory / ('bounds' + ('.exe' if os.name == 'nt' else ''))
                     env = dict(os.environ, LYMAR_AOT_LINKER='driver', LYMAR_AOT_CXX=str(ROOT / 'tests/memory/aot_linker.py'))

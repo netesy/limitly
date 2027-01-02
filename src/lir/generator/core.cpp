@@ -184,6 +184,7 @@ std::unique_ptr<LIR_Function> Generator::generate_program(const LM::Frontend::Ty
         optimizer.optimize();
     }else{
         optimizer.remove_redundant_entry_calls();
+        optimizer.eliminate_non_escaping_managed_constructions();
     }
 
 
@@ -399,7 +400,9 @@ void Generator::generate_function(LM::Frontend::AST::FunctionDeclaration& fn) {
     // Optimize the generated LIR for this function
     if (Generator::is_optimization_enabled()) {
         Optimizer optimizer(*result);
-        if (optimizer.remove_loop_region_ops()) {
+        bool changed = optimizer.eliminate_non_escaping_managed_constructions();
+        changed |= optimizer.remove_loop_region_ops();
+        if (changed) {
             lir_func->setInstructions(result->instructions);
         }
     }

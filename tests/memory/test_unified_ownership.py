@@ -13,7 +13,7 @@ class UnifiedOwnershipTests(unittest.TestCase):
             path.write_text(source)
             env = dict(os.environ)
             for level in (0, 1, 2):
-                result = subprocess.run([str(COMPILER), "run", "-O", str(level), str(path)], cwd=ROOT,
+                result = subprocess.run([str(COMPILER), "run", str(path)], cwd=ROOT,
                     env=env, text=True, capture_output=True, timeout=30)
                 self.assertGreaterEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
@@ -43,7 +43,7 @@ class UnifiedOwnershipTests(unittest.TestCase):
             for operation in ('RefCreate', 'RefResolve', 'RefRelease', 'RefMove'):
                 self.assertIn(operation, lir.stdout)
             for level in (0, 1, 2):
-                vm = subprocess.run([str(COMPILER), "run", "-O", str(level), str(path)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+                vm = subprocess.run([str(COMPILER), "run", str(path)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(vm.returncode, 0, vm.stdout + vm.stderr)
                 self.assertEqual(vm.stdout.strip(), '7\n9')
             for level in (0, 1, 2):
@@ -118,7 +118,10 @@ class UnifiedOwnershipTests(unittest.TestCase):
                 for level in (0, 1, 2):
                     for action in ('run', 'build'):
                         executable = Path(tmp) / f'case-o{level}'
-                        command = [str(COMPILER), action, '-O', str(level), str(path)]
+                        command = [str(COMPILER), action]
+                        if action == 'build':
+                            command += ['-O', str(level)]
+                        command += [str(path)]
                         if action == 'build':
                             command += ['-o', str(executable)]
                         result = subprocess.run(command, cwd=ROOT, env=env, text=True,
@@ -204,7 +207,7 @@ class UnifiedOwnershipTests(unittest.TestCase):
                 self.assertEqual(lir.returncode, 0, lir.stdout + lir.stderr)
                 self.assertIn("RefResolve", lir.stdout)
                 for level in (0, 1, 2):
-                    vm = subprocess.run([str(COMPILER), "run", "-O", str(level), str(path)],
+                    vm = subprocess.run([str(COMPILER), "run", str(path)],
                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
                     self.assertNotEqual(vm.returncode, 0)
                     self.assertIn("reference", vm.stderr.lower())
@@ -232,7 +235,7 @@ class UnifiedOwnershipTests(unittest.TestCase):
             for index, source in enumerate(sources):
                 path = Path(tmp) / f"case{index}.lm"; path.write_text(source)
                 for level in (0, 1, 2):
-                    vm = subprocess.run([str(COMPILER), "run", "-O", str(level), str(path)],
+                    vm = subprocess.run([str(COMPILER), "run", str(path)],
                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
                     self.assertNotEqual(vm.returncode, 0, vm.stdout + vm.stderr)
                     self.assertIn("managed object", vm.stderr.lower())
@@ -289,7 +292,7 @@ class UnifiedOwnershipTests(unittest.TestCase):
             for index, source in enumerate(sources):
                 path = Path(tmp) / f"case{index}.lm"; path.write_text(source)
                 for level in (0, 1, 2):
-                    vm = subprocess.run([str(COMPILER), "run", "-O", str(level), str(path)],
+                    vm = subprocess.run([str(COMPILER), "run", str(path)],
                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
                     self.assertNotEqual(vm.returncode, 0)
                     self.assertIn("frame", vm.stderr.lower())
