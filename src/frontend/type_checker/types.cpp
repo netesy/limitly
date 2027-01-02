@@ -370,8 +370,14 @@ bool TypeChecker::check_function_call(const std::string& func_name,
                 }
             }
         }
-        // It's a local variable (but not a statically known function type), 
-        // return false without adding an error to let check_call_expr check it dynamically as any
+        // A call on an any-typed value is a dynamic dispatch: its result is erased
+        // to `any` rather than `nil`.
+        if (callee_type->tag == TypeTag::Any) {
+            result_type = type_system.ANY_TYPE;
+            return true;
+        }
+        // It's a local variable (but not a statically known function type),
+        // return false without adding an error; check_call_expr reports the failure.
         return false;
     }
 

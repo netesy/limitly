@@ -75,7 +75,7 @@ namespace LIR {
 namespace {
 
 constexpr char kMagic[4] = {'L', 'I', 'R', '1'};
-constexpr uint8_t kVersion = 4; // v4: return_language_type payload appended
+constexpr uint8_t kVersion = 5; // v5: control metadata (elided borrow tokens + pre-elision instructions) appended
 
 enum class ConstTag : uint8_t {
     None         = 0,
@@ -685,7 +685,7 @@ TypePtr read_lang_type(Reader& r, int depth) {
 // Public API
 // ========================================================================
 
-std::vector<uint8_t> Serializer::serialize(const LIR_Function& func) {
+std::vector<uint8_t> Serializer::serialize(const LIR_Function& func, bool nested) {
     Writer w;
 
     // Header
@@ -791,6 +791,27 @@ std::vector<uint8_t> Serializer::serialize(const LIR_Function& func) {
     // Declared language return type for erased-boundary tagging (version 4+)
     w.u8(func.return_language_type ? 1 : 0);
     if (func.return_language_type) write_lang_type(w, func.return_language_type, 0);
+
+    // Control metadata (version 5+): elided borrow tokens and pre-elision instructions.
+    w.u32(static_cast<uint32_t>(func.elided_borrow_tokens.size()));
+    for (auto tok : func.elided_borrow_tokens) w.u32(tok);
+    // Serialize the pre-elision snapshot at most once. Clearing
+    // dummy.pre_elision_instructions alone is not a reliable guard: the copy
+    // constructor propagates the non-empty vector, and dummy.instructions is
+    // reassigned to the snapshot without emptying pre_elision_instructions on
+    // every path, so a nested serialize() can re-enter this block and recurse
+    // indefinitely. The `nested` parameter is the explicit, thread-safe guard.
+    if (nested || func.pre_elision_instructions.empty()) {
+        w.u32(0);
+    } else {
+        LIR_Function dummy = func;
+        dummy.instructions = func.pre_elision_instructions;
+        dummy.elided_borrow_tokens.clear();
+        dummy.pre_elision_instructions.clear();
+        auto blob = Serializer::serialize(dummy, true);
+        w.u32(static_cast<uint32_t>(blob.size()));
+        w.bytes(blob.data(), blob.size());
+    }
     return w.buf;
 }
 
@@ -956,6 +977,25 @@ LIR_Function Serializer::deserialize(const std::vector<uint8_t>& buffer) {
 
     // Declared language return type for erased-boundary tagging (version 4+)
     if (r.u8()) func.return_language_type = read_lang_type(r, 0);
+
+    // Control metadata (version 5+): elided borrow tokens and pre-elision instructions.
+    {
+        auto et_n = r.u32();
+        func.elided_borrow_tokens.reserve(et_n);
+        for (uint32_t i = 0; i < et_n; ++i) func.elided_borrow_tokens.push_back(r.u32());
+    }
+    {
+        auto blob_n = r.u32();
+        if (blob_n == 0) {
+            func.pre_elision_instructions.clear();
+        } else {
+            r.need(blob_n);
+            std::vector<uint8_t> blob(buffer.begin() + r.pos, buffer.begin() + r.pos + blob_n);
+            r.pos += blob_n;
+            auto dummy = Serializer::deserialize(blob);
+            func.pre_elision_instructions = std::move(dummy.instructions);
+        }
+    }
 
     if (r.pos != buffer.size()) throw std::runtime_error("LIR deserialize: trailing data");
     std::vector<std::string> ownership_errors;

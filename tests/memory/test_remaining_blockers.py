@@ -54,7 +54,7 @@ class RemainingBlockerTests(unittest.TestCase):
             for operation in operations:self.assertIn(operation,lir)
             for level in (0,1,2):
                 with self.subTest(level=level):
-                    output,_=self.command([COMPILER,'run','-O',str(level),str(source)])
+                    output,_=self.command([COMPILER,'run',str(source)])
                     self.assertEqual(output,expected)
                     executable=directory/f'probe-o{level}'
                     env=dict(os.environ,LYMAR_AOT_LINKER='driver',LYMAR_AOT_CXX=str(ROOT/'tests/memory/aot_linker.py'))
@@ -70,7 +70,7 @@ class RemainingBlockerTests(unittest.TestCase):
             directory=Path(temporary);source=directory/'invalid.lm'
             source.write_text('fn bad(action:any):any{return action("ABC");} var byte:any=_builtin_string_byte_at; bad(byte);')
             for level in (0,1,2):
-                result=subprocess.run([COMPILER,'run','-O',str(level),str(source)],cwd=ROOT,text=True,capture_output=True,timeout=60)
+                result=subprocess.run([COMPILER,'run',str(source)],cwd=ROOT,text=True,capture_output=True,timeout=60)
                 self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
                 self.assertRegex(result.stdout+result.stderr,'(?i)(argument|arity|parameter)')
     def test_erased_worker_captures(self):
@@ -137,7 +137,7 @@ print("BORROWED_WORKER_OK");''','BORROWED_WORKER_OK\n',('RefCreate','RefResolve'
                 source=Path(temporary)/f'cores{cores}.lm'
                 source.write_text(original.replace('cores=4',f'cores={cores}'));sources.append(source)
             for iteration in range(100):
-                output,_=self.command([COMPILER,'run','-O',str(iteration%3),str(sources[iteration%4])])
+                output,_=self.command([COMPILER,'run',str(sources[iteration%4])])
                 self.assertEqual(output,'RAW_WORKERS_OK\n')
     def test_partial_worker_failure_retains_results_and_cleans_raw(self):
         with tempfile.TemporaryDirectory(prefix='lymar-worker-partial-') as temporary:

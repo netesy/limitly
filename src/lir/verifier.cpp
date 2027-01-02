@@ -336,7 +336,7 @@ bool Verifier::verify_generational_control(LIR_Function& func, std::vector<std::
     std::unordered_map<uint32_t, size_t> create_inst_idx;
     for (size_t i = 0; i < func.instructions.size(); ++i) {
         const auto& inst = func.instructions[i];
-        if (inst.op == LIR_Op::RefCreate && inst.dst != UINT32_MAX) {
+        if ((inst.op == LIR_Op::RefCreate || inst.op == LIR_Op::RefMove) && inst.dst != UINT32_MAX) {
             live_created_tokens.insert(inst.dst);
             create_inst_idx.emplace(inst.dst, i);
         }

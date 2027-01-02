@@ -2143,9 +2143,8 @@ TypePtr TypeChecker::check_call_expr(std::shared_ptr<LM::Frontend::AST::CallExpr
         if (check_function_call(target_name, arg_types, result_type, expr->line)) {
             expr->inferred_type = result_type;
             return result_type;
-        } else {
-            return type_system.NIL_TYPE;
         }
+        return type_system.NIL_TYPE;
     }
     
     // Check if callee is a member expression (method call or module function call)

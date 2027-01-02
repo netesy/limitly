@@ -18,7 +18,7 @@ public:
      * all heap-allocated numeric/string/box variants), func_name, type_name,
      * call_args, call_arg_types, loc, and comment.
      */
-    static std::vector<uint8_t> serialize(const LIR_Function& func);
+    static std::vector<uint8_t> serialize(const LIR_Function& func, bool nested = false);
 
     /**
      * @brief Deserialize an LIR function from a tagged binary buffer.

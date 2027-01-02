@@ -3922,6 +3922,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
 
     auto erased_arithmetic = [&](const LIR::LIR_Inst& instruction) {
         auto erased=[&](uint32_t reg,LIR::Type type) {
+            if(reg==UINT32_MAX) return false;
+            if(tagged_word_regs.count(reg) || pointer_assigned_regs.count(reg)) return true;
             if(reg_types.count(reg)) type=reg_types.at(reg);
             if(type==LIR::Type::Ptr || type==LIR::Type::U64) return true;
             // i128/u128 values are always boxed words (or raw words carrying a
@@ -7600,7 +7602,8 @@ void LIRToFyraIRBuilder::build_function_body(ir::Function* main_fn, const LIR::L
                 ir::Value* offset = builder_->createMul(idx_val, context_->getConstantInt(context_->getIntegerType(64), 8));
                 ir::Value* elem_addr = builder_->createAdd(data_ptr, offset);
 
-                bool is_scalar_elem = is_typed_primitive_list(inst.dst) && !lang_type_holds_tagged_word(inst.b);
+                bool is_scalar_elem = is_typed_primitive_list(inst.dst) && !lang_type_holds_tagged_word(inst.b) &&
+                    !tagged_word_regs.count(inst.b) && !pointer_assigned_regs.count(inst.b);
 
                 if (is_scalar_elem) {
                     if (auto* add_inst = dynamic_cast<ir::Instruction*>(elem_addr)) {

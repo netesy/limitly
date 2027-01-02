@@ -221,10 +221,15 @@ var absent={} as {str:[int]}; var maybe=absent["x"] as [int];
 fn identity(x:any):any {return x;}
 var builtin_byte=_builtin_string_byte_at;
 assert(builtin_byte("ABC",1)==66);
+var builtin_byte_typed:any=_builtin_string_byte_at;
+assert(builtin_byte_typed("ABC",1)==66);
 var builtin_slice=_builtin_substring;
 assert(builtin_slice("ABC",1,3)=="BC");
+var builtin_slice_typed:any=_builtin_substring;
+assert(builtin_slice_typed("ABC",1,3)=="BC");
 fn invoke_builtin(action:any):int {return action("ABC",2);}
 assert(invoke_builtin(builtin_byte)==67);
+assert(invoke_builtin(builtin_byte_typed)==67);
 var erased=identity(2); print(erased==nil); print(identity(true)); print(identity(2.5));
 )";
     Frontend::Scanner scanner(source); scanner.scanTokens();
